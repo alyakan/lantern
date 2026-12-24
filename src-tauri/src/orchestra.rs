@@ -2333,15 +2333,20 @@ impl Orchestra {
                 "stopped it; its worktree was already removed".to_string()
             }
         };
+        self.leave(&main, &name, worker, &outcome);
+        Ok(())
+    }
+
+    /// The user closed a worker, and `outcome` is what became of it: the main agent is told, and it leaves the list.
+    fn leave(self: &Arc<Self>, main: &str, name: &str, worker: &str, outcome: &str) {
         // A merge it had proposed can't be answered now.
         let withdrawn = self.inner.lock().unwrap().workers.get_mut(worker).is_some_and(|w| std::mem::replace(&mut w.merge, Merge::Declined) == Merge::Proposed);
         if withdrawn {
-            self.host.emit(&main, UiEvent::MergeResolved { worker: worker.into(), outcome: "declined".into(), detail: String::new() });
+            self.host.emit(main, UiEvent::MergeResolved { worker: worker.into(), outcome: "declined".into(), detail: String::new() });
         }
-        self.queue(&main, format!("[Lantern: the user closed thread \"{name}\" ({worker}) and {outcome}.]"));
+        self.queue(main, format!("[Lantern: the user closed thread \"{name}\" ({worker}) and {outcome}.]"));
         // Gone for good: nothing it does from here is reported, and it no longer counts against the limit.
         self.forget(worker);
-        Ok(())
     }
 
     /// The user started a worker from the canvas: started exactly as the main agent's `start_thread` would (the limit, the

@@ -36,6 +36,7 @@ impl World {
     /// Long enough for a worktree that couldn't be cleared to be tried again.
     fn hours_later(&self) {
         self.rests.later.lock().unwrap().values_mut().for_each(|(_, at)| *at = std::time::Instant::now());
+        self.rests.offered_again_now();
     }
 }
 
@@ -285,12 +286,187 @@ async fn deleting_holds_nothing_up_and_is_said_only_when_it_is_done() {
     let going = w.rests.round(&w.o).await;
     assert!(!built(&target) && !going.is_finished());
     // Its row doesn't say so yet, but the thread is told: its build output is gone from where it was. And rounds go on.
-    assert!(w.rests.space(&w.o, "s1").is_empty() && w.changes.load(Ordering::SeqCst) == 0);
+    assert!(w.rests.space(&w.o, "s1", &Folders::new()).is_empty() && w.changes.load(Ordering::SeqCst) == 0);
     assert!(w.rests.note(&folder).unwrap().contains("cleared build output"));
     drop(w.rests.round(&w.o).await);
     assert!(w.o.asleep.try_lock().is_ok(), "a thread can be woken meanwhile");
     done.send(()).unwrap();
     deleting.join().unwrap();
     going.await.unwrap();
-    assert!(w.rests.space(&w.o, "s1")["w1"].cleared >= 100_000 && w.changes.load(Ordering::SeqCst) == 1);
+    assert!(w.rests.space(&w.o, "s1", &Folders::new())["w1"].cleared >= 100_000 && w.changes.load(Ordering::SeqCst) == 1);
+}
+
+/// Commits something on w1's branch in its worktree, merges it, and pushes that to a remote.
+fn merged(w: &World, folder: &Path) {
+    let repo = w._dirs.0.path();
+    write(&folder.join("feature.txt"), "done");
+    git(folder, &["add", "-A"]);
+    git(folder, &["commit", "-q", "-m", "the feature"]);
+    let remote = w.home.join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&remote, &["init", "-q", "--bare"]);
+    git(repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    let main = git::current_branch(repo).unwrap();
+    git(repo, &["push", "-q", "-u", "origin", &main]);
+    git(repo, &["remote", "set-head", "origin", &main]);
+    land(w);
+}
+
+fn land(w: &World) {
+    let repo = w._dirs.0.path();
+    git(repo, &["merge", "-q", "--no-ff", "-m", "in", "lantern/login-form"]);
+    git(repo, &["push", "-q"]);
+}
+
+type Folders = HashMap<String, PathBuf>;
+
+impl World {
+    async fn round(&self) {
+        self.rests.round(&self.o).await.await.unwrap();
+    }
+
+    fn offer(&self) -> Option<crate::storage::thread_removal::Offer> {
+        self.rests.space(&self.o, "s1", &Folders::new()).remove("w1").and_then(|s| s.offer)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merged_threads_worktree_is_offered_while_it_sleeps_and_no_longer() {
+    let (w, target) = world().await;
+    let folder = target.parent().unwrap().to_path_buf();
+    merged(&w, &folder);
+    // Resting is not asleep: its claude, and whatever it started, would have to be stopped for it.
+    w.round().await;
+    assert!(w.offer().is_none());
+    w.o.rest_agent("w1").await.unwrap();
+    w.round().await;
+    let space = w.rests.space(&w.o, "s1", &Folders::new());
+    let offer = space["w1"].offer.clone().unwrap();
+    // What it takes now, after the clear; what is left of the target is named all the same.
+    assert!(space["w1"].cleared >= 100_000 && offer.bytes > 0 && offer.bytes < 100_000, "{space:?}");
+    assert_eq!(offer.ignored, ["target/"]);
+    // Not in another chat's list, and not while another chat of the window's is in it, asleep or not. Its own is no other.
+    assert!(w.rests.space(&w.o, "s2", &Folders::new()).is_empty());
+    let chats = |slot: &str| Folders::from([(slot.to_string(), folder.join("src"))]);
+    assert!(w.rests.space(&w.o, "s1", &chats("u1"))["w1"].offer.is_none());
+    assert!(w.rests.space(&w.o, "s1", &chats("w1"))["w1"].offer.is_some());
+    // The moment it works again it is gone, and it doesn't come back with the next sleep unless it is still so.
+    w.rests.works(&folder, true);
+    set_status(&w.o, "w1", Status::Working);
+    assert!(w.offer().is_none());
+    write(&folder.join("more.txt"), "more");
+    set_status(&w.o, "w1", Status::Idle);
+    w.o.rest_agent("w1").await.unwrap();
+    assert!(w.offer().is_none());
+    w.round().await;
+    assert!(w.offer().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worktree_where_a_program_runs_is_not_offered_until_it_ends_and_asked_about_less_and_less_often() {
+    let (mut w, target) = world().await;
+    let folder = target.parent().unwrap().to_path_buf();
+    merged(&w, &folder);
+    std::fs::remove_dir_all(&target).unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let open = Arc::new(Mutex::new(Some(folder.clone())));
+    let (n, o) = (asked.clone(), open.clone());
+    Arc::get_mut(&mut w.rests).unwrap().lsof = Box::new(move || {
+        n.fetch_add(1, Ordering::SeqCst);
+        Some(format!("p1\nn/dev/null\n{}", o.lock().unwrap().as_ref().map_or(String::new(), |f| format!("n{}\n", f.join("a.txt").display()))))
+    });
+    w.o.rest_agent("w1").await.unwrap();
+    w.round().await;
+    assert!(w.offer().is_none());
+    // A bell for some other thread asks nothing of this one.
+    let before = asked.load(Ordering::SeqCst);
+    w.round().await;
+    w.round().await;
+    assert_eq!(asked.load(Ordering::SeqCst), before);
+    *open.lock().unwrap() = None;
+    w.hours_later();
+    w.round().await;
+    assert!(w.offer().is_some());
+    // And one that was offered isn't any more once a program is at it.
+    *open.lock().unwrap() = Some(folder);
+    w.hours_later();
+    w.round().await;
+    assert!(w.offer().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unmerged_thread_is_asked_about_again_only_when_a_branch_moved() {
+    let (w, target) = world().await;
+    let folder = target.parent().unwrap().to_path_buf();
+    merged(&w, &folder);
+    write(&folder.join("feature.txt"), "better");
+    git(&folder, &["commit", "-q", "-a", "-m", "better"]);
+    w.o.rest_agent("w1").await.unwrap();
+    w.round().await;
+    assert!(w.offer().is_none());
+    let looked = w.rests.asked_again();
+    w.hours_later();
+    w.round().await;
+    assert_eq!(w.rests.asked_again(), looked);
+    // Merged outside Lantern: found by the next round, with nobody telling it.
+    land(&w);
+    w.round().await;
+    assert!(w.offer().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_merged_threads_worktree_keeps_the_branch_and_tells_the_lead() {
+    let (w, target) = world().await;
+    let (folder, repo) = (target.parent().unwrap().to_path_buf(), w._dirs.0.path().to_path_buf());
+    merged(&w, &folder);
+    let named = || vec!["target/".to_string()];
+    let remove = |named: Vec<String>, chats: Folders| async { w.o.remove_merged(&w.rests, "w1", named, chats).await.map(drop) };
+    // It is awake, then a chat of the user's sleeps in its worktree, then there is a file the row didn't name.
+    assert!(remove(named(), Folders::new()).await.unwrap_err().contains("isn't asleep"));
+    assert!(w.host.stopped.lock().unwrap().is_empty(), "nor is it put to sleep for it");
+    w.o.rest_agent("w1").await.unwrap();
+    w.round().await;
+    let chats = Folders::from([("u1".to_string(), folder.clone())]);
+    assert!(remove(named(), chats).await.unwrap_err().contains("chat is open"));
+    write(&repo.join(".git/info/exclude"), ".env\n");
+    write(&folder.join(".env"), "KEY=1");
+    assert!(remove(named(), Folders::new()).await.unwrap_err().contains(".env"));
+    assert!(folder.exists() && w.o.is_worker("w1") && queued(&w.o, "s1").is_empty());
+    // The row names it from here on.
+    w.round().await;
+    let all = w.offer().unwrap().ignored;
+    assert_eq!(all, [".env", "target/"]);
+    remove(all, Folders::new()).await.unwrap();
+    assert!(!folder.exists() && !w.o.is_worker("w1"));
+    git(&repo, &["rev-parse", "--verify", "-q", "refs/heads/lantern/login-form"]);
+    let told = queued(&w.o, "s1").join("\n");
+    assert!(told.contains("the user closed thread \"Login form\" (w1) and removed its worktree") && told.contains("was kept"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_can_be_woken_while_a_removed_worktree_is_being_deleted() {
+    let (w, target) = world().await;
+    let folder = target.parent().unwrap().to_path_buf();
+    merged(&w, &folder);
+    w.o.rest_agent("w1").await.unwrap();
+    w.round().await;
+    // Deleting is held up, as it is for minutes with a big folder.
+    let (held, let_go) = (std::sync::mpsc::channel::<()>(), std::sync::mpsc::channel::<()>());
+    let rests = w.rests.clone();
+    let holder = std::thread::spawn(move || {
+        let _stuck = rests.stuck.lock().unwrap();
+        held.0.send(()).unwrap();
+        let _ = let_go.1.recv();
+    });
+    held.1.recv().unwrap();
+    let deleting = w.o.remove_merged(&w.rests, "w1", vec!["target/".into()], Folders::new()).await.unwrap();
+    assert!(!folder.exists() && !deleting.is_finished());
+    // Neither lock is held: another thread wakes, and another round runs.
+    drop(tokio::time::timeout(Duration::from_secs(5), w.o.asleep.lock()).await.unwrap());
+    let round = tokio::time::timeout(Duration::from_secs(5), w.rests.round(&w.o)).await.unwrap();
+    let_go.0.send(()).unwrap();
+    holder.join().unwrap();
+    deleting.await.unwrap();
+    round.await.unwrap();
+    assert!(!w.home.join("worktrees/.clearing").exists());
 }

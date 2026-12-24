@@ -4089,6 +4089,10 @@ button.permission-quiet { color: var(--text-2); }
 .thread-account button:hover { background: var(--fill-hover); }
 .threads-row-wrap .thread-account { padding: 0 10px 6px 26px; }
 .tp-confirm { display: flex; flex-direction: column; gap: 6px; }
+.tp-confirm-text { font-size: calc(12.5px * var(--font-scale)); line-height: 1.45; color: var(--muted-text); overflow-wrap: anywhere; }
+.tp-confirm-files { margin: 0; padding: 0; list-style: none; font-family: var(--mono); font-size: calc(11.5px * var(--font-scale)); line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.threads-row-wrap .tp-confirm, .threads-row-wrap .tp-problem { padding: 0 10px 8px 26px; }
+.threads-row-wrap .tp-primary, .threads-row-wrap .tp-quiet { height: calc(24px * var(--font-scale)); padding: 0 12px; font-size: calc(12px * var(--font-scale)); }
 .tp-main .tp-confirm { margin-top: 4px; }
 .tp-list > .tp-problem { padding: 8px 16px 0; }
 .tp-empty { display: flex; flex-direction: column; gap: 6px; padding: 28px 16px; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); line-height: 1.5; }

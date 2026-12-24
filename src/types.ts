@@ -318,8 +318,10 @@ export interface RelocateOutcome {
 
 /** What a sleeping thread's row says of its worktree (the backend's orchestra::rest::Space). */
 export interface ThreadSpace {
-  /** The bytes of build output cleared as it slept. */
+  /** The bytes of build output cleared as it slept; 0: none. */
   cleared: number;
+  /** Its branch is merged, so its worktree can go: what that frees, and all that is in it but not in git, by name (a folder ends in /), which goes with it. */
+  offer: { bytes: number; ignored: string[] } | null;
 }
 
 /** What closing a worker would throw away (the backend's CloseCheck): asked before anything is stopped or removed. */

@@ -130,11 +130,11 @@ describe("threadsOf", () => {
   });
 
   it("says what became of a sleeping thread's build files, and nothing of it once it is awake", () => {
-    const space = { w1: { cleared: 16e9 } };
+    const space = { w1: { cleared: 16e9, offer: { bytes: 1e9, ignored: [] } } };
     const row = (c: Chats, slot: string) => threadsOf(c, "s1", {}, space)!.groups.flatMap((g) => g.rows).find((r) => r.slot === slot)!;
     // Asleep in the team, or asleep in the window: both sleep.
-    expect(row(set(three(), "w1", { status: "idle", agentAsleep: true }), "w1").space).toEqual({ cleared: 16e9 });
-    expect(row(set(three(), "w1", { status: "asleep" }), "w1").space).toEqual({ cleared: 16e9 });
+    expect(row(set(three(), "w1", { status: "idle", agentAsleep: true }), "w1").space).toEqual({ cleared: 16e9, offer: { bytes: 1e9, ignored: [] } });
+    expect(row(set(three(), "w1", { status: "asleep" }), "w1").space).toEqual({ cleared: 16e9, offer: { bytes: 1e9, ignored: [] } });
     for (const status of ["idle", "running"] as const) expect(row(set(three(), "w1", { status }), "w1").space).toBeUndefined();
     // What is known is asked again when one goes to sleep, wakes or comes.
     expect(restKey(set(three(), "w1", { status: "idle", agentAsleep: true }), "s1")).not.toBe(restKey(three(), "s1"));

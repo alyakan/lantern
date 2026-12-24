@@ -58,7 +58,7 @@ export interface ThreadRow {
   proposal: MergeProposal | null;
   /** It isn't on its coordinator's Claude account (yet): which it is on, and when it moves or why it couldn't. */
   account?: AccountLine;
-  /** It sleeps, and its build files were cleared. */
+  /** It sleeps, and its build files were cleared or its worktree can go. */
   space?: ThreadSpace;
 }
 

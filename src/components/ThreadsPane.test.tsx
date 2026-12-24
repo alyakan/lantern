@@ -6,6 +6,7 @@ import type { ThreadGroupKey, ThreadRow, ThreadsView } from "../lib/threads";
 import type { MergeProposal } from "../store";
 import type { MergeTestsInfo } from "../types";
 import { SuggestedTab, ThreadsTab } from "./ThreadsPane";
+import { ThreadSpace } from "./ThreadSpace";
 
 vi.mock("../api", async (orig) => {
   const real = await orig<typeof import("../api")>();
@@ -230,10 +231,76 @@ describe("a coordinator's Threads tab", () => {
   });
 
   it("says quietly that a sleeping thread's build files were cleared, under its own words", () => {
-    show({ view: viewOf({ idle: [row("w3", "Insights tab", { said: "Built the chart.", space: { cleared: 16_200_000_000 } })] }) });
+    show({ view: viewOf({ idle: [row("w3", "Insights tab", { said: "Built the chart.", space: { cleared: 16_200_000_000, offer: null } })] }) });
     expect(card("Insights tab")).toHaveTextContent("Built the chart.");
     expect(card("Insights tab")).toHaveTextContent("Cleared 16 GB of build files");
     expect(shown("Insights tab")).toEqual([]);
+  });
+
+  describe("the offer to remove a merged thread's worktree", () => {
+    const merged = row("w3", "Insights tab", { branch: "lantern/insights", space: { cleared: 0, offer: { bytes: 1_240_000_000, ignored: [".env", "a", "b", "c", "d"] } } });
+    const ask = () => fireEvent.click(screen.getByRole("button", { name: "Remove Insights tab's worktree…" }));
+
+    it("asks first, naming what it frees, what stays and what goes with it, and removes nothing on Keep it", () => {
+      const { a } = show({ view: viewOf({ resolved: [], idle: [merged] }) }, actions({ removeMergedWorktree: vi.fn(() => Promise.resolve()) }));
+      expect(card("Insights tab")).toHaveTextContent("Merged, its worktree takes 1.2 GB");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      ask();
+      const asked = screen.getByRole("alertdialog", { name: "Remove Insights tab's worktree?" });
+      expect(asked).toHaveTextContent("This frees 1.2 GB and closes the thread. Its branch lantern/insights stays. These aren't in git and are deleted with it:");
+      // Every one of them, however many.
+      expect(within(asked).getAllByRole("listitem").map((li) => li.textContent)).toEqual([".env", "a", "b", "c", "d"]);
+      expect(screen.getByRole("button", { name: "Keep it" })).toHaveFocus();
+      fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(a.removeMergedWorktree).not.toHaveBeenCalled();
+    });
+
+    it("removes it on a yes, and says why when it couldn't", async () => {
+      const removeMergedWorktree = vi.fn(() => Promise.reject("It has uncommitted changes. Nothing was removed."));
+      show({ view: viewOf({ idle: [merged] }) }, actions({ removeMergedWorktree }));
+      ask();
+      fireEvent.click(screen.getByRole("button", { name: "Remove worktree" }));
+      expect(screen.getByRole("button", { name: "Removing…" })).toBeDisabled();
+      expect(removeMergedWorktree).toHaveBeenCalledExactlyOnceWith("w3", [".env", "a", "b", "c", "d"]);
+      expect(await screen.findByRole("alert")).toHaveTextContent("It has uncommitted changes. Nothing was removed.");
+      // It can be tried again.
+      ask();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("agrees only to the files it named when it was opened", () => {
+      const a = actions({ removeMergedWorktree: vi.fn(() => Promise.resolve()) });
+      const tree = (ignored: string[]) => (
+        <NodeActionsContext.Provider value={a}>
+          <ThreadSpace row={{ ...merged, space: { cleared: 0, offer: { bytes: 1_240_000_000, ignored } } }} />
+        </NodeActionsContext.Provider>
+      );
+      const { rerender } = render(tree([".env"]));
+      ask();
+      rerender(tree([".env", "secrets/"]));
+      expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual([".env"]);
+      fireEvent.click(screen.getByRole("button", { name: "Remove worktree" }));
+      expect(a.removeMergedWorktree).toHaveBeenCalledExactlyOnceWith("w3", [".env"]);
+    });
+
+    it("still says why when the refusal was also the end of the offer", async () => {
+      const a = actions({ removeMergedWorktree: vi.fn(() => Promise.reject("A program is using the worktree. Nothing was removed.")) });
+      const tree = (r: ThreadRow) => (
+        <NodeActionsContext.Provider value={a}>
+          <ThreadSpace row={r} />
+        </NodeActionsContext.Provider>
+      );
+      const { rerender } = render(tree(merged));
+      ask();
+      fireEvent.click(screen.getByRole("button", { name: "Remove worktree" }));
+      await screen.findByRole("alert");
+      rerender(tree({ ...merged, space: undefined }));
+      expect(screen.getByRole("alert")).toHaveTextContent("A program is using the worktree.");
+      // It works again: that is over.
+      rerender(tree({ ...merged, space: undefined, status: "working" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 
   it("keeps a failed, working or parked thread's own line, with the account under it", () => {

@@ -17,12 +17,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// How long git may take to list a worktree's ignored files.
-const LIMIT: Duration = Duration::from_secs(60);
+pub(super) const LIMIT: Duration = Duration::from_secs(60);
 /// How every CACHEDIR.TAG begins (bford.info/cachedir): Cargo writes one into the `target` it makes.
 const CACHEDIR_TAG: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 /// Where the folders being deleted are moved first, beside the worktrees. No repository's folder there starts with a dot
 /// (see `git::slug`).
-const CLEARING: &str = ".clearing";
+pub(super) const CLEARING: &str = ".clearing";
 /// What Xcode compiles in a DerivedData folder. Beside these it keeps downloaded packages (SourcePackages), and the logs and
 /// results of test runs, which no build brings back.
 const XCODE_PARTS: [&str; 6] = ["Build", "Index.noindex", "ModuleCache.noindex", "CompilationCache.noindex", "SDKStatCaches.noindex", "SDKExplicitPrecompiledModules"];
@@ -54,7 +54,7 @@ pub enum Cleared {
 #[derive(Debug, PartialEq)]
 pub struct Aside {
     pub bytes: u64,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
 }
 
 impl Aside {
@@ -108,7 +108,7 @@ pub struct Rest<'a> {
 /// The worktree at `place`, checked to be one Lantern made: straight inside a repository's folder in `made_in`, reached
 /// through no link, and a linked worktree of that very repository (see `git::verify_worktree`). A thread can also be in a
 /// worktree the user made and put it in, which is theirs.
-fn made_by_lantern(place: &Place, made_in: &Path, path_env: Option<&str>) -> Result<Checked, String> {
+pub(super) fn made_by_lantern(place: &Place, made_in: &Path, path_env: Option<&str>) -> Result<Checked, String> {
     let made_in = std::fs::canonicalize(made_in).map_err(|e| e.to_string())?;
     let checked = git::verify_worktree(&place.repo, &place.root, path_env)?;
     let inside = checked.root().strip_prefix(&made_in).map_err(|_| "Lantern didn't make this worktree.")?;
@@ -122,9 +122,9 @@ fn made_by_lantern(place: &Place, made_in: &Path, path_env: Option<&str>) -> Res
 
 /// A folder of build output, and the parts of it that go.
 #[derive(Debug, Clone, PartialEq)]
-struct Output {
-    folder: PathBuf,
-    parts: Vec<PathBuf>,
+pub(super) struct Output {
+    pub(super) folder: PathBuf,
+    pub(super) parts: Vec<PathBuf>,
 }
 
 /// `path` with its `parts`, when it is a real folder that `clean::guard` lets go and that holds no mounted volume.
@@ -135,7 +135,7 @@ fn output(env: &Env, kind: Kind, path: &Path, parts: fn(&Path) -> Vec<PathBuf>) 
 }
 
 /// What is straight inside `dir`, links left out: each one's name, path, and whether it is a folder.
-fn inside(dir: &Path) -> Vec<(String, PathBuf, bool)> {
+pub(super) fn inside(dir: &Path) -> Vec<(String, PathBuf, bool)> {
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     entries.filter_map(|e| Some((e.file_name().into_string().ok()?, e.path(), e.file_type().ok().filter(|t| t.is_dir() || t.is_file())?.is_dir()))).collect()
 }
@@ -232,10 +232,10 @@ fn derived_data(env: &Env, root: &Path) -> Vec<Output> {
 
 /// Something to move, which one it was when it was looked at, and what it takes.
 #[derive(Debug)]
-struct Part {
-    path: PathBuf,
-    id: (u64, u64),
-    bytes: u64,
+pub(super) struct Part {
+    pub(super) path: PathBuf,
+    pub(super) id: (u64, u64),
+    pub(super) bytes: u64,
 }
 
 /// Whether `dir` is a repository's own folder without a working tree (a bare clone).
@@ -245,7 +245,7 @@ fn bare(dir: &Path) -> bool {
 
 /// The parts of `out`, measured. None when it holds something it can't be known to be able to make again: a clone or a
 /// worktree somewhere inside, or a folder that can't be read. A file with two names counts once (`seen`).
-fn survey(out: &Output, seen: &mut HashSet<(u64, u64)>) -> Option<Vec<Part>> {
+pub(super) fn survey(out: &Output, seen: &mut HashSet<(u64, u64)>) -> Option<Vec<Part>> {
     let mut parts = vec![];
     for path in &out.parts {
         let top = std::fs::symlink_metadata(path).ok()?;
@@ -276,7 +276,7 @@ fn survey(out: &Output, seen: &mut HashSet<(u64, u64)>) -> Option<Vec<Part>> {
 
 /// Whether a program has something open in one of these folders, or runs in one, as `open` (see `scan::lsof`) says. None when
 /// that can't be told.
-fn in_use(folders: &[&Path], open: &str) -> Option<bool> {
+pub(super) fn in_use(folders: &[&Path], open: &str) -> Option<bool> {
     // An lsof that names nothing at all didn't look: this app itself has files open. And it writes a control character or a
     // backslash in its own way, so a folder with one in its name wouldn't be found.
     let odd = |f: &Path| f.to_str().is_none_or(|f| f.contains(|c: char| c.is_control() || c == '\\'));
@@ -288,13 +288,19 @@ fn in_use(folders: &[&Path], open: &str) -> Option<bool> {
 
 /// A folder of its own for what goes now, inside the one everything being deleted is moved to. None when something else is
 /// in the way.
-fn clearing_folder(made_in: &Path) -> Option<PathBuf> {
+pub(super) fn clearing_folder(made_in: &Path) -> Option<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let clearing = std::fs::canonicalize(made_in).ok()?.join(CLEARING);
     let _ = std::fs::create_dir(&clearing);
     std::fs::symlink_metadata(&clearing).ok().filter(|m| m.is_dir())?;
     let dir = clearing.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir(&dir).ok().map(|_| dir)
+}
+
+/// Whether the Lantern whose process id begins `name` is still running.
+pub(super) fn runs(name: &str) -> bool {
+    // SAFETY: signal 0 sends nothing; it only asks whether the process is there.
+    name.split('-').next().and_then(|pid| pid.parse::<i32>().ok()).is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
 }
 
 /// What an earlier Lantern moved aside and didn't get to delete (it quit meanwhile, say). Not what this one, or another that is
@@ -304,22 +310,19 @@ pub fn left_behind(made_in: &Path) -> Vec<Aside> {
     if !std::fs::symlink_metadata(&clearing).is_ok_and(|m| m.is_dir()) {
         return vec![];
     }
-    // SAFETY: signal 0 sends nothing; it only asks whether the process is there.
-    let runs = |name: &str| name.split('-').next().and_then(|pid| pid.parse::<i32>().ok()).is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0);
     inside(&clearing).into_iter().filter(|(name, _, is_dir)| *is_dir && !runs(name)).map(|(_, dir, _)| Aside { bytes: 0, dir }).collect()
 }
 
-/// Moves `part` into `dir`, or leaves it where it is. A move is over at once however big the folder, so a thread that wakes
+/// Moves `part` to `to`, or leaves it where it is. A move is over at once however big the folder, so a thread that wakes
 /// finds it whole or not there, never half deleted.
-fn move_aside(part: &Part, dir: &Path, n: usize) -> bool {
+pub(super) fn move_aside(part: &Part, to: &Path) -> bool {
     let is_it = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && (m.dev(), m.ino()) == part.id);
-    let to = dir.join(n.to_string());
-    if !is_it(&part.path) || std::fs::rename(&part.path, &to).is_err() {
+    if !is_it(&part.path) || std::fs::rename(&part.path, to).is_err() {
         return false;
     }
-    if !is_it(&to) {
+    if !is_it(to) {
         // Something else took its place in between: it goes back.
-        let _ = std::fs::rename(&to, &part.path);
+        let _ = std::fs::rename(to, &part.path);
         return false;
     }
     true
@@ -363,7 +366,7 @@ pub fn clear(env: &Env, place: &Place, rest: &Rest) -> Cleared {
     let held = (rest.hold)(&mut || {
         // Asked again now that nothing here can wake it: the walk above took a while, and so may the wait for the hold.
         if quiet(&(rest.lsof)(), &found) {
-            bytes = parts.iter().enumerate().filter(|(n, part)| move_aside(part, &dir, *n)).map(|(_, part)| part.bytes).reduce(|a, b| a + b);
+            bytes = parts.iter().enumerate().filter(|(n, part)| move_aside(part, &dir.join(n.to_string()))).map(|(_, part)| part.bytes).reduce(|a, b| a + b);
         }
     });
     match bytes {
@@ -383,10 +386,10 @@ pub(crate) mod tests {
     use std::process::{Child, Command, Stdio};
 
     /// A repository whose .gitignore names the usual build folders, and a worktree of it where Lantern makes them.
-    struct Thread {
-        w: World,
-        made_in: PathBuf,
-        place: Place,
+    pub(crate) struct Thread {
+        pub(crate) w: World,
+        pub(crate) made_in: PathBuf,
+        pub(crate) place: Place,
     }
 
     pub(crate) fn write(path: &Path, text: &str) {
@@ -396,7 +399,7 @@ pub(crate) mod tests {
 
     const IGNORES: &str = "target\nnode_modules/\n.build/\nDerivedData/\nscratch/\n";
 
-    fn thread() -> Thread {
+    pub(crate) fn thread() -> Thread {
         let w = world();
         write(&w.repo.join(".gitignore"), IGNORES);
         write(&w.repo.join("src-tauri/Cargo.toml"), "[package]");
@@ -421,7 +424,7 @@ pub(crate) mod tests {
         target
     }
 
-    fn derived(home: &Path, name: &str, workspace: &Path) -> PathBuf {
+    pub(crate) fn derived(home: &Path, name: &str, workspace: &Path) -> PathBuf {
         let dir = home.join("Library/Developer/Xcode/DerivedData").join(name);
         plist(&dir, workspace);
         write(&dir.join("Build/app"), &"x".repeat(100_000));
@@ -432,11 +435,11 @@ pub(crate) mod tests {
         write(&dir.join("info.plist"), &format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>WorkspacePath</key><string>{}</string></dict></plist>", workspace.display()));
     }
 
-    fn quiet() -> Option<String> {
+    pub(crate) fn quiet() -> Option<String> {
         Some("p1\nn/dev/null\n".into())
     }
 
-    fn asleep(run: &mut dyn FnMut()) -> bool {
+    pub(crate) fn asleep(run: &mut dyn FnMut()) -> bool {
         run();
         true
     }

@@ -143,7 +143,7 @@ import { ThreadsBar } from "./components/ThreadsBar";
 import { ThreadHeader } from "./components/ThreadHeader";
 import { useThreadShortcuts } from "./lib/useThreadShortcuts";
 import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
-import { useThreadSpace } from "./lib/threadSpace";
+import { openFolders, useThreadSpace } from "./lib/threadSpace";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
 import { hasThreads, parentOf, parkedToSeed, restKey, threadsOf } from "./lib/threads";
@@ -2931,6 +2931,8 @@ export default function App() {
       setReviewCollapsed(false);
     },
     removeWorktree: (worker: string) => api.discardWorktree(worker, false).catch((e) => Promise.reject(errText(e))),
+    // As closing one: the backend has told the main agent, and the chat goes from the app now.
+    removeMergedWorktree: (worker: string, named: string[]) => api.removeThreadWorktree(worker, named, openFolders(chats)).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
     closeCheck: (worker: string) => api.closeWorkerCheck(worker).catch((e) => Promise.reject(errText(e))),
     // The backend has stopped it and told the main agent by the time this resolves; the chat goes from the app now.
     closeWorker: (worker: string, agreed?: CloseAgreed) => api.closeWorker(worker, agreed).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
@@ -3005,6 +3007,7 @@ export default function App() {
       reviewMerge: (worker, file) => doingRef.current.reviewMerge(worker, file),
       removeWorktree: (worker) => doingRef.current.removeWorktree(worker),
       spawn: (main, worker) => doingRef.current.spawn(main, worker),
+      removeMergedWorktree: (worker, named) => doingRef.current.removeMergedWorktree(worker, named),
       closeCheck: (worker) => doingRef.current.closeCheck(worker),
       closeWorker: (worker, agreed) => doingRef.current.closeWorker(worker, agreed),
       setPermissions: (slot, permissions) => doingRef.current.setPermissions(slot, permissions),
@@ -3255,7 +3258,7 @@ export default function App() {
 
   // The chat's threads, for the line over its box; a thread's way back to the chat that started it; and the New Thread form,
   // open for one chat (it closes when another is on screen).
-  const threadSpace = useThreadSpace(active, restKey(chats, active));
+  const threadSpace = useThreadSpace(active, restKey(chats, active), openFolders(chats));
   const threads = threadsOf(
     chats,
     active,

@@ -1,9 +1,13 @@
 //! Threads at rest: which worktrees may have their build output cleared (storage/threads.rs does the clearing, and says what
 //! may go), when, and what is remembered of it. A thread's worktree is cleared once for each time it goes to sleep, so what
 //! the user builds there by hand meanwhile stays.
+//!
+//! Also which sleeping threads' worktrees could go altogether, their work being merged (storage/thread_removal.rs says when, and
+//! removes one when the user says so).
 
 use super::*;
 use crate::storage::scan::Env;
+use crate::storage::thread_removal::{self, Offer};
 use crate::storage::threads::{self, Aside, Cleared, Place, Rest};
 use std::time::Instant;
 use tokio::task::JoinHandle;
@@ -23,6 +27,26 @@ struct Due {
     place: Place,
 }
 
+/// A sleeping thread that is alone in a worktree with a branch.
+#[derive(Debug, Clone)]
+struct Resting {
+    slot: String,
+    place: Place,
+    branch: String,
+}
+
+/// What was found when it was last asked whether a worktree could go.
+#[derive(Debug, Clone)]
+struct Looked {
+    /// Where its branch and the remote's default branch were, and how many messages its thread had had: with other ones it is
+    /// asked again.
+    at: (git::Landing, u64),
+    /// None: not until one of those changes.
+    again: Option<Instant>,
+    tries: u32,
+    offer: Option<Offer>,
+}
+
 /// What a clear left to say of a worktree.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Kept {
@@ -38,8 +62,10 @@ struct Kept {
 /// What the window says of a sleeping thread's worktree, on the thread's row.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct Space {
-    /// The build output cleared as it slept.
+    /// The build output cleared as it slept (0: none).
     pub cleared: u64,
+    /// Its work is merged, so its worktree can go.
+    pub offer: Option<Offer>,
 }
 
 /// The clears of one app: what was cleared (saved, so a thread woken after a relaunch still hears of it) and what is due.
@@ -52,6 +78,8 @@ pub struct Rests {
     left: Mutex<Vec<Place>>,
     /// The worktrees that couldn't be cleared: how often they were tried, and when they are again.
     pub(super) later: Mutex<HashMap<PathBuf, (u32, Instant)>>,
+    /// The sleeping threads' worktrees, by their real path.
+    looked: Mutex<HashMap<PathBuf, Looked>>,
     /// How many messages went to the chats in each folder: what was seen of a worktree before one of them is out of date.
     worked: Mutex<HashMap<PathBuf, u64>>,
     /// What was moved aside and wouldn't go: tried again after the next clear. Held while anything is deleted.
@@ -74,7 +102,7 @@ impl Rests {
         let mut kept: HashMap<PathBuf, Kept> = path.as_deref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         // A worktree that is gone has no thread left to tell.
         kept.retain(|root, _| root.is_dir());
-        Self { home, path, kept: Mutex::new(kept), left: Default::default(), later: Default::default(), worked: Default::default(), stuck: Default::default(), running: Box::new(running), lsof: Box::new(|| crate::storage::scan::lsof_within(LSOF)), changed: Box::new(changed), round: Default::default(), bell: Default::default() }
+        Self { home, path, kept: Mutex::new(kept), left: Default::default(), later: Default::default(), looked: Default::default(), worked: Default::default(), stuck: Default::default(), running: Box::new(running), lsof: Box::new(|| crate::storage::scan::lsof_within(LSOF)), changed: Box::new(changed), round: Default::default(), bell: Default::default() }
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Kept>> {
@@ -129,6 +157,7 @@ impl Rests {
         *self.worked.lock().unwrap().entry(folder.clone()).or_default() += 1;
         self.left.lock().unwrap().retain(|p| !folder.starts_with(real(&p.root)));
         self.later.lock().unwrap().retain(|root, _| !folder.starts_with(root));
+        self.looked.lock().unwrap().retain(|root, _| !folder.starts_with(root));
         let Some((root, _)) = self.of(&folder) else { return };
         self.keep(&root, |k| {
             k.settled = false;
@@ -139,9 +168,72 @@ impl Rests {
         (self.changed)();
     }
 
-    /// What to say of the worktrees of `main`'s threads, by slot: only the threads there is something to say of.
-    pub fn space(&self, o: &Orchestra, main: &str) -> HashMap<String, Space> {
-        o.asleep_in_worktrees(main).into_iter().filter_map(|(slot, root)| Some((slot, self.of(&root)?.1.bytes))).filter(|(_, b)| *b > 0).map(|(slot, cleared)| (slot, Space { cleared })).collect()
+    /// What to say of the worktrees of `main`'s threads, by slot: only the threads there is something to say of. `chats` are the
+    /// folders of the chats the window has open, asleep or not: a worktree another one of them is in isn't offered.
+    pub fn space(&self, o: &Orchestra, main: &str, chats: &HashMap<String, PathBuf>) -> HashMap<String, Space> {
+        let alone: std::collections::HashSet<String> = o.resting().into_iter().map(|r| r.slot).collect();
+        let of = |(slot, root): (String, PathBuf)| {
+            let cleared = self.of(&root).map_or(0, |(_, k)| k.bytes);
+            let offer = self.looked.lock().unwrap().get(&real(&root)).and_then(|l| l.offer.clone());
+            let offer = offer.filter(|_| alone.contains(&slot) && !visited(chats, &slot, &root));
+            (slot, Space { cleared, offer })
+        };
+        o.asleep_in_worktrees(main).into_iter().map(of).filter(|(_, s)| *s != Space::default()).collect()
+    }
+
+    /// Asks which sleeping threads' worktrees could go. One where nothing changed isn't looked at again, but for the ones whose
+    /// work is merged: a program or a file there may have come or gone, and they are, less and less often.
+    fn look(&self, o: &Orchestra, made_in: &Path, path_env: Option<String>) {
+        let resting: Vec<(PathBuf, Resting)> = o.resting().into_iter().map(|r| (real(&r.place.root), r)).collect();
+        let offers = |looked: &HashMap<PathBuf, Looked>| looked.iter().filter_map(|(root, l)| Some((root.clone(), l.offer.clone()?))).collect::<HashMap<_, _>>();
+        let before = {
+            let mut looked = self.looked.lock().unwrap();
+            let before = offers(&looked);
+            looked.retain(|root, _| resting.iter().any(|(r, _)| r == root));
+            before
+        };
+        for (root, r) in resting {
+            let worked = self.worked(&root);
+            let Some(landing) = git::landing(&r.place.repo, &r.branch, path_env.as_deref()) else {
+                self.looked.lock().unwrap().remove(&root);
+                continue;
+            };
+            let at = (landing, worked);
+            let last = self.looked.lock().unwrap().get(&root).filter(|l| l.at == at).cloned();
+            if last.as_ref().is_some_and(|l| l.again.is_none_or(|again| again > Instant::now())) {
+                continue;
+            }
+            let landed = last.is_some() || git::landed(&r.place.repo, &r.branch, path_env.as_deref());
+            let env = Env::for_threads(self.home.clone(), path_env.clone(), (self.running)());
+            let offer = landed.then(|| thread_removal::offer(&env, &r.place, &r.branch, made_in, &*self.lsof).ok()).flatten();
+            let tries = last.map_or(0, |l| l.tries + 1);
+            let again = landed.then(|| Instant::now() + AGAIN * 2u32.pow(tries.min(DOUBLINGS)));
+            let mut looked = self.looked.lock().unwrap();
+            // A thread that worked meanwhile is asked about when it sleeps again.
+            if self.worked(&root) == worked {
+                looked.insert(root, Looked { at, again, tries, offer });
+            }
+        }
+        if offers(&self.looked.lock().unwrap()) != before {
+            (self.changed)();
+        }
+    }
+
+    /// Whether a chat runs in the worktree `root` now.
+    fn runs_in(&self, root: &Path) -> bool {
+        (self.running)().iter().any(|f| real(f).starts_with(root))
+    }
+
+    /// For the tests: every worktree that was asked about is due again.
+    #[cfg(test)]
+    pub(super) fn offered_again_now(&self) {
+        self.looked.lock().unwrap().values_mut().filter_map(|l| l.again.as_mut()).for_each(|at| *at = Instant::now());
+    }
+
+    /// For the tests: how often the worktrees were asked about, all together.
+    #[cfg(test)]
+    pub(super) fn asked_again(&self) -> u32 {
+        self.looked.lock().unwrap().values().map(|l| l.tries + 1).sum()
     }
 
     /// How many messages went to chats in the worktree `root` so far.
@@ -153,12 +245,12 @@ impl Rests {
     /// the handle does.
     pub async fn sweep(self: &Arc<Self>, o: &Arc<Orchestra>) -> JoinHandle<()> {
         let made_in = o.host.worktree_root();
-        let left = tokio::task::spawn_blocking(move || threads::left_behind(&made_in)).await.unwrap_or_default();
+        let left = tokio::task::spawn_blocking(move || thread_removal::unfinished(&made_in).into_iter().chain(threads::left_behind(&made_in)).collect::<Vec<_>>()).await.unwrap_or_default();
         self.stuck.lock().unwrap().extend(left);
         self.discard(vec![])
     }
 
-    /// Clears what is due, one worktree after the other. What was moved out of them is deleted after that, which can take
+    /// Clears what is due, one worktree after the other, then asks which could go altogether. What was moved out of them is deleted after that, which can take
     /// minutes and holds nothing up: the handle is for whoever wants to wait for it.
     pub async fn round(self: &Arc<Self>, o: &Arc<Orchestra>) -> JoinHandle<()> {
         let _one = self.round.lock().await;
@@ -167,12 +259,14 @@ impl Rests {
         let mut due: Vec<Due> = o.due();
         due.extend(self.left.lock().unwrap().iter().map(|p| Due { slot: None, place: p.clone() }));
         due.retain(|d| self.later.lock().unwrap().get(&real(&d.place.root)).is_none_or(|(_, at)| *at <= now));
-        if due.is_empty() {
-            return self.discard(vec![]);
-        }
         let path_env = o.host.path_env().await;
         let (me, o) = (self.clone(), o.clone());
-        let moved = tokio::task::spawn_blocking(move || due.into_iter().filter_map(|d| me.clear_one(&o, d, &made_in, path_env.clone())).collect()).await;
+        let moved = tokio::task::spawn_blocking(move || {
+            let moved = due.into_iter().filter_map(|d| me.clear_one(&o, d, &made_in, path_env.clone())).collect();
+            me.look(&o, &made_in, path_env);
+            moved
+        })
+        .await;
         self.discard(moved.unwrap_or_default())
     }
 
@@ -187,7 +281,7 @@ impl Rests {
         } else {
             let env = Env::for_threads(self.home.clone(), path_env, (self.running)());
             // Asked again with the thread held asleep: a chat may have started there since the look above.
-            let hold = |run: &mut dyn FnMut()| o.while_asleep(&due.place.root, &mut || !(self.running)().iter().any(|f| real(f).starts_with(&root)), run);
+            let hold = |run: &mut dyn FnMut()| o.while_asleep(&due.place.root, &mut || !self.runs_in(&root), run);
             threads::clear(&env, &due.place, &Rest { made_in, lsof: &*self.lsof, hold: &hold })
         };
         if matches!(cleared, Cleared::Busy | Cleared::Awake) {
@@ -212,6 +306,7 @@ impl Rests {
         }
         if aside.is_some() {
             o.recount(&root);
+            self.looked.lock().unwrap().remove(&root);
         }
         aside.map(|a| (root, a))
     }
@@ -235,6 +330,11 @@ impl Rests {
             }
         })
     }
+}
+
+/// Whether one of `chats`, but for the thread `slot` itself, is in the worktree `root`.
+fn visited(chats: &HashMap<String, PathBuf>, slot: &str, root: &Path) -> bool {
+    chats.iter().any(|(chat, folder)| chat != slot && real(folder).starts_with(real(root)))
 }
 
 impl Worker {
@@ -265,6 +365,52 @@ impl Orchestra {
     fn asleep_in_worktrees(&self, main: &str) -> Vec<(String, PathBuf)> {
         let inner = self.inner.lock().unwrap();
         inner.workers.iter().filter(|(_, w)| w.parent == main && w.status == Status::Asleep).filter_map(|(id, w)| Some((id.clone(), w.worktree.as_ref()?.root.clone()))).collect()
+    }
+
+    /// The threads asleep whose worktree has a branch and no other thread in it.
+    fn resting(&self) -> Vec<Resting> {
+        let found: Vec<(String, String, git::Worktree)> = {
+            let inner = self.inner.lock().unwrap();
+            let shared = |id: &str, root: &Path| inner.workers.iter().any(|(other, w)| other != id && (w.folder.starts_with(root) || w.worktree.as_ref().is_some_and(|wt| wt.root == root)));
+            let theirs = inner.workers.iter().filter(|(_, w)| w.sleeps()).filter_map(|(id, w)| Some((id, w, w.worktree.as_ref().filter(|wt| !wt.detached())?)));
+            theirs.filter(|(id, _, wt)| !shared(id, &wt.root)).map(|(id, w, wt)| (id.clone(), w.parent.clone(), wt.clone())).collect()
+        };
+        found.into_iter().filter_map(|(slot, main, wt)| Some(Resting { slot, place: Place { repo: self.host.main_folder(&main).ok()?, root: wt.root }, branch: wt.branch })).collect()
+    }
+
+    /// The user had the worktree of a sleeping thread whose work is merged removed, from its row, which named the files `named`
+    /// that go with it: everything is asked again (see `thread_removal::remove`), the branch is kept, and the thread leaves the
+    /// list, since it has nowhere left to work. The main agent is told. `chats`: see `Rests::space`.
+    pub async fn remove_merged(self: &Arc<Self>, rests: &Arc<Rests>, worker: &str, named: Vec<String>, chats: HashMap<String, PathBuf>) -> Result<JoinHandle<()>, String> {
+        let (main, name, wt) = self.worktree_of(worker)?;
+        // Not while a clear is at it.
+        let _one = rests.round.lock().await;
+        let found = self.resting().into_iter().find(|r| r.slot == worker).ok_or("The thread isn't asleep now, or another one shares its worktree. Nothing was removed.")?;
+        let (made_in, path_env) = (self.host.worktree_root(), self.host.path_env().await);
+        let (o, r, slot) = (self.clone(), rests.clone(), worker.to_string());
+        let done = tokio::task::spawn_blocking(move || {
+            let root = real(&found.place.root);
+            if visited(&chats, &slot, &root) {
+                return Err("Another chat is open in its worktree. Close it first. Nothing was removed.".to_string());
+            }
+            let env = Env::for_threads(r.home.clone(), path_env, (r.running)());
+            let hold = |run: &mut dyn FnMut()| o.while_asleep(&found.place.root, &mut || !r.runs_in(&root), run);
+            // Before anything can wake it: it has nowhere to wake in.
+            let leave = || o.leave(&main, &name, &slot, &format!("removed its worktree; its branch {} is merged, and was kept", untrusted(&wt.branch, 120)));
+            let gone = thread_removal::remove(&env, &found.place, &found.branch, &named, &Rest { made_in: &made_in, lsof: &*r.lsof, hold: &hold }, &leave);
+            // Whichever it was, what was said of it before is no longer so.
+            r.looked.lock().unwrap().remove(&root);
+            if gone.is_ok() {
+                r.keep(&root, |k| *k = Kept::default());
+            }
+            gone.map(|aside| (root, aside))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if done.is_err() {
+            rests.ring();
+        }
+        done.map(|gone| rests.discard(vec![gone]))
     }
 
     /// The threads asleep whose worktree wasn't cleared since.

@@ -2395,9 +2395,14 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           if (mockStory[String(a.worker)]) mockStory[String(a.worker)].merged = true;
           if (mockMain) void sendTo(mockMain)({ kind: "merge_resolved", worker: String(a.worker), outcome: "merged", detail: "main" });
           return null;
-        // ?mock&space: the build files of the first two threads were cleared as they slept.
-        case "thread_space":
-          return new URLSearchParams(location.search).has("space") ? { w1: { cleared: 16_200_000_000 }, w2: { cleared: 640_000_000 } } : {};
+        // ?mock&space: the first thread's build files were cleared as it slept, and the second's branch is merged.
+        case "thread_space": {
+          if (!new URLSearchParams(location.search).has("space")) return {};
+          const known: Record<string, unknown> = { w1: { cleared: 16_200_000_000, offer: null }, w2: { cleared: 640_000_000, offer: { bytes: 1_240_000_000, ignored: [".env", ".lantern/proof/", "dist/", "node_modules/", "src-tauri/target/"] } }, w3: { cleared: 0, offer: null } };
+          return known;
+        }
+        case "remove_thread_worktree":
+          return sleep(900).then(() => null);
         case "orchestra_parked_threads":
           return [];
         case "orchestra_decline_merge":
