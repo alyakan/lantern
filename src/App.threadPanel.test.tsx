@@ -66,7 +66,11 @@ const type = (pane: HTMLElement, text: string) => {
 const request = (id: string, command: string) => ({ kind: "permission_requested", request_id: id, tool_name: "Bash", input: { command } });
 const asks = () => within(main()).queryByRole("region", { name: "A thread needs you" });
 /** Long enough for a request to have been seen: an Escape pressed sooner was on its way before it, and denies nothing. */
-const seen = () => act(() => new Promise((r) => setTimeout(r, ALLOW_ARRIVE_MS + 50)));
+const seen = async () => {
+  // Drawn first (events are drawn a frame at a time, and `act` holds the drawing until it ends), then left up.
+  await act(() => new Promise((r) => setTimeout(r, 60)));
+  await act(() => new Promise((r) => setTimeout(r, ALLOW_ARRIVE_MS + 50)));
+};
 
 async function openThread(name = "Login form") {
   const row = async () => screen.queryByRole("button", { name: `Open ${name}` });
@@ -711,6 +715,41 @@ describe("pictures with a thread open beside its chat", () => {
     expect(pane().querySelector(".composer-box")).toBeNull();
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(sent("respond_permission")).toEqual([]);
+  });
+
+  it("gives a request its moment when it comes into sight, from behind a picture or the side panel", async () => {
+    const { sent, drop, emit, lead } = await opened();
+    await drop(100, "waiting.png");
+    const viewer = () => document.querySelector<HTMLElement>("dialog.picture-viewer");
+    fireEvent.click(within(main()).getByRole("button", { name: "Open picture 1" }));
+    await waitFor(() => expect(viewer()).not.toBeNull());
+    await emit(lead, request("perm-lead", "npm run lint"));
+    await seen();
+    // Shut with the pointer, and Escape pressed at once.
+    const press = (button: HTMLElement) => {
+      fireEvent.pointerDown(button);
+      fireEvent.click(button);
+    };
+    const escape = () => {
+      fireEvent.pointerDown(main());
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
+      fireEvent.keyDown(document.body, { key: "Escape" });
+    };
+    press(within(viewer()!).getByRole("button", { name: "Close" }));
+    await within(main()).findByRole("button", { name: "Allow" });
+    escape();
+    expect(sent("respond_permission")).toEqual([]);
+
+    await seen();
+    press(screen.getByRole("button", { name: "Full width" }));
+    await seen();
+    press(screen.getByRole("button", { name: "Show the chat again" }));
+    escape();
+    expect(sent("respond_permission")).toEqual([]);
+
+    await seen();
+    escape();
+    await waitFor(() => expect(sent("respond_permission")).toMatchObject([{ slot: lead, requestId: "perm-lead" }]));
   });
 
   const dropFile = (x: number, path: string) => act(async () => void (await (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("tauri://drag-drop", { paths: [path], position: { x, y: 10 } })));

@@ -46,7 +46,7 @@ export type LoadEarlier = () => Promise<void>;
  * `front`: the chat in front of the window (not a card on the canvas): Escape answers its waiting card. `onSendDeck`: how a
  * deck Claude wrote in this chat is answered (its marks, a question about a card); without it a deck stays markdown.
  */
-export function ChatView({ state, resend, restore, stopFor, loadEarlier, front = false, onSendDeck, top, foldRaw = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; stopFor?: { id: string; onStop: () => void }; loadEarlier?: LoadEarlier; front?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
+export function ChatView({ state, resend, restore, stopFor, loadEarlier, front = false, outOfSight = false, onSendDeck, top, foldRaw = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; stopFor?: { id: string; onStop: () => void }; loadEarlier?: LoadEarlier; front?: boolean; /** Behind the side panel at full width, or a picture open from its box. */ outOfSight?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
   const scroller = useRef<HTMLDivElement>(null);
   // Back in this chat: where you left it; at the end if you were there (or it's new). Kept as a place in the chat, not
   // pixels, since the same chat shows at other widths (its card on the canvas, the chat itself, a resized pane).
@@ -272,9 +272,10 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   // A thread beside its chat has its checklist in the conversation and says how long the turn has run. Escape there only
   // goes back to the list (ThreadPane), and never denies.
   const beside = useContext(PaneContext) === "side";
-  const alone = !beside && pending.length === 1 ? pending[0].id : null;
+  const alone = !beside && !outOfSight && pending.length === 1 ? pending[0].id : null;
   denyNow.current = alone ? () => handlers.onDecide(alone, false) : null;
-  // When that request came into sight. An Escape pressed just after was on its way before it (as for ⌘⏎, PermissionCard).
+  // When that request came into sight (again, after being out of it). An Escape pressed just after was on its way before
+  // that (as for ⌘⏎, PermissionCard).
   const arrived = useRef<{ id: string; at: number } | null>(null);
   if ((arrived.current?.id ?? null) !== alone) arrived.current = alone ? { id: alone, at: Date.now() } : null;
   const mine = useInKeyPane();

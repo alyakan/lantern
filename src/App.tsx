@@ -4377,6 +4377,7 @@ export default function App() {
                         <Chat
                           key={`chat-${active}`}
                           front
+                          outOfSight={wide || viewingIn === active}
                           state={state}
                           {...streamHandlers}
                           resend={resendHandlers}
