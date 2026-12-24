@@ -1,7 +1,7 @@
 //! The pictures of sent messages, read back from the transcript Claude Code keeps: Lantern stores no copies. A picture is
 //! asked for by the id of the message it came with, in a chat's own transcript; never by a path.
 use crate::remote::protocol::{kind_of, RemoteImage, IMAGES_MAX};
-use crate::shape_images::{header_size, PIXELS_MAX, SOURCE_MAX};
+use crate::shape_images::{header_size, showable, Prepared, PIXELS_MAX, SOURCE_MAX};
 use crate::ui_event::UiEvent;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -142,7 +142,12 @@ fn record_at(file: &mut std::fs::File, at: u64, id: &str) -> Option<Vec<Option<R
         Some("attachment") if r["attachment"]["type"] == "queued_command" && (r["attachment"]["source_uuid"] == id || r["uuid"] == id) => &r["attachment"]["prompt"],
         _ => return None,
     };
-    Some(content.as_array().into_iter().flatten().filter(|b| b["type"] == "image").take(IN_ONE_RECORD).map(shown).collect())
+    let images = || content.as_array().into_iter().flatten().filter(|b| b["type"] == "image");
+    // Cut short, whose picture is whose couldn't be counted from its end: none of them is given.
+    if images().nth(IN_ONE_RECORD).is_some() {
+        return Some(vec![None; IN_ONE_RECORD]);
+    }
+    Some(images().map(shown).collect())
 }
 
 /// The pictures of the message `id` in `transcript`, in the order it carried them; one that isn't fit to show is None.
@@ -207,6 +212,15 @@ pub fn for_phone(files: &[PathBuf], said: impl FnOnce() -> Vec<UiEvent>, settled
     Ok(joined(&said, at, |id| find(files, id).ok().flatten()).and_then(|theirs| theirs.into_iter().nth(index).flatten()))
 }
 
+/// `picture` as small as a card's, for the link; the phone keeps a copy smaller still. Ok(None): it is not one that can
+/// ever be shown. Err: it couldn't be shrunk this time (a full disk, sips failing), so it is asked for again.
+pub fn shrunk(picture: RemoteImage, shrink: impl FnOnce(Vec<u8>) -> Result<Prepared, String>) -> Result<Option<RemoteImage>, String> {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let Some(bytes) = engine.decode(&picture.data).ok().filter(|bytes| showable(bytes)) else { return Ok(None) };
+    let small = shrink(bytes)?;
+    Ok(Some(RemoteImage { media_type: "image/jpeg".into(), data: engine.encode(small.jpeg) }))
+}
+
 fn ends_a_turn(event: &UiEvent) -> bool {
     matches!(event, UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. })
 }
@@ -225,9 +239,9 @@ fn joined(said: &[UiEvent], at: usize, find: impl Fn(&str) -> Option<Vec<Option<
         match record.as_deref().and_then(&find) {
             // Written on its own: what was joined starts after it.
             Some(_) if i < at => (ahead, unwritten) = (0, 0),
-            // The first written after it: the record the others are in, if it is in any. A full one may have been cut short.
+            // The first written after it: the record the others are in, if it is in any.
             Some(all) => {
-                let proven = all.len() < IN_ONE_RECORD && all.len() == unwritten + images;
+                let proven = all.len() == unwritten + images;
                 return proven.then(|| all[ahead..ahead + mine].to_vec());
             }
             None => {
@@ -533,6 +547,43 @@ mod tests {
         // Words between two photos change nothing.
         let (_dir, file) = joined(THIRD, &[1, 3]);
         assert_eq!(gets(&file, &[sent(FIRST, 1), sent(SECOND, 0), sent(THIRD, 1), turn_done()], true, FIRST, 1), Ok(pngs(&[1])));
+    }
+
+    /// The ids are the ones a sent message is really given.
+    #[test]
+    fn a_photo_followed_by_words_is_found_under_the_id_the_words_went_under() {
+        let sent_as = |images: u32| UiEvent::UserText { text: "look".into(), at: None, sent_by: None, images, record: crate::record_for(None, None) };
+        let said = [sent_as(1), sent_as(0), turn_done(), turn_done()];
+        let id = |event: &UiEvent| match event {
+            UiEvent::UserText { record, .. } => record.clone(),
+            _ => None,
+        };
+        // Claude joined the two into one record, under the later one's id (one of its own when it was given none).
+        let under = id(&said[1]).unwrap_or_else(|| SECOND.into());
+        let (_dir, file) = joined(&under, &[1]);
+        assert_eq!(gets(&file, &said, true, &id(&said[0]).unwrap(), 1), Ok(pngs(&[1])));
+    }
+
+    /// Five messages of four joined: the record is read short, so whose picture is whose can't be counted from its end.
+    #[test]
+    fn a_record_with_more_pictures_than_are_read_gives_none_of_them() {
+        let sides: Vec<u32> = (1..=20).collect();
+        let (_dir, file) = joined(SECOND, &sides);
+        assert_eq!(gets(&file, &[sent(SECOND, 4), turn_done()], true, SECOND, 4), Ok(vec![None; 4]));
+        // As many as are read is whole.
+        let (_dir, file) = joined(SECOND, &sides[..16]);
+        assert_eq!(gets(&file, &[sent(SECOND, 4), turn_done()], true, SECOND, 4), Ok(pngs(&[13, 14, 15, 16])));
+    }
+
+    #[test]
+    fn a_picture_that_couldnt_be_shrunk_this_time_is_asked_for_again() {
+        let picture = |data: String| RemoteImage { media_type: "image/png".into(), data };
+        let full = |_: Vec<u8>| Err("Lantern couldn't make room to shrink the picture.".to_string());
+        assert!(shrunk(picture(png(1)), full).is_err());
+        // Bytes that are no picture never will be one.
+        let not = base64::engine::general_purpose::STANDARD.encode(b"not a picture");
+        assert!(matches!(shrunk(picture(not), crate::shape_images::for_phone), Ok(None)));
+        assert!(matches!(shrunk(picture("***".into()), crate::shape_images::for_phone), Ok(None)));
     }
 
     #[test]

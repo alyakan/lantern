@@ -1105,16 +1105,7 @@ impl remote::gateway::Host for RemoteHost {
             })
             .await?;
             let Some(picture) = found else { return Ok(None) };
-            // As small as a card's, for the link; the phone keeps a copy smaller still.
-            tauri::async_runtime::spawn_blocking(move || {
-                use base64::Engine;
-                let engine = base64::engine::general_purpose::STANDARD;
-                // One that can't be read or shrunk won't be later either.
-                let small = engine.decode(&picture.data).ok().and_then(|bytes| shape_images::for_phone(bytes).ok());
-                Ok(small.map(|s| remote::protocol::RemoteImage { media_type: "image/jpeg".into(), data: engine.encode(s.jpeg) }))
-            })
-            .await
-            .map_err(|e| e.to_string())?
+            tauri::async_runtime::spawn_blocking(move || pictures::shrunk(picture, shape_images::for_phone)).await.map_err(|e| e.to_string())?
         })
     }
 
@@ -4319,10 +4310,11 @@ async fn send_message(app: AppHandle, state: State<'_, AppState>, slot: String, 
     send_user_message(&app, &state, &slot, &text, remote::SENT_BY_DESKTOP, &images, sender, record).await
 }
 
-/// The id a message goes under when its pictures can be read back later: the window's own, else a new one. Only Claude
-/// Code (a gateway runs on it too) keeps a transcript Lantern reads, so no other agent's message gets one.
-fn record_for(provider: Option<ProviderId>, pictured: bool, offered: Option<String>) -> Option<String> {
-    let kept = pictured && matches!(provider, None | Some(ProviderId::Claude | ProviderId::Gateway));
+/// The id a message goes under, so its pictures can be read back later: the window's own, else a new one. One of words
+/// only has one too: claude may join an earlier message's pictures into its record. Only Claude Code (a gateway runs on
+/// it too) keeps a transcript Lantern reads, so no other agent's message gets one.
+fn record_for(provider: Option<ProviderId>, offered: Option<String>) -> Option<String> {
+    let kept = matches!(provider, None | Some(ProviderId::Claude | ProviderId::Gateway));
     kept.then(|| offered.filter(|id| pictures::is_id(id)).unwrap_or_else(pictures::new_id))
 }
 
@@ -4495,8 +4487,8 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     let _control = s.control.lock().await;
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
-    // A message with pictures goes under an id of its own, which the window asks for them by later.
-    let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), !images.is_empty(), record);
+    // It goes under an id of its own, which its pictures are asked for by later.
+    let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), record);
     publish(app, slot, ui_event::UiEvent::UserText { text: text.to_string(), at: now_ms(), sent_by: Some(sent_by.to_string()), images: images.len() as u32, record: record.clone() });
     // The user's own words, for a provider's own Auto to read (see permission/judge.rs): typed on the Mac or a paired phone.
     // Never what Lantern sends in their place, nor web Claude's work, which is another agent's words and could ask for anything.
@@ -7445,15 +7437,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_claude_message_goes_under_an_id_its_pictures_are_read_back_by() {
+    fn only_a_claude_message_goes_under_an_id_pictures_are_read_back_by() {
         let id = pictures::new_id();
         for provider in [None, Some(ProviderId::Claude), Some(ProviderId::Gateway)] {
-            assert_eq!(record_for(provider, true, Some(id.clone())), Some(id.clone()));
-            assert!(record_for(provider, true, None).is_some_and(|made| pictures::is_id(&made)));
-            assert_eq!(record_for(provider, false, Some(id.clone())), None);
+            assert_eq!(record_for(provider, Some(id.clone())), Some(id.clone()));
+            assert!(record_for(provider, None).is_some_and(|made| pictures::is_id(&made)));
+            assert!(record_for(provider, Some("../x".into())).is_some_and(|made| pictures::is_id(&made)));
         }
         for provider in [ProviderId::Codex, ProviderId::Gemini, ProviderId::Antigravity] {
-            assert_eq!(record_for(Some(provider), true, Some(id.clone())), None);
+            assert_eq!(record_for(Some(provider), Some(id.clone())), None);
         }
     }
 

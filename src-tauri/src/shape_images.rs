@@ -214,6 +214,11 @@ pub fn for_phone(bytes: Vec<u8>) -> Result<Prepared, String> {
     shrink_bytes(bytes, "That picture")
 }
 
+/// Whether these can be shown at all: a picture by their first bytes, with a fair number of pixels by its header.
+pub fn showable(bytes: &[u8]) -> bool {
+    crate::remote::protocol::kind_of(&bytes[..bytes.len().min(16)]).is_some() && header_size(bytes).is_some_and(|(w, h)| u64::from(w) * u64::from(h) <= PIXELS_MAX)
+}
+
 /// Shrinks a picture's bytes, checked first (a picture by its first bytes, a fair number of pixels by its header).
 fn shrink_bytes(bytes: Vec<u8>, name: impl std::fmt::Display) -> Result<Prepared, String> {
     if crate::remote::protocol::kind_of(&bytes[..bytes.len().min(16)]).is_none() {
