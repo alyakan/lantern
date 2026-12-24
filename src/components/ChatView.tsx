@@ -3,7 +3,7 @@ import { AWAY_FROM_END, JumpToLatest } from "./JumpToLatest";
 import { useSlot } from "../lib/slot";
 import { recallScroll, rememberScroll } from "../lib/scrollMemory";
 import { isGliding, isScrollKey, useGlide } from "../lib/glide";
-import { anchorOf, scrollToAnchor, type ChatAnchor } from "../lib/scrollAnchor";
+import { anchorOf, kept, scrollToAnchor, type ChatAnchor } from "../lib/scrollAnchor";
 import { hasPendingPrompt, type State } from "../store";
 import { workingVerb } from "../lib/verbs";
 import { agentName } from "../lib/provider";
@@ -74,7 +74,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   };
   const left = recallScroll<ChatAnchor | -1>(`${slot}:chat`);
   const nearBottom = useRef(left === undefined || left === -1);
-  const anchor = useRef<ChatAnchor | null>(left === undefined || left === -1 ? null : left);
+  const anchor = useRef<ChatAnchor | null>(left === undefined || left === -1 ? null : { ...left });
   // While it is being put back, the scrolling that does it isn't the user's: it mustn't move the place.
   const restoring = useRef(anchor.current !== null);
   useLayoutEffect(() => {
@@ -140,7 +140,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
       if (el.scrollHeight - el.scrollTop - el.clientHeight <= 1) return;
       nearBottom.current = false;
       anchor.current = anchorOf(el);
-      rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? { ...anchor.current, el: undefined } : -1);
+      rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? kept(anchor.current) : -1);
       setAway(true);
     });
   };
@@ -201,7 +201,8 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (nearBottom.current) toEnd(el);
-      else if (anchor.current) scrollToAnchor(el, anchor.current);
+      // Remembered again: what grew above the place has moved it down its row.
+      else if (anchor.current && scrollToAnchor(el, anchor.current)) rememberScroll<ChatAnchor | -1>(`${slot}:chat`, kept(anchor.current));
     });
     // Border box: any change in a turn's size counts, not only its content's.
     const watch = () => Array.from(el.children).forEach((child) => observer.observe(child, { box: "border-box" }));
@@ -247,8 +248,8 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     nearBottom.current = fromEnd <= AWAY_FROM_END;
     anchor.current = nearBottom.current ? null : anchorOf(el);
     // -1: at the end, so coming back follows the end even if it grew meanwhile.
-    // Kept for coming back, without the row itself (it is gone by then, and held would keep the old page alive).
-    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? { ...anchor.current, el: undefined } : -1);
+    // Kept for coming back, without the page's elements (they are gone by then, and held would keep the old page alive).
+    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? kept(anchor.current) : -1);
   };
   // For the whole turn, until Claude is fully done: a line at the bottom with the turn's word, like Claude Code's
   // spinner under its output.
