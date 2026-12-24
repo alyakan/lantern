@@ -112,7 +112,7 @@ function FullPicture({ slot, id, name, onClose }: { slot: string; id: string; na
  * The top of a thread's chat: who started it (a way back), what it is for, how long it has run and on what, where it is in its
  * checklist, the facts it reported, and the pictures it made. The raw conversation is below.
  */
-export function ThreadStory({ slot, parent, onOpenParent, story, ready }: { slot: string; parent: { slot: string; title: string }; onOpenParent: (slot: string) => void; story: RemoteThreadStory | null; ready?: { label: string; onClick: () => void } }) {
+export function ThreadStory({ slot, parent, onOpenParent, story, ready }: { slot: string; /** Left out where the way back is already on screen (the side panel). */ parent?: { slot: string; title: string }; onOpenParent?: (slot: string) => void; story: RemoteThreadStory | null; ready?: { label: string; onClick: () => void } }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30000);
@@ -123,15 +123,17 @@ export function ThreadStory({ slot, parent, onOpenParent, story, ready }: { slot
   const meta = [h.started, h.model].filter(Boolean).join(" · ");
   return (
     <section className="story" aria-label={`${story.name}: what it is doing`}>
-      <nav className="story-crumb" aria-label="Where this thread belongs">
-        <button type="button" className="story-up" onClick={() => onOpenParent(parent.slot)} title="Back to the coordinator">
-          {parent.title}
-        </button>
-        <span className="story-chev" aria-hidden />
-        <span className="story-here" aria-current="page">
-          {story.name}
-        </span>
-      </nav>
+      {parent && (
+        <nav className="story-crumb" aria-label="Where this thread belongs">
+          <button type="button" className="story-up" onClick={() => onOpenParent?.(parent.slot)} title="Back to the coordinator">
+            {parent.title}
+          </button>
+          <span className="story-chev" aria-hidden />
+          <span className="story-here" aria-current="page">
+            {story.name}
+          </span>
+        </nav>
+      )}
       <h2 className="story-goal">{h.goal}</h2>
       {(meta || h.branch) && (
         <div className="story-meta">

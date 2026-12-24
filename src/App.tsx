@@ -115,6 +115,7 @@ import { useTeamGuards } from "./lib/teamGuards";
 import { PlanPaused } from "./components/PlanPaused";
 import { usePeek } from "./lib/peek";
 import { still } from "./lib/still";
+import { storyKeyOf } from "./lib/story";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
 import type { PastedImage } from "./lib/images";
@@ -3023,7 +3024,7 @@ export default function App() {
   const threadParent = parentOf(chats, active, (slot) => chatTitle(chats.slots[slot], titles));
   // What a thread's header reads again for: its status, its checklist, a test run and its merge proposal, not every line it writes.
   const threadProposal = threadParent ? chats.slots[threadParent.slot]?.proposals.find((p) => p.worker === active) : undefined;
-  const storyKey = `${state.status}|${state.todos.map((t) => t.status[0]).join("")}|${state.testRuns.length}|${state.changedFiles.length}|${threadProposal?.status ?? ""}:${threadProposal?.commits ?? 0}`;
+  const storyKey = storyKeyOf(state, threadProposal);
   const [threadsKey, setThreadsKey] = useState(0);
   // Clicking a thread of the chat on screen opens it beside the chat. Anything else (a thread's own lead or sibling, or one
   // working in cards, whose decks need the window) is switched to, as from the sidebar.
@@ -3757,7 +3758,7 @@ export default function App() {
     const input = (
     <Box
       key={`input-${slot}-${restoreEpoch}-${boxEpochs[slot] ?? 0}`}
-      todos={!side && planInBar ? [] : s.todos}
+      todos={side || planInBar ? [] : s.todos}
       above={side ? undefined : <AboveBox />}
       status={s.status}
       waiting={s.status === "running" && hasPendingPrompt(s.items)}
@@ -3865,6 +3866,7 @@ export default function App() {
       state={paneState}
       view={threads}
       name={chats.agents[paneThread].name}
+      briefed={!chats.agents[paneThread].adopted}
       proposal={state.proposals.find((p) => p.worker === paneThread)}
       actions={paneActions}
       composer={composerFor(paneThread)}

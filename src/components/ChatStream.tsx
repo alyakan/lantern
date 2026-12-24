@@ -1,5 +1,6 @@
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CollapsibleText } from "./CollapsibleText";
+import { FromLead, LeadContext, leadWords } from "./FromLead";
 import { MdStream } from "./Md";
 import { MessageActions, type MessageAction } from "./MessageActions";
 import type { ChatItem, TestRunItem } from "../store";
@@ -260,6 +261,7 @@ function CompactLine({ state }: { state: "running" | "done" | "ended" }) {
 
 /** One row of the stream. A message streaming in redraws its own row; the hundreds before it stay as they are. */
 const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, onStopAndSend, deckSent, deckOpen = false, onSendDeck, ...handlers }: RowProps) {
+  const lead = useContext(LeadContext);
   const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft, click: p.click }) : undefined);
   switch (row.type) {
     case "user": {
@@ -279,6 +281,9 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
           </>
         );
       }
+      // In a thread beside its chat, the coordinator's words are a line to open, not a bubble of the reader's own.
+      const said = lead ? leadWords(row, lead.briefId) : null;
+      if (said !== null) return <FromLead text={said} />;
       const actions: MessageAction[] = resend ? [{ label: "Edit", title: "Edit and send as a new message", onClick: () => resend.onEdit(row.draft ?? draftOf(row.text)) }] : [];
       const turn = row.turn;
       if (restore && turn !== undefined && restore.points.has(turn)) {

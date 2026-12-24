@@ -4461,3 +4461,32 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 :root[data-keys="main"] .split:not(.wide) .thread-pane .permission.permission-dock { box-shadow: 0 0 0 1px var(--line-strong), var(--glass-shadow); }
 :root[data-keys="side"] .split:has(.thread-pane) .chat-pane :is(.permission-actions kbd, .question-hint),
 :root[data-keys="main"] .split:not(.wide) .thread-pane :is(.permission-actions kbd, .question-hint) { visibility: hidden; }
+/* In a thread beside its chat: what the coordinator wrote is a line to open, the checklist a card at the end of the
+   conversation, and the thread's story behind its name. */
+.from-lead { align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.from-lead-line { display: inline-flex; align-items: center; gap: 6px; margin-left: -6px; padding: 3px 6px; border: none; border-radius: var(--radius-chip); background: none; color: var(--muted-text); font-size: calc(12.5px * var(--font-scale)); }
+.from-lead-line:hover { background: var(--bg-hover); color: var(--text); }
+.from-lead-line:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.from-lead-chev, .thread-pane-chev { flex: none; width: 0.4em; height: 0.4em; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
+.from-lead-line[aria-expanded="true"] .from-lead-chev { transform: rotate(45deg); }
+.from-lead-text:not([hidden]) { align-self: stretch; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: calc(13px * var(--font-scale)); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.pane-plan { flex: none; align-self: stretch; margin: 6px 0; padding: 10px 14px; border-radius: var(--radius-card); background: var(--bg-subtle); }
+.pane-plan ol { margin: 0; padding: 0; list-style: none; }
+.pane-plan-step { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; }
+.pane-plan-step.completed { color: var(--muted-text); }
+.pane-plan-step.pending .agent-plan-mark.ring { border-style: dashed; }
+.pane-plan-step.in_progress { font-weight: 600; }
+.pane-plan-step.in_progress .agent-plan-mark.ring { border: 2px solid var(--accent); background: var(--accent-soft); }
+.pane-plan-more { margin: 2px 0 0 18px; padding: 2px 6px; border: none; border-radius: var(--radius-chip); background: none; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); }
+.pane-plan-more:hover { background: var(--bg-hover); color: var(--text); }
+.pane-plan-more:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.activity-since { margin-left: 8px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.thread-pane { position: relative; }
+.thread-pane-about { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin: 0; padding: 2px 6px; border: none; border-radius: var(--radius-chip); background: none; color: inherit; font: inherit; }
+.thread-pane-about > span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thread-pane-about:hover, .thread-pane-about[aria-expanded="true"] { background: var(--bg-hover); }
+.thread-pane-about:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.thread-pane-chev { transform: translateY(-0.1em) rotate(45deg); color: var(--muted-text); }
+.thread-about { position: absolute; top: 41px; left: 8px; right: 8px; z-index: 6; max-height: min(70%, 520px); overflow-y: auto; overscroll-behavior: contain; border-radius: var(--radius-card); box-shadow: var(--glass-shadow); }
+.thread-about .story { margin: 0; background: var(--pane); }
+.thread-about-wait { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); color: var(--muted-text); }

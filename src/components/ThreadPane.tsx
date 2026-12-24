@@ -4,7 +4,9 @@ import { ArchitecturePane } from "../lib/architecturePane";
 import { FileLinksProvider } from "../lib/fileLinks";
 import { PaneContext, useSidePaneUp } from "../lib/pane";
 import { steers } from "../lib/midTurn";
+import { useDismiss } from "../lib/useDismiss";
 import { still } from "../lib/still";
+import { storyKeyOf } from "../lib/story";
 import { providerIdOf } from "../lib/provider";
 import { SlotContext } from "../lib/slot";
 import type { ThreadsView } from "../lib/threads";
@@ -13,10 +15,12 @@ import type { NewRule } from "../types";
 import { AgentMenu, type AgentMenuItem } from "./AgentMenu";
 import { ChatView } from "./ChatView";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { LeadContext } from "./FromLead";
 import { docksInPlaceOfBox, PermissionCard } from "./PermissionCard";
 import { DockedPrompt } from "./QuestionCard";
 import { ReadyToMergeHost } from "./ThreadHeader";
 import { threadState } from "./ThreadsPane";
+import { ThreadStory, useThreadStory } from "./ThreadStory";
 
 // Drawn again only when what they show changes: a word streaming into the chat beside draws nothing here (lib/still.tsx).
 const Chat = still(ChatView, ["testRunFor"]);
@@ -62,16 +66,19 @@ interface Props {
   onShown: (slot: string | null) => void;
   /** True once, when the user just opened it: the cursor goes into its box. */
   takeFocus: () => boolean;
+  /** Its conversation starts with the brief it was given (not a chat the user moved under the coordinator). */
+  briefed?: boolean;
   /** Just opened from the list or the chat: it slides in. */
   pushed?: boolean;
   onSettled?: () => void;
 }
 
 /** A thread open in the side panel, in place of the list of threads: a whole chat with a box of its own, beside its lead's. */
-export function ThreadPane({ slot, state, view, name, proposal, actions, composer, extras, onBack, onOpenFull, onResolve, onShown, takeFocus, pushed, onSettled }: Props) {
+export function ThreadPane({ slot, state, view, name, proposal, actions, composer, extras, onBack, onOpenFull, onResolve, onShown, takeFocus, briefed = false, pushed, onSettled }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [merging, setMerging] = useState(false);
+  const [about, setAbout] = useState(false);
   useSidePaneUp();
   useEffect(() => {
     onShown(slot);
@@ -115,16 +122,21 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
   // Cards decks need the whole window (see App's StepsView).
   const asCards = state.mode === "steps" && state.items.length > 0;
   const { row, group, word, mark } = threadState(view, slot, state);
+  const briefId = briefed && state.earlierTurns === 0 ? (state.items.find((it) => it.type === "user")?.id ?? null) : null;
+  const lead = useMemo(() => ({ briefId }), [briefId]);
+  const ready = proposal && proposal.status !== "declined" ? { label: proposal.status === "merged" ? "Merged: tidy up…" : "Ready to merge…", run: () => setMerging(true) } : null;
   const items: AgentMenuItem[] = [
     { key: "full", label: "Open in full", run: onOpenFull },
-    ...(proposal && proposal.status !== "declined" ? [{ key: "merge", label: proposal.status === "merged" ? "Merged: tidy up…" : "Ready to merge…", run: () => setMerging(true) }] : []),
+    { key: "about", label: "About this thread", run: () => setAbout(true) },
+    ...(ready ? [{ key: "merge", ...ready }] : []),
     ...(row ? [group === "resolved" ? { key: "reopen", label: "Reopen", run: () => onResolve(false) } : { key: "resolve", label: "Resolve", run: () => onResolve(true) }] : []),
   ];
 
   // Escape in the thread's empty box goes back to the list. It never stops the work.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLTextAreaElement;
-    if (e.key !== "Escape" || e.defaultPrevented || t.tagName !== "TEXTAREA" || !t.closest(".composer-box") || t.value !== "") return;
+    // With its story open, Escape is the story's.
+    if (about || e.key !== "Escape" || e.defaultPrevented || t.tagName !== "TEXTAREA" || !t.closest(".composer-box") || t.value !== "") return;
     e.preventDefault();
     onBack();
   };
@@ -137,7 +149,12 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
             <path d="M6.5 1.5 3 5l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </button>
-        <h2 className="thread-pane-name">{name}</h2>
+        <h2 className="thread-pane-name">
+          <button type="button" className="thread-pane-about" aria-expanded={about} title="About this thread" onPointerDown={(e) => e.stopPropagation()} onClick={() => setAbout((v) => !v)}>
+            <span>{name}</span>
+            <span className="thread-pane-chev" aria-hidden />
+          </button>
+        </h2>
         <span className="thread-pane-state">
           {mark}
           {word}
@@ -156,9 +173,22 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
         </button>
         {menu && <AgentMenu name={name} className="tp-menu" fit x={menu.x} y={menu.y} items={items.map((it) => ({ ...it, run: () => (setMenu(null), it.run()) }))} onDismiss={() => setMenu(null)} />}
       </div>
+      {about && (
+        <About
+          slot={slot}
+          name={name}
+          refreshKey={storyKeyOf(state, proposal)}
+          ready={ready ? { label: ready.label, onClick: () => (setAbout(false), ready.run()) } : undefined}
+          onClose={() => {
+            if (root.current?.querySelector(".thread-about")?.contains(document.activeElement)) root.current.querySelector<HTMLElement>(".thread-pane-about")?.focus();
+            setAbout(false);
+          }}
+        />
+      )}
       <SlotContext.Provider value={slot}>
         <PaneContext.Provider value="side">
           <ErrorBoundary name="thread">
+            <LeadContext.Provider value={lead}>
             {asCards ? (
               <div className="thread-pane-cards">
                 <p>This thread is working in cards, which need the whole window.</p>
@@ -194,10 +224,23 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
                 )}
               </>
             )}
+            </LeadContext.Provider>
           </ErrorBoundary>
         </PaneContext.Provider>
       </SlotContext.Provider>
       {merging && proposal && <ReadyToMergeHost proposal={proposal} onClose={() => setMerging(false)} />}
+    </div>
+  );
+}
+
+/** A thread's story, behind its name: what it is for, where it has got to, what it reported. */
+function About({ slot, name, refreshKey, ready, onClose }: { slot: string; name: string; refreshKey: string; ready?: { label: string; onClick: () => void }; onClose: () => void }) {
+  const story = useThreadStory(slot, refreshKey);
+  const box = useRef<HTMLDivElement>(null);
+  useDismiss(true, box, onClose);
+  return (
+    <div className="thread-about" role="dialog" aria-label={`About ${name}`} ref={box} tabIndex={-1}>
+      {story ? <ThreadStory slot={slot} story={story} ready={ready} /> : <p className="thread-about-wait">Loading…</p>}
     </div>
   );
 }

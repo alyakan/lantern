@@ -49,7 +49,7 @@ export function AgentPlanSheet({ todos }: { todos: AgentTodo[] }) {
   );
 }
 
-function StepMark({ status }: { status: AgentTodo["status"] }) {
+export function StepMark({ status }: { status: AgentTodo["status"] }) {
   if (status === "completed")
     return (
       <svg className="agent-plan-mark" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
 import { AWAY_FROM_END, JumpToLatest } from "./JumpToLatest";
 import { useSlot } from "../lib/slot";
 import { recallScroll, rememberScroll } from "../lib/scrollMemory";
@@ -12,7 +12,8 @@ import { RestoreDialog } from "./RestoreDialog";
 import { api, type RestoreResult } from "../api";
 import { restoredFiles, restoreSummary, undoRestoreSummary, useRestorePoints } from "../lib/restorePoint";
 import { sinceLabel } from "../lib/revert";
-import { useInKeyPane } from "../lib/pane";
+import { PaneContext, useInKeyPane } from "../lib/pane";
+import { PlanCard, Since } from "./PlanCard";
 
 /** How long after the reader's last wheel, touch or key a scroll still counts as theirs (a trackpad's glide goes on after the fingers lift). */
 const READER_WINDOW_MS = 600;
@@ -139,7 +140,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
       nearBottom.current = true;
     }
     if (nearBottom.current && el) toEnd(el);
-  }, [state.items, state.thinking]);
+  }, [state.items, state.thinking, state.todos]);
   // Older turns put in above what is on screen: the turn that was at the top stays there (the browser doesn't hold the
   // place by itself when content appears above it).
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -245,6 +246,9 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   const pending = front && hasPendingPrompt(state.items) ? state.items.filter((it) => it.type === "permission" && it.decision === null) : [];
   denyNow.current = pending.length === 1 ? () => handlers.onDecide(pending[0].id, false) : null;
   const mine = useInKeyPane();
+  // A thread beside its chat has its checklist in the conversation and says how long the turn has run.
+  const beside = useContext(PaneContext) === "side";
+  const turnAt = beside ? lastOf(state.items, (it) => it.type === "user" && !it.midTurn) : undefined;
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || !denyNow.current || !mine()) return;
@@ -314,6 +318,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
         )}
         {state.items.length === 0 && !state.thinking && <div className="empty">{`What should ${agentName(state.provider)} work on?`}</div>}
         <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} resend={resend} restore={restoreRows} stopFor={stopFor} decks={decks} {...handlers} />
+        {beside && <PlanCard todos={state.todos} />}
         {waiting ? (
           <div className="activity waiting-line" role="status">
             <span className="activity-line">
@@ -326,6 +331,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
             <span className="activity-line">
               <span className="spinner" aria-hidden />
               <span className="activity-text">{workingVerb(prompt?.id ?? "start")}</span>
+              {turnAt?.type === "user" && turnAt.at !== undefined && <Since at={turnAt.at} />}
             </span>
           </div>
         )}
