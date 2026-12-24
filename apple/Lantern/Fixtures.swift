@@ -136,6 +136,35 @@
             return preparePhoto(image)
         }
 
+        /// A chat with `count` made-up photos you sent, and a question waiting, which docks where the box is (`-at sent-photos`
+        /// shows four). A row wider than the screen takes the whole page with it, the docked question too.
+        static func sentPhotos(_ count: Int) -> ChatView {
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            let colors: [UIColor] = [.systemOrange, .systemTeal, .systemIndigo, .systemGreen]
+            var mine = UserItem(id: "u1", text: "Which of these should the header use?", at: now - 60000, sentBy: nil)
+            mine.thumbs = (0 ..< count).compactMap { samplePhoto(colors[$0 % colors.count])?.uri }
+            mine.images = mine.thumbs.count
+            func option(_ label: String, _ description: String) -> JSONValue {
+                .object(["label": .string(label), "description": .string(description)])
+            }
+            var view = ChatView()
+            view.loaded = true
+            view.items = [
+                .assistant(AssistantItem(id: "a0", text: "Send me the screens and I will compare them with the design.", streaming: false)),
+                .user(mine),
+                .assistant(AssistantItem(id: "a1", text: "I have looked at all of them, and they differ in the header.", streaming: false)),
+                .prompt(PromptItem(id: "q1", toolName: "AskUserQuestion", input: .object(["questions": .array([.object([
+                    "question": .string("Which header should the chat screen use?"), "header": .string("Header"), "multiSelect": .bool(false),
+                    "options": .array([
+                        option("The large title", "The chat's name on its own line, with the project under it."),
+                        option("The compact one", "Name and project on one line, so more of the chat shows."),
+                        option("Neither yet", "Keep what is there and look again after the release."),
+                    ]),
+                ])])]), state: .open, by: nil)),
+            ]
+            return view
+        }
+
         /// A long paste of your own: the whole log, which the chat draws as a card that opens all of it.
         static let samplePaste = """
         Here is the whole log from this morning, so you can see what the phone did while I was away:
@@ -865,6 +894,7 @@
         }
         var v = ChatView()
         v.loaded = true
+        if Fixture.requested == .chat, Fixture.at == "sent-photos" { return Fixture.sentPhotos(4) }
         // `-at paste`: your own long message in the chat, as a card that opens all of it.
         if Fixture.requested == .chat, Fixture.at == "paste" {
             v.items = [
