@@ -10,11 +10,33 @@ type Decide = (id: string, allow: boolean, note?: string) => void;
 
 /** The least time between two turns of the same app's knobs while one is dragged (the latest value always goes). */
 const GAP_MS = 40;
+/** The speeds a replay plays at: as it is, and slow enough to judge how a spring settles. */
+const SPEEDS = [
+  { speed: 1, label: "1×", name: "Normal speed" },
+  { speed: 0.25, label: "¼×", name: "Quarter speed" },
+];
+
+type Clip = { url: string; still: string };
+type Said = Awaited<ReturnType<typeof api.tweakPreview>>;
+/** One thing to ask the app for: its screen, or a replay. `turned` is how many changes had been made to the knobs when it was
+ * asked, `pressed` whether the person asked for the replay itself (which plays even with motion reduced), and `then` what
+ * follows whether or not the app can be shown. */
+type Ask = { replay: boolean; turned: number; pressed: boolean; then?: () => void };
+
+const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+
+/** A recording the Mac checked (see clip.rs), as something the page can play: a blob of its own, never an address to fetch. */
+function clipUrl(data: string): string {
+  const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
+}
 
 /**
  * Claude names a running app (show_knobs). The card is for someone who has never heard of a spring: each animation is one step with
  * its name and what to watch, plain choices ("Snappier", "As is", "Softer") that turn the real app and play it as they are picked,
- * the app's own screen beside them, and the raw sliders behind Fine-tune. Keep hands the values to Claude and Put it back closes the
+ * the app's own screen beside them (its replay as a video, at 1x or slowly), and the raw sliders behind Fine-tune. An app that can't
+ * show its screen is said to in the picture's place, with no Replay or speed until there is a picture. With motion reduced a
+ * change shows where the animation ends, and only Replay plays it. Keep hands the values to Claude and Put it back closes the
  * card with the app as it was. The values Keep returns are asked of the app by Lantern, never taken from this card (see tweaks.rs).
  */
 export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: Decide }) {
@@ -26,12 +48,32 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);
-  // What the app looks like: the picture on show, and whether a replay is being filmed.
+  // What the app looks like: the picture on show, the recording playing over it, and whether a replay is being recorded.
   const [shown, setShown] = useState<string | null>(null);
-  const [watching, setWatching] = useState(false);
+  const [clip, setClip] = useState<Clip | null>(null);
+  const [playing, setPlaying] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [speed, setSpeed] = useState(1);
   const [previewError, setPreviewError] = useState("");
-  const looks = useRef(0);
+  // One look or replay is with the app at a time, and only the newest waits behind it; `turns` counts the changes made to the
+  // knobs, so a replay of earlier values is not taken for one of these.
+  const out = useRef(false);
+  const waiting = useRef<Ask | null>(null);
+  const turns = useRef(0);
+  // Whether a recording plays as soon as it is on screen.
+  const autoplay = useRef(true);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  const onShow = useRef(shown);
+  onShow.current = shown;
   const reels = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // The pictures of a replay an app without recording sent, to play again; whether the replay on hand is of the knobs as they
+  // are; and the speed, for what plays from a callback.
+  const reel = useRef<{ data: string; at_ms: number }[]>([]);
+  const fresh = useRef(false);
+  const rate = useRef(1);
+  const video = useRef<HTMLVideoElement | null>(null);
+  const settled = useRef("");
   const refreshing = useRef<ReturnType<typeof setTimeout> | null>(null);
   // What is still to send (latest wins), whether a send is out, and who waits for all of it to land.
   const pending = useRef<Record<string, number>>({});
@@ -51,47 +93,143 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
     };
   }, []);
 
-  /** The app's screen as it is now (after what was turned has landed). A newer look cancels an older one still on its way. */
-  const look = useCallback(() => {
-    const mine = ++looks.current;
-    api
-      .tweakPreview(slot, item.id, false)
-      .then((p) => {
-        if (alive.current && mine === looks.current && p.frames[0]) {
-          reels.current.forEach(clearTimeout);
-          setWatching(false);
-          setShown(p.frames[0].data);
-          setPreviewError("");
-        }
-      })
-      .catch((e) => alive.current && mine === looks.current && setPreviewError(String(e)));
+  /** Plays the pictures of a replay, as far apart as they were taken (further, slowed down). */
+  const playReel = useCallback(() => {
+    reels.current.forEach(clearTimeout);
+    const frames = reel.current;
+    if (!frames.length) return;
+    const t0 = frames[0].at_ms;
+    reels.current = frames.map((f) => setTimeout(() => setShown(f.data), Math.max(0, f.at_ms - t0) / rate.current));
+  }, []);
+
+  /** Plays the animation in the app, and nothing here. */
+  const plain = useCallback(() => {
+    api.tweakReplay(slot, item.id).catch((e) => setError(String(e)));
   }, [slot, item.id]);
 
-  /** Plays the app's animation again and the pictures of it, as they were taken. */
-  const film = useCallback(() => {
-    const mine = ++looks.current;
+  /** A picture, or a replay (its recording, or pictures of an app that can't record), takes its place. */
+  const show = useCallback(
+    (a: Ask, p: Said) => {
+      if (!a.replay) {
+        if (!p.frames[0]) return;
+        reels.current.forEach(clearTimeout);
+        reel.current = [];
+        setClip(null);
+        setShown(p.frames[0].data);
+        return;
+      }
+      const last = p.frames[p.frames.length - 1];
+      if (!last) return;
+      fresh.current = a.turned === turns.current;
+      const moves = a.pressed || !lessMotion();
+      if (p.video) {
+        reel.current = [];
+        settled.current = last.data;
+        autoplay.current = moves;
+        // The video takes over once it is on. With no picture yet (the first look failed), or with nothing to play by itself,
+        // the recording's own last one holds its place.
+        setShown((now) => (moves ? (now ?? last.data) : last.data));
+        setClip({ url: clipUrl(p.video.data), still: last.data });
+      } else {
+        setClip(null);
+        reel.current = p.frames;
+        if (moves) playReel();
+        else setShown(last.data);
+      }
+    },
+    [playReel],
+  );
+
+  const send = useCallback(
+    (a: Ask) => {
+      out.current = true;
+      /** What came back is shown, unless something newer was asked for since (which goes now) or the card is gone. */
+      const came = (apply: () => void) => {
+        out.current = false;
+        if (!alive.current || !isOpen.current) return;
+        const next = waiting.current;
+        waiting.current = null;
+        if (next) return send(next);
+        setRecording(false);
+        apply();
+        a.then?.();
+      };
+      api.tweakPreview(slot, item.id, a.replay).then(
+        (p) => came(() => show(a, p)),
+        (e) =>
+          came(() => {
+            setPreviewError(String(e));
+            // With nothing to show here, what was asked for still plays where the card says to watch it.
+            if (a.replay && !onShow.current) plain();
+          }),
+      );
+    },
+    [slot, item.id, show, plain],
+  );
+
+  const ask = useCallback(
+    (replay: boolean, pressed = false, then?: () => void) => {
+      if (!alive.current || !isOpen.current) return;
+      setPreviewError("");
+      if (replay) {
+        reels.current.forEach(clearTimeout);
+        setRecording(true);
+      }
+      const a = { replay, turned: turns.current, pressed, then };
+      if (out.current) waiting.current = a;
+      else send(a);
+    },
+    [send],
+  );
+
+  /** The app's screen as it is now (after what was turned has landed). */
+  const look = useCallback(() => ask(false), [ask]);
+
+  // An answered card asks nothing more, and lets its replay go.
+  useEffect(() => {
+    if (open) return;
+    waiting.current = null;
+    if (refreshing.current) clearTimeout(refreshing.current);
     reels.current.forEach(clearTimeout);
-    setWatching(true);
-    api
-      .tweakPreview(slot, item.id, true)
-      .then((p) => {
-        if (!alive.current || mine !== looks.current || !p.frames.length) return;
-        const t0 = p.frames[0].at_ms;
-        reels.current = p.frames.map((f, i) =>
-          setTimeout(() => {
-            setShown(f.data);
-            if (i === p.frames.length - 1) setWatching(false);
-          }, Math.max(0, f.at_ms - t0)),
-        );
-        setPreviewError("");
-      })
-      .catch((e) => {
-        if (alive.current && mine === looks.current) {
-          setWatching(false);
-          setPreviewError(String(e));
-        }
-      });
-  }, [slot, item.id]);
+    reel.current = [];
+    setRecording(false);
+    setClip(null);
+  }, [open]);
+
+  // A recording's blob is let go once another takes its place, or the card goes.
+  useEffect(() => () => void (clip && URL.revokeObjectURL(clip.url)), [clip]);
+
+  /** Starts a recording as it comes on screen: muted, at the speed chosen. One that won't play leaves its last picture. */
+  const start = useCallback((v: HTMLVideoElement) => {
+    v.muted = true;
+    v.defaultPlaybackRate = rate.current;
+    v.playbackRate = rate.current;
+    v.play()?.catch(() => alive.current && setShown(settled.current));
+  }, []);
+  // One function for the life of the card, so a re-render never starts the video again.
+  const mount = useCallback(
+    (v: HTMLVideoElement | null) => {
+      video.current = v;
+      if (v && autoplay.current) start(v);
+    },
+    [start],
+  );
+
+  /** The replay on hand, from its start, at once. */
+  const restart = () => {
+    if (clip && video.current) {
+      video.current.currentTime = 0;
+      start(video.current);
+    } else playReel();
+  };
+
+  const pace = (next: number) => {
+    rate.current = next;
+    setSpeed(next);
+    if (!lessMotion()) restart();
+    // With motion reduced nothing starts by itself: what is already playing only changes speed.
+    else if (video.current) video.current.playbackRate = video.current.defaultPlaybackRate = next;
+  };
 
   const wake = () => {
     if (inflight.current || Object.keys(pending.current).length) return;
@@ -147,7 +285,7 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
   if (!view) {
     return (
       <div className="permission-done denied">
-        <span className="decision">Knobs:</span> this card couldn't be read.
+        <span className="decision">Animation:</span> this card couldn't be read.
       </div>
     );
   }
@@ -164,6 +302,8 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
 
   /** A slider moved: it goes to the app, and once it has settled the card looks at the app again. */
   const turn = (id: string, value: number) => {
+    turns.current++;
+    fresh.current = false;
     setValues((v) => ({ ...v, [id]: value }));
     pending.current[id] = value;
     pump();
@@ -174,6 +314,8 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
   };
   /** A choice picked: every knob it sets goes to the app, and then the animation plays, in the picture if there is one. */
   const choose = (target: Record<string, number>) => {
+    turns.current++;
+    fresh.current = false;
     if (refreshing.current) clearTimeout(refreshing.current);
     for (const [id, value] of Object.entries(target)) {
       setValues((v) => ({ ...v, [id]: value }));
@@ -182,13 +324,19 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
     pump();
     void landed().then(() => alive.current && !failed.current && play());
   };
-  const play = () => {
-    if (view.preview) film();
-    else api.tweakReplay(slot, item.id).catch((e) => setError(String(e)));
+  const play = (pressed = false) => {
+    if (view.preview) ask(true, pressed);
+    else plain();
   };
   const replay = async () => {
+    // Nothing turned since it was recorded: it plays again from here, and in the app beside it.
+    if (view.preview && fresh.current && (clip || reel.current.length > 1)) {
+      restart();
+      plain();
+      return;
+    }
     await landed();
-    play();
+    play(true);
   };
   const keep = async () => {
     setBusy(true);
@@ -236,15 +384,53 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
           <span className="kn-do-k">Try it</span> {view.instructions}
         </p>
       )}
-      <div className={`kn-body${view.preview ? " with-shot" : ""}`}>
-        {view.preview && (
-          <div className="kn-shot">
-            <div className={`kn-screen${watching ? " playing" : ""}`}>
-              {shown ? <img src={`data:image/jpeg;base64,${shown}`} alt={`${view.app}, as it looks now`} /> : <div className="va-wait kn-wait">{previewError ? "The app's screen didn't come." : "Looking at the app…"}</div>}
+      <div className="kn-body with-shot">
+        <div className="kn-shot">
+          {view.preview && shown ? (
+            <>
+              <div className="kn-screen">
+                <div className={`kn-frame${recording ? " recording" : ""}`} aria-busy={recording}>
+                  <img src={`data:image/jpeg;base64,${shown}`} alt={`${view.app}, as it looks now`} />
+                  {clip && (
+                    <video
+                      key={clip.url}
+                      ref={mount}
+                      className={playing === clip.url ? "on" : ""}
+                      src={clip.url}
+                      aria-label={`${view.app}'s animation`}
+                      muted
+                      playsInline
+                      preload="auto"
+                      onPlaying={() => {
+                        setPlaying(clip.url);
+                        setShown(clip.still);
+                      }}
+                      onError={() => {
+                        setShown(clip.still);
+                        setClip(null);
+                      }}
+                    />
+                  )}
+                </div>
+              </div>
+              {previewError && <div className="variations-hint">{previewError}</div>}
+            </>
+          ) : view.preview && !previewError ? (
+            <div className="kn-screen">
+              <div className="va-wait kn-wait">Looking at the app…</div>
             </div>
-            {previewError && shown && <div className="variations-hint">{previewError}</div>}
-          </div>
-        )}
+          ) : (
+            <div className="kn-none">
+              <p>This app can't show its screen here. Watch it {view.device ? "on the device running it" : "in the Simulator"}.</p>
+              {view.preview && (
+                // It may only have failed just now. It plays in the app too: there is no Replay until there is a picture.
+                <button type="button" onClick={() => ask(false, false, plain)}>
+                  Try again
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         <div className="kn-controls">
           {steps.length > 1 && (
             <div className="va-nav kn-nav" role="group" aria-label="Animations">
@@ -287,13 +473,26 @@ export function KnobsCard({ item, onDecide }: { item: PermissionItem; onDecide: 
           ) : (
             sliders(current)
           )}
-          <button type="button" className="kn-replay" onClick={replay} disabled={watching}>
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M2.5 7a4.5 4.5 0 1 0 1.4-3.3" />
-              <path d="M2.2 1.8v2.6h2.6" />
-            </svg>
-            Replay
-          </button>
+          {(!view.preview || shown) && (
+            <div className="kn-play">
+              <button type="button" className="kn-replay" onClick={replay} disabled={recording}>
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M2.5 7a4.5 4.5 0 1 0 1.4-3.3" />
+                  <path d="M2.2 1.8v2.6h2.6" />
+                </svg>
+                Replay
+              </button>
+              {view.preview && (
+                <div className="kn-speed" role="radiogroup" aria-label="Replay speed">
+                  {SPEEDS.map((s) => (
+                    <button key={s.label} type="button" role="radio" aria-checked={speed === s.speed} aria-label={s.name} title={s.name} className={speed === s.speed ? "on" : ""} onClick={() => pace(s.speed)}>
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
       {error && <div className="variations-hint">{error}</div>}

@@ -269,7 +269,7 @@ pub async fn card_answer(bridge: &crate::permission::bridge::PermissionBridge, c
     if allow && card.tool_name == KNOBS {
         let link = bridge.knobs(&card.request_id).ok_or("That card is closed already.")?;
         let values = link.keep().await.map_err(|e| format!("{e} The app isn't answering, so its values couldn't be kept: close the card and ask Claude to show it again."))?;
-        return Ok(Some(crate::tweaks::keep_message(&values)));
+        return Ok(Some(crate::tweaks::keep_message(&values, link.choppy)));
     }
     if allow && card.tool_name == VARIATIONS {
         if let (Some(message), Some(folder)) = (message, bridge.tweaks_dir()) {

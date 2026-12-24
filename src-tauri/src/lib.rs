@@ -5,6 +5,7 @@ pub mod aside;
 pub mod awake;
 pub mod changes;
 pub mod checks;
+pub mod clip;
 pub mod cli_locator;
 pub mod diagnostics;
 pub mod accounts;
@@ -298,6 +299,8 @@ fn window_remote(app: &AppHandle) -> remote::Remote {
             provider::acp_lantern::load_key(&dir);
             remote::push_log::set_path(dir.join("push.log"));
             remote::push_log::SLEEP.set_path(dir.join("sleep.log"));
+            // Why a replay recording was refused, by box or limit (see remote/push_log.rs).
+            remote::push_log::CLIPS.set_path(dir.join("clips.log"));
             // The approvals answered, for Insights (a time and where, nothing of what was asked).
             insights::keep_approvals_in(dir.join("approvals.log"));
         }
@@ -1098,12 +1101,12 @@ impl remote::gateway::Host for RemoteHost {
         Box::pin(async move { knob_link(&app.state::<AppState>(), &slot, &request_id)?.replay().await })
     }
 
-    fn tweak_preview(&self, slot: &str, request_id: &str, replay: bool) -> remote::gateway::BoxFut<Result<Vec<tweaks::Frame>, String>> {
+    fn tweak_preview(&self, slot: &str, request_id: &str, replay: bool, video: bool) -> remote::gateway::BoxFut<Result<tweaks::Look, String>> {
         let app = self.app.clone();
         let (slot, request_id) = (slot.to_string(), request_id.to_string());
         Box::pin(async move {
             let link = knob_link(&app.state::<AppState>(), &slot, &request_id)?;
-            preview_of(&link, replay).await
+            preview_of(&link, replay, video).await
         })
     }
 
@@ -5260,16 +5263,15 @@ async fn tweak_replay(state: State<'_, AppState>, slot: String, request_id: Stri
 }
 
 /// What a waiting Knobs card's app looks like: its screen as it is, or its animation played again and filmed.
-async fn preview_of(link: &tweaks::KnobLink, replay: bool) -> Result<Vec<tweaks::Frame>, String> {
-    if replay { link.film().await } else { Ok(vec![link.snapshot().await?]) }
+async fn preview_of(link: &tweaks::KnobLink, replay: bool, video: bool) -> Result<tweaks::Look, String> {
+    if replay { link.replayed(video).await } else { Ok(tweaks::Look { frames: vec![link.snapshot().await?], video: None }) }
 }
 
-/// The picture(s) a Knobs card shows of the running app (the window draws them as it draws a Variations picture).
+/// What a Knobs card shows of the running app: its screen, or its replay as a video (the window plays it) or as pictures.
 #[tauri::command]
 async fn tweak_preview(state: State<'_, AppState>, slot: String, request_id: String, replay: bool) -> Result<remote::protocol::RemoteTweakPreview, String> {
     let link = knob_link(&state, &slot, &request_id)?;
-    let frames = preview_of(&link, replay).await?;
-    Ok(remote::protocol::RemoteTweakPreview { frames: frames.into_iter().map(|f| remote::protocol::RemoteFrame { data: f.data, at_ms: f.at_ms }).collect() })
+    Ok(preview_of(&link, replay, true).await?.into())
 }
 
 #[tauri::command]

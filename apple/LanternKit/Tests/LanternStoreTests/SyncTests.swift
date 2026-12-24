@@ -1350,6 +1350,14 @@ struct KnobSyncTests {
         await #expect(throws: SyncError("Update Lantern on your Mac to see this.")) { try await r.sync.tweakSet("a", requestId: "k1", id: "Card radius", value: 12) }
         await #expect(throws: SyncError("Update Lantern on your Mac to see this.")) { try await r.sync.tweakReplay("a", requestId: "k1") }
         #expect(old.asked.filter { $0.op == "tweak_set" || $0.op == "tweak_replay" }.isEmpty)
+        let looks = FakeSession(epoch: 8, answers: ["tweak_preview": .object(["frames": .array([]), "video": .object(["data": .string("AAAA"), "duration_ms": .number(1200), "width": .number(414), "height": .number(900)])])], features: ["shapeitlive"])
+        r.sync.onSession(looks)
+        await settle()
+        #expect(try await r.sync.tweakPreview("a", requestId: "k1", replay: true).video?.durationMs == 1200)
+        _ = try await r.sync.tweakPreview("a", requestId: "k1", replay: false)
+        // A replay is recorded first and is a few hundred kilobytes: it is given longer than a picture.
+        #expect(zip(looks.asked, looks.waits).filter { $0.0.op == "tweak_preview" }.map(\.1) == [Sync.replayWait, nil])
+        #expect(Session.phoneFeatures.contains("tweakvideo"))
         let s = FakeSession(epoch: 8, answers: ["tweak_set": .object(["value": .number(10)])], features: ["shapeitlive"])
         r.sync.onSession(s)
         await settle()

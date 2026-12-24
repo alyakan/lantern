@@ -30,6 +30,9 @@ pub const ANSWER_APPROVALS: &str = "answerapprovals";
 /// with the card's own choice (a JSON message, see shape.rs) and its pictures fetched one by one (Request::PermissionImage). A phone
 /// that doesn't say it can read them is told "needs the desktop" instead, and never shown the card as an Allow or Deny.
 pub const SHAPE_IT_LIVE: &str = "shapeitlive";
+/// A phone that says this (in its Hello) can play a Knobs card's replay as a video (`RemoteTweakPreview.video`); one that
+/// doesn't is sent pictures.
+pub const TWEAK_VIDEO: &str = "tweakvideo";
 
 /// Calmer threads: RemoteChat's `progress` (a thread's checklist progress for its pill), and the requests ThreadStory (its goal, steps,
 /// facts, pictures and merge proposal, which the story header and the Ready to merge sheet both show), ThreadPicture (one of those
@@ -92,12 +95,38 @@ pub struct RemoteFrame {
     pub at_ms: u32,
 }
 
-/// What `TweakPreview` answers: one picture of the app (the screen as it is), or the pictures of a replay, in order.
+/// A replay of a running app recorded as a video: an H.264 mp4 in base64 (no sound), how long it plays and its size in pixels.
+/// The Mac has checked it (see crate::clip) before it goes anywhere.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteClip {
+    pub data: String,
+    pub duration_ms: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What `TweakPreview` answers: one picture of the app (the screen as it is), or a replay. A replay is pictures taken along
+/// the way, in order, or (to a phone that said "tweakvideo", of an app that records) a `video`, with the picture it ends on as
+/// the one frame. No frames at all: a newer request from the same phone took this one's place.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct RemoteTweakPreview {
     pub frames: Vec<RemoteFrame>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub video: Option<RemoteClip>,
+}
+
+impl From<crate::tweaks::Look> for RemoteTweakPreview {
+    fn from(look: crate::tweaks::Look) -> Self {
+        Self {
+            frames: look.frames.into_iter().map(|f| RemoteFrame { data: f.data, at_ms: f.at_ms }).collect(),
+            video: look.video.map(|v| RemoteClip { data: v.data, duration_ms: v.duration_ms, width: v.width, height: v.height }),
+        }
+    }
 }
 
 /// How many pictures one message may carry.

@@ -7,7 +7,13 @@ struct ReadinessScreen: View {
     var body: some View {
         ZStack {
             Color(red: 0.97, green: 0.95, blue: 0.91).ignoresSafeArea()
-            ReadinessCard().padding(24)
+            if ProcessInfo.processInfo.arguments.contains("-glass") {
+                // What the recorder's quick way can't draw (frosted material, a turn out of the plane), to try its other way:
+                // `xcrun simctl launch <udid> com.alyakan.lantern.tweaksexample -glass`.
+                FlipCard()
+            } else {
+                ReadinessCard().padding(24)
+            }
         }
     }
 }
@@ -52,6 +58,35 @@ struct ReadinessCard: View {
     private func replay() {
         let bounce = Tweaks.number("Spring bounce", default: 0.25, in: 0...0.6)
         progress = 0
-        withAnimation(.spring(duration: 0.9, bounce: bounce)) { progress = 0.72 }
+        // Two shapes of replay a recording must not cut short (launch arguments, as `-glass` is): `-delayed` starts a second
+        // late, `-twostep` stops halfway for a moment.
+        let asked = ProcessInfo.processInfo.arguments
+        if asked.contains("-twostep") {
+            withAnimation(.easeInOut(duration: 0.4)) { progress = 0.4 }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(0.8))
+                withAnimation(.easeInOut(duration: 0.4)) { progress = 0.72 }
+            }
+            return
+        }
+        withAnimation(.spring(duration: 0.9, bounce: bounce).delay(asked.contains("-delayed") ? 1 : 0)) { progress = 0.72 }
+    }
+}
+
+/// The readiness card with a frosted label over it, turning about its own middle on Replay.
+struct FlipCard: View {
+    @State private var angle = 0.0
+
+    var body: some View {
+        ReadinessCard()
+            .overlay(alignment: .top) {
+                Text("Frosted").font(.title3.bold()).padding(.horizontal, 40).padding(.vertical, 14).background(.ultraThinMaterial, in: Capsule()).offset(y: 120)
+            }
+            .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0))
+            .padding(24)
+            .onTweakReplay {
+                angle = -70
+                withAnimation(.spring(duration: 0.9, bounce: Tweaks.number("Spring bounce", default: 0.25, in: 0...0.6))) { angle = 0 }
+            }
     }
 }

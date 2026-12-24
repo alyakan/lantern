@@ -217,7 +217,7 @@ impl Host for FixtureHost {
         Box::pin(async { Ok(()) })
     }
 
-    fn tweak_preview(&self, _: &str, _: &str, _: bool) -> BoxFut<Result<Vec<crate::tweaks::Frame>, String>> {
+    fn tweak_preview(&self, _: &str, _: &str, _: bool, _: bool) -> BoxFut<Result<crate::tweaks::Look, String>> {
         Box::pin(async { Err("There is no app in this fixture.".to_string()) })
     }
 
