@@ -93,6 +93,7 @@ import { canExplain, FLAVOUR_LABEL, flavourState, savedMode, withFlavourNote, ty
 import { NO_REVIEW, readReview, type ReviewSetting } from "./lib/reviewChain";
 import { launchOf, migrateModeSettings, permissionsOf, PERMISSIONS_LABEL, WORKFLOW_LABEL, workflowOf, savedModeOf, type Permissions, type Workflow } from "./lib/workflow";
 import { FileLinksProvider } from "./lib/fileLinks";
+import { parseLocation } from "./lib/testRuns";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Hud, type HudEvent } from "./components/Hud";
 import { HistoryPopover, type HistoryProject } from "./components/HistoryPopover";
@@ -463,6 +464,8 @@ export default function App() {
   const [clearedFailures, setClearedFailures] = useState<Record<string, string>>({});
   // A test run the chat asked the right pane to show.
   const [focusRun, setFocusRun] = useState<{ id: string; key: number } | null>(null);
+  // A thread's own test runs, in the Tests tab in place of the chat's, from a run in the thread beside it.
+  const [threadTests, setThreadTests] = useState<{ lead: string; slot: string; id: string; key: number } | null>(null);
   const [branch, setBranch] = useState<string | null>(null);
   // The backend checks the user's limit on agents running at once: it learns it from here.
   useEffect(() => {
@@ -2695,6 +2698,7 @@ export default function App() {
     },
     openTestRun: (slot: string, id: string) => {
       focusAgent(slot);
+      setThreadTests(null);
       setFocusRun({ id, key: Date.now() });
       if (chats.slots[slot]?.folder) setCollapsedBy({ ...collapsedBy, [chats.slots[slot].folder!]: false });
     },
@@ -2790,7 +2794,12 @@ export default function App() {
       setReviewCollapsed(false);
       setThreadFiles({ lead: active, slot, path, line, key: Date.now() });
     },
-    openTestRun: (slot, id) => doing.openTestRun(slot, id),
+    // Its runs are shown the way its files are: the chat on screen stays, and there is a way back to the thread.
+    openTestRun: (slot, id) => {
+      if (!chats.slots[slot]) return;
+      setReviewCollapsed(false);
+      setThreadTests({ lead: active, slot, id, key: Date.now() });
+    },
     openThread: (slot) => openThread(slot),
     stopShell: (slot, id) => void api.stopShell(slot, id).catch(() => {}),
     shellInput: (slot, id, text) => void api.shellInput(slot, id, text).catch((e) => to(slot)({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
@@ -3123,6 +3132,7 @@ export default function App() {
     // A reply that couldn't be typed says so in the command's block (the command most likely just ended).
     onShellInput: (id: string, text: string) => api.shellInput(active, id, text).catch((e) => dispatch({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
     onOpenTestRun: (id: string) => {
+      setThreadTests(null);
       setFocusRun({ id, key: Date.now() });
       setReviewCollapsed(false);
     },
@@ -3940,6 +3950,25 @@ export default function App() {
         },
       }
     : null;
+  const tested = threadTests && threadTests.lead === active && threadTests.slot === paneThread ? chats.slots[threadTests.slot] : undefined;
+  const panelThreadTests = threadTests && tested
+    ? {
+        slot: threadTests.slot,
+        name: chats.agents[threadTests.slot].name,
+        runs: tested.testRuns,
+        reveal: { id: threadTests.id, key: threadTests.key },
+        onOpenLocation: (location: string) => {
+          if (!tested.folder) return;
+          const { path, line } = parseLocation(location, tested.folder);
+          setThreadFiles({ lead: active, slot: threadTests.slot, path, line, key: Date.now() });
+        },
+        onBack: () => {
+          setThreadTests(null);
+          paneFocus.current = true;
+          showThreads();
+        },
+      }
+    : null;
   const paneState = paneThread ? chats.slots[paneThread] : null;
   // What Settings acts on (see `settingsFrom`); undefined once the thread it was opened from is gone.
   const settingsSlot = settingsFrom ?? active;
@@ -4183,6 +4212,7 @@ export default function App() {
                 searchKey={searchKey}
                 openRequest={openRequest}
                 threadFiles={panelThreadFiles}
+                threadTests={panelThreadTests}
                 focusRun={focusRun}
                 selected={state.selectedFile}
                 follow={state.follow}

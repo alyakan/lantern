@@ -261,6 +261,26 @@ describe("a thread open beside its chat", () => {
     await waitFor(() => expect(sent("respond_permission").map((a) => [a.requestId, a.allow])).toEqual([["perm-lead", false]]));
   });
 
+  it("shows a thread's test run in the Tests tab without taking the chat away, with the way back", async () => {
+    const { slotOf, emit } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const own = slotOf("9b7e01");
+    await emit(own, { kind: "tool_started", parent: null, tool_use_id: "vt", name: "Bash", summary: "npx vitest run login" });
+    await emit(own, { kind: "tool_finished", parent: null, tool_use_id: "vt", is_error: false, output: "Tests  3 passed (3)" });
+    await emit(own, { kind: "test_run", parent: null, tool_use_id: "vt", command: "npx vitest run login", run: { framework: "vitest", outcome: "passed", passed: 3, failed: 0, skipped: 0, duration_ms: 1100, cases: [], tail: "Tests  3 passed (3)" } });
+    await emit(own, { kind: "turn_done", is_error: false, result: "ok", cost_usd: null, duration_ms: 100, auth_hint: false, denied: 0, context_window: null });
+    fireEvent.click(await within(side()!).findByRole("button", { name: /1 test run/ }));
+    fireEvent.click(within(side()!).getByRole("listitem", { name: /npx vitest run login/ }));
+
+    const tests = await screen.findByRole("tabpanel", { name: /Tests/ });
+    expect(within(tests).getByText(/npx vitest run login/)).toBeInTheDocument();
+    expect(box(main()).placeholder).toMatch(/coordinator/i);
+    fireEvent.click(within(tests).getByRole("button", { name: "Back to Login form" }));
+    await waitFor(() => expect(side()).not.toBeNull());
+    expect(box(main()).placeholder).toMatch(/coordinator/i);
+  });
+
   it("applies a preset edited from a thread's box to that thread, not to the chat beside it", async () => {
     localStorage.setItem("settings.harnessBySession", JSON.stringify({ c0ffee: "thrifty", "9b7e01": "thrifty" }));
     const { sent, slotOf } = await launch();

@@ -100,6 +100,8 @@ interface Props {
   openRequest?: { path: string; line: number | null; key: number } | null;
   /** A thread's files in the Files tab, from a link in the thread beside the chat, with the way back to it. */
   threadFiles?: { slot: string; name: string; folder: string; refreshKey: number; reveal: { path: string; line: number | null; key: number }; onBack: () => void; onSaved: () => void } | null;
+  /** A thread's test runs in the Tests tab, from a run in the thread beside the chat, with the way back to it. */
+  threadTests?: { slot: string; name: string; runs: TestRunItem[]; reveal: { id: string; key: number }; onOpenLocation: (location: string) => void; onBack: () => void } | null;
   /** Open the Files tab's search, for names or text; `key` changes for every request. */
   searchKey?: { mode: "files" | "text"; key: number } | null;
   /** A file was saved from the editor in the Files tab: the chat's changes should be looked at again. */
@@ -168,6 +170,21 @@ function useRequest(name: string, key: unknown, act: () => void) {
   }, [key]);
 }
 
+/** Over a thread's files or tests, shown in place of the chat's: whose they are, and the way back to the thread. */
+function ThreadBar({ name, what, onBack }: { name: string; what: string; onBack: () => void }) {
+  return (
+    <div className="thread-files-bar">
+      <button type="button" className="thread-files-back" onClick={onBack}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M6.5 1.5 3 5l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        Back to {name}
+      </button>
+      <span className="thread-files-whose">{what}</span>
+    </div>
+  );
+}
+
 export function ReviewPanel(props: Props) {
   // Each chat's own tab: the one picked in it the last time it was on screen. A chat put back after a restart gets its session
   // a moment after it shows, and only then is its tab known: the session is part of which chat this is.
@@ -217,6 +234,12 @@ export function ReviewPanel(props: Props) {
   useRequest("search", props.searchKey?.key, () => setTab("files"));
   useRequest("thread-file", props.threadFiles?.reveal.key, () => setTab("files"));
   const theirs = props.threadFiles;
+  const theirTests = props.threadTests;
+  const [theirRun, setTheirRun] = useState<string | null>(null);
+  useRequest("thread-test", theirTests?.reveal.key, () => {
+    setTheirRun(theirTests!.reveal.id);
+    setTab("tests");
+  });
   useRequest("map", props.architecture?.openKey, () => {
     setTab("plan");
     setPlanView("map");
@@ -425,7 +448,16 @@ export function ReviewPanel(props: Props) {
       )}
       {shownTab === "tests" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("tests")}>
-          {runs.length > 0 ? <TestsTab runs={runs} selected={shownRun} onSelect={setShownRun} onOpenLocation={openLocation} /> : <TabEmpty title="Tests">Test runs show here when Claude runs your tests.</TabEmpty>}
+          {theirTests ? (
+            <>
+              <ThreadBar name={theirTests.name} what="Its tests" onBack={theirTests.onBack} />
+              <TestsTab key={theirTests.slot} runs={theirTests.runs} selected={theirRun} onSelect={setTheirRun} onOpenLocation={theirTests.onOpenLocation} />
+            </>
+          ) : runs.length > 0 ? (
+            <TestsTab runs={runs} selected={shownRun} onSelect={setShownRun} onOpenLocation={openLocation} />
+          ) : (
+            <TabEmpty title="Tests">Test runs show here when Claude runs your tests.</TabEmpty>
+          )}
         </div>
       )}
       {shownTab === "checks" && (
@@ -457,15 +489,7 @@ export function ReviewPanel(props: Props) {
       <div className="tab-body" role="tabpanel" aria-labelledby={tabId("files")} hidden={shownTab !== "files"}>
         {theirs && (
           <SlotContext.Provider value={theirs.slot}>
-            <div className="thread-files-bar">
-              <button type="button" className="thread-files-back" onClick={theirs.onBack}>
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                  <path d="M6.5 1.5 3 5l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                Back to {theirs.name}
-              </button>
-              <span className="thread-files-whose">Its files</span>
-            </div>
+            <ThreadBar name={theirs.name} what="Its files" onBack={theirs.onBack} />
             <FilesTab key={theirs.slot} folder={theirs.folder} ready changed={[]} refreshKey={theirs.refreshKey} reveal={theirs.reveal} onSaved={theirs.onSaved} onOpenChange={() => {}} />
           </SlotContext.Provider>
         )}
