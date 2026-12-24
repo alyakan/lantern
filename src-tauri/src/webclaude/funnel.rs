@@ -65,7 +65,7 @@ pub fn parse_funnel(v: &Value, dns_name: &str, local: &str) -> Port443 {
 
 /// The address Tailscale says to open, from what it printed (turning Funnel on for the tailnet).
 pub fn url_in(text: &str) -> Option<String> {
-    text.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com/")).map(|w| w.trim_end_matches(['.', ',', ')']).to_string())
+    text.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com/") && w.len() <= WORDS_MAX).map(|w| w.trim_end_matches(['.', ',', ')']).to_string())
 }
 
 /// What a run of the `tailscale` command said. Its JSON is on stdout alone: stderr may carry a warning beside it.
@@ -322,6 +322,8 @@ mod tests {
         // The link to open is looked for in all of it.
         let said = Said { ok: false, out: long, err: " https://login.tailscale.com/f/funnel?node=x".into() };
         assert_eq!(url_in(&said.all()).as_deref(), Some("https://login.tailscale.com/f/funnel?node=x"));
+        // One too long to be a real one is none: cut, it wouldn't open.
+        assert_eq!(url_in(&format!("https://login.tailscale.com/{}", "x".repeat(5_000))), None);
         let short = Said { ok: false, out: String::new(), err: "refused\n".into() };
         assert_eq!(short.words(), "refused");
     }
