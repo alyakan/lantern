@@ -1,7 +1,6 @@
 import Foundation
 import LanternProtocol
 import LanternSync
-import LanternSync
 
 // What Copy on a question or approval card gives: its words as plain text, in the order they are read, everything in full.
 // The Mac gives the same for the same request (cardText.ts); src/lib/cardText.examples.json is read by both sides' tests.
