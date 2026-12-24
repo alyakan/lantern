@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect } from "react";
 
 /** The two places a live chat is drawn: the chat column, and a thread open in the side panel beside it. */
 export type Pane = "main" | "side";
@@ -25,15 +25,37 @@ export function keysToMain() {
   workedIn = "main";
 }
 
+// What is on screen, as told by what draws it. Never read from the page: a diagram in a message names its own classes, and
+// could pass for a full-width panel.
+let sides = 0;
+let covers = 0;
+
+/** A thread is drawn beside the chat while this component is. */
+export function useSidePaneUp() {
+  useLayoutEffect(() => {
+    sides++;
+    return () => void sides--;
+  }, []);
+}
+
+/** The side panel is over the chat column (full width) while `on`. */
+export function useChatCovered(on: boolean) {
+  useLayoutEffect(() => {
+    if (!on) return;
+    covers++;
+    return () => void covers--;
+  }, [on]);
+}
+
 /**
  * The pane a window-wide key, command or drop is for: where the focus is, else the one last worked in. With the side panel
  * at full width the chat column is out of sight, so nothing reaches it.
  */
 export function keyPane(): Pane {
-  if (document.querySelector(".split.wide")) return "side";
+  if (covers > 0) return "side";
   const focused = paneOf(document.activeElement);
   if (focused) return focused;
-  return workedIn === "side" && !document.querySelector("[data-pane=side]") ? "main" : workedIn;
+  return workedIn === "side" && sides === 0 ? "main" : workedIn;
 }
 
 /** The pane under a point of the window (a dropped file), else the key pane. */

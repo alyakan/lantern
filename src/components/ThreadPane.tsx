@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import type { RestoreResult } from "../api";
 import { ArchitecturePane } from "../lib/architecturePane";
 import { FileLinksProvider } from "../lib/fileLinks";
-import { PaneContext } from "../lib/pane";
+import { PaneContext, useSidePaneUp } from "../lib/pane";
 import { steers } from "../lib/midTurn";
 import { providerIdOf } from "../lib/provider";
 import { SlotContext } from "../lib/slot";
@@ -64,6 +64,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
   const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [merging, setMerging] = useState(false);
+  useSidePaneUp();
   useEffect(() => {
     onShown(slot);
     return () => onShown(null);

@@ -1,3 +1,4 @@
+import { useChatCovered } from "../lib/pane";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type TransitionEvent } from "react";
 import { clampRatio } from "../lib/layout";
 
@@ -81,6 +82,9 @@ export function SplitPane({ left, right, ratio, collapsed, wide = false, scope, 
 
   const finish = () => setPhase((p) => (p === "closing" ? "closed" : p === "opening" ? "open" : p));
   const animating = phase === "closing" || phase === "opening";
+  // Over the whole window: the left pane is out of sight, and takes no focus, clicks or keys.
+  const covering = wide && phase === "open";
+  useChatCovered(covering);
 
   // Fallback in case transitionend never fires (e.g. the element was hidden mid-animation).
   useEffect(() => {
@@ -122,8 +126,8 @@ export function SplitPane({ left, right, ratio, collapsed, wide = false, scope, 
   };
 
   return (
-    <div ref={root} className={`split${dragging ? " dragging" : ""}${wide && phase === "open" ? " wide" : ""}`}>
-      <div ref={leftPane} inert={wide && phase === "open"} className={`split-left${phase === "open" ? "" : " fill"}`} style={phase === "open" ? { flexBasis: `${ratio * 100}%` } : undefined}>
+    <div ref={root} className={`split${dragging ? " dragging" : ""}${covering ? " wide" : ""}`}>
+      <div ref={leftPane} inert={covering} className={`split-left${phase === "open" ? "" : " fill"}`} style={phase === "open" ? { flexBasis: `${ratio * 100}%` } : undefined}>
         {left}
       </div>
       {phase !== "closed" && (

@@ -1569,7 +1569,7 @@ export default function App() {
   useEffect(() => {
     if (moves) setOffer((o) => toCurrentFolders(o, moves));
   }, [moves]);
-  // Bumped per chat to remount its box when text is put into it from outside (Edit, a restore, a message that didn't go).
+  // Bumped per chat to remount its box when text is put into it from outside (Edit, a message that didn't go).
   // Per chat, so that filling one box leaves the other pane's as it is.
   const [boxEpochs, setBoxEpochs] = useState<Record<string, number>>({});
   const boxToFocus = useRef<Pane | null>(null);
@@ -1578,7 +1578,12 @@ export default function App() {
     if (focus) boxToFocus.current = focus;
     setBoxEpochs((all) => ({ ...all, [slot]: (all[slot] ?? 0) + 1 }));
   };
-  // After Edit (or a restore) the box has the text: focus it, so the user can go on typing.
+  // A restore fills whichever chats it opens: whatever box is on screen is read again, and takes the focus.
+  const [restoreEpoch, setRestoreEpoch] = useState(0);
+  useEffect(() => {
+    if (restoreEpoch > 0) document.querySelector<HTMLTextAreaElement>("[data-pane=main] .composer textarea")?.focus();
+  }, [restoreEpoch]);
+  // After Edit the box has the text: focus it, so the user can go on typing.
   useEffect(() => {
     const pane = boxToFocus.current;
     boxToFocus.current = null;
@@ -1660,7 +1665,7 @@ export default function App() {
         void restoreInto(own, { ...w, folder: here(w.folder) }, opened);
       }
     }
-    rebuildBox(slot, "main");
+    setRestoreEpoch((e) => e + 1);
     setLastFolder(c.folder);
   };
 
@@ -1724,7 +1729,7 @@ export default function App() {
       if (c === first) onScreen = slot;
     });
     if (onScreen) dispatchChats({ type: "activate", slot: onScreen });
-    if (onScreen) rebuildBox(onScreen, "main");
+    setRestoreEpoch((e) => e + 1);
     // The project to reopen next time is a chat's, never an agent's worktree.
     setLastFolder((inOrder.find((c) => c.orchestra?.role !== "worker") ?? first).folder);
   };
@@ -3732,7 +3737,7 @@ export default function App() {
     const lastTurn = [...s.items].reverse().find((it) => it.type === "turn");
     return (
     <MessageInput
-      key={`input-${slot}-${boxEpochs[slot] ?? 0}`}
+      key={`input-${slot}-${restoreEpoch}-${boxEpochs[slot] ?? 0}`}
       todos={!side && planInBar ? [] : s.todos}
       above={side ? undefined : <ThreadsBar openSlot={paneShown} slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={openThread} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={openThread} todos={planInBar ? state.todos : undefined} />}
       status={s.status}

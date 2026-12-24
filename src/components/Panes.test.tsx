@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetActionsForTest } from "../lib/actions";
 import { onFileDrop, type FileDrop } from "../lib/drop";
-import { keyPane, PaneContext } from "../lib/pane";
+import { keyPane, PaneContext, useSidePaneUp } from "../lib/pane";
 import { initialState, type ChatItem, type State } from "../store";
 import { ChatView } from "./ChatView";
 import { MessageInput } from "./MessageInput";
@@ -25,6 +25,7 @@ const question = (id: string) => ({
 
 /** The two panes, as the app marks them. */
 function Two({ main, side }: { main: React.ReactNode; side: React.ReactNode }) {
+  useSidePaneUp();
   return (
     <>
       <section data-pane="main">{main}</section>
@@ -212,6 +213,21 @@ describe("which pane something is in", () => {
       />,
     );
     act(() => screen.getByRole("button", { name: "inside" }).focus());
+    expect(keyPane()).toBe("main");
+  });
+
+  it("is not moved by a class drawn inside a chat that looks like a full-width panel", () => {
+    render(
+      <Two
+        main={
+          <div className="split wide">
+            <button type="button">diagram node</button>
+          </div>
+        }
+        side={null}
+      />,
+    );
+    act(() => screen.getByRole("button", { name: "diagram node" }).focus());
     expect(keyPane()).toBe("main");
   });
 });
