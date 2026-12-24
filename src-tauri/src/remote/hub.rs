@@ -111,7 +111,7 @@ pub struct Told {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Since {
     /// Every event after it that is still kept, oldest first (streamed text already folded may be missing: its block's
-    /// final text comes instead).
+    /// final text comes instead, after the block's first piece, which says where it began).
     Events(Vec<BusEvent>),
     /// The events right after it are no longer kept: the client starts again from the transcript and `kept`.
     TooOld { kept: Vec<BusEvent> },
@@ -441,15 +441,26 @@ impl Log {
     }
 
     fn keep(&mut self, ev: &BusEvent, cap: usize) {
-        // A block's final text stands for the pieces it streamed in: they go.
+        // A block's final text stands for the pieces it streamed in: they go, all but the first, which holds the block's place
+        // for a client that catches up from before it (what was sent while it streamed comes after it, and the final text takes
+        // the piece's words over). Not emptied: an empty piece would draw an empty row until the text came. Only the pieces
+        // since the turn's start, or since the last block of this id, are this block's: an id may be used again. A helper's
+        // pieces all go: no client draws them.
         if let UiEvent::AssistantText { block_id, parent, .. } = &ev.event {
-            let mut freed = 0;
+            let from = self.entries.iter().rposition(|(e, _)| match &e.event {
+                UiEvent::AssistantText { block_id: b, parent: p, .. } => b == block_id && p == parent,
+                other => matches!(other, UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset),
+            });
+            let from = from.map_or(0, |i| i + 1);
+            let (mut at, mut first, mut freed) = (0, parent.is_none(), 0);
             self.entries.retain(|(e, size)| {
-                let streamed = matches!(&e.event, UiEvent::TextDelta { block_id: b, parent: p, .. } if b == block_id && p == parent);
-                if streamed {
-                    freed += size;
+                let piece = at >= from && matches!(&e.event, UiEvent::TextDelta { block_id: b, parent: p, .. } if b == block_id && p == parent);
+                at += 1;
+                if !piece || std::mem::take(&mut first) {
+                    return true;
                 }
-                !streamed
+                freed += size;
+                false
             });
             self.bytes -= freed;
         }
@@ -1147,15 +1158,29 @@ mod tests {
     #[test]
     fn a_finished_block_stands_for_the_pieces_it_streamed_in() {
         let hub = hub();
-        feed(&hub, "a", vec![user("hi"), delta("b1", "Hel"), delta("b1", "lo"), delta("b2", "other")]);
-        feed(&hub, "a", vec![UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: "Hello".into() }]);
+        let whole = |block: &str, t: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: t.into() };
+        feed(&hub, "a", vec![user("hi"), delta("b1", "Hel"), user("and"), delta("b1", "lo"), delta("b2", "other")]);
+        feed(&hub, "a", vec![whole("b1", "Hello")]);
+        // The first piece stays where it was, so a client that catches up draws the block above what was sent meanwhile.
         let kept = events(hub.since("a", 0).unwrap());
-        assert_eq!(kept.len(), 3, "{kept:?}");
-        assert!(matches!(&kept[1], UiEvent::TextDelta { block_id, .. } if block_id == "b2"));
-        assert!(matches!(&kept[2], UiEvent::AssistantText { text, .. } if text == "Hello"));
-        // A subagent's block with the same id is its own.
-        feed(&hub, "a", vec![UiEvent::TextDelta { parent: Some("t1".into()), block_id: "b2".into(), text: "sub".into() }, UiEvent::AssistantText { parent: None, block_id: "b2".into(), text: "other".into() }]);
-        assert!(events(hub.since("a", 0).unwrap()).iter().any(|e| matches!(e, UiEvent::TextDelta { parent: Some(_), .. })));
+        assert_eq!(kept, vec![user("hi"), delta("b1", "Hel"), user("and"), delta("b2", "other"), whole("b1", "Hello")]);
+        // What is counted is what is kept, and folding lets nothing fall off the front.
+        {
+            let chats = hub.chats.lock().unwrap();
+            let log = &chats["a"];
+            assert_eq!(log.bytes, log.entries.iter().map(|(e, _)| serde_json::to_vec(&e.event).unwrap().len()).sum::<usize>());
+            assert_eq!(log.floor, 0);
+        }
+        // An id used again in a later turn keeps its own first piece, not the earlier turn's.
+        feed(&hub, "a", vec![done(), user("again"), delta("b1", "Ye"), user("more"), delta("b1", "s"), whole("b1", "Yes")]);
+        let kept = events(hub.since("a", 7).unwrap());
+        assert_eq!(kept, vec![user("again"), delta("b1", "Ye"), user("more"), whole("b1", "Yes")]);
+        // A subagent's block with the same id is its own, and keeps no piece.
+        let sub = UiEvent::TextDelta { parent: Some("t1".into()), block_id: "b2".into(), text: "sub".into() };
+        feed(&hub, "a", vec![sub.clone(), whole("b2", "other")]);
+        assert!(events(hub.since("a", 0).unwrap()).contains(&sub));
+        feed(&hub, "a", vec![UiEvent::AssistantText { parent: Some("t1".into()), block_id: "b2".into(), text: "sub".into() }]);
+        assert!(!events(hub.since("a", 0).unwrap()).contains(&sub));
     }
 
     #[test]

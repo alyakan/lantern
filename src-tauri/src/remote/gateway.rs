@@ -5289,6 +5289,155 @@ pub(crate) mod tests {
         assert_eq!(shown(events, vec![sent("one", 1_000), sent("two", 2_000)]).await, ["one", "two", "Yes"]);
     }
 
+    /// The rows a phone makes of what it is sent, as LanternSync's reducer does: a row stays where its first event put it,
+    /// pieces add to it, and the whole text takes their place. Each row: what it is, its words, and whether they are whole.
+    #[derive(Default)]
+    struct Shown(Vec<(String, String, bool)>);
+
+    impl Shown {
+        fn row(&mut self, key: String, words: &str, whole: bool) -> (&mut (String, String, bool), bool) {
+            let found = self.0.iter().position(|r| r.0 == key);
+            if found.is_none() {
+                self.0.push((key.clone(), words.into(), whole));
+            }
+            let i = found.unwrap_or(self.0.len() - 1);
+            (&mut self.0[i], found.is_some())
+        }
+
+        fn take(&mut self, event: &RemoteEvent) {
+            match event {
+                RemoteEvent::UserText { text, at, .. } => drop(self.row(format!("you {at:?}"), text, true)),
+                RemoteEvent::TextDelta { block_id, text } => {
+                    let (row, had) = self.row(format!("reply {block_id}"), text, false);
+                    if had && !row.2 {
+                        row.1.push_str(text);
+                    }
+                }
+                RemoteEvent::AssistantText { block_id, text } => {
+                    let (row, _) = self.row(format!("reply {block_id}"), text, true);
+                    (row.1, row.2) = (text.clone(), true);
+                }
+                RemoteEvent::ToolStarted { tool_use_id, name, .. } => drop(self.row(format!("step {tool_use_id}"), name, true)),
+                RemoteEvent::TurnDone { .. } => self.0.push(("end".into(), "·".into(), true)),
+                _ => {}
+            }
+        }
+
+        fn words(&self) -> Vec<String> {
+            self.0.iter().map(|r| r.1.clone()).collect()
+        }
+    }
+
+    /// The chat as saved after `events`, as the phone's history is read from it.
+    fn saved(events: &[UiEvent]) -> Vec<UiEvent> {
+        let store = crate::conversations::Store::load(None);
+        store.attach("a", crate::conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: crate::provider::ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        for e in events {
+            store.observe("a", &mut e.clone());
+        }
+        store.events_of_slot("a").expect("attached")
+    }
+
+    fn take_all(shown: &mut Shown, events: &[UiEvent]) {
+        events.iter().filter_map(protocol::to_remote).for_each(|e| shown.take(&e));
+    }
+
+    /// A phone that has `had` of the chat (its first `after` events) asks at the point where `sent` of them have happened,
+    /// then hears the rest live.
+    async fn joining(events: &[UiEvent], after: usize, sent: usize) -> Vec<String> {
+        let r = rig();
+        r.hub.opened("a", "/p/lantern");
+        for e in &events[..sent] {
+            r.bus.publish("a", e.clone());
+        }
+        *r.host.history.lock().unwrap() = saved(&events[..sent]);
+        let mut shown = Shown::default();
+        take_all(&mut shown, &events[..after]);
+        let (_, mut p) = paired(&r).await;
+        let (_, _, before) = p.ask(Request::Subscribe { slot: "a".into(), after: after as u64, epoch: EPOCH }).await;
+        for message in before {
+            match message {
+                ServerMessage::Reset { page, events, .. } => {
+                    if page == 0 {
+                        shown = Shown::default();
+                    }
+                    events.iter().for_each(|e| shown.take(e));
+                }
+                ServerMessage::Event { event, .. } => shown.take(&event),
+                _ => {}
+            }
+        }
+        take_all(&mut shown, &events[sent..]);
+        shown.words()
+    }
+
+    /// Every way a phone comes to hold a chat shows what was sent while a reply streamed in the same place: followed live,
+    /// caught up from any point, started over at any point, and opened again from the saved chat.
+    #[tokio::test]
+    async fn every_path_to_a_chat_keeps_the_same_order() {
+        let you = |text: &str, at: u64| UiEvent::UserText { text: text.into(), at: Some(at), sent_by: None, images: 0 };
+        let piece = |block: &str, t: &str| UiEvent::TextDelta { parent: None, block_id: block.into(), text: t.into() };
+        let whole = |block: &str, t: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: t.into() };
+        let step = || UiEvent::ToolStarted { parent: None, tool_use_id: "t".into(), name: "Run".into(), summary: "cargo test".into() };
+        let stepped = || UiEvent::ToolFinished { parent: None, tool_use_id: "t".into(), is_error: false, output: "ok".into() };
+        let end = || UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let died = || UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() };
+
+        // Each: its events, what every path shows, and the words of a reply that never came whole (the saved chat has none).
+        let scenarios: Vec<(&str, Vec<UiEvent>, &[&str], &[&str])> = vec![
+            ("one message mid-reply", vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "llo"), whole("m:0", "Hello"), end()], &["one", "Hello", "two", "·"], &[]),
+            (
+                "two messages mid-reply",
+                vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "l"), you("three", 3_000), piece("m:0", "lo"), whole("m:0", "Hello"), end()],
+                &["one", "Hello", "two", "three", "·"],
+                &[],
+            ),
+            (
+                "a step after the reply",
+                vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "llo"), whole("m:0", "Hello"), step(), stepped(), piece("n:0", "Do"), whole("n:0", "Done"), end()],
+                &["one", "Hello", "two", "Run", "Done", "·"],
+                &[],
+            ),
+            ("a stopped turn", vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), UiEvent::TurnStopping, end()], &["one", "He", "two", "·"], &["He"]),
+            (
+                "a reply that never came whole",
+                vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "l"), died(), you("three", 3_000), piece("n:0", "Ye"), whole("n:0", "Yes"), end()],
+                &["one", "Hel", "two", "three", "Yes", "·"],
+                &["Hel"],
+            ),
+            (
+                "a message that runs after a stop",
+                vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), end(), piece("n:0", "Ok"), whole("n:0", "Okay"), end()],
+                &["one", "He", "two", "·", "Okay", "·"],
+                &["He"],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (name, events, want, unsaved) in scenarios {
+            let mut live = Shown::default();
+            take_all(&mut live, &events);
+            assert_eq!(live.words(), want, "{name}: followed live");
+            // What the saved chat can show: all but a reply that never came whole.
+            let kept: Vec<String> = want.iter().filter(|w| !unsaved.contains(w)).map(|w| w.to_string()).collect();
+            let mut reopened = Shown::default();
+            take_all(&mut reopened, &saved(&events));
+            if reopened.words() != kept {
+                wrong.push(format!("{name}: reopened {:?}", reopened.words()));
+            }
+            for sent in 0..=events.len() {
+                for after in 0..=sent {
+                    let got = joining(&events, after, sent).await;
+                    // A phone that starts over has only the saved chat and the running turn.
+                    let fine = got == want || (after == 0 && got == kept);
+                    if !fine {
+                        wrong.push(format!("{name}: had {after}, asked after {sent}: {got:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} paths differ:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     #[test]
     fn a_long_chat_goes_in_pages_and_an_empty_one_in_one() {
         let big = |i: u32| RemoteEvent::AssistantText { block_id: format!("b{i}"), text: "x".repeat(200_000) };
