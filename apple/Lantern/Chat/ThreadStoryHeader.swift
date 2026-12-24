@@ -16,7 +16,7 @@ func loadStory(_ model: AppModel, _ slot: String) async throws -> RemoteThreadSt
 @MainActor
 func loadPicture(_ model: AppModel, _ slot: String, _ id: String) async -> UIImage? {
     #if DEBUG
-        if Fixture.requested != nil { return Fixture.sampleImage(id) }
+        if Fixture.requested != nil { return id == "0x" ? nil : Fixture.sampleImage(id) }
     #endif
     guard let image = try? await model.sync.threadPicture(slot, id: id), let data = Data(base64Encoded: image.data) else { return nil }
     return UIImage(data: data)
@@ -42,9 +42,24 @@ struct ThreadStoryHeader: View {
     @State private var mergeSheet = false
     @State private var beat = false
 
+    /// A tapped picture, with the rest of its row to swipe through.
     struct PictureRequest: Identifiable {
-        let id: String
         let slot: String
+        let pictures: PictureSet
+        /// Each picture's file name, in the same order.
+        let names: [String]
+        /// The pictures the row already holds, so they are there at once.
+        let have: [String: UIImage]
+        var id: String { pictures.ids[pictures.start] }
+
+        init?(slot: String, story: RemoteThreadStory?, row: [String], tapped: String, have: [String: UIImage]) {
+            guard let story, let set = PictureSet(row: row, tapped: tapped) else { return nil }
+            let named = Dictionary(story.images.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            self.slot = slot
+            pictures = set
+            names = set.ids.map { named[$0] ?? "" }
+            self.have = have
+        }
     }
 
     var body: some View {
@@ -59,7 +74,7 @@ struct ThreadStoryHeader: View {
             }
         }
         .sheet(item: $shown) { request in
-            PictureSheet(slot: request.slot, id: request.id).themed()
+            PictureSheet(request: request).themed()
         }
         .sheet(isPresented: $mergeSheet) {
             ReadyToMergeSheet(slot: slot).themed()
@@ -200,7 +215,7 @@ struct ThreadStoryHeader: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(ids, id: \.self) { id in
-                        Button { shown = PictureRequest(id: id, slot: slot) } label: {
+                        Button { shown = PictureRequest(slot: slot, story: story, row: ids, tapped: id, have: pictures) } label: {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.surface)
                                 if let image = pictures[id] {
@@ -231,19 +246,26 @@ struct ThreadStoryHeader: View {
     }
 }
 
-/// One of a thread's pictures, full size: opens whole, pinches and double-taps, and when it didn't load says so with Retry.
+/// A thread's pictures, full size: opens on the one tapped and swipes between those of its row, each under its name. Each opens
+/// whole, pinches and double-taps, and one that didn't load says so with Retry.
 struct PictureSheet: View {
-    let slot: String
-    let id: String
+    let request: ThreadStoryHeader.PictureRequest
     @Environment(AppModel.self) private var model
-    @State private var loader = PictureLoader(count: 1)
+    @State private var loader: PictureLoader
+
+    init(request: ThreadStoryHeader.PictureRequest) {
+        self.request = request
+        _loader = State(initialValue: PictureLoader(count: request.pictures.ids.count))
+    }
 
     var body: some View {
-        PictureViewer(items: [PictureItem(id: 0, label: "")], loader: loader)
+        PictureViewer(items: request.names.enumerated().map { PictureItem(id: $0.offset, label: $0.element) }, loader: loader, start: request.pictures.start)
             .retriesWhenConnected(loader)
             .task {
-                loader.fetch = { _ in
-                    guard let picture = await loadPicture(model, slot, id) else { throw PictureLoadError.failed }
+                loader.fetch = { index in
+                    let id = request.pictures.ids[index]
+                    if let held = request.have[id] { return held }
+                    guard let picture = await loadPicture(model, request.slot, id) else { throw PictureLoadError.failed }
                     return picture
                 }
                 await loader.loadAll()

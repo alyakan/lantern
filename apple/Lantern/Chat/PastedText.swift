@@ -7,6 +7,7 @@ import UIKit
 struct PastedRead: Identifiable {
     let id = UUID()
     let text: String
+    var title = "Pasted text"
 }
 
 /// A long paste held above the message box: its first lines as a preview, a PASTED tag under them, and a way to read it all
@@ -123,13 +124,14 @@ struct HeldCards: View {
 /// blank when very tall, so this is a UITextView.
 struct PastedSheet: View {
     let text: String
+    var title = "Pasted text"
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ReadableText(text: text, ink: UIColor(theme.ink))
-                .navigationTitle("Pasted text")
+                .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

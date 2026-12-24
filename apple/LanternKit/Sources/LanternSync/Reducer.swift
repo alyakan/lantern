@@ -1,3 +1,4 @@
+import Foundation
 import LanternProtocol
 
 /// How much of a terminal command's output is kept (its end).
@@ -66,9 +67,21 @@ private func unsent(_ item: Item) -> Bool {
     if case let .user(u) = item { u.sending || u.held || u.failed != nil } else { false }
 }
 
+/// What claude didn't read in the turn it was sent in starts one of its own, and sits under that turn's end, as the Mac shows it.
+private func takeUp(_ v: inout ChatView) {
+    let unread = v.unread
+    guard !unread.isEmpty else { return }
+    let waited = { (item: Item) in if case let .user(u) = item { unread.contains(u.id) } else { false } }
+    v.items = v.items.filter { !waited($0) } + v.items.filter(waited)
+    v.unread = []
+}
+
 /// Claude is at work: what was sent before is in the turn it now runs.
 private func atWork(_ v: inout ChatView) {
-    if !v.running { (v.running, v.unread) = (true, []) }
+    if !v.running {
+        takeUp(&v)
+        v.running = true
+    }
 }
 
 /// The chat's claude is gone, and with it the turn, a stop of it, and what it hadn't read. Those leave the chat, as on the Mac:
@@ -86,13 +99,48 @@ private func wasSent(_ v: inout ChatView, _ id: String) {
     if v.running { v.unread.append(id) } else { (v.running, v.unread) = (true, []) }
 }
 
-/// One event, applied to a chat's view.
+private func isClear(_ item: Item) -> Bool {
+    if case let .user(u) = item { u.failed == nil && u.text.trimmingCharacters(in: .whitespacesAndNewlines) == "/clear" } else { false }
+}
+
+/// A message of this phone's that the Mac hasn't told of. It stays under everything the Mac does tell: the Mac hadn't
+/// taken it when it said that. (A new chat's first message is at the top, where it already is.)
+private func untold(_ item: Item) -> Bool {
+    if case let .user(u) = item { u.id.hasPrefix("local-") && u.sentBy == nil && !u.opening } else { false }
+}
+
+/// One event, applied to a chat's view. What the phone has heard late lands where it happened, above what the phone sent
+/// meanwhile, so the chat reads as it does opened afresh.
 public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
+    var waiting = view.items.filter(untold)
+    if waiting.isEmpty { return applyTold(view, event) }
+    var heard = view
+    heard.items.removeAll(where: untold)
+    // The Mac's copy of one of them: it is told of now, so this is its place.
+    if case let .userText(e) = event, let cid = clientId(of: e.sentBy), let i = waiting.firstIndex(where: { $0.id == "local-\(cid)" }) {
+        heard.items.append(waiting.remove(at: i))
+    }
+    var next = applyTold(heard, event)
+    // Cleared: what was sent and taken goes with the conversation, what the Mac never got stays. A /clear sent from here is
+    // what cleared it: the Mac tells of no copy of that one.
+    if case .conversationReset = event { waiting = waiting.filter { unsent($0) && !isClear($0) } }
+    next.items += waiting
+    return next
+}
+
+/// An event applied to what the Mac has told of the chat.
+private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     var v = view
-    let items = view.items
+    var items = view.items
     switch event {
     case let .userText(e):
         let cid = clientId(of: e.sentBy)
+        // One that waited while the last turn ran goes ahead of this one, sent after that turn ended.
+        if e.sentBy != nil, !view.running, !view.unread.isEmpty {
+            takeUp(&v)
+            if let cid, let i = v.items.firstIndex(where: { $0.kind == .user && $0.id == "local-\(cid)" }) { v.items.append(v.items.remove(at: i)) }
+            items = v.items
+        }
         // The Mac's copy of a message this phone sent takes its place; the first message of a chat this phone started names
         // no client id, and the first one waiting takes it.
         var mine = cid.flatMap { cid in items.firstIndex { $0.kind == .user && $0.id == "local-\(cid)" } }
@@ -213,7 +261,10 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             $0.by = e.by
         }
     case let .hookTurn(e):
-        v.items = upsert(items, .hook(HookItem(id: "hook-\(began(items, hooks: false) ?? "start")", text: e.text)))
+        let id = "hook-\(began(items, hooks: false) ?? "start")"
+        // What waited is taken up as claude's reply ends, before the post-hook is sent.
+        takeUp(&v)
+        v.items = upsert(v.items, .hook(HookItem(id: id, text: e.text)))
     case let .needsDesktop(e):
         v.items = upsert(items, .desktop(DesktopItem(id: "desktop-\(e.what)", what: e.what)))
     case .sessionStarted, .sessionEnded:
@@ -222,7 +273,10 @@ public func applyEvent(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         if case .sessionEnded = event { claudeWent(&v) }
         v.thinking = false
         // With none going, what claude hadn't read is now a turn of its own: this start is all the Mac says of it.
-        if case .sessionStarted = event, !view.running, !view.unread.isEmpty { (v.running, v.thinking, v.unread) = (true, true, []) }
+        if case .sessionStarted = event, !view.running, !view.unread.isEmpty {
+            takeUp(&v)
+            (v.running, v.thinking) = (true, true)
+        }
         v.background = []
         v.items = v.items.map { if case var .prompt(p) = $0, p.state == .open { p.state = .withdrawn; return .prompt(p) } else { return $0 } }
     case let .asleep(e):
@@ -348,7 +402,7 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
             if view.items.contains(where: { if case let .prompt(p) = $0 { p.id == w.requestId } else { false } }) {
                 view.items = mapPrompt(view.items, w.requestId) { if $0.state == .withdrawn { $0.state = .open } }
             } else {
-                view.items.append(.prompt(PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil)))
+                view.items.insert(.prompt(PromptItem(id: w.requestId, toolName: w.toolName, input: w.input, state: .open, by: nil)), at: view.items.firstIndex(where: untold) ?? view.items.endIndex)
             }
             s.views[w.slot] = view
         }

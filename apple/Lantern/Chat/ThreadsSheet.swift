@@ -84,7 +84,7 @@ struct ThreadsButton: View {
             .font(.system(size: 19, weight: .semibold))
             .foregroundStyle(theme.ink)
             .frame(width: 46, height: 46)
-            .glassEffect(.regular.interactive(), in: Circle())
+            .glassEffect(theme.overChat.interactive(), in: Circle())
             .overlay { ring(working: state.working) }
             .overlay(alignment: .topTrailing) {
                 if state.count > 0 {

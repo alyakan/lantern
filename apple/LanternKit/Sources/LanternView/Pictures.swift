@@ -91,3 +91,16 @@ public func pictureFailureWords(_ message: String) -> String {
 public func pictureCount(_ index: Int, of count: Int) -> String {
     "\(index + 1) of \(count)"
 }
+
+/// What the viewer opens on when one picture of a row is tapped: the pictures the row draws, in its order, at the one tapped. Nil
+/// when the tapped one isn't among them.
+public struct PictureSet: Equatable, Sendable {
+    public let ids: [String]
+    public let start: Int
+
+    public init?(row: [String], tapped: String) {
+        guard let start = row.firstIndex(of: tapped) else { return nil }
+        ids = row
+        self.start = start
+    }
+}

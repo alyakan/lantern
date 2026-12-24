@@ -22,13 +22,17 @@
             // `-at thread`: a thread of chat "b", on top of it (`-at threads`: "b" with its Threads line).
             if requested == .chat, at == "thread" { return "t1" }
             // `-at thread-story`: thread "Chat rows" of chat "b", with its story header (`thread-merge`: "Home screen", its Ready to merge
-            // sheet open; `thread-merged`: the same after the merge, offering to tidy up).
-            if requested == .chat, at == "thread-story" { return "t2" }
-            if requested == .chat, at == "thread-merge" || at == "thread-merged" || at == "thread-merge-failed" { return "t3" }
+            // sheet open; `thread-merged`: the same after the merge, offering to tidy up). `thread-merge-pictures` gives the sheet five
+            // pictures, the last of which never loads; `thread-story-one` gives the header a single picture.
+            if requested == .chat, at == "thread-story" || at == "thread-story-one" { return "t2" }
+            if requested == .chat, at == "thread-merge" || at == "thread-merged" || at == "thread-merge-failed" || at == "thread-merge-pictures" { return "t3" }
             // `-at photos`: a quiet chat with two photos attached in its box.
             if requested == .chat, at == "photos" { return "a" }
             // `-at paste`: a chat with a long paste and a code block held above its box, and a long message of yours in it.
             if requested == .chat, at == "paste" { return "a" }
+            // `-at codemsg`: messages of yours with code in them (words and a block, a block alone, a long line); `-at codelong`:
+            // a long block (cut, with Show all) under a long stretch of words. `-at listmsg`: messages of yours with lists.
+            if requested == .chat, at == "codemsg" || at == "codelong" || at == "listmsg" || at == "listdraft" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
             if requested == .chat, at == "quiet" { return "a" }
             // `-at addcode` (`addcode-file`): the same quiet chat, with its Add code sheet open on Paste (From a file).
@@ -95,9 +99,12 @@
                                                   summary: "Builds the home screen with the Saffron & Ink rows, and tests the grouping.", tests: own,
                                                   token: "a1b2c3d4e5f60718", uncommitted: 0,
                                                   verdict: "Reviewed: nothing serious. One small fix was made.") : nil
+            var images = [RemoteThreadImage(id: "0a", name: "home.png"), RemoteThreadImage(id: "0b", name: "rows.png"), RemoteThreadImage(id: "0c", name: "small.png")]
+            if at == "thread-story-one" { images = [images[0]] }
+            if at == "thread-merge-pictures" { images += [RemoteThreadImage(id: "0d", name: "a-very-long-picture-name-of-the-settings-screen-on-the-smallest-phone.png"), RemoteThreadImage(id: "0x", name: "gone.png")] }
             return RemoteThreadStory(added: ready ? 223 : 96, base: "main", branch: ready ? "lantern/home-screen" : "lantern/chat-rows", filesChanged: ready ? 3 : 2,
                                      goal: ready ? "Build the home screen" : "Rebuild the chat rows in the Saffron & Ink style",
-                                     images: [RemoteThreadImage(id: "0a", name: "home.png"), RemoteThreadImage(id: "0b", name: "rows.png"), RemoteThreadImage(id: "0c", name: "small.png")],
+                                     images: images,
                                      merge: merge, model: "claude-sonnet-5-5", name: ready ? "Home screen" : "Chat rows", removed: ready ? 15 : 9, slot: slot,
                                      startedMs: now - 38 * 60000, steps: steps,
                                      tests: [RemoteThreadTests(failed: 0, framework: "swift", passed: 312), RemoteThreadTests(failed: ready ? 0 : 1, framework: "xcodebuild", passed: ready ? 18 : 17)],
@@ -106,7 +113,7 @@
 
         /// A made-up picture a thread made: a coloured card with a few bars, as a screenshot is.
         static func sampleImage(_ id: String) -> UIImage {
-            let colors: [String: UIColor] = ["0a": .systemOrange, "0b": .systemTeal, "0c": .systemIndigo]
+            let colors: [String: UIColor] = ["0a": .systemOrange, "0b": .systemTeal, "0c": .systemIndigo, "0d": .systemPink]
             return UIGraphicsImageRenderer(size: CGSize(width: 390, height: 844)).image { ctx in
                 (colors[id] ?? .systemGray).setFill()
                 ctx.fill(CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -568,11 +575,21 @@
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.drafts.save("c", "and release to TestFlight")
+            // `-at listdraft`: a list left in the box from before.
+            case .chat where Fixture.at == "listdraft":
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.drafts.save("a", "•\u{2004}milk\n•\u{2004}eggs")
             case .chat where Fixture.at == "photos":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.drafts.save("a", "What's wrong with this screen?")
                 m.drafts.setPhotos("a", [Self.samplePhoto(.systemOrange), Self.samplePhoto(.systemTeal)].compactMap { $0 })
+            case .chat where Fixture.at == "codemsg" || Fixture.at == "codelong" || Fixture.at == "listmsg":
+                m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
+                fill(m)
+                m.sync.flush()
+                m.sync.pretend(chatView(), for: "a")
             case .chat where Fixture.at == "paste":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
@@ -845,6 +862,37 @@
                 you("u1", Fixture.samplePaste, at: now - 6 * min),
                 said("a1", "That is a lot for one message — the card keeps the chat readable. Tap it if you need all of it."),
                 .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
+            ]
+            return v
+        }
+        // `-at listmsg`: your own messages with lists, among words and nested, with a marker of two digits.
+        if Fixture.requested == .chat, Fixture.at == "listmsg" {
+            v.items = [
+                you("u1", "Before the release, please:\n- run the Release build with the newer Xcode, not only the default one\n- check the chat on an iPad\n  - with the side panel\n  - and without it\n\nThen tell me what is left.", at: now - 6 * min),
+                said("a1", "Both builds pass and the iPad layout holds. Two things are left."),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
+                you("u2", "8. write the notes\n9. tag it\n10. upload to TestFlight", at: now - 3 * min),
+                you("u3", "1. write the notes\n2. tag it 🏷️\n3. upload to TestFlight\n4. tell the team\n5. watch for crashes\n6. answer replies\n7. tidy the branch\n8. delete the worktree\n9. update the brain\n10. rest", at: now - min),
+            ]
+            return v
+        }
+        // `-at codemsg` and `-at codelong`: your own messages with code in them.
+        if Fixture.requested == .chat, Fixture.at == "codemsg" {
+            v.items = [
+                you("u1", "Why does this not build?\n\n```swift\nfunc something() {\n  print(\"testing\")\n}\n```", at: now - 9 * min),
+                said("a1", "It builds as it is. The straight quotes matter: curly ones would stop the compiler."),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 9_000)),
+                you("u2", "```swift\nlet answer = 42\n```", at: now - 4 * min),
+                you("u3", "And this one:\n\n```sh\nxcodebuild -project apple/Lantern.xcodeproj -scheme Lantern -configuration Release -destination 'generic/platform=iOS' build\n```", at: now - min),
+                you("u4", "```to fix, run:\nnpm ci\nnpm test\n```", at: now - min),
+            ]
+            return v
+        }
+        if Fixture.requested == .chat, Fixture.at == "codelong" {
+            let words = String(repeating: "Please keep the retry loop as it is and only change how long it waits. ", count: 8)
+            let code = (1 ... 30).map { "let wait\($0) = min(cap, base * pow(2, \($0)))" }.joined(separator: "\n")
+            v.items = [
+                you("u1", words + "\n\n" + fenced(code, lang: "swift", from: CodeFrom(path: "apple/LanternKit/Sources/LanternSync/Backoff.swift", start: 1, end: 30)), at: now - 2 * min),
             ]
             return v
         }

@@ -166,21 +166,26 @@ private struct Pager: View {
     @Binding var fitted: Bool
 
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(items) { item in
-                    Stage(item: item, loader: loader, active: item.id == index, fitted: $fitted)
-                        .containerRelativeFrame(.horizontal)
-                        .id(item.id)
+        ScrollViewReader { pages in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(items) { item in
+                        Stage(item: item, loader: loader, active: item.id == index, fitted: $fitted)
+                            .containerRelativeFrame(.horizontal)
+                            .id(item.id)
+                    }
                 }
+                .scrollTargetLayout()
             }
-            .scrollTargetLayout()
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: Binding(get: { Optional(index) }, set: { if let new = $0, new != index { index = new } }))
+            .scrollIndicators(.hidden)
+            .scrollDisabled(!fitted || items.count < 2)
+            .onChange(of: index) { fitted = true }
+            // A sheet lays the pages out before it knows its width, and the page asked for is lost (the first one showed under
+            // the tapped one's name): it is asked for again once there is a width, and when the window turns or resizes.
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in pages.scrollTo(index) }
         }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: Binding(get: { Optional(index) }, set: { if let new = $0, new != index { index = new } }))
-        .scrollIndicators(.hidden)
-        .scrollDisabled(!fitted || items.count < 2)
-        .onChange(of: index) { fitted = true }
     }
 }
 

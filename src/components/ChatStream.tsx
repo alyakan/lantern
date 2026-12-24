@@ -1,5 +1,4 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CollapsibleText } from "./CollapsibleText";
 import { MdStream } from "./Md";
 import { MessageActions, type MessageAction } from "./MessageActions";
 import type { ChatItem, TestRunItem } from "../store";
@@ -15,6 +14,7 @@ import { ShellBlock } from "./ShellBlock";
 import { TurnNote } from "./TurnNote";
 import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
 import { askedAbout, isDeckAnswers } from "../lib/deck";
+import { UserText } from "./UserText";
 import { parseHeading } from "../lib/steps";
 import { wordsOf } from "../lib/images";
 import { SentNote, SentPictures } from "./SentPictures";
@@ -340,7 +340,7 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
           {!picturesAbove && drawn(row, waiting)}
           {(words || !row.images) && (
             <div className="msg user">
-              <CollapsibleText>{words}</CollapsibleText>
+              <UserText text={words} />
             </div>
           )}
           {/* Nothing names these pictures (an older message, or another provider's): only that they were sent is known. */}

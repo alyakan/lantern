@@ -137,6 +137,8 @@ struct Data {
     slots: HashMap<String, Conversation>,
     /// Each saved conversation's run of automatic turns, by its id: what `chats` has of it may be older.
     autos: HashMap<String, crate::auto_turns::AutoState>,
+    /// Where each reply still streaming began in its chat's saved events, by slot and block (see `observe`).
+    streaming: HashMap<(String, String), usize>,
 }
 pub struct Store { writer: Option<mpsc::Sender<Job>>, data: Mutex<Data>, on_switch: Mutex<Option<OnSwitch>> }
 
@@ -266,7 +268,10 @@ impl Store {
     }
     /// A new conversation starts in `slot`. It is a switch when one with a session was there (a chat being set up has none).
     pub fn detach(&self, slot: &str) {
-        let gone = self.data.lock().unwrap().slots.remove(slot);
+        let mut d = self.data.lock().unwrap();
+        d.streaming.retain(|(s, _), _| s != slot);
+        let gone = d.slots.remove(slot);
+        drop(d);
         if gone.is_some_and(|c| !c.id.is_empty()) { self.switched(slot); }
     }
     /// Everything the chat open in `slot` has kept (its history too, for a resumed chat), as events.
@@ -290,6 +295,7 @@ impl Store {
         // and not a new chat's own setup (it attaches none with an id). A past conversation opened into a chat that had no
         // session yet is one.
         let other = d.slots.get(slot).is_some_and(|c| c.id != chat.id && !(c.id.is_empty() && chat.id.is_empty()));
+        d.streaming.retain(|(s, _), _| s != slot);
         d.slots.insert(slot.into(), chat);
         drop(d);
         if other { self.switched(slot); }
@@ -386,7 +392,8 @@ impl Store {
         }
     }
     /// Called before publishing, including desktop user messages. Never retain streaming deltas,
-    /// secrets, or account-wide usage. Completed events replay identically on either client.
+    /// secrets, or account-wide usage. Completed events replay identically on either client: a reply is saved whole, but where
+    /// it began, ahead of what was sent while it streamed (the agent reads that after it, and an open chat shows it so).
     pub fn observe(&self, slot: &str, event: &mut UiEvent) {
         // The agent cleared the conversation the chat holds (a /clear): whoever was tied to it lets go. A chat's start
         // announces a reset too, but after `detach` and before `configure`, so it finds nothing here: a new chat's own
@@ -396,7 +403,15 @@ impl Store {
             self.switched(slot);
         }
         let mut d = self.data.lock().unwrap();
-        let Some(c) = d.slots.get_mut(slot) else { return };
+        let Data { slots, streaming, .. } = &mut *d;
+        let Some(c) = slots.get_mut(slot) else { return };
+        if let UiEvent::TextDelta { block_id, .. } = event {
+            streaming.entry((slot.to_string(), block_id.clone())).or_insert(c.events.len());
+        }
+        // A reply cut off never comes whole.
+        if matches!(event, UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset) {
+            streaming.retain(|(s, _), _| s != slot);
+        }
         if let UiEvent::SessionStarted { session_id, .. } = event {
             c.go_on_as(session_id);
             if c.id.is_empty() { c.id = session_id.clone(); }
@@ -404,7 +419,18 @@ impl Store {
         }
         if matches!(event, UiEvent::AutoPaused { .. } | UiEvent::ThreadParked { .. } | UiEvent::TextDelta { .. } | UiEvent::Thinking { .. } | UiEvent::PlanUsage { .. } | UiEvent::WeekUsage { .. } | UiEvent::ProviderUsage { .. } | UiEvent::ShellOutput { .. } | UiEvent::ShellSecret { .. }) { return }
         c.updated_ms = crate::remote::now_ms();
-        c.events.push(encode(event));
+        let began = match event {
+            UiEvent::AssistantText { block_id, .. } => streaming.remove(&(slot.to_string(), block_id.clone())),
+            _ => None,
+        };
+        let sent = |e: &Value| e["kind"] == "user_text" || e["kind"] == "shell_started";
+        match began.and_then(|from| c.events.iter().skip(from).position(sent).map(|i| from + i)) {
+            Some(at) => {
+                c.events.insert(at, encode(event));
+                for (_, from) in streaming.iter_mut().filter(|((s, _), from)| s == slot && **from > at) { *from += 1; }
+            }
+            None => c.events.push(encode(event)),
+        }
         if c.id.is_empty() { return; }
         let flush = matches!(event, UiEvent::SessionStarted { .. } | UiEvent::UserText { .. } | UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset | UiEvent::PermissionResolved { .. } | UiEvent::PermissionWithdrawn { .. });
         if flush {
@@ -417,6 +443,39 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Claude reads a message sent while a reply streams after that reply, and so does a chat that is open; the chat opened
+    /// again must too, though the reply is saved only when it is whole.
+    #[test]
+    fn a_message_sent_while_a_reply_streams_is_saved_after_the_whole_reply() {
+        let store = Store::load(None);
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        let user = |text: &str| UiEvent::UserText { text: text.into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None };
+        let piece = |block: &str| UiEvent::TextDelta { parent: None, block_id: block.into(), text: "An".into() };
+        let whole = |block: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: block.into() };
+        let see = |event: UiEvent| store.observe("s1", &mut event.clone());
+        let order = || store.events_of_slot("s1").unwrap().into_iter().filter_map(|e| match e {
+            UiEvent::UserText { text, .. } => Some(text),
+            UiEvent::AssistantText { block_id, .. } => Some(block_id),
+            _ => None,
+        }).collect::<Vec<_>>();
+        see(user("one"));
+        see(piece("b1"));
+        see(user("two"));
+        see(user("three"));
+        see(piece("b1"));
+        see(whole("b1"));
+        see(user("four"));
+        // One with no pieces seen (another agent's, a replayed one) goes where it came.
+        see(whole("b2"));
+        assert_eq!(order(), ["one", "b1", "two", "three", "four", "b2"]);
+        // A reply cut off before it was whole leaves nothing to move a later one by.
+        see(piece("b3"));
+        see(user("five"));
+        see(UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() });
+        see(whole("b3"));
+        assert_eq!(order(), ["one", "b1", "two", "three", "four", "b2", "five", "b3"]);
+    }
+
     #[test]
     fn switching_preserves_identity_native_session_and_history_across_reload() {
         let dir = tempfile::tempdir().unwrap();

@@ -26,6 +26,16 @@ struct ArrivalsTests {
         #expect(plan.added.count == 3)
     }
 
+    /// A waiting message moving under its turn's end eases there: the same rows in another order are a change to animate,
+    /// with nothing new to count or follow.
+    @Test func aRowThatMovesIsAnimatedAndIsNotNews() {
+        var arrivals = Arrivals()
+        let first = arrivals.plan([you("a"), you("two"), said("b")])
+        let moved = arrivals.plan([you("a"), said("b"), you("two")])
+        #expect(moved.animate && moved.token == first.token + 1)
+        #expect(moved.added.isEmpty && moved.news == 0 && !moved.own)
+    }
+
     /// A row or two at the foot of a chat already drawn comes in with motion.
     @Test func aRowAtTheFootIsAnimated() {
         var arrivals = Arrivals()
@@ -435,5 +445,66 @@ struct FlightWatchTests {
         failed.failed = "no Mac"
         let ended = watch.ended(by: [said("b"), .user(failed, showTime: false)])
         #expect(ended)
+    }
+}
+
+@Suite("The glide to the foot")
+struct FootGlideTests {
+    @Test func aStallSlowsItRatherThanSkippingIt() {
+        var clock = GlideClock()
+        let first = clock.tick(now: 100, next: 100.016)
+        let afterStall = clock.tick(now: 100.3, next: 100.316)
+        #expect(afterStall - first <= 1.0 / 30 + 0.0001)
+    }
+
+    /// A phone drawing three frames a second (a heavy chat while a reply streams) must not crawl there.
+    @Test func onASlowScreenItStillLandsWithinASecond() {
+        var clock = GlideClock()
+        var now = 100.0
+        while clock.tick(now: now, next: now + 0.35) < FootGlide.duration, now < 110 { now += 0.35 }
+        #expect(now + 0.35 - 100 <= 1.1)
+    }
+
+    @Test func aShortWayIsGlidedWhole() {
+        let glide = FootGlide(distance: 600, screen: 800)
+        #expect(glide.remaining(after: 0) == 600)
+        #expect(glide.remaining(after: FootGlide.duration) == 0)
+        #expect(glide.remaining(after: FootGlide.duration + 1) == 0)
+    }
+
+    /// From very far up, a spring over tens of thousands of points is a blur that reads as a jump: it starts near the foot instead.
+    @Test func fromFarUpItStartsAScreenOrTwoFromTheFoot() {
+        let glide = FootGlide(distance: 37_800, screen: 800)
+        #expect(glide.remaining(after: 0) == 800 * FootGlide.reach)
+        #expect(FootGlide.reach >= 1 && FootGlide.reach <= 2)
+    }
+
+    @Test func nothingToGoIsNothingToDo() {
+        #expect(FootGlide(distance: -40, screen: 800).remaining(after: 0) == 0)
+        #expect(FootGlide(distance: 0, screen: 800).remaining(after: 0.1) == 0)
+    }
+
+    @Test func itIsQuickToStartSoftToLandAndNeverOvershoots() {
+        #expect(FootGlide.duration >= 0.35 && FootGlide.duration <= 0.45)
+        let glide = FootGlide(distance: 1000, screen: 800)
+        let frames = stride(from: 0, through: FootGlide.duration, by: 1.0 / 60).map(glide.remaining)
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $1 < $0 })
+        #expect(frames.allSatisfy { $0 >= 0 })
+        #expect(glide.remaining(after: FootGlide.duration / 4) < 500)
+        #expect(glide.remaining(after: FootGlide.duration * 0.9) < 5)
+    }
+
+    @Test func aFingerLeftMidwayLeavesTheWayBack() {
+        var foot = FootState()
+        foot.jumped()
+        foot.glideInterrupted(remaining: 500)
+        #expect(!foot.pinned)
+    }
+
+    @Test func aFingerAtTheVeryEndOfTheGlideStaysPinned() {
+        var foot = FootState()
+        foot.jumped()
+        foot.glideInterrupted(remaining: Foot.slack - 10)
+        #expect(foot.pinned)
     }
 }

@@ -263,11 +263,18 @@ public final class Sync {
 
     @ObservationIgnored private var queue: [SyncAction] = []
     @ObservationIgnored private var scheduled = false
+    /// Whether drawing is held (holdDraws), and which hold it is, so one hold's time limit can't end a later one.
+    @ObservationIgnored private var drawsHeld = false
+    @ObservationIgnored private var drawHolds = 0
     @ObservationIgnored private var waitingRequest = 0
     @ObservationIgnored private var session: (any MacSession)?
     @ObservationIgnored private var followed: [String] = []
-    /// How many screens show each followed chat (see `follow`).
-    @ObservationIgnored private var screens: [String: Int] = [:]
+    /// The screens that show each followed chat, each with how often it said it came (see `follow`).
+    @ObservationIgnored private var screens: [String: [String: Int]] = [:]
+    /// Chats a page of history came for since the last heartbeat: the rest may still be on its way.
+    @ObservationIgnored private var paged: Set<String> = []
+    /// Chats the heartbeat is following again after a follow that didn't finish (see `followAgain`).
+    @ObservationIgnored private var recovering: Set<String> = []
     @ObservationIgnored private var away = false
     /// Chats closed, the latest first (see `unfollow`).
     @ObservationIgnored private var closed: [String] = []
@@ -347,7 +354,32 @@ public final class Sync {
         queue.append(action)
         if scheduled { return }
         scheduled = true
-        schedule { [weak self] in self?.flush() }
+        schedule { [weak self] in self?.drawDue() }
+    }
+
+    private func drawDue() {
+        if !drawsHeld { flush() }
+    }
+
+    /// While the chat glides to its foot nothing the Mac pushes is drawn: redrawing a long chat takes far longer than a frame,
+    /// and a reply streaming in would leave the glide a few frames of its way. What comes is gathered, and drawn at the release,
+    /// or after `most` should no release come. (What is asked for outright, by flush, is still drawn.)
+    public func holdDraws(most: Duration) {
+        drawsHeld = true
+        drawHolds += 1
+        let hold = drawHolds
+        Task { [weak self] in
+            try? await Task.sleep(for: most)
+            guard let self, hold == drawHolds else { return }
+            releaseDraws()
+        }
+    }
+
+    public func releaseDraws() {
+        guard drawsHeld else { return }
+        drawsHeld = false
+        drawHolds += 1
+        flush()
     }
 
     /// Applies what is queued now (tests call it instead of waiting for a frame).
@@ -433,6 +465,7 @@ public final class Sync {
         case let .event(e):
             told([e.event])
         case let .reset(r):
+            paged.insert(r.slot)
             told(r.events)
         default:
             break
@@ -459,6 +492,8 @@ public final class Sync {
         session = nil
         followed = []
         screens = [:]
+        paged = []
+        recovering = []
         closed = []
         catchingUp = [:]
         loadingEarlier = []
@@ -565,9 +600,19 @@ public final class Sync {
     public func onHeartbeat(_ session: any MacSession) {
         guard !away, session === self.session else { return }
         flush()
+        let paging = paged
+        paged = []
         for slot in followed {
-            // One still coming (or that couldn't be loaded) has no place to go on from: asking would send all of it again.
-            guard let view = state.views[slot], view.seq > 0, !view.resetting, catchingUp[slot] == nil else { continue }
+            // One still coming is left to come.
+            guard catchingUp[slot] == nil else { continue }
+            let view = state.views[slot]
+            // A follow that was refused (Lantern restarting hasn't listed the chat yet), failed or stopped part way: the Mac
+            // pushes nothing about the chat, so it would stay as it was until it was opened again.
+            if view == nil || view?.loaded == false || view?.loadError != nil || (view?.resetting == true && !paging.contains(slot)) {
+                followAgain(slot)
+                continue
+            }
+            guard let view, view.seq > 0, !view.resetting else { continue }
             let request = Request.subscribe(.init(after: view.seq, epoch: state.epoch ?? 0, slot: slot))
             Task {
                 // Closed since: following it now would leave the Mac thinking it is looked at.
@@ -578,19 +623,40 @@ public final class Sync {
         Task { await self.refreshWaiting() }
     }
 
+    /// Follows a chat again without saying so: what it shows stays, with its words if it couldn't load, until the Mac answers.
+    private func followAgain(_ slot: String) {
+        guard !recovering.contains(slot) else { return }
+        recovering.insert(slot)
+        let view = state.views[slot]
+        let after = view.map { $0.resetting ? 0 : $0.seq } ?? 0
+        let request = Request.subscribe(.init(after: after, epoch: state.epoch ?? 0, slot: slot))
+        Task {
+            defer { self.recovering.remove(slot) }
+            guard !self.away, self.followed.contains(slot) else { return }
+            do {
+                _ = try await self.ask(request)
+                // It answered: the words that said it couldn't load go.
+                self.apply(.loadStarted(slot: slot))
+            } catch {
+                // Still not: the next beat asks again.
+            }
+        }
+    }
+
     /// Opens a chat: its events come from now on, until the last screen that shows it closes (`unfollow`). A screen that takes
-    /// another's place comes before the other goes, so they are counted.
-    public func follow(_ slot: String) {
-        screens[slot, default: 0] += 1
+    /// another's place comes before the other goes, so each is counted by its own name: one that says twice that it left can't
+    /// take another's chat with it.
+    public func follow(_ slot: String, screen: String = "") {
+        screens[slot, default: [:]][screen, default: 0] += 1
         guard !followed.contains(slot) else { return }
         followed.append(slot)
         if !away { subscribe(slot) }
     }
 
-    public func unfollow(_ slot: String) {
-        let left = (screens[slot] ?? 1) - 1
-        screens[slot] = left > 0 ? left : nil
-        guard left <= 0 else { return }
+    public func unfollow(_ slot: String, screen: String = "") {
+        if let count = screens[slot]?[screen] { screens[slot]?[screen] = count > 1 ? count - 1 : nil }
+        guard screens[slot]?.isEmpty ?? true else { return }
+        screens[slot] = nil
         followed.removeAll { $0 == slot }
         Task { _ = try? await self.ask(.unsubscribe(.init(slot: slot))) }
         // The last few chats closed keep their messages, so going back to one is instant; older ones are let go.

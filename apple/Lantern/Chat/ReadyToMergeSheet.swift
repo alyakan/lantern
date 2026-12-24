@@ -64,7 +64,7 @@ struct ReadyToMergeSheet: View {
             #endif
         }
         .sheet(isPresented: $sendingBack) { sendBack.themed().presentationDetents([.medium]) }
-        .sheet(item: $shown) { request in PictureSheet(slot: request.slot, id: request.id).themed() }
+        .sheet(item: $shown) { request in PictureSheet(request: request).themed() }
         .alert(confirming?.kind.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { ask in
             Button("Go back", role: .cancel) {}
             Button("Merge anyway", role: .destructive) { merge(token: ask.token, confirmed: true) }
@@ -128,7 +128,7 @@ struct ReadyToMergeSheet: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(ids, id: \.self) { id in
-                    Button { shown = ThreadStoryHeader.PictureRequest(id: id, slot: slot) } label: {
+                    Button { shown = ThreadStoryHeader.PictureRequest(slot: slot, story: story, row: ids, tapped: id, have: pictures) } label: {
                         Group {
                             if let image = pictures[id] { Image(uiImage: image).resizable().scaledToFill() } else { Rectangle().fill(theme.surface) }
                         }

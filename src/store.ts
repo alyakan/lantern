@@ -654,12 +654,18 @@ function wake(state: State, parent: string | null): State {
   return { ...state, status: "running", seq, lastEndedTask: null, items: [...state.items, { type: "user", id: `u${seq}`, text, at: Date.now(), auto: true }] };
 }
 
+/** The chat's items with what the agent hasn't read yet at the end: it takes those up once its reply is over. */
+function unheardLast({ items, unheard }: Pick<State, "items" | "unheard">): ChatItem[] {
+  if (unheard.length === 0) return items;
+  const mine = (it: ChatItem) => it.type === "user" && unheard.includes(it.id);
+  return [...items.filter((it) => !mine(it)), ...items.filter(mine)];
+}
+
 /** The agent takes up what was sent while its last turn ran, as a turn of its own: the messages move below that turn's end
  * (where a reopened chat shows them), and the chat is working again. */
 function takeUp(state: State): State {
   if (state.status !== "idle" || state.unheard.length === 0) return state;
-  const mine = (it: ChatItem) => it.type === "user" && state.unheard.includes(it.id);
-  return { ...state, status: "running", thinking: true, stopRequested: false, lastEndedTask: null, unheard: [], items: [...state.items.filter((it) => !mine(it)), ...state.items.filter(mine)] };
+  return { ...state, status: "running", thinking: true, stopRequested: false, lastEndedTask: null, unheard: [], items: unheardLast(state) };
 }
 
 /** A message that won't go by itself, back in the box for the user to send or drop (see `returned`). */
@@ -731,7 +737,8 @@ function applyEvent(state: State, ev: UiEvent): State {
       const seq = state.seq + 1;
       // A post-hook is Lantern's own message, sent once Claude has answered (see lib/chatHooks.ts): a note, not a prompt.
       const hook = postText(ev.text);
-      if (hook !== null) return { ...state, ...(ev.sent_by ? { status: "running" as const, thinking: true } : {}), stopRequested: false, seq, items: [...state.items, { type: "hook", id: `h${seq}`, text: hook, at: ev.at }] };
+      // What waited is taken up as the reply ends, ahead of the hook.
+      if (hook !== null) return { ...state, ...(ev.sent_by ? { status: "running" as const, thinking: true } : {}), stopRequested: false, seq, unheard: [], items: [...unheardLast(state), { type: "hook", id: `h${seq}`, text: hook, at: ev.at }] };
       const sent = readShellContext(readSettingsNote(ev.text));
       const read = readFlavourNote(readPageNote(sent.text));
       const { flavour, explain } = read;
@@ -751,7 +758,9 @@ function applyEvent(state: State, ev: UiEvent): State {
       // automatic turns. It isn't sent again; its bubble stays, and its card can run it.
       const web = ev.sent_by === "web-claude";
       const unheard = midTurn ? [...state.unheard, `u${seq}`] : ev.sent_by ? [] : state.unheard;
-      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...state.items, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(midTurn ? { midTurn } : {}), ...(click ? { click } : {}), ...(web ? { web } : {}), ...(ev.images ? { images: ev.images } : {}), ...(ev.record ? { record: ev.record } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
+      // One that waited while the last turn ran goes ahead of this one, sent after that turn ended.
+      const before = ev.sent_by && !midTurn ? unheardLast(state) : state.items;
+      return { ...state, ...live, unheard, stopRequested: midTurn && state.stopRequested, seq, items: [...before, ...shells, { type: "user", id: `u${seq}`, text, at: ev.at, ...(midTurn ? { midTurn } : {}), ...(click ? { click } : {}), ...(web ? { web } : {}), ...(ev.images ? { images: ev.images } : {}), ...(ev.record ? { record: ev.record } : {}), ...(flavour ? { switchedTo: flavour, ...(explain ? { explained: true } : {}) } : {}) }] };
     }
     case "shell_started":
       // A command started from a paired phone: this window didn't start it, so its block is added here. One it already has
@@ -1142,7 +1151,9 @@ function reduce(state: State, action: Action): State {
       const item: ChatItem = { type: "user", id: `u${seq}`, text: action.text, at: Date.now(), ...(midTurn ? { midTurn } : {}), ...(pictured ? { images: pictured, pictured: true, ...(action.record ? { record: action.record, ...(keepsPictures(providerIdOf(state.provider)) ? {} : { windowOnly: true }) } : {}) } : {}), ...(action.auto ? { auto: true } : {}), ...(action.click ? { click: true } : {}), ...(action.switchedTo ? { switchedTo: action.switchedTo, ...(action.explained ? { explained: true } : {}) } : {}), ...(action.draft ? { draft: action.draft } : {}) };
       // A picked flavour went with this message.
       // The commands run since the last message went with this one (unless it's a slash command).
-      const sent = takesShellContext(action.text) ? state.items.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : state.items;
+      // One that waited while the last turn ran goes ahead of this one, sent after that turn ended.
+      const before = midTurn ? state.items : unheardLast(state);
+      const sent = takesShellContext(action.text) ? before.map((it): ChatItem => (it.type === "shell" && !it.shared ? { ...it, shared: true } : it)) : before;
       // The revert note went with this message (a slash command gets none, so the note waits for the next).
       const noted = takesShellContext(action.text) ? [] : state.revertNotes;
       // The moved-folder note goes with the first message that isn't a slash command, like the revert notes.
