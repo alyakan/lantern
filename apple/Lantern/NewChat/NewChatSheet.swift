@@ -16,6 +16,10 @@ struct NewChatSheet: View {
     let draft: NewChatDraft
     /// The start's id, once it is asked of the Mac: its page opens.
     let started: (String) -> Void
+    #if DEBUG
+        /// The Mac's answers, for a test that has no Mac to ask.
+        var stand: (projects: [RemoteProject], controls: Controls)? = nil
+    #endif
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -34,12 +38,35 @@ struct NewChatSheet: View {
     @State private var saidWhy = false
     @State private var asks = 0
     @FocusState private var focused: Bool
+    /// VoiceOver goes to the choices when they open under the chips.
+    @AccessibilityFocusState private var readingChoices: Bool
+    /// What it runs on is being chosen.
+    @State private var choosing = false
+    /// The sheet's height with the keyboard's room, which the choices take about half of.
+    @State private var height: CGFloat = 700
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
+
+    /// Where the choices open: in the keyboard's place on a phone; from the chip on an iPad; and as a sheet of their own where
+    /// neither has the room (the largest text, a phone on its side).
+    private enum Place { case tray, popover, sheet }
+
+    private var place: Place {
+        if textSize.isAccessibilitySize || verticalSize == .compact { return .sheet }
+        return UIDevice.current.userInterfaceIdiom == .pad ? .popover : .tray
+    }
+
+    private func open(in place: Place) -> Binding<Bool> {
+        Binding(get: { choosing && self.place == place }, set: { if !$0 { choosing = false } })
+    }
 
     private static let featureNames = ["controls", "newchatmodel", "workflow", "accounts"]
 
     private var features: Set<String> {
         #if DEBUG
-            if Fixture.requested != nil { return Set(Self.featureNames) }
+            if stand != nil { return Set(Self.featureNames) }
+            if Fixture.requested != nil { return Fixture.at?.hasSuffix("-old") == true ? ["controls"] : Set(Self.featureNames) }
         #endif
         return Set(Self.featureNames.filter { model.sync.has($0) })
     }
@@ -50,14 +77,18 @@ struct NewChatSheet: View {
         let start = newChatStart(picks, controls: controls, project: project?.id, features: features)
         NavigationStack {
             ScrollView {
-                TextField(placeholder, text: $text, axis: .vertical)
-                    .font(.lantern(.title))
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(4 ... 40)
-                    .focused($focused)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .accessibilityLabel("What to start with")
+                VStack(alignment: .leading, spacing: 16) {
+                    TextField(placeholder, text: $text, axis: .vertical)
+                        .font(.lantern(.title))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit((textSize.isAccessibilitySize ? 2 : 4) ... 40)
+                        .focused($focused)
+                        .accessibilityLabel("What to start with")
+                    // At the largest text it would push the words away from over the keyboard, so it scrolls with them.
+                    if textSize.isAccessibilitySize { noteText(start) }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
             }
             .scrollDismissesKeyboard(.never)
             .navigationTitle("New chat")
@@ -67,7 +98,12 @@ struct NewChatSheet: View {
                     Button("Cancel") { dismiss() }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { tools(start) }
+            // A bar, so the words fade out under it instead of running between its chips.
+            .safeAreaBar(edge: .bottom, spacing: 0) { tools(start) }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.bottom } action: { height = $0 }
+        .sheet(isPresented: open(in: .sheet), onDismiss: { focused = true }) {
+            choicesSheet.themed()
         }
         .task(id: asks) { await load() }
         .onAppear {
@@ -75,6 +111,14 @@ struct NewChatSheet: View {
             text = draft.text
             picks.permissions = model.newChat.permissions
             focused = true
+        }
+        .onChange(of: focused) { _, now in
+            // Back to the words: the tray gives its place to the keyboard.
+            if now, choosing, place == .tray { withAnimation(calm) { choosing = false } }
+        }
+        .onChange(of: choosing) { _, now in
+            // Done, however it was done: the words and the keyboard are there as they were left.
+            if !now { focused = true }
         }
         .onChange(of: text) { old, now in
             // The draft's words going in on appear are not a paste, so that one change is skipped.
@@ -91,47 +135,145 @@ struct NewChatSheet: View {
         }
     }
 
-    private var placeholder: String {
-        let providers = providersOf(controls)
-        if let chosen = providers.first(where: { $0.id == picks.provider }) { return "What should \(chosen.name) start with?" }
-        return providers.count <= 1 || providers.allSatisfy({ $0.id == "claude" }) ? "What should Claude do?" : "What should the agent work on?"
+    private var placeholder: String { newChatPlaceholder(picks, controls: controls, project: project?.id) }
+
+    private var calm: Animation? { reduceMotion ? nil : .smooth(duration: 0.25) }
+
+    // MARK: What it runs on
+
+    private var panel: NewChatPanel { newChatPanel(picks, controls: controls, project: project?.id, features: features) }
+
+    private var choices: some View {
+        RunsOnChoices(panel: panel) { pick in
+            withAnimation(calm) { picks = picks.choosing(pick, controls: controls, project: project?.id) }
+        }
+    }
+
+    private var choicesSheet: some View {
+        NavigationStack {
+            ScrollView {
+                choices.padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            .navigationTitle("Runs on")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { done }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private var done: some View {
+        Button { withAnimation(calm) { choosing = false } } label: {
+            Text("Done")
+                .font(.lantern(.body).weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+    }
+
+    private var choicesHeader: some View {
+        HStack {
+            Text("Runs on")
+                .font(.lantern(.body).weight(.semibold))
+                .foregroundStyle(theme.ink)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($readingChoices)
+            Spacer()
+            done
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.accentInk)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    /// The choices where the keyboard was, under the chips, so the chip that says what will run stays in sight.
+    private var tray: some View {
+        VStack(spacing: 4) {
+            Divider()
+            choicesHeader
+            ScrollView {
+                choices.padding(.horizontal, 16).padding(.bottom, 16)
+            }
+        }
+        .frame(height: min(460, height * 0.53))
+        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        .onAppear { readingChoices = true }
+        .accessibilityAction(.escape) { withAnimation(calm) { choosing = false } }
+    }
+
+    /// The same from the chip, on an iPad.
+    private var popover: some View {
+        VStack(spacing: 4) {
+            choicesHeader.padding(.top, 8)
+            ViewThatFits(in: .vertical) {
+                choices.padding(16)
+                ScrollView { choices.padding(16) }
+            }
+        }
+        .frame(width: 380)
+        .frame(maxHeight: 600)
     }
 
     // MARK: Over the keyboard
 
     private func tools(_ start: NewChatStart) -> some View {
-        let controlled = features.contains("controls") && controls != nil
-        return VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             // The held pastes and code as cards: tap one to read it all, × to take it off.
             if !held.isEmpty {
                 HeldCards(held: $held, inset: 16)
             }
-            // The chips the full width, scrolling past the sheet's edge when they don't all fit.
-            ScrollView(.horizontal, showsIndicators: false) {
+            if textSize.isAccessibilitySize {
+                // What will run on a line of its own, then one line of chips that scrolls, with Send beside it: all of them
+                // stacked would take the whole screen.
+                if hasRunsOn { runsOnChip(start).padding(.horizontal, 16) }
                 HStack(spacing: 8) {
-                    projectChip
-                    if controlled {
-                        runsOnChip(start)
-                        modeChip(start)
-                        if features.contains("workflow") { flowChip }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) { chips(start) }
+                            .padding(.leading, 16)
                     }
+                    send.padding(.trailing, 16)
                 }
-                .padding(.horizontal, 16)
+            } else {
+                // All in sight, onto a second line when they don't fit one.
+                FlowLayout(spacing: 8) { chips(start) }
+                    .padding(.horizontal, 16)
+                HStack(alignment: .center, spacing: 14) {
+                    noteText(start)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    send
+                }
+                .padding(.leading, 20)
+                .padding(.trailing, 16)
             }
-            HStack(alignment: .center, spacing: 14) {
-                Text(note(start, controlled: controlled))
-                    .font(.lantern(.footnote))
-                    .foregroundStyle(saidWhy && start.note != nil ? theme.ink2 : theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .animation(.smooth(duration: 0.2), value: picks.permissions)
-                send
-            }
-            .padding(.leading, 20)
-            .padding(.trailing, 16)
+            if choosing, place == .tray { tray }
         }
         .padding(.top, 10)
-        .padding(.bottom, 10)
+        .padding(.bottom, choosing && place == .tray ? 0 : 10)
+        // The bar over the keyboard stops growing where it would leave no room for the words, as the system's own bars do.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+    }
+
+    private var controlled: Bool { features.contains("controls") && controls != nil }
+    /// There is something to choose about what it runs on.
+    private var hasRunsOn: Bool { controlled && !panel.isEmpty }
+
+    @ViewBuilder private func chips(_ start: NewChatStart) -> some View {
+        projectChip
+        if controlled {
+            modeChip(start)
+            if features.contains("workflow") { flowChip }
+        }
+        // Last: its words are the longest and change as choices are made, so it takes the next line without moving the others.
+        if hasRunsOn, !textSize.isAccessibilitySize { runsOnChip(start) }
+    }
+
+    private func noteText(_ start: NewChatStart) -> some View {
+        Text(note(start, controlled: controlled))
+            .font(.lantern(.footnote))
+            .foregroundStyle(saidWhy && start.note != nil ? theme.ink2 : theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .animation(.smooth(duration: 0.2), value: picks.permissions)
     }
 
     /// Under the words: why Auto can't be had (once asked), else what Ask or Auto means for this chat.
@@ -176,61 +318,18 @@ struct NewChatSheet: View {
     }
 
     private func runsOnChip(_ start: NewChatStart) -> some View {
-        let providers = providersOf(controls)
-        let chosen = providers.first { $0.id == picks.provider }
-        let accounts = newChatAccounts(controls, provider: picks.provider, features: features)
-        let models = newChatModels(controls, provider: picks.provider, features: features)
-        let picked = models.first { $0.value == picks.model }
-        let presets = (chosen?.presets ?? true) ? controls?.presets ?? [] : []
-        return Menu {
-            if providers.count > 1 {
-                Picker("Runs on", selection: Binding(get: { picks.provider }, set: { picks = picks.choosingProvider($0, controls: controls) })) {
-                    Text("Project's own").tag(String?.none)
-                    ForEach(providers, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-                }
-                .pickerStyle(.inline)
-            }
-            if !accounts.isEmpty {
-                Picker("Claude account", selection: Binding(get: { picks.account }, set: { picks.account = $0 })) {
-                    Text("Default").tag(String?.none)
-                    ForEach(accounts, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-                }
-                .pickerStyle(.inline)
-            }
-            if !models.isEmpty {
-                Section("Model") {
-                    modelPicker(Array(models.prefix(6)), own: true)
-                    if models.count > 6 {
-                        Menu("Older models") { modelPicker(Array(models.dropFirst(6)), own: false) }
-                    }
-                }
-            }
-            if let picked, !picked.effortLevels.isEmpty {
-                Picker("Effort", selection: Binding(get: { picks.effort }, set: { picks.effort = $0 })) {
-                    Text("Default").tag(String?.none)
-                    ForEach(picked.effortLevels, id: \.self) { Text(effortLabel($0)).tag(Optional($0)) }
-                }
-                .pickerStyle(.menu)
-            }
-            if !presets.isEmpty {
-                Picker("Presets: a model for each role", selection: Binding(get: { picks.preset }, set: { picks = picks.choosingPreset($0) })) {
-                    Text("None").tag(String?.none)
-                    ForEach(presets, id: \.id) { Text($0.name).tag(Optional($0.id)) }
-                }
-                .pickerStyle(.inline)
-            }
+        Button {
+            if place == .tray, !choosing { focused = false }
+            withAnimation(calm) { choosing.toggle() }
         } label: {
-            Chip(icon: "gauge.with.dots.needle.67percent", dot: nil, label: start.modelLabel, menu: true)
+            Chip(icon: nil, dot: nil, label: start.modelLabel, menu: true, on: choosing, open: choosing)
         }
-        .accessibilityLabel("Runs on: \(start.summary)")
-    }
-
-    private func modelPicker(_ models: [RemoteModel], own: Bool) -> some View {
-        Picker("Model", selection: Binding(get: { picks.model }, set: { picks = picks.choosingModel($0) })) {
-            if own { Text(projectRunLabel(controls, project?.id) ?? "Project's own").tag(String?.none) }
-            ForEach(models, id: \.value) { Text($0.name).tag(Optional($0.value)) }
+        .buttonStyle(.plain)
+        .popover(isPresented: open(in: .popover), arrowEdge: .bottom) {
+            popover.presentationCompactAdaptation(.popover).themed()
         }
-        .pickerStyle(.inline)
+        .accessibilityLabel("Runs on: \(start.modelLabel)")
+        .accessibilityHint("Chooses the agent and the model")
     }
 
     private func modeChip(_ start: NewChatStart) -> some View {
@@ -313,10 +412,16 @@ struct NewChatSheet: View {
         problem = nil
         let list: [RemoteProject]
         #if DEBUG
+            if let stand {
+                controls = stand.controls
+                finish(stand.projects)
+                return
+            }
             if Fixture.requested != nil {
-                controls = Fixture.controls
+                controls = Fixture.newChatControls
                 list = Fixture.projects
                 finish(list)
+                stage()
                 return
             }
         #endif
@@ -327,6 +432,29 @@ struct NewChatSheet: View {
         controls = try? await model.sync.controls()
         finish(list)
     }
+
+    #if DEBUG
+        /// `-fixture newchat -at runs` (the choices open), `runs-effort`, `runs-codex`, `runs-preset`, `runs-other` (Claude
+        /// chosen on a project that runs elsewhere), `runs-old` (an older Mac) and `runs-many`; `closed-…` leaves them shut.
+        private func stage() {
+            guard let at = Fixture.at, at.hasPrefix("runs") || at.hasPrefix("closed") else { return }
+            let picked: [NewChatPick] = switch at.split(separator: "-").dropFirst().first.map(String.init) {
+            case "effort": [.model("claude-opus-5-5"), .effort("high")]
+            case "codex": [.agent("codex")]
+            case "preset": [.preset("max")]
+            case "other": [.agent("claude")]
+            default: []
+            }
+            for pick in picked { picks = picks.choosing(pick, controls: controls, project: project?.id) }
+            Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                text = "Fix the flaky sign-in test in fuelfox and say why it failed"
+                if at.hasPrefix("closed") { return }
+                if place == .tray { focused = false }
+                choosing = true
+            }
+        }
+    #endif
 
     private func finish(_ list: [RemoteProject]) {
         let sorted = list.map { ProjectChoice(id: $0.id, name: $0.name) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -347,7 +475,10 @@ private struct Chip: View {
     let label: String
     let menu: Bool
     var on = false
+    /// Its choices are showing: the chevron turns over.
+    var open = false
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         HStack(spacing: 6) {
@@ -357,17 +488,21 @@ private struct Chip: View {
             if let icon {
                 Image(systemName: icon).font(.system(size: 13, weight: .semibold))
             }
-            Text(label).lineLimit(1)
+            Text(label).lineLimit(textSize.isAccessibilitySize ? 2 : 1)
             if menu {
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(theme.faint)
             }
         }
         .font(.lantern(.callout).weight(.semibold))
         .foregroundStyle(on ? theme.accentInk : theme.ink)
         .padding(.horizontal, 14)
-        .frame(height: 38)
+        .padding(.vertical, 6)
+        .frame(minHeight: 38)
         .background(on ? theme.accentSoft : theme.surface, in: Capsule())
         .overlay(Capsule().strokeBorder(on ? theme.accent.opacity(0.5) : theme.line, lineWidth: 1))
-        .contentShape(Capsule())
+        // 44 to the finger, drawn no taller.
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .padding(.vertical, -3)
     }
 }

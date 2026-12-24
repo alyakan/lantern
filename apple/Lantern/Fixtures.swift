@@ -351,6 +351,20 @@
             runs: [RemoteProjectRun(folder: nil, model: "Opus 5.5", provider: "claude")]
         )
 
+        /// New chat's choices: more agents than a chat's own sheet shows. `-at …-other`: a project that runs on Antigravity;
+        /// `-at …-old`: an older Mac, with presets only; `-at …-many`: more models than are listed at once.
+        static var newChatControls: Controls {
+            var made = controls
+            let at = at ?? ""
+            if at.hasSuffix("-old") { return Controls(allowAuto: true, presets: controls.presets) }
+            made.providers?.append(RemoteProvider(auto: false, id: "antigravity", name: "Antigravity", presets: false))
+            if at.contains("-other") { made.runs = [RemoteProjectRun(folder: nil, model: "gemini-4-neon", provider: "antigravity")] }
+            if at.contains("-many") {
+                made.models?[0].models += ["4.6", "4.5", "4.1", "4"].map { RemoteModel(effortLevels: ["low", "high"], name: "Opus \($0)", value: "claude-opus-\($0.replacingOccurrences(of: ".", with: "-"))") }
+            }
+            return made
+        }
+
         /// What the made-up chat's provider can do.
         static var configuration: ConversationConfiguration { ConversationConfiguration(
             capabilities: Capabilities(canLeadTeam: true, modelSwitchable: true, phoneApprovals: true, reportsCostUsd: true, supportsAdvisor: true, supportsAutoMode: true,
