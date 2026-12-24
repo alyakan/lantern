@@ -261,6 +261,20 @@ describe("a thread open beside its chat", () => {
     await waitFor(() => expect(sent("respond_permission").map((a) => [a.requestId, a.allow])).toEqual([["perm-lead", false]]));
   });
 
+  it("applies a preset edited from a thread's box to that thread, not to the chat beside it", async () => {
+    localStorage.setItem("settings.harnessBySession", JSON.stringify({ c0ffee: "thrifty", "9b7e01": "thrifty" }));
+    const { sent, slotOf } = await launch();
+    const pane = await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const own = slotOf("9b7e01");
+    fireEvent.click(pane.querySelector<HTMLElement>(".model-button")!);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Edit presets/ }));
+    const settings = await screen.findByRole("dialog", { name: "Settings", hidden: true });
+    fireEvent.click(within(settings).getByRole("button", { name: /^Thrifty/, hidden: true }));
+    fireEvent.change(within(settings).getByRole("combobox", { name: "Effort", hidden: true }), { target: { value: "max" } });
+    await waitFor(() => expect(sent("apply_preset").map((a) => [a.slot, a.effort])).toEqual([[own, "max"]]));
+  });
+
   it("is never on both sides: switching to the thread itself leaves only the chat", async () => {
     const { slotOf } = await launch();
     await openThread();

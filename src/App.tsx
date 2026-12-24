@@ -3216,6 +3216,16 @@ export default function App() {
   const [guideAt, setGuideAt] = useState<GuideKey | null>(null);
   const [settingsAt, setSettingsAt] = useState<SettingsTab | null>(null);
   useAction("settings", () => setSettingsAt(settingsAt ?? "general"));
+  // The chat whose box Settings was opened from, which a thread's beside its chat has of its own: what is done there is for
+  // that chat. Null: the chat on screen.
+  const [settingsFrom, setSettingsFrom] = useState<string | null>(null);
+  const openSettingsFrom = (slot: string, tab: SettingsTab) => {
+    setSettingsFrom(slot);
+    setSettingsAt(tab);
+  };
+  useEffect(() => {
+    if (settingsAt === null) setSettingsFrom(null);
+  }, [settingsAt]);
   // The disk scan: a panel like Settings, from the title bar's Storage button (or the palette), for the whole app. Claude's
   // suggestions on it wear a dot on the button.
   const [storageOpen, setStorageOpen] = useState(false);
@@ -3860,7 +3870,7 @@ export default function App() {
         options: isGateway(provider) ? modelOptionsFor(listingOf(provider)?.models ?? [], providerName(provider), true) : provider === CLAUDE || s.models.length > 0 ? s.models : modelOptionsFor(listingOf(provider)?.models ?? [], providerName(provider)),
       }}
       effort={{ chosen: settingsFor(slot).effort, onChoose: (next) => changeEffort(next, slot) }}
-      preset={s.folder ? { presets, chosen: presetOf(slot).id, onChoose: (id) => switchPreset(findPreset(presets, id), slot), onEdit: () => setSettingsAt("preset") } : undefined}
+      preset={s.folder ? { presets, chosen: presetOf(slot).id, onChoose: (id) => switchPreset(findPreset(presets, id), slot), onEdit: () => openSettingsFrom(slot, "preset") } : undefined}
       usage={{ used: s.contextUsed, window: windowOf(s, windows), lastTurnMs: lastTurn?.type === "turn" ? lastTurn.durationMs : null, session: { cost: s.sessionCost, tokens: s.sessionTokens }, actions: s.folder && s.mode !== "steps" ? { onCompact: () => void api.conversationAction(slot, "compact").catch((e) => to(slot)({ type: "failed", text: errText(e) })), onClear: () => clearChat(slot), ...(holdsAgents(slot) ? {} : { onFresh: () => continueFresh(slot) }) } : undefined }}
       queue={{ items: s.queued, set: (items) => to(slot)({ type: "queue_set", items }), clicks: s.clicks, resend: s.resend, heldUntil: queueWaitsFor(slot), sendClick: (text) => clickIn(slot, text) }}
       pendingSwitch={
@@ -3873,7 +3883,7 @@ export default function App() {
       skillIndex={skillIndexBy[slot] ?? NO_SKILLS}
       findFiles={s.folder ? (query) => api.findFiles(slot, query) : undefined}
       mcpIssues={mcpIssues[slot]}
-      onOpenSettings={() => setSettingsAt("mcp")}
+      onOpenSettings={() => openSettingsFrom(slot, "mcp")}
       draft={{
         initial: drafts.current[slot] ?? "",
         save: (text) => {
@@ -3931,6 +3941,9 @@ export default function App() {
       }
     : null;
   const paneState = paneThread ? chats.slots[paneThread] : null;
+  // What Settings acts on (see `settingsFrom`); undefined once the thread it was opened from is gone.
+  const settingsSlot = settingsFrom ?? active;
+  const settingsChat = settingsFrom ? chats.slots[settingsFrom] : state;
   const paneNode = goneThread ? (
     <GoneThreadPane
       key={goneThread}
@@ -4219,7 +4232,7 @@ export default function App() {
         </div>
         <SettingsView
           open={settingsAt}
-          provider={state.provider}
+          provider={settingsChat?.provider ?? state.provider}
           providers={providers.list
             .filter((p) => p.id !== CLAUDE)
             .map((p) => ({
@@ -4237,13 +4250,13 @@ export default function App() {
                 : undefined,
             }))}
           onClose={() => setSettingsAt(null)}
-          slot={state.folder ? active : null}
-          live={state.status === "idle" || state.status === "running"}
-          mcpTools={state.mcpTools}
-          mcpIssues={(mcpIssues[active] ?? []).map((i) => `${i.name} ${i.problem}`)}
-          commands={state.commands}
-          onCommands={(commands) => dispatch({ type: "ui_event", event: { kind: "commands", commands } })}
-          onRestartChat={() => restart(active, state.mode)}
+          slot={settingsChat?.folder ? settingsSlot : null}
+          live={settingsChat?.status === "idle" || settingsChat?.status === "running"}
+          mcpTools={settingsChat?.mcpTools ?? []}
+          mcpIssues={(mcpIssues[settingsSlot] ?? []).map((i) => `${i.name} ${i.problem}`)}
+          commands={settingsChat?.commands ?? []}
+          onCommands={(commands) => to(settingsSlot)({ type: "ui_event", event: { kind: "commands", commands } })}
+          onRestartChat={() => settingsChat && restart(settingsSlot, settingsChat.mode)}
           prChecks={{ folders: prFolders, saved: prSettings, onChange: (folder, setting) => setPrSettings({ ...prSettings, [folder]: setting }) }}
           linear={{
             folders: prFolders,
@@ -4295,9 +4308,10 @@ export default function App() {
             saved: presets.slice(1),
             onSave: (next) => {
               setSavedPresets(next);
-              // The chat on screen runs its preset as edited (when it's not in the middle of a turn).
-              const mine = next.find((h) => h.id === presetOf(active).id);
-              if (mine && state.folder && state.status === "idle" && JSON.stringify(settingsFor(active, mine)) !== JSON.stringify(settingsFor(active))) switchPreset(mine);
+              // The chat this was opened for runs its preset as edited (when it's not in the middle of a turn). One that is gone
+              // by now gets nothing: never the chat on screen in its place.
+              const mine = next.find((h) => h.id === presetOf(settingsSlot).id);
+              if (mine && settingsChat?.folder && settingsChat.status === "idle" && JSON.stringify(settingsFor(settingsSlot, mine)) !== JSON.stringify(settingsFor(settingsSlot))) switchPreset(mine, settingsSlot);
             },
             folder: state.folder,
             folderDefault: state.folder ? (presetByFolder[state.folder] ?? DEFAULT_HARNESS) : DEFAULT_HARNESS,
