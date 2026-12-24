@@ -223,5 +223,7 @@ struct ThreadAskStack: View {
         }
         .accessibilityAction(named: "Next card") { go(to: at + 1) }
         .accessibilityAction(named: "Previous card") { go(to: at - 1) }
+        // The words alone: a drag still moves the deck, and a hold on them never presses the card's button.
+        .copies([("Copy", ask.copyText)], margin: 10)
     }
 }

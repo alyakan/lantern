@@ -435,24 +435,29 @@ private struct PromptCard: View {
     }
 
     private func open(_ view: PromptView) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let card = cardText(item.toolName, item.input)
+        return VStack(alignment: .leading, spacing: 8) {
             Text(view.tag.uppercased())
                 .font(.lantern(.caption).weight(.bold))
                 .tracking(0.6)
                 .foregroundStyle(theme.accentInk)
+            // The words, not the card: what is under them swipes and taps.
             Text(view.title)
                 .font(.lantern(.body).weight(.semibold))
                 .foregroundStyle(theme.ink)
+                .copies([("Copy", view.title), ("Copy Card", card)], margin: 10)
             if let detail = view.detail {
                 Text(detail)
                     .font(view.kind == .allow && approvalOf(item.toolName, item.input) == nil ? .lantern(.mono) : .lantern(.callout))
                     .foregroundStyle(theme.ink2)
                     .lineLimit(4)
+                    .copies([("Copy", detail), ("Copy Card", card)], margin: 10)
             }
             if view.kind == .question, view.questions.count == 1, let q = view.questions.first, !q.multiSelect {
                 VStack(spacing: 8) {
                     ForEach(q.options, id: \.label) { option in
                         choice(option.label, primary: false) { await go(true, [(q.question, option.label)]) }
+                            .copies([("Copy Option", option.description.isEmpty ? option.label : "\(option.label): \(option.description)"), ("Copy Card", card)])
                     }
                 }
                 .padding(.top, 4)
@@ -549,6 +554,7 @@ private struct PromptCard: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .copies([("Copy Card", cardText(item.toolName, item.input))])
     }
 }
 
@@ -573,6 +579,7 @@ private struct DesktopCard: View {
         .padding(12)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
+        .copies([("Copy", item.what)])
     }
 }
 

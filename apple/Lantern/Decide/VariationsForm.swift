@@ -75,6 +75,7 @@ struct VariationsForm: View {
                     Text(view.versions[draft.shown].note).font(.lantern(.callout)).foregroundStyle(theme.muted)
                 }
             }
+            .copies([("Copy", [view.versions[draft.shown].label, view.versions[draft.shown].note].filter { !$0.isEmpty }.joined(separator: "\n"))], margin: 10)
 
             if let point = draft.point {
                 HStack(spacing: 6) {

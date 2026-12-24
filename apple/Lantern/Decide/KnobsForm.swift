@@ -108,6 +108,7 @@ struct KnobsForm: View {
             Text(view.instructions).font(.lantern(.callout)).foregroundStyle(theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+        .copies([("Copy", view.instructions)], margin: 10)
     }
 
     /// The app's screen as it is now, in a frame that keeps the phone's own shape; a quiet sheen while it comes, a line if it didn't.
@@ -160,15 +161,19 @@ struct KnobsForm: View {
         let animation = current
         return VStack(alignment: .leading, spacing: 6) {
             if steps.count > 1 { pager }
-            if !animation.name.isEmpty {
-                Text(animation.name).font(.lantern(.heading).weight(.semibold)).foregroundStyle(theme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+            // The words alone, not the pager's chevrons.
+            VStack(alignment: .leading, spacing: 6) {
+                if !animation.name.isEmpty {
+                    Text(animation.name).font(.lantern(.heading).weight(.semibold)).foregroundStyle(theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if !animation.watch.isEmpty {
+                    Text("Watch \(Self.finished(animation.watch)).")
+                        .font(.lantern(.callout)).foregroundStyle(theme.ink2).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if !animation.watch.isEmpty {
-                Text("Watch \(Self.finished(animation.watch)).")
-                    .font(.lantern(.callout)).foregroundStyle(theme.ink2).fixedSize(horizontal: false, vertical: true)
-            }
+            .copies([("Copy", [animation.name, animation.watch].filter { !$0.isEmpty }.joined(separator: "\n"))], margin: 10)
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: step)
     }

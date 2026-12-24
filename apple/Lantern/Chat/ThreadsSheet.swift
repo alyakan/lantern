@@ -459,6 +459,9 @@ struct ThreadsSheet: View {
         .buttonStyle(.plain)
         .listRowBackground(theme.raised)
         .contextMenu {
+            if waits, let asks = e.asks {
+                Button("Copy Question", systemImage: "doc.on.doc") { UIPasteboard.general.string = asks }
+            }
             if mayResolve, resolvable {
                 if e.resolved {
                     Button("Reopen", systemImage: "arrow.uturn.backward") { resolve(e, false) }
@@ -477,6 +480,11 @@ struct ThreadsSheet: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            if waits, let asks = e.asks {
+                Button("Copy Question") { UIPasteboard.general.string = asks }
+            }
+        }
         .accessibilityHint(waits ? "Opens this thread to answer it" : "Opens this thread")
         .accessibilityAction(named: e.resolved ? "Reopen" : "Resolve") { if mayResolve, resolvable { resolve(e, !e.resolved) } }
     }
