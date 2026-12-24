@@ -161,9 +161,13 @@ public struct NewChatStart: Equatable, Sendable {
     public var choice: StartChoice
     /// Why Auto can't be had here (the Mac's setting, or an agent without it), or nil.
     public var note: String?
-    /// The chip's words, what will run: the agent (when there is more than one), the account, and the model with its effort, the
-    /// preset, or the usual one.
+    /// What will run, said whole (VoiceOver's): the agent (when there is more than one), the account, and the model with its
+    /// effort, the preset, or the usual one.
     public var modelLabel: String
+    /// The same on the button, at a glance: the model with its effort, or the agent when its model isn't known.
+    public var short: String
+    /// Chosen besides the model, and not to be missed: the account, and Cards.
+    public var besides: String?
 }
 
 /// One row of the panel: what a tap on it chooses, what it says, and whether it is what's chosen.
@@ -185,8 +189,9 @@ public struct NewChatRow: Equatable, Sendable {
 public struct NewChatPanel: Equatable, Sendable {
     public var agents: [NewChatRow] = []
     public var accounts: [NewChatRow] = []
-    /// The usual model first, then the agent's latest; the usual one, a model and a preset are one choice.
+    /// The usual model first, then the agent's latest, four in all; the usual one, a model and a preset are one choice.
     public var models: [NewChatRow] = []
+    /// The agent's other models.
     public var older: [NewChatRow] = []
     public var presets: [NewChatRow] = []
     public var efforts: [NewChatRow] = []
@@ -299,19 +304,21 @@ public func newChatPanel(_ picks: NewChatPicks, controls: Controls?, project: St
     panel.presets = presets.map { NewChatRow(pick: .preset($0.id), title: $0.name, detail: $0.summary.isEmpty ? nil : $0.summary, selected: $0.id == now.preset?.id) }
 
     if !now.models.isEmpty || !panel.presets.isEmpty {
-        let marked = ["This project's usual", now.ownEffort.map { "\(effortLabel($0)) effort" }].compactMap { $0 }.joined(separator: " · ")
+        // Its effort is said where the effort is chosen, or here when it has nowhere else to be (the usual one is a preset).
+        let marked = "This project's usual"
+        let markedWhole = [marked, now.ownEffort.map { "\(effortLabel($0)) effort" }].compactMap { $0 }.joined(separator: " · ")
         var listed = now.models.map { m in
             NewChatRow(pick: .model(m.value), title: m.name, detail: m.value == now.usual?.value ? marked : nil, selected: m.value == now.shown?.value)
         }
         // The usual one has a row of its own only when it isn't one of those (a preset, or a model the phone can't name).
         if now.usual == nil {
-            let usual = NewChatRow(pick: .usual, title: now.own ?? "Your usual model", detail: now.own == nil ? "As set on your Mac" : marked,
+            let usual = NewChatRow(pick: .usual, title: now.own ?? "Your usual model", detail: now.own == nil ? "As set on your Mac" : markedWhole,
                                    selected: now.model == nil && now.preset == nil)
             listed.insert(usual, at: 0)
         }
-        let first = now.usual == nil ? 7 : 6
-        panel.models = Array(listed.prefix(first))
-        panel.older = Array(listed.dropFirst(first))
+        // Four are read at a glance; the rest are a page further.
+        panel.models = Array(listed.prefix(4))
+        panel.older = Array(listed.dropFirst(4))
     }
 
     if let shown = now.shown, !shown.effortLevels.isEmpty {
@@ -356,5 +363,8 @@ public func newChatStart(_ picks: NewChatPicks, controls: Controls?, project: St
     let several = !onlyClaude(controls)
     let what: String? = now.model?.name ?? now.preset?.name ?? now.own ?? (now.agent == nil ? nil : several ? "Usual model" : "Your usual model")
     let label = [several ? now.entry?.name : nil, now.account?.name, what, now.effort.map(effortLabel)].compactMap { $0 }.joined(separator: " · ")
-    return NewChatStart(choice: choice, note: note, modelLabel: label.isEmpty ? "Your usual agent" : label)
+    let named = now.model?.name ?? now.preset.map { "\($0.name) preset" } ?? now.own ?? (several ? now.entry?.name ?? "Your usual agent" : "Your usual model")
+    let besides = [now.account?.name, choice.workflow == .steps ? "Cards" : nil].compactMap { $0 }.joined(separator: " · ")
+    return NewChatStart(choice: choice, note: note, modelLabel: label.isEmpty ? "Your usual agent" : label,
+                        short: [named, now.effort.map(effortLabel)].compactMap { $0 }.joined(separator: " · "), besides: besides.isEmpty ? nil : besides)
 }

@@ -351,17 +351,29 @@
             runs: [RemoteProjectRun(folder: nil, model: "Opus 5.5", provider: "claude")]
         )
 
-        /// New chat's choices: more agents than a chat's own sheet shows. `-at …-other`: a project that runs on Antigravity;
-        /// `-at …-old`: an older Mac, with presets only; `-at …-many`: more models than are listed at once.
+        /// New chat's choices, as many as a Mac in daily use lists: six agents, nine Claude models, three accounts, four presets.
+        /// `-at …-few`: two agents and three models; `…-other`: a project that runs on Antigravity; `…-old`: an older Mac, with
+        /// presets only.
         static var newChatControls: Controls {
             var made = controls
             let at = at ?? ""
             if at.hasSuffix("-old") { return Controls(allowAuto: true, presets: controls.presets) }
-            made.providers?.append(RemoteProvider(auto: false, id: "antigravity", name: "Antigravity", presets: false))
-            if at.contains("-other") { made.runs = [RemoteProjectRun(folder: nil, model: "gemini-4-neon", provider: "antigravity")] }
-            if at.contains("-many") {
-                made.models?[0].models += ["4.6", "4.5", "4.1", "4"].map { RemoteModel(effortLevels: ["low", "high"], name: "Opus \($0)", value: "claude-opus-\($0.replacingOccurrences(of: ".", with: "-"))") }
-            }
+            if at.hasSuffix("-few") { return made }
+            let all = ["low", "medium", "high", "xhigh", "max"]
+            made.accounts = [RemoteAccount(id: "work", name: "Work"), RemoteAccount(id: "personal", name: "Personal")]
+            made.providers? += [("gemini", "Gemini"), ("antigravity", "Antigravity"), ("gateway:deepseek", "DeepSeek"), ("gateway:llama", "llama.cpp")]
+                .map { RemoteProvider(auto: false, id: $0.0, name: $0.1, presets: false) }
+            made.models = [
+                RemoteModels(models: ["opus-5-6", "sonnet-5-6", "haiku-5-5", "fable-5-2", "opus-5-5", "sonnet-5-5", "opus-4-6", "opus-4-5", "sonnet-4-5"].map { id in
+                    let words = id.split(separator: "-")
+                    return RemoteModel(effortLevels: words[0] == "haiku" ? [] : all, name: "\(words[0].capitalized) \(words[1]).\(words[2])", value: "claude-\(id)")
+                }, provider: "claude"),
+                RemoteModels(models: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"].map { RemoteModel(effortLevels: ["low", "medium", "high"], name: $0, value: $0) }, provider: "codex"),
+                RemoteModels(models: ["gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen", "gemini-3.8-flash"].map { RemoteModel(effortLevels: [], name: $0, value: $0) }, provider: "antigravity"),
+            ]
+            made.presets += [RemotePreset(id: "balanced", name: "Balanced", summary: "Sonnet 5.6 · Opus advisor"), RemotePreset(id: "light", name: "Light", summary: "Haiku 5.5 for everything")]
+            made.runs = at.contains("-other") ? [RemoteProjectRun(folder: nil, model: "gemini-4-neon", provider: "antigravity")]
+                : [RemoteProjectRun(effort: "high", folder: nil, model: "Opus 5.6", provider: "claude")]
             return made
         }
 

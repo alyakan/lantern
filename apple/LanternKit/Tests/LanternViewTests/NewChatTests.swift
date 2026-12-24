@@ -260,7 +260,7 @@ struct NewChatAgentWordsTests {
     @Test func anEffortForTheUsualModelTakesThatModelWithIt() {
         var high = mixed()
         high.runs = [RemoteProjectRun(effort: "high", folder: nil, model: "Sonnet 5.5", provider: "claude")]
-        #expect(panel(NewChatPicks(), high).models[1].detail == "This project's usual · High effort")
+        #expect(panel(NewChatPicks(), high).models[1].detail == "This project's usual")
         #expect(panel(NewChatPicks(), high).efforts.map(\.title) == ["Usual: High", "Low", "High"])
         let picks = choose(.effort("low"), on: high)
         #expect(start(picks, high).choice == StartChoice(permissions: .ask, provider: "claude", model: "claude-sonnet-5-5", effort: "low"))
@@ -356,11 +356,25 @@ struct NewChatAgentWordsTests {
         #expect(choose(.agent("claude"), from: picks) == picks)
     }
 
-    @Test func onlyTheFirstSixModelsUntilTheOlderOnesAreOpened() {
+    @Test func onlyFourModelsAndTheRestAPageFurther() {
         let many = (1 ... 8).map { RemoteModel(effortLevels: [], name: "Model \($0)", value: "m\($0)") }
         let p = panel(NewChatPicks(), mixed(models: many))
-        #expect(p.models.count == 7)
-        #expect(p.older.map(\.title) == ["Model 7", "Model 8"])
+        #expect(p.models.count == 4)
+        #expect(p.models.first?.pick == .usual)
+        #expect(p.older.map(\.title) == ["Model 4", "Model 5", "Model 6", "Model 7", "Model 8"])
+    }
+
+    @Test func theButtonNamesTheModelAndOnlyWhatIsUnusualBesidesIt() {
+        #expect(start(NewChatPicks()).short == "Sonnet 5.5")
+        #expect(start(NewChatPicks()).besides == nil)
+        var picks = choose(.effort("high"), from: choose(.model("claude-opus-5-5")))
+        #expect(start(picks).short == "Opus 5.5 · High")
+        picks = choose(.account("w"), from: picks)
+        picks.workflow = .steps
+        #expect(start(picks).besides == "Work · Cards")
+        #expect(start(choose(.preset("max"))).short == "Max preset")
+        // Its model isn't known: the agent is named, never "Usual model".
+        #expect(start(choose(.agent("codex"))).short == "Codex")
     }
 
     @Test func aMacThatDoesntSayWhereAProjectRunsStartsOnYourUsualAgent() {
