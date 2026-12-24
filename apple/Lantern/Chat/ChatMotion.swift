@@ -412,10 +412,31 @@ final class FootTracker {
         if abs(height - inset) > 0.5 { inset = height }
     }
 
-    /// At the foot again, after something other than the reader moved them off it.
-    func backAtTheFoot() {
-        state.jumped()
-        mirror()
+    /// The wait to take a reader who was at the foot back to it, after a turn.
+    @ObservationIgnored private var turning: Task<Void, Never>?
+
+    /// Turning the phone leaves a reader at the foot above it, more so with the keyboard up, which is put away and brought back
+    /// meanwhile (see KeyboardAfterTurn). Once both are done they are taken back.
+    func turned(toFoot scroll: @escaping () -> Void) {
+        guard pinned || turning != nil else { return }
+        turning?.cancel()
+        turning = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1100))
+            guard !Task.isCancelled, let self else { return }
+            turning = nil
+            guard !touched else { return }
+            state.jumped()
+            mirror()
+            scroll()
+        }
+    }
+
+    /// The scroll view's phase. A reader who takes the chat while it waits to go back keeps the place they scroll to.
+    func moved(to new: ScrollPhase) {
+        phase = new
+        guard new == .interacting else { return }
+        turning?.cancel()
+        turning = nil
     }
 
     func arrived(_ plan: ArrivalPlan) -> FootState.Follow {
@@ -489,27 +510,12 @@ private struct FootFollowing: ViewModifier {
     let plan: ArrivalPlan
     @Environment(\.accessibilityReduceMotion) private var reduceSetting
     @Environment(\.verticalSizeClass) private var verticalSize
-    /// The wait to take a reader who was at the foot back to it, after a turn.
-    @State private var turned: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
-            // Turning the phone leaves a reader at the foot above it, more so with the keyboard up, which is put away and brought
-            // back meanwhile (see KeyboardAfterTurn). Once both are done they are taken back.
-            .onChange(of: verticalSize) {
-                guard tracker.pinned || turned != nil else { return }
-                turned?.cancel()
-                turned = Task {
-                    try? await Task.sleep(for: .milliseconds(1100))
-                    guard !Task.isCancelled else { return }
-                    turned = nil
-                    guard !tracker.touched else { return }
-                    tracker.backAtTheFoot()
-                    scrollToFootAtOnce()
-                }
-            }
+            .onChange(of: verticalSize) { tracker.turned { scrollToFootAtOnce() } }
             .onScrollPhaseChange { _, new in
-                tracker.phase = new
+                tracker.moved(to: new)
                 guard new == .idle else { return }
                 // A reply that grew under a fling is followed once the fling has stopped, if the reader is still at the foot. Asked
                 // every time, so that a rest during a glide does not leave the deferral set for a later, unrelated one.

@@ -125,6 +125,20 @@ struct TurnedPhoneTests {
         #expect(try await wait { abs(list.contentOffset.y - foot(list)) < 2 }, "left at \(list.contentOffset.y), foot \(foot(list))")
     }
 
+    /// A finger can't be put on the list from a test, so the tracker is told what the scroll view reports for one.
+    @Test(arguments: [false, true])
+    func aReaderWhoScrollsAsTheyTurnIsNotPulledBack(drags: Bool) async throws {
+        let tracker = FootTracker()
+        var returns = 0
+        tracker.turned { returns += 1 }
+        if drags {
+            // A flick up and let go, all before the turn is over.
+            for phase in [ScrollPhase.tracking, .interacting, .decelerating, .idle] { tracker.moved(to: phase) }
+        }
+        try await Task.sleep(for: .milliseconds(1400))
+        #expect(returns == (drags ? 0 : 1))
+    }
+
     @Test func aReaderFurtherUpIsLeftThere() async throws {
         let window = try await shown()
         defer { close(window) }
