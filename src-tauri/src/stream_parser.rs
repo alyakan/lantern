@@ -367,7 +367,6 @@ impl StreamParser {
         out
     }
 
-    /// A turn's end: what it cost per model (the share since the last result of this process), then the turn itself.
     /// What is still held of text whose whole message never came: the turn ended, or claude did.
     pub fn flush(&mut self) -> Vec<UiEvent> {
         let mut live: Vec<_> = self.live.drain().collect();
@@ -380,6 +379,7 @@ impl StreamParser {
             .collect()
     }
 
+    /// A turn's end: what it cost per model (the share since the last result of this process), then the turn itself.
     fn result(&mut self, v: &Value) -> Vec<UiEvent> {
         let now = Totals::of(v);
         let turn = self.totals.as_ref().and_then(|before| now.turn_since(before));
