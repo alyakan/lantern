@@ -3249,8 +3249,9 @@ export default function App() {
   }, [chats.slots]);
   // With a thread beside the chat, a command for a chat goes to the pane that has the keys (lib/pane.ts). The ways to start
   // work are the chat's alone, as in a thread on its own.
-  const inMain = () => keyPane() === "main";
-  const inSide = () => keyPane() === "side";
+  // (Only a thread on screen takes them: the panel at full width on another tab leaves them with the chat.)
+  const inSide = () => keyPane() === "side" && !!paneShown;
+  const inMain = () => !inSide();
   useAction("work-build", () => pickFlavour("build"), workReady, undefined, inMain);
   useAction("work-review-pr", () => setPrPicker(true), workReady, undefined, inMain);
   useAction("work-debug", () => pickFlavour("debug"), workReady, undefined, inMain);

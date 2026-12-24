@@ -293,6 +293,20 @@ describe("commands and files with a thread open beside its chat", () => {
     expect(screen.getByRole("option", { name: /Permissions: (Ask|Auto)/ }).textContent).toContain("Login form");
   });
 
+  it("keeps the chat's commands with the panel at full width on another tab", async () => {
+    const { slotOf } = await launch();
+    await waitFor(() => expect(slotOf("c0ffee")).toBeTruthy());
+    const { availableActions, runAction } = await import("./lib/actions");
+    const offered = () => availableActions().map((a) => a.id);
+    act(() => void runAction("pane-tab-1"));
+    await screen.findByRole("button", { name: "Full width" });
+    const before = offered().filter((id) => id === "ship-it" || id.startsWith("work-"));
+    expect(before).toContain("ship-it");
+    fireEvent.click(screen.getByRole("button", { name: "Full width" }));
+    expect(document.querySelector(".split.wide")).not.toBeNull();
+    expect(offered().filter((id) => id === "ship-it" || id.startsWith("work-"))).toEqual(before);
+  });
+
   it("opens a file from the thread's pane in the Files tab, from the thread's own folder, with the way back", async () => {
     const { sent, slotOf } = await launch();
     const pane = await openThread();
