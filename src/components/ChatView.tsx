@@ -13,8 +13,9 @@ import { RestoreDialog } from "./RestoreDialog";
 import { api, type RestoreResult } from "../api";
 import { restoredFiles, restoreSummary, undoRestoreSummary, useRestorePoints } from "../lib/restorePoint";
 import { sinceLabel } from "../lib/revert";
-import { PaneContext, stillLeaving, useInKeyPane } from "../lib/pane";
+import { escapeSpent, PaneContext, somethingOver, useInKeyPane } from "../lib/pane";
 import { PlanCard, Since } from "./PlanCard";
+import { ALLOW_ARRIVE_MS } from "./PermissionCard";
 
 /** How long after the reader's last wheel, touch or key a scroll still counts as theirs (a trackpad's glide goes on after the fingers lift). */
 const READER_WINDOW_MS = 600;
@@ -271,12 +272,17 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   // A thread beside its chat has its checklist in the conversation and says how long the turn has run. Escape there only
   // goes back to the list (ThreadPane), and never denies.
   const beside = useContext(PaneContext) === "side";
-  denyNow.current = !beside && pending.length === 1 ? () => handlers.onDecide(pending[0].id, false) : null;
+  const alone = !beside && pending.length === 1 ? pending[0].id : null;
+  denyNow.current = alone ? () => handlers.onDecide(alone, false) : null;
+  // When that request came into sight. An Escape pressed just after was on its way before it (as for ⌘⏎, PermissionCard).
+  const arrived = useRef<{ id: string; at: number } | null>(null);
+  if ((arrived.current?.id ?? null) !== alone) arrived.current = alone ? { id: alone, at: Date.now() } : null;
   const mine = useInKeyPane();
   const turnAt = beside ? lastOf(state.items, (it) => it.type === "user" && !it.midTurn) : undefined;
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.repeat || stillLeaving() || e.defaultPrevented || !denyNow.current || !mine()) return;
+      if (e.key !== "Escape" || e.repeat || escapeSpent() || e.defaultPrevented || !denyNow.current || !mine()) return;
+      if (Date.now() - arrived.current!.at < ALLOW_ARRIVE_MS) return;
       // Only from the chat itself (with the request docked where its box is), its empty box, or nowhere in particular (the
       // page): never from another pane's editor, a field with words in it, or anything open over the chat.
       const t = e.target instanceof HTMLElement ? e.target : null;
@@ -284,7 +290,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
       const emptyBox = t?.tagName === "TEXTAREA" && !!t.closest(".composer") && (t as HTMLTextAreaElement).value === "";
       const inChat = !!t && (!!wrap.current?.contains(t) || !!t.closest(".permission-dock")) && !t.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
       if (!(page || emptyBox || inChat)) return;
-      if (document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"]')) return;
+      if (somethingOver()) return;
       e.preventDefault();
       denyNow.current();
     };

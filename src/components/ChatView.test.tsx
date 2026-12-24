@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { initialState, type ChatItem } from "../store";
 import { recallScroll } from "../lib/scrollMemory";
 import { ChatView } from "./ChatView";
+import { ALLOW_ARRIVE_MS } from "./PermissionCard";
 
 const items: ChatItem[] = [
   { type: "user", id: "u1", text: "Add retries" },
@@ -108,6 +109,17 @@ describe("ChatView", () => {
   describe("a card waiting for an answer", () => {
     const waiting: ChatItem[] = [...items, { type: "permission", id: "p1", toolName: "Bash", input: { command: "rm -rf build" }, decision: null }];
     const running = { ...initialState, status: "running" as const, folder: "/p", items: waiting };
+    afterEach(() => {
+      vi.useRealTimers();
+      // Whatever the last test's Escape was for, this one's presses are their own.
+      fireEvent.pointerDown(document.body);
+    });
+    /** The chat with its request long enough in sight for Escape to answer it. */
+    const seen = (onDecide: (id: string, allow: boolean) => void) => {
+      vi.useFakeTimers();
+      render(<ChatView front state={running} onDecide={onDecide} onOpenFile={() => {}} />);
+      act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS));
+    };
 
     it("says the chat waits for you, with no spinner, instead of that Claude is thinking", () => {
       const { container } = render(<ChatView front state={running} onDecide={() => {}} onOpenFile={() => {}} />);
@@ -117,7 +129,7 @@ describe("ChatView", () => {
 
     it("is denied by Escape in the chat in front, never allowed, and not while typing or in a dialog", () => {
       const onDecide = vi.fn();
-      render(<ChatView front state={running} onDecide={onDecide} onOpenFile={() => {}} />);
+      seen(onDecide);
       // The chat's own box, as the window has it.
       const composer = document.createElement("div");
       composer.className = "composer";
@@ -133,6 +145,8 @@ describe("ChatView", () => {
       fireEvent.keyDown(window, { key: "Escape" });
       expect(onDecide).not.toHaveBeenCalled();
       dialog.remove();
+      // That press was the dialog's: something else is done before the next one counts.
+      fireEvent.pointerDown(box);
       box.value = "";
       fireEvent.keyDown(box, { key: "Escape" });
       expect(onDecide).toHaveBeenCalledWith("p1", false);
@@ -143,7 +157,7 @@ describe("ChatView", () => {
 
     it("isn't denied by the Escape that closes its Always allow… menu, or one pressed in another pane's editor", () => {
       const onDecide = vi.fn();
-      render(<ChatView front state={running} onDecide={onDecide} onOpenFile={() => {}} />);
+      seen(onDecide);
       fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
       fireEvent.keyDown(document.body, { key: "Escape" });
       expect(screen.queryByRole("button", { name: /^Always allow/, expanded: true })).toBeNull();
@@ -156,6 +170,49 @@ describe("ChatView", () => {
       fireEvent.keyDown(hidden, { key: "Escape" });
       expect(onDecide).not.toHaveBeenCalled();
       editor.remove();
+    });
+
+    it("isn't denied by an Escape already on its way as the request comes in", () => {
+      vi.useFakeTimers();
+      const onDecide = vi.fn();
+      const view = (state: typeof running) => <ChatView front state={state} onDecide={onDecide} onOpenFile={() => {}} />;
+      const { rerender } = render(view({ ...running, items }));
+      act(() => vi.advanceTimersByTime(5000));
+      rerender(view(running));
+      fireEvent.keyDown(window, { key: "Escape" });
+      act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS - 1));
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onDecide).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(1));
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onDecide).toHaveBeenCalledWith("p1", false);
+    });
+
+    it("spends an Escape on whatever it closed, so a second press denies nothing", () => {
+      const onDecide = vi.fn();
+      seen(onDecide);
+      for (const role of ["menu", "dialog", "alertdialog"]) {
+        const over = document.createElement("div");
+        over.setAttribute("role", role);
+        // Closed by its own handler, before the chat hears the press.
+        over.addEventListener("keydown", () => over.remove());
+        document.body.appendChild(over);
+        fireEvent.keyDown(over, { key: "Escape" });
+        fireEvent.keyDown(window, { key: "Escape" });
+        expect(onDecide, role).not.toHaveBeenCalled();
+        fireEvent.keyDown(window, { key: "Shift" });
+      }
+      // Something that isn't any of those, and used the press (a recalled prompt taken back).
+      const field = document.createElement("div");
+      field.addEventListener("keydown", (e) => e.preventDefault());
+      document.body.appendChild(field);
+      fireEvent.keyDown(field, { key: "Escape" });
+      field.remove();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onDecide).not.toHaveBeenCalled();
+      fireEvent.pointerDown(document.body);
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onDecide).toHaveBeenCalledWith("p1", false);
     });
 
     it("isn't answered by Escape from a chat on the canvas, or when two cards wait", () => {

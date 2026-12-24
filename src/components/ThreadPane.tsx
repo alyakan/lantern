@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import type { RestoreResult } from "../api";
 import { ArchitecturePane } from "../lib/architecturePane";
 import { FileLinksProvider } from "../lib/fileLinks";
-import { focusPane, leftByEscape, PaneContext, useSidePaneUp } from "../lib/pane";
+import { focusPane, PaneContext, somethingOver, useSidePaneUp } from "../lib/pane";
 import { steers } from "../lib/midTurn";
 import { useDismiss } from "../lib/useDismiss";
 import { still } from "../lib/still";
@@ -60,6 +60,8 @@ interface Props {
   actions: PaneActions;
   /** The thread's own message box. */
   composer: ReactNode;
+  /** A picture is open from that box: it stays until the picture is shut, and then the request takes its place. */
+  viewing?: boolean;
   /** Its setup card, run panel and the like, above the box. */
   extras?: ReactNode;
   onBack: () => void;
@@ -77,7 +79,7 @@ interface Props {
 }
 
 /** A thread open in the side panel, in place of the list of threads: a whole chat with a box of its own, beside its lead's. */
-export function ThreadPane({ slot, state, view, name, proposal, actions, composer, extras, onBack, onOpenFull, onResolve, onShown, takeFocus, briefed = false, pushed, onSettled }: Props) {
+export function ThreadPane({ slot, state, view, name, proposal, actions, composer, viewing = false, extras, onBack, onOpenFull, onResolve, onShown, takeFocus, briefed = false, pushed, onSettled }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [merging, setMerging] = useState(false);
@@ -148,10 +150,9 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
     if (document.querySelector("dialog[open]")) return;
     const emptyBox = t.tagName === "TEXTAREA" && !!t.closest(".composer-box") && t.value === "";
     // Not from a field, nor with something open over the card: that Escape is theirs.
-    const request = !!t.closest(".question-dock-wrap") && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"], .always-menu');
+    const request = !!t.closest(".question-dock-wrap") && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !somethingOver();
     if (!emptyBox && !request) return;
     e.preventDefault();
-    leftByEscape();
     onBack();
   };
 
@@ -239,7 +240,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
                   </div>
                 )}
                 {extras}
-                {docked ? (
+                {docked && !viewing ? (
                   <div className="composer question-dock-wrap">
                     <Docked key={docked.id} docked item={docked} onDecide={handlers.onDecide} />
                   </div>

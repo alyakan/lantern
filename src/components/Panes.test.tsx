@@ -101,7 +101,10 @@ describe("Escape with a second pane", () => {
 
   it("in the thread's empty box never denies the chat's request", () => {
     const deny = vi.fn();
+    vi.useFakeTimers();
     render(<Two main={<ChatView front state={running} onDecide={deny} onOpenFile={() => {}} />} side={box()} />);
+    // Long enough for the request to have been seen.
+    act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS));
     const side = document.querySelector<HTMLTextAreaElement>('[data-pane="side"] textarea')!;
     act(() => side.focus());
     fireEvent.keyDown(side, { key: "Escape" });
@@ -111,6 +114,7 @@ describe("Escape with a second pane", () => {
     fireEvent.pointerDown(document.querySelector('[data-pane="main"]')!);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(deny).toHaveBeenCalledWith("p1", false);
+    vi.useRealTimers();
   });
 });
 

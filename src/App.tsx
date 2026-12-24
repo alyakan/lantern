@@ -405,6 +405,8 @@ export default function App() {
   // How many pictures are on their way to each chat's box, and the box on screen that takes the ones an earlier box was
   // reading.
   const addingBy = useRef<Record<string, number>>({});
+  // The chat whose box has a picture open large (one at most: the viewer is a window over the page).
+  const [viewingIn, setViewingIn] = useState<string | null>(null);
   const boxes = useRef<Record<string, (late: LateDrop) => void>>({});
   // What a drop couldn't add while its chat had no box on screen, for the next one to say.
   const lateNotes = useRef<Record<string, string>>({});
@@ -4086,6 +4088,7 @@ export default function App() {
         },
         note: lateNotes.current[slot],
         noteShown: () => delete lateNotes.current[slot],
+        viewing: (open) => setViewingIn((now) => (open ? slot : now === slot ? null : now)),
         adding: (delta) => (addingBy.current[slot] = (addingBy.current[slot] ?? 0) + delta),
         add: (late) => {
           const box = boxes.current[slot];
@@ -4188,6 +4191,7 @@ export default function App() {
       proposal={state.proposals.find((p) => p.worker === paneThread)}
       actions={paneActions}
       composer={composerFor(paneThread)}
+      viewing={viewingIn === paneThread}
       extras={
         (paneState.banner || paneState.setup || paneState.run || (paneState.autoPaused && paneState.status === "idle")) && (
           <div className="chat-extras">
@@ -4360,7 +4364,7 @@ export default function App() {
                   </ErrorBoundary>
                   {recap && <RecapLine text={recap} />}
                   {chatExtras}
-                  {docked ? (
+                  {docked && viewingIn !== active ? (
                     // Claude's question or approval waits where the message box is, as the Claude app asks: the box comes back
                     // once it is answered.
                     <div className="composer question-dock-wrap">

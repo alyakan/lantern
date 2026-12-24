@@ -65,6 +65,8 @@ const type = (pane: HTMLElement, text: string) => {
 };
 const request = (id: string, command: string) => ({ kind: "permission_requested", request_id: id, tool_name: "Bash", input: { command } });
 const asks = () => within(main()).queryByRole("region", { name: "A thread needs you" });
+/** Long enough for a request to have been seen: an Escape pressed sooner was on its way before it, and denies nothing. */
+const seen = () => act(() => new Promise((r) => setTimeout(r, ALLOW_ARRIVE_MS + 50)));
 
 async function openThread(name = "Login form") {
   const row = async () => screen.queryByRole("button", { name: `Open ${name}` });
@@ -218,6 +220,7 @@ describe("a thread open beside its chat", () => {
     const later = () => act(() => new Promise((r) => setTimeout(r, 60)));
     await emit(lead, request("perm-lead", "npm run lint"));
     await within(main()).findByRole("button", { name: "Allow" });
+    await seen();
     const denied = () => sent("respond_permission").map((a) => [a.slot, a.requestId, a.allow]);
     const escape = (repeat = false) => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape", repeat });
 
@@ -252,6 +255,7 @@ describe("a thread open beside its chat", () => {
     const lead = slotOf("c0ffee");
     await emit(lead, request("perm-lead", "npm run lint"));
     await within(main()).findByRole("button", { name: "Allow" });
+    await seen();
     act(() => box(side()!).focus());
     fireEvent.keyDown(box(side()!), { key: "Escape" });
     await waitFor(() => expect(side()).toBeNull());
@@ -655,6 +659,7 @@ describe("pictures with a thread open beside its chat", () => {
     await waitFor(() => expect(shown(main())).toHaveLength(1));
     await emit(lead, request("perm-lead", "npm run lint"));
     await within(main()).findByRole("button", { name: "Allow" });
+    await seen();
     const viewer = () => document.querySelector("dialog.picture-viewer");
     fireEvent.click(shown(main())[0]);
     await waitFor(() => expect(viewer()).not.toBeNull());
@@ -670,6 +675,42 @@ describe("pictures with a thread open beside its chat", () => {
     fireEvent.keyDown(thumbnail, { key: "Shift" });
     fireEvent.keyDown(thumbnail, { key: "Escape" });
     expect(sent("respond_permission")).toMatchObject([{ slot: lead, requestId: "perm-lead" }]);
+  });
+
+  it("denies nothing on a second press after Escape shut a picture's menu", async () => {
+    const { sent, drop, emit, lead } = await opened();
+    await drop(100, "chat.png");
+    type(main(), "look at this");
+    await waitFor(() => expect(shown(main())).toHaveLength(1));
+    await emit(lead, request("perm-lead", "npm run lint"));
+    await within(main()).findByRole("button", { name: "Allow" });
+    await seen();
+    fireEvent.contextMenu(shown(main())[0]);
+    fireEvent.keyDown(await screen.findByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
+  });
+
+  it.each([
+    ["the chat", 100, () => main(), "c0ffee"],
+    ["its thread", 900, () => side()!, "9b7e01"],
+  ])("keeps a picture open from %s's box when a request takes the box's place", async (_, x, pane, chat) => {
+    const { sent, drop, emit, slotOf } = await opened();
+    await drop(x, "waiting.png");
+    const viewer = () => document.querySelector("dialog.picture-viewer");
+    fireEvent.click(within(pane()).getByRole("button", { name: "Open picture 1" }));
+    await waitFor(() => expect(viewer()).not.toBeNull());
+    await emit(slotOf(chat), request("perm-1", "npm run lint"));
+    await seen();
+    expect(viewer()).not.toBeNull();
+    fireEvent.keyDown(viewer()!, { key: "Escape" });
+    await waitFor(() => expect(viewer()).toBeNull());
+    // Now the request has the box's place, and that press was the picture's.
+    await within(pane()).findByRole("button", { name: "Allow" });
+    expect(pane().querySelector(".composer-box")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
   });
 
   it("puts a picture pasted into a pane in that pane's box", async () => {

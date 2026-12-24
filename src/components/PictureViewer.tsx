@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { leftByEscape } from "../lib/pane";
 import type { SentPicture } from "../lib/sentPictures";
 import { swipeReader } from "../lib/swipe";
 import { PictureMenu, type MenuAt } from "./PictureMenu";
@@ -83,12 +82,6 @@ export function PictureViewer({ pictures, names, gone = "Can’t show this pictu
     el.animate([{ transform: now || "none" }, { transform: back }], { ...GROW, fill: "forwards" }).onfinish = shut;
   };
 
-  // A second press may already be on its way, and it is no answer to what the chat behind is asking.
-  const dismiss = () => {
-    leftByEscape();
-    close();
-  };
-
   const go = (to: number) => {
     if (to < 0 || to >= count) return;
     // The arrow that brought you to an end goes out of use: the keyboard stays with the viewer, not with the page behind.
@@ -154,7 +147,7 @@ export function PictureViewer({ pictures, names, gone = "Can’t show this pictu
     // Nothing behind the viewer hears its keys.
     e.stopPropagation();
     const command = e.metaKey || e.ctrlKey;
-    if (e.key === "Escape") dismiss();
+    if (e.key === "Escape") close();
     else if (e.key === "ArrowLeft") go(index - 1);
     else if (e.key === "ArrowRight") go(index + 1);
     else if (command && (e.key === "=" || e.key === "+")) zoomBy(1.5);
@@ -190,7 +183,7 @@ export function PictureViewer({ pictures, names, gone = "Can’t show this pictu
       onCancel={(e) => {
         e.preventDefault();
         if (menu) setMenu(null);
-        else dismiss();
+        else close();
       }}
       onClick={(e) => {
         e.stopPropagation();

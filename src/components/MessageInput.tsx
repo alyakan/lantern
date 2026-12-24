@@ -111,6 +111,8 @@ interface Props {
     save: (text: string) => void;
     images?: Record<number, PastedImage>;
     saveImages?: (images: Record<number, PastedImage>) => void;
+    /** A picture is open large from this box, or has been shut: the box stays meanwhile. */
+    viewing?: (open: boolean) => void;
     /** Changes the chat's count of pictures on their way by `delta`, and returns it: kept outside the box, which can go. */
     adding?: (delta: number) => number;
     /** Hands what finished after this box had gone to the chat's box, or its draft when none is on screen. */
@@ -227,6 +229,13 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const missing = terminal ? [] : [...new Set(text.match(/\[Image #\d+\]/g) ?? [])].filter((token) => imagesIn(token, images.current).length === 0);
   // The one opened large, by its place in the row.
   const [viewing, setViewing] = useState<number | null>(null);
+  // While it is, the box stays: a request coming in takes its place only once the picture is shut.
+  const looking = viewing !== null;
+  useLayoutEffect(() => {
+    if (!looking) return;
+    draft?.viewing?.(true);
+    return () => draft?.viewing?.(false);
+  }, [looking]);
   const thumbnails = useRef<HTMLUListElement>(null);
   // Kept for a picture that is still being shrunk: its number must be none of those waiting to be sent or read.
   const waitingPictures = useRef(keptPictures);
