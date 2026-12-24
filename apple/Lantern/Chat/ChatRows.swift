@@ -719,17 +719,22 @@ private struct CompactRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Rectangle().fill(theme.line).frame(height: 1)
+            rule
             HStack(spacing: 6) {
                 if item.state == .running { ProgressView().controlSize(.mini) }
                 Text(item.state == .running ? "Compacting the conversation" : item.state == .done ? "Conversation compacted" : "Compacting stopped")
+                    .multilineTextAlignment(.center)
             }
             .font(.lantern(.caption))
             .foregroundStyle(theme.faint)
-            .fixedSize()
-            Rectangle().fill(theme.line).frame(height: 1)
+            .layoutPriority(1)
+            rule
         }
         .padding(.vertical, 6)
+    }
+
+    private var rule: some View {
+        Rectangle().fill(theme.line).frame(minWidth: 12).frame(height: 1)
     }
 }
 

@@ -412,6 +412,13 @@ public final class Sync {
     }
 
     #if DEBUG
+        @ObservationIgnored private var pretended: [String]?
+
+        /// Says what a Mac can do with none behind it (screenshots and tests only).
+        public func pretend(features: [String]) {
+            pretended = features
+        }
+
         /// Puts messages in Not sent with no Mac behind them (screenshots and previews only).
         public func pretendNotSent(_ list: [Held]) {
             parked = list
@@ -426,13 +433,18 @@ public final class Sync {
 
     /// Whether this Mac says it can do `feature` (Welcome's features); an older Mac ends the connection at a request it doesn't know.
     public func has(_ feature: String) -> Bool {
-        session?.welcome.features.contains(feature) == true
+        features.contains(feature)
     }
 
     public var hasControls: Bool { has("controls") }
 
     /// What this Mac says it can do; empty with no session.
-    public var features: [String] { session?.welcome.features ?? [] }
+    public var features: [String] {
+        #if DEBUG
+            if let pretended { return pretended }
+        #endif
+        return session?.welcome.features ?? []
+    }
 
     private func ask(_ request: Request, within wait: Duration? = nil) async throws -> JSONValue? {
         guard let session else { throw Self.notConnected }

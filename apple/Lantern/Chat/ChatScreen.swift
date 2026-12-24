@@ -272,7 +272,7 @@ struct ChatScreen: View {
         let threadsButton = threadsButtonOf(threads: threadsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince), others: others)
         // What needs you, as cards over the box (none while a prompt is open there, or a question is being answered).
         let asks = docked == nil && threadAsk == nil && threadPillsShown ? threadAsksOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting) : []
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
             SuggestedCard(slot: slot)
             // The one thing that needs you, or the few, stacked: a question, a merge, a thread that stopped on an error.
@@ -345,6 +345,7 @@ struct ChatScreen: View {
             }
             .animation(.smooth(duration: 0.3), value: threadsButton != nil)
         }
+        .withinTheWidth()
         .frame(maxWidth: 760)
         .animation(ThreadsMotion.card(reduced: reduceMotion), value: asks.map(\.id))
         .onChange(of: model.sync.state.waiting.map(\.requestId)) {
@@ -450,6 +451,7 @@ struct ChatScreen: View {
                         .transition(reduce ? .opacity : .arriving(Lift(y: 6), leaving: .identity))
                 }
             }
+            .withinTheWidth()
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 16)
@@ -840,6 +842,15 @@ struct ChangesRequest: Identifiable {
 
 extension StepsRow: @retroactive Identifiable {
     public var id: String { key }
+}
+
+extension View {
+    /// Never wider than it is offered, whatever is in it. One row that asks for more would otherwise take the whole page with
+    /// it, everything cut off at both edges; held here, what is too wide runs off to the right and only that is cut.
+    /// (With both a least and a most, a frame takes the width it is offered; `maxWidth` alone grows with what it holds.)
+    func withinTheWidth() -> some View {
+        frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 /// While Claude works: a breathing dot, and for how long.

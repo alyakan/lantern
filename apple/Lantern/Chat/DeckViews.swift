@@ -54,7 +54,7 @@ struct DeckSegments: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: 4) {
+        SegmentRow {
             ForEach(Array(deck.cards.enumerated()), id: \.element.key) { i, card in
                 Capsule()
                     .fill(markTone(marks[card.key], card)?.color(theme) ?? theme.line)
@@ -66,6 +66,25 @@ struct DeckSegments: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(tally(deck, marks).marked) of \(deck.cards.count) cards marked")
+    }
+}
+
+/// Equal segments across the width it has, 4 points apart, the gaps closing up when there are too many to keep them: a long
+/// deck’s gaps alone were wider than a small screen.
+private struct SegmentRow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let asked = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        return CGSize(width: asked ?? CGFloat(subviews.count) * 8, height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let count = CGFloat(subviews.count)
+        let gap = min(4, bounds.width / (2 * count))
+        let each = max(0, (bounds.width - gap * (count - 1)) / count)
+        for (i, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(i) * (each + gap), y: bounds.minY), proposal: ProposedViewSize(width: each, height: bounds.height))
+        }
     }
 }
 
