@@ -154,6 +154,44 @@ struct ProseStyle {
         NSAttributedString(string: text, attributes: [.font: body, .foregroundColor: UIColor(theme.ink)])
     }
 
+    /// Your own message's words: as typed, with its list lines drawn as a list. Copying gives back what you typed.
+    func bubble(_ text: String) -> NSAttributedString {
+        guard let lines = bubbleLines(text) else { return plain(text) }
+        let ink = UIColor(theme.ink)
+        let digits = UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular)
+        // One column for all the markers, as wide as the widest of them.
+        let column = lines.reduce(CGFloat(12)) { widest, line in
+            guard case let .item(marker, _, _, _, _) = line else { return widest }
+            return max(widest, ceil((marker as NSString).size(withAttributes: [.font: digits]).width))
+        }
+        let out = NSMutableAttributedString()
+        for (i, line) in lines.enumerated() {
+            let piece = NSMutableAttributedString()
+            let style = NSMutableParagraphStyle()
+            func add(_ string: String, font: UIFont = body, color: UIColor = ink, copyAs: String? = nil) {
+                var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+                if let copyAs { attributes[.copyAs] = copyAs }
+                piece.append(NSAttributedString(string: string, attributes: attributes))
+            }
+            switch line {
+            case let .words(words):
+                add(words)
+            case let .item(marker, words, indent, typed, depth):
+                let start = CGFloat(depth) * 18
+                style.tabStops = [NSTextTab(textAlignment: .right, location: start + column), NSTextTab(textAlignment: .left, location: start + column + 8)]
+                style.headIndent = start + column + 8
+                add("\t", copyAs: indent)
+                add(marker, font: digits, color: UIColor(theme.muted), copyAs: typed)
+                add("\t", copyAs: " ")
+                add(words)
+            }
+            if i < lines.count - 1 { add("\n") }
+            piece.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: piece.length))
+            out.append(piece)
+        }
+        return out
+    }
+
     /// A fenced block's code, in mono.
     func code(_ text: String) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [.font: mono, .foregroundColor: UIColor(theme.ink)])
@@ -433,17 +471,33 @@ struct CodeBlockView: View {
     let code: CodeBlock
     /// Set in the chat: the code can be selected where it is (see MarkdownView.message).
     var message: String?
+    /// As wide as its code asks, not the whole width: a card in your own message.
+    var hug = false
+    /// What is shown of a block that is cut (Copy still copies all of it), and the way to the rest.
+    var preview: String?
+    /// How much code there is, when the caller already knows.
+    var lines: String?
+    var showAll: (() -> Void)?
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
     @State private var copied = false
 
     var body: some View {
+        if hug {
+            Hug { card }
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(header)
                     .font(.lantern(.caption).monospaced())
                     .foregroundStyle(theme.muted)
-                    .lineLimit(1)
+                    // A fence line kept whole (words, not a file) is all shown.
+                    .lineLimit(hug && code.title?.contains(" ") == true ? nil : 1)
                     .truncationMode(.head)
                 Spacer(minLength: 8)
                 Button {
@@ -470,15 +524,26 @@ struct CodeBlockView: View {
             Rectangle().fill(theme.line).frame(height: 1)
             ScrollView(.horizontal, showsIndicators: false) {
                 if let message {
-                    SelectableText(text: ProseStyle(theme: theme, size: size).code(code.text), message: message, noWrap: true)
+                    SelectableText(text: ProseStyle(theme: theme, size: size).code(preview ?? code.text), message: message, noWrap: true)
                         .padding(12)
                 } else {
-                    Text(code.text)
+                    Text(preview ?? code.text)
                         .font(.lantern(.mono))
                         .foregroundStyle(theme.ink)
                         .fixedSize(horizontal: true, vertical: true)
                         .padding(12)
                 }
+            }
+            if let showAll {
+                Rectangle().fill(theme.line).frame(height: 1)
+                Button(action: showAll) {
+                    Text("Show all \(lines ?? sizeOf(code.text))")
+                        .font(.lantern(.footnote).weight(.semibold))
+                        .foregroundStyle(theme.accentInk)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
         .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -489,6 +554,20 @@ struct CodeBlockView: View {
         guard let title = code.title else { return code.lang.isEmpty ? "code" : code.lang }
         guard let start = code.start else { return title }
         return code.end.map { "\(title):\(start)–\($0)" } ?? "\(title):\(start)"
+    }
+}
+
+/// What it holds at the width that asks for, and no wider than the room. (`fixedSize` would leave the rules and the header
+/// inside at their own narrow widths.)
+private struct Hug: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let asked = view.sizeThatFits(.unspecified).width
+        return view.sizeThatFits(ProposedViewSize(width: min(asked, proposal.width ?? asked), height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

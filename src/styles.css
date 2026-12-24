@@ -427,6 +427,18 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 .collapsible-wrap { flex: 1; min-width: 0; }
 .collapsible.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--clamp-lines, 3); overflow: hidden; }
 .collapsible-toggle { display: block; margin-top: 4px; font-size: calc(12px * var(--font-scale)); white-space: normal; }
+/* A list you sent: markers in one column, an item's further lines hanging after its first. */
+.msg-lines { --mark-w: calc(var(--mark-chars, 1) * 1ch + 1.2ch); }
+.msg-lines ul { margin: 0; padding: 0; list-style: none; }
+.msg-lines li { padding-left: calc(var(--depth, 0) * 1.5em + var(--mark-w)); text-indent: calc(-1 * var(--mark-w)); }
+.msg-mark { display: inline-block; width: var(--mark-w); text-indent: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.msg-mark::before { content: attr(data-mark); display: inline-block; width: calc(100% - 0.8ch); text-align: right; color: var(--muted-text); }
+.msg-typed { font-size: 0; white-space: pre; }
+/* Code you sent is drawn as a reply's code is, inside your bubble; the words around it stay words. */
+.msg-parts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.msg-parts .code-block { margin: 0; background: var(--bg); white-space: normal; }
+.msg-parts .code-block pre { margin: 0; max-height: 240px; overflow: auto; padding: 8px 12px; background: none; color: var(--md-pre-text); font-family: var(--mono); font-size: calc(12px * var(--font-scale)); line-height: 1.55; }
+.msg-code-from { margin-bottom: 4px; font-family: var(--mono); font-size: calc(11px * var(--font-scale)); color: var(--muted-text); white-space: normal; }
 .msg.assistant { overflow-wrap: anywhere; }
 .msg.assistant > :first-child { margin-top: 0; }
 .msg.assistant > :last-child { margin-bottom: 0; }
@@ -4286,9 +4298,6 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 .rtm-back textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-card); background: var(--pane); color: var(--text); font: calc(13px * var(--font-scale)) var(--ui); }
 .rtm-done p { margin: 4px 0 8px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
 .rtm-merged { font: 600 calc(13.5px * var(--font-scale)) var(--ui); color: var(--add); }
-.story-full-box { max-width: min(92vw, 1100px); max-height: 90vh; padding: 14px; border-radius: var(--radius-dock); background: var(--field); box-shadow: 0 0 0 1px var(--glass-line), var(--shadow); display: flex; flex-direction: column; gap: 10px; }
-.story-full-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: calc(13px * var(--font-scale)); }
-.story-full-box img { max-width: 100%; max-height: calc(90vh - 70px); object-fit: contain; border-radius: var(--radius-chip); }
 @media (prefers-reduced-motion: reduce) { .story-step.current .story-step-mark { animation: none; } }
 
 /* Shape it live: the Variations card. */
@@ -4333,7 +4342,19 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 .kn-shot { min-width: 0; }
 .kn-screen { display: flex; justify-content: center; align-items: center; border-radius: var(--radius-card); background: var(--field); box-shadow: inset 0 0 0 1px var(--line); padding: 8px; }
 .kn-screen img { display: block; max-width: 100%; max-height: min(30vh, 300px); width: auto; height: auto; border-radius: var(--radius-md); }
-.kn-screen.playing { box-shadow: inset 0 0 0 2px var(--accent); }
+/* The recording lies over the picture in the same box, and shows only once it plays: no flash, no change of size. */
+.kn-frame { position: relative; display: flex; }
+.kn-frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius-md); opacity: 0; }
+.kn-frame video.on { opacity: 1; }
+/* While the next replay is recorded the last picture stays, with a small breathing line at its foot. */
+.kn-frame.recording::after { content: ""; position: absolute; left: 32%; right: 32%; bottom: 8px; height: 4px; border-radius: var(--radius-pill); background: var(--accent); box-shadow: 0 0 0 1px var(--accent-edge); animation: kn-breathe 1.1s ease-in-out infinite; }
+@keyframes kn-breathe { 0%, 100% { opacity: 0.35; transform: scaleX(0.6); } 50% { opacity: 1; transform: scaleX(1); } }
+.kn-none { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 120px; padding: 16px; border-radius: var(--radius-card); background: var(--field); box-shadow: inset 0 0 0 1px var(--line); text-align: center; }
+.kn-none p { margin: 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.45; color: var(--text-2); }
+.kn-play { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.kn-speed { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-pill); background: var(--field); box-shadow: inset 0 0 0 1px var(--line); }
+.kn-speed button { height: 26px; min-width: 34px; padding: 0 8px; border: 0; border-radius: var(--radius-pill); background: transparent; box-shadow: none; color: var(--muted-text); font: 500 calc(12px * var(--font-scale)) var(--ui); font-variant-numeric: tabular-nums; }
+.kn-speed button.on { background: var(--pane); color: var(--text); font-weight: 650; box-shadow: 0 0 0 1px var(--line); }
 .kn-wait { width: 100%; min-height: 160px; }
 .kn-controls { min-width: 0; display: flex; flex-direction: column; gap: 0; }
 .kn-nav { display: flex; justify-content: flex-start; margin: 0 0 6px; }
@@ -4345,7 +4366,7 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 .kn-custom { margin: 6px 2px 0; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
 .kn-fine { margin-top: 10px; }
 .kn-fine summary { cursor: pointer; width: fit-content; font-size: calc(12.5px * var(--font-scale)); font-weight: 600; color: var(--text-2); padding: 2px 0; }
-.kn-replay { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-top: 12px; padding: 0 14px; border-radius: var(--radius-pill); }
+.kn-replay { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: var(--radius-pill); }
 .knobs-list { display: grid; gap: 12px; margin: 8px 0 4px; }
 .knob { display: grid; grid-template-columns: minmax(0, 1fr) 52px; grid-template-areas: "name value" "slider slider"; align-items: baseline; gap: 4px 12px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
 .knob-name { grid-area: name; color: var(--text); display: grid; gap: 1px; }
@@ -4357,7 +4378,7 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
   .kn-body.with-shot { grid-template-columns: minmax(120px, 36%) minmax(0, 1fr); gap: 18px; }
   .kn-body.with-shot .kn-screen img { max-height: min(50vh, 440px); }
 }
-@media (prefers-reduced-motion: reduce) { .kn-screen.playing { box-shadow: inset 0 0 0 1px var(--line); } }
+@media (prefers-reduced-motion: reduce) { .kn-frame.recording::after { animation: none; } }
 
 /* MARK: - The Ship card (a project's release as one card), at the top of the Pull requests tab */
 .rel-card { flex: none; margin: 14px 16px 6px; padding: 14px 16px; border-radius: var(--radius-card); background: color-mix(in srgb, var(--text) 3%, var(--pane)); box-shadow: var(--card-shadow); font-size: calc(13px * var(--font-scale)); color: var(--text); overflow-y: auto; max-height: 70%; }
@@ -4506,3 +4527,63 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 /* Why a thread beside its chat is over, on a line where its box is. */
 .thread-pane-over { flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 14px; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); }
 .thread-pane .banner { border-radius: var(--radius); margin: 0 12px 4px; }
+/* Pictures: in the message box, in what you sent, and opened large (SentPictures.tsx, PictureViewer.tsx). */
+.composer-pictures { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; cursor: default; }
+.composer-pictures li { position: relative; display: flex; }
+button.composer-picture, div.composer-picture { width: 56px; height: 56px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-user); }
+button.composer-picture:hover:not(:disabled) { background: var(--bg-user); }
+.composer-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+button.composer-picture-remove { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text-2); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+button.composer-picture-remove:hover:not(:disabled) { background: var(--field); color: var(--text); }
+.composer-pictures li:hover .composer-picture-remove, .composer-pictures li:focus-within .composer-picture-remove { opacity: 1; }
+/* Files held over the window. Named with :focus-within too: the box usually has the keyboard, and its focus ring would win. */
+.composer-box.dropping, .composer-box.dropping:focus-within { border-style: dashed; border-color: var(--accent-ink); background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--field); box-shadow: 0 0 0 3px var(--accent-soft), var(--glass-shadow); }
+.composer-note { flex-basis: 100%; font-size: calc(12px * var(--font-scale)); line-height: 1.35; color: var(--muted-text); }
+.queue-picture { flex: none; width: 22px; height: 22px; object-fit: cover; border-radius: var(--radius-chip); }
+
+/* One picture as it is, more as an even grid, with the bubble's corners round the lot. */
+.msg-pictures { position: relative; z-index: 4; align-self: flex-end; max-width: 85%; overflow: hidden; border-radius: var(--radius-bubble); cursor: default; }
+.msg-pictures.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 260px; }
+.msg-pictures.grid.of-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 318px; }
+.turn-section > .msg-pictures { flex: none; margin-top: 14px; }
+/* What is said of them sits under their side, close to them and to their words: one message. */
+.msg-note.picture-note { text-align: right; position: relative; z-index: 4; }
+.turn-section > .msg-pictures + .picture-note { margin-top: -8px; }
+.turn-section > .picture-gone { flex: none; margin-top: 14px; position: relative; z-index: 4; }
+.turn-section > .picture-note + .turn-head, .turn-section > .picture-gone + .turn-head { margin-top: -20px; }
+/* The pinned words sit close under their pictures. */
+.turn-section > .msg-pictures + .turn-head { margin-top: -20px; }
+button.msg-picture { display: block; padding: 0; border: none; border-radius: 0; background: var(--bg-user); line-height: 0; overflow: hidden; }
+button.msg-picture:hover:not(:disabled) { background: var(--bg-user); }
+button.msg-picture:focus-visible { outline-offset: -3px; }
+.msg-picture img { display: block; max-width: 100%; max-height: 260px; }
+.msg-picture[style] img { width: 100%; height: 100%; object-fit: cover; }
+.msg-pictures.grid .msg-picture { width: 100%; aspect-ratio: 1; }
+.msg-pictures.grid .msg-picture img { width: 100%; height: 100%; max-height: none; object-fit: cover; }
+.msg-picture.tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 180px; height: 132px; padding: 8px; background: var(--bg-user); color: var(--muted-text); font-size: calc(12px * var(--font-scale)); line-height: 1.35; text-align: center; }
+.msg-pictures.grid .msg-picture.tile { height: auto; }
+.msg-picture.tile:not(.said), div.composer-picture.adding { animation: picture-wait 1.1s ease-in-out infinite alternate; }
+@keyframes picture-wait { to { opacity: 0.45; } }
+
+.picture-viewer { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; margin: 0; padding: 0; overflow: hidden; border: none; background: var(--overlay-strong); color: var(--text); outline: none; }
+.picture-viewer::backdrop { background: var(--overlay-strong); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.picture-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 56px 48px 64px; }
+.picture-stage img { min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; border-radius: var(--radius-inner); box-shadow: var(--shadow); touch-action: none; user-select: none; -webkit-user-select: none; }
+.picture-stage img.zoomed { cursor: grab; }
+.picture-stage img.zoomed:active { cursor: grabbing; }
+.picture-none { color: var(--muted-text); }
+/* One still on its way: a quiet block the size a picture might be. */
+.picture-coming { width: min(320px, 60%); aspect-ratio: 4 / 3; border-radius: var(--radius-inner); background: var(--fill-tertiary); animation: picture-wait 1.1s ease-in-out infinite alternate; }
+.picture-name { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 120px); height: 30px; box-sizing: border-box; padding: 0 12px; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 28px; border: 1px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); color: var(--text); font-size: calc(12px * var(--font-scale)); }
+button.picture-close, .picture-nav { position: absolute; border: 1px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); color: var(--text); }
+button.picture-close { top: 14px; right: 14px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; }
+.picture-nav { bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 3px; font-size: calc(12px * var(--font-scale)); font-variant-numeric: tabular-nums; }
+.picture-nav button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: var(--radius-pill); background: none; color: inherit; }
+.picture-viewer.closing, .picture-viewer.closing::backdrop { background: transparent; transition: background var(--dur-2) var(--ease-out); }
+.picture-viewer.closing button.picture-close, .picture-viewer.closing .picture-nav, .picture-viewer.closing .picture-name { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+.menu.picture-menu { position: fixed; z-index: 40; min-width: 170px; }
+.picture-said { position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); margin: 0; padding: 6px 12px; border: 1px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); color: var(--text); font-size: calc(12px * var(--font-scale)); }
+@media (prefers-reduced-motion: reduce) {
+  .msg-picture.tile:not(.said), div.composer-picture.adding, .picture-coming { animation: none; }
+  button.composer-picture-remove, .picture-viewer.closing, .picture-viewer.closing::backdrop, .picture-viewer.closing button.picture-close, .picture-viewer.closing .picture-nav, .picture-viewer.closing .picture-name { transition: none; }
+}

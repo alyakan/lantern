@@ -89,6 +89,6 @@ describe("keeping knobs", () => {
     expect(JSON.parse(KEEP_ANSWER)).toEqual({ choice: "keep" });
   });
   it("words the saved answer", () => {
-    expect(answerWords(KEEP_ANSWER, [])).toBe("You kept the knobs");
+    expect(answerWords(KEEP_ANSWER, [])).toBe("You kept the animation");
   });
 });

@@ -107,6 +107,9 @@ pub enum UiEvent {
         /// Claude and nowhere else, so the window and the phones are only told how many.
         #[serde(default, skip_serializing_if = "is_zero")]
         images: u32,
+        /// For a message with pictures: its id in the chat's transcript, which the window asks for them by (see pictures.rs).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record: Option<String>,
     },
     Thinking { parent: Option<String> },
     TextDelta { parent: Option<String>, block_id: String, text: String },

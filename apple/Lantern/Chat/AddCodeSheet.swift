@@ -1,5 +1,6 @@
 import LanternView
 import SwiftUI
+import UIKit
 
 /// How the sheet asks the Mac for a chat's files: found by name, read as text.
 struct CodeFiles {
@@ -32,7 +33,10 @@ struct AddCodeSheet: View {
     @State private var text: String?
     @State private var pick: LinePick?
     @State private var problem: String?
-    @FocusState private var typing: Bool
+    /// The file search has the keyboard.
+    @FocusState private var searching: Bool
+    /// The code editor has it.
+    @State private var typing = false
     /// The language row's height at this text size: the code card gets the rest.
     @State private var languagesHeight: CGFloat = 0
 
@@ -113,7 +117,6 @@ struct AddCodeSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
-        .onAppear { typing = true }
     }
 
     /// Where the code is typed or pasted, under the name of its language.
@@ -131,12 +134,7 @@ struct AddCodeSheet: View {
                         .padding(.top, 8)
                         .padding(.leading, 5)
                 }
-                TextEditor(text: $code)
-                    .font(.system(size: 14, design: .monospaced))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .scrollContentBackground(.hidden)
-                    .focused($typing)
+                CodeEditor(text: $code, typing: $typing)
             }
         }
         .padding(14)
@@ -215,9 +213,9 @@ struct AddCodeSheet: View {
                     .padding(.horizontal, 12)
                     .frame(height: 40)
                     .background(theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .focused($typing)
+                    .focused($searching)
                     .padding(.horizontal, 16)
-                    .onAppear { typing = true }
+                    .onAppear { searching = true }
                 if let problem { problemLine(problem) }
                 List {
                     if found?.isEmpty == true {
@@ -317,6 +315,65 @@ struct AddCodeSheet: View {
             add(fenced(code, lang: lang))
         }
         dismiss()
+    }
+}
+
+/// Where code is typed or pasted, kept exactly as it is typed. SwiftUI's TextEditor can't turn off iOS's smart punctuation,
+/// which makes "testing" into “testing” and -- into a dash, and code like that doesn't compile. It takes the keyboard as it
+/// appears, and `typing` says whether it still has it.
+private struct CodeEditor: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var typing: Bool
+    @Environment(\.theme) private var theme
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = FocusedTextView()
+        view.backgroundColor = .clear
+        view.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        view.autocapitalizationType = .none
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.inlinePredictionType = .no
+        view.keyboardDismissMode = .interactive
+        view.accessibilityLabel = "Code"
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.editor = self
+        // Only when it differs: setting it moves the caret to the end.
+        if view.text != text { view.text = text }
+        view.textColor = UIColor(theme.ink)
+        view.tintColor = UIColor(theme.ink)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(editor: self) }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var editor: CodeEditor
+        init(editor: CodeEditor) { self.editor = editor }
+        func textViewDidChange(_ view: UITextView) { editor.text = view.text }
+        func textViewDidBeginEditing(_ view: UITextView) { editor.typing = true }
+        func textViewDidEndEditing(_ view: UITextView) { editor.typing = false }
+    }
+
+    /// A text view that takes the keyboard when it first comes on screen.
+    private final class FocusedTextView: UITextView {
+        private var asked = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !asked else { return }
+            asked = true
+            // After this layout: taking the keyboard here would change the sheet's state while it is being drawn.
+            DispatchQueue.main.async { [weak self] in _ = self?.becomeFirstResponder() }
+        }
     }
 }
 

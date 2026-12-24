@@ -1,5 +1,4 @@
 import { memo, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CollapsibleText } from "./CollapsibleText";
 import { FromLead, LeadContext, leadWords } from "./FromLead";
 import { MdStream } from "./Md";
 import { MessageActions, type MessageAction } from "./MessageActions";
@@ -17,9 +16,18 @@ import { StartedLine } from "./StartedLine";
 import { TurnNote } from "./TurnNote";
 import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
 import { askedAbout, isDeckAnswers } from "../lib/deck";
+import { UserText } from "./UserText";
 import { parseHeading } from "../lib/steps";
+import { wordsOf } from "../lib/images";
+import { SentNote, SentPictures } from "./SentPictures";
 
 type UserRow = Extract<ChatItem, { type: "user" }>;
+
+/** A sent message's words, and whether its pictures can be drawn (older ones, and other providers', only counted). */
+const wordsIn = (row: UserRow) => (row.images ? wordsOf(row.text) : row.text);
+/** What Edit and Regenerate take of its pictures; `record` is empty when nothing names them, so they can say so. */
+const sentWith = (row: UserRow): SentWith | undefined => (row.images ? { id: row.id, record: row.record ?? "", count: row.images } : undefined);
+const drawn = (row: UserRow, waiting: boolean) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} windowOnly={row.windowOnly} waiting={waiting} /> : null);
 
 /** A line of a note from the agents: two lines of it, and Show more for the rest. */
 function NoteLine({ text }: { text: string }) {
@@ -97,12 +105,23 @@ function HookCard({ row, render }: { row: HookRow; render: (row: Row) => ReactNo
   );
 }
 
+/** The pictures a sent message took with it: they go with it again (see lib/sentPictures.ts). */
+export interface SentWith {
+  /** The message's own id: while its pictures are read, the chat can come to hold another conversation. */
+  id: string;
+  record: string;
+  count: number;
+}
+
 /** What a sent prompt can do again: Edit puts it back in the box, Retry and Regenerate send it. Only offered when idle. */
 export interface ResendHandlers {
   /** The box's draft for the message (see lib/paste.ts), to be put in front of what's typed. */
-  onEdit: (draft: string) => void;
-  onResend: (prompt: { text: string; draft?: string; click?: boolean }) => void;
+  onEdit: (draft: string, pictures?: SentWith) => void;
+  onResend: (prompt: Resent) => void;
 }
+
+/** A sent message asked for again. */
+export type Resent = { text: string; draft?: string; click?: boolean; pictures?: SentWith };
 
 /** "Restore files to here" on a sent message: the project's files go back to how they were before it. */
 export interface RestoreHandlers {
@@ -197,12 +216,15 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
     }
   }
   const deckOpen = (id: string) => !!decks?.idle && id === newestDeck && !closedDecks.has(id) && id !== streaming;
+  // Messages of the turn that's running: claude may not have written them down yet, so their pictures are asked for again.
+  const unwritten = new Set<string>();
+  if (live) for (let i = items.length - 1; i >= 0 && items[i].type !== "turn"; i--) unwritten.add(items[i].id);
   // Each row gets what it shows, not closures made here, so one that hasn't changed isn't drawn again while another streams.
-  const render = (row: Row): ReactNode => (
-    <RowView key={row.id} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} onStopAndSend={stopFor?.id === row.id ? stopFor.onStop : undefined} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
+  const render = (row: Row, picturesAbove = false): ReactNode => (
+    <RowView key={row.id} picturesAbove={picturesAbove} waiting={unwritten.has(row.id)} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} onStopAndSend={stopFor?.id === row.id ? stopFor.onStop : undefined} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
   );
 
-  if (!sections) return <>{rows.map(render)}</>;
+  if (!sections) return <>{rows.map((row) => render(row))}</>;
 
   // Like section headers in an iOS list: each prompt stays pinned while its reply scrolls,
   // and the next prompt pushes it away because each sticky header only lives inside its own section.
@@ -213,12 +235,17 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
   }
   return (
     <>
-      {sectionRows.map(([first, ...rest]) => (
-        <section key={first.id} className="turn-section" data-turn={first.id}>
-          {first.type === "user" && !first.auto ? <div className="turn-head">{render(first)}</div> : render(first)}
-          {rest.map(render)}
-        </section>
-      ))}
+      {sectionRows.map(([first, ...rest]) => {
+        // The words pin while the reply scrolls; pictures, which would fill the window, sit above them and scroll away.
+        const head = first.type === "user" && !first.auto && wordsIn(first) ? first : null;
+        return (
+          <section key={first.id} className="turn-section" data-turn={first.id}>
+            {head && drawn(head, unwritten.has(head.id))}
+            {head ? <div className="turn-head">{render(first, true)}</div> : render(first)}
+            {rest.map((row) => render(row))}
+          </section>
+        );
+      })}
     </>
   );
 }
@@ -241,6 +268,10 @@ interface RowProps extends StreamHandlers {
   deckSent?: string | null;
   deckOpen?: boolean;
   onSendDeck?: (text: string) => void;
+  /** A sent message's pictures are drawn above this row already. */
+  picturesAbove?: boolean;
+  /** A sent message whose turn still runs. */
+  waiting?: boolean;
 }
 
 /** The same row as before, with the same everything else: nothing to draw again. */
@@ -260,9 +291,9 @@ function CompactLine({ state }: { state: "running" | "done" | "ended" }) {
 }
 
 /** One row of the stream. A message streaming in redraws its own row; the hundreds before it stay as they are. */
-const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, onStopAndSend, deckSent, deckOpen = false, onSendDeck, ...handlers }: RowProps) {
+const RowView = memo(function RowView({ row, folder, verb, latest, streaming = false, answers, resend, restore, onStopAndSend, deckSent, deckOpen = false, onSendDeck, picturesAbove = false, waiting = false, ...handlers }: RowProps) {
   const lead = useContext(LeadContext);
-  const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft, click: p.click }) : undefined);
+  const resendOf = (p: UserRow | null | undefined) => (resend && p ? () => resend.onResend({ text: p.text, draft: p.draft, click: p.click, pictures: sentWith(p) }) : undefined);
   switch (row.type) {
     case "user": {
       if (row.auto) {
@@ -284,22 +315,27 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
       // In a thread beside its chat, the coordinator's words are a line to open, not a bubble of the reader's own.
       const said = lead ? leadWords(row, lead.briefId) : null;
       if (said !== null) return <FromLead text={said} />;
-      const actions: MessageAction[] = resend ? [{ label: "Edit", title: "Edit and send as a new message", onClick: () => resend.onEdit(row.draft ?? draftOf(row.text)) }] : [];
+      const actions: MessageAction[] = resend ? [{ label: "Edit", title: "Edit and send as a new message", onClick: () => {
+        const draft = row.draft ?? draftOf(row.text);
+        const sent = sentWith(row);
+        if (sent) resend.onEdit(draft, sent);
+        else resend.onEdit(draft);
+      } }] : [];
       const turn = row.turn;
       if (restore && turn !== undefined && restore.points.has(turn)) {
         actions.push({ label: "Restore files to here", title: restore.blocked ?? RESTORE_TITLE, disabled: !!restore.blocked, onClick: () => restore.onRestore(turn) });
       }
+      const words = wordsIn(row);
       return (
         <>
-          <div className="msg user">
-            <CollapsibleText>{row.text}</CollapsibleText>
-          </div>
-          {/* The pictures (pasted into the box, or from a phone) went to Claude and not here: only that they were sent is known. */}
-          {!!row.images && (
-            <div className="msg-note" role="note">
-              {row.images === 1 ? "1 picture sent with it" : `${row.images} pictures sent with it`}
+          {!picturesAbove && drawn(row, waiting)}
+          {(words || !row.images) && (
+            <div className="msg user">
+              <UserText text={words} />
             </div>
           )}
+          {/* Nothing names these pictures (an older message, or another provider's): only that they were sent is known. */}
+          {!!row.images && !row.record && <SentNote count={row.images} />}
           {onStopAndSend && (
             <div className="msg-note">
               <button className="link-button" title="Stops the current work, so this is read now" onClick={onStopAndSend}>
@@ -307,7 +343,7 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
               </button>
             </div>
           )}
-          <MessageActions text={row.text} align="end" actions={actions} />
+          <MessageActions text={words} align="end" actions={actions} />
         </>
       );
     }

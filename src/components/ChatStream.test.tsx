@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatItem } from "../store";
+import { api } from "../api";
+import { forgetSent, keepSent } from "../lib/sentPictures";
 import { ChatStream } from "./ChatStream";
 
 const items: ChatItem[] = [
@@ -233,5 +235,76 @@ describe("a message sent while the turn runs, not read yet", () => {
   it("offers nothing once it is read", () => {
     render(<ChatStream items={two} folder={null} sections live {...handlers} />);
     expect(screen.queryByRole("button", { name: "Stop and send" })).toBeNull();
+  });
+});
+
+describe("a sent message with pictures", () => {
+  const png = { media_type: "image/png", data: "AAAA" };
+  const sent: ChatItem[] = [
+    { type: "user", id: "p1", text: "[Image #1] what is this [Image #2]", images: 2, record: "r-two" },
+    { type: "assistant", id: "a1", text: "Two screenshots." },
+  ];
+  beforeEach(() => {
+    forgetSent();
+    keepSent("r-two", [png, png]);
+    keepSent("r-one", [png]);
+  });
+
+  it("shows them above the words, which keep no [Image #n]", () => {
+    const { container } = render(<ChatStream items={sent} folder={null} sections {...handlers} />);
+    const pictures = screen.getByRole("group", { name: "2 pictures you sent" });
+    expect(container.querySelector(".msg.user")?.textContent).toBe("what is this");
+    // Above the pinned words, not inside them: they scroll away with the reply.
+    expect(pictures.closest(".turn-head")).toBeNull();
+    expect(pictures.nextElementSibling?.className).toBe("turn-head");
+    expect(screen.queryByText("2 pictures sent with it")).toBeNull();
+  });
+
+  it("copies the words without the tokens", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<ChatStream items={sent} folder={null} {...handlers} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[0]);
+    expect(writeText).toHaveBeenCalledWith("what is this");
+  });
+
+  it("with no words has no empty bubble", () => {
+    const { container } = render(<ChatStream items={[{ type: "user", id: "p2", text: "[Image #1]", images: 1, record: "r-one" }]} folder={null} sections {...handlers} />);
+    expect(screen.getByRole("group", { name: "1 picture you sent" })).toBeTruthy();
+    expect(container.querySelector(".msg.user")).toBeNull();
+    expect(container.querySelector(".turn-head")).toBeNull();
+  });
+
+  it("says how many went when nothing names them (an older message, another provider)", () => {
+    const { container } = render(<ChatStream items={[{ type: "user", id: "p3", text: "see [Image #1]", images: 1 }]} folder={null} {...handlers} />);
+    expect(screen.getByText("1 picture sent with it")).toBeTruthy();
+    expect(container.querySelector(".msg.user")?.textContent).toBe("see");
+  });
+
+  it("says on Edit and Regenerate that it had pictures even when nothing names them, so they aren't dropped unsaid", () => {
+    const resend = { onEdit: vi.fn(), onResend: vi.fn() };
+    const items: ChatItem[] = [
+      { type: "user", id: "p4", text: "see [Image #1]", images: 1 },
+      { type: "assistant", id: "a4", text: "Seen." },
+    ];
+    render(<ChatStream items={items} folder={null} resend={resend} {...handlers} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(resend.onEdit).toHaveBeenCalledWith("see [Image #1]", { id: "p4", record: "", count: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(resend.onResend).toHaveBeenCalledWith(expect.objectContaining({ pictures: { id: "p4", record: "", count: 1 } }));
+  });
+
+  it("asks on for the pictures of a message in the turn that's running, and not for one in a finished turn", async () => {
+    const asked = vi.spyOn(api, "messagePictures").mockResolvedValue(null);
+    const items: ChatItem[] = [
+      { type: "user", id: "p5", text: "[Image #1]", images: 1, record: "earlier" },
+      { type: "turn", id: "t5", isError: false, stopped: false, result: null, durationMs: null, denied: 0 },
+      { type: "user", id: "p6", text: "[Image #2]", images: 1, record: "now" },
+    ];
+    render(<ChatStream items={items} folder={null} live {...handlers} />);
+    await act(async () => {});
+    expect(screen.getAllByRole("note").map((n) => n.textContent)).toEqual(["1 picture sent with it"]);
+    expect(screen.getByRole("group", { name: "1 picture you sent" })).toBeTruthy();
+    asked.mockRestore();
   });
 });

@@ -20,6 +20,8 @@ pub const KNOBS_TOOL: &str = crate::shape::KNOBS_TOOL;
 pub const CONNECT_SECONDS: u64 = 3;
 /// How long one question to the app may take.
 pub const CALL_SECONDS: u64 = 5;
+/// What a turn or a look says once its card has gone.
+const CLOSED: &str = "That card is closed.";
 /// The longest line an app may answer with.
 pub const LINE_MAX: usize = 1 << 20;
 /// The most knobs a card shows.
@@ -75,6 +77,9 @@ pub struct KnobsArgs {
     pub hints: Vec<(String, String)>,
     /// The knobs grouped by what the user sees move, each with plain choices that set them together.
     pub animations: Vec<Animation>,
+    /// Show the card even though the app can't show its screen (its LanternTweaks can't be updated): without this such an app is
+    /// refused, with what to do about it, before the person sees a card with nothing to look at.
+    pub without_screen: bool,
 }
 
 /// One animation, as the card shows it: its name, what to watch, which knobs make it, and plain choices ("Snappier", "Softer")
@@ -153,7 +158,12 @@ impl KnobsArgs {
             Value::Array(list) if list.len() <= ANIMATIONS_MAX => list.iter().map(Animation::parse).collect::<Result<Vec<_>, _>>()?,
             _ => return Err(format!("`animations` is a list of at most {ANIMATIONS_MAX}.")),
         };
-        Ok(Self { title, app: app.to_string(), only, host, port, instructions, hints, animations })
+        let without_screen = match &args["without_screen"] {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            _ => return Err("`without_screen` is true or false.".into()),
+        };
+        Ok(Self { title, app: app.to_string(), only, host, port, instructions, hints, animations, without_screen })
     }
 
     pub fn input(&self) -> Value {
@@ -169,6 +179,9 @@ impl KnobsArgs {
         }
         if !self.only.is_empty() {
             v["tweaks"] = json!(self.only);
+        }
+        if self.without_screen {
+            v["without_screen"] = json!(true);
         }
         if let (Some(h), Some(p)) = (&self.host, self.port) {
             v["host"] = json!(h);
@@ -330,6 +343,24 @@ pub struct Frame {
     pub at_ms: u32,
 }
 
+/// A recording of the app's screen while its animation replayed: an H.264 mp4 in base64, checked (see `clip::check`), with what
+/// its own boxes say about it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Video {
+    pub data: String,
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u32,
+}
+
+/// What a card is shown of the app: pictures (one, or a replay's), and for a replay that was recorded, the video, with the
+/// picture it ends on as the one frame.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Look {
+    pub frames: Vec<Frame>,
+    pub video: Option<Video>,
+}
+
 /// The most frames a film has, and the most bytes (in base64) one frame may be.
 pub const FILM_FRAMES_MAX: usize = 16;
 const FRAME_MAX: usize = 400_000;
@@ -343,6 +374,12 @@ const FILM_LINE_MAX: usize = 3 << 20;
 const FILM_BYTES_MAX: usize = 2_000_000;
 const FILM_AT_MAX_MS: u64 = 3_000;
 const FILM_SECONDS: u64 = 10;
+/// A recording takes longer than a film: it runs until the screen is still (4 s at most), and where the quick way of drawing
+/// turns out wrong it is taken over again the other way. That is about 11 s at worst (7.6 s measured on the Simulator). A phone
+/// waits 45 s, which covers the recording that is out and the newest one waiting behind it.
+const RECORD_SECONDS: u64 = 20;
+/// What an app's package says of a request it has never heard of. A package too old to show the screen says it to `snapshot`.
+const UNKNOWN_OP: &str = "That isn't a request this app understands.";
 /// The longest an app's own words about why it refused are shown: they go on a card and to a phone.
 const ERROR_MAX: usize = 200;
 /// The kinds of knob the package declares (its `TweakKind`). A knob of any other kind is left out.
@@ -385,11 +422,35 @@ fn film_of(reply: &Value) -> Result<Vec<Frame>, String> {
     Ok(out)
 }
 
+/// What came of asking for a recording: it, to pass on, or the name of the box or limit that Lantern refused it for.
+enum Recording {
+    Taken(Look),
+    Refused(String),
+}
+
+/// What an app sent for a recording: a small H.264 mp4 (`clip::check`) and the JPEG it ends on.
+fn look_of(reply: &Value) -> Result<Recording, String> {
+    use base64::Engine as _;
+    let still = Frame::from(&reply["still"], 0)?;
+    // Looked at before it is decoded: a huge string is refused without the work of reading it.
+    let data = reply["video"].as_str().filter(|d| !d.is_empty()).ok_or("The app's recording wasn't usable.")?;
+    if data.len() > crate::clip::BYTES_MAX.div_ceil(3) * 4 {
+        return Ok(Recording::Refused("limit: bytes".into()));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "The app's recording didn't arrive whole.".to_string())?;
+    Ok(match crate::clip::check(&bytes) {
+        Ok(info) => Recording::Taken(Look { frames: vec![still], video: Some(Video { data: data.to_string(), width: info.width, height: info.height, duration_ms: info.duration_ms }) }),
+        Err(what) => Recording::Refused(what),
+    })
+}
+
 /// A signed-in connection to an app.
 pub struct Link {
     reader: BufReader<TcpStream>,
     /// What the app calls itself.
     pub name: String,
+    /// Whether its package records a replay as a video (it says so in its hello; an older one says nothing).
+    pub records: bool,
     /// A call that didn't read a whole answer (it took too long, the line was too long, it was dropped halfway) leaves this set:
     /// what the app sends next could be that call's late answer, so the connection isn't used again.
     dead: bool,
@@ -414,7 +475,7 @@ impl Link {
             Ok(Ok(s)) => s,
             _ => return Err(gone()),
         };
-        let mut link = Link { reader: BufReader::new(stream), name: app.to_string(), dead: false };
+        let mut link = Link { reader: BufReader::new(stream), name: app.to_string(), records: false, dead: false };
         let hello = within(CALL_SECONDS, "The app's hello", link.read_line(LINE_MAX)).await.map_err(|_| gone())?;
         // It must be the app asked for: a proof is never given to anything else (a token is for one app).
         if hello["hello"] != "lantern-tweaks" || hello["app"].as_str() != Some(app) {
@@ -424,6 +485,7 @@ impl Link {
         if let Some(name) = hello["name"].as_str().filter(|n| one_line(n, 80)) {
             link.name = name.to_string();
         }
+        link.records = hello["can"].as_array().is_some_and(|c| c.iter().any(|v| v == "video"));
         let proof = hex(&hmac_sha256(target.token.as_bytes(), &nonce));
         link.write_line(&json!({"auth": proof})).await.map_err(|_| gone())?;
         let signed_in = within(CALL_SECONDS, "Signing in", link.read_line(LINE_MAX)).await;
@@ -499,6 +561,12 @@ impl Link {
         film_of(&reply)
     }
 
+    /// Plays the app's animation again and records its screen until it is still.
+    async fn record(&mut self) -> Result<Recording, String> {
+        let reply = self.call_within(json!({"op": "record"}), RECORD_SECONDS, FILM_LINE_MAX).await?;
+        look_of(&reply)
+    }
+
     /// What view is under a spot on the screen (0 to 1 from its top left): None where the app has no tagged view. What the app
     /// names is cut to plain text: a name or file with a line break or a hidden character gives no view at all.
     pub async fn hit(&mut self, x: f64, y: f64) -> Result<Option<ViewHit>, String> {
@@ -536,9 +604,17 @@ pub struct KnobLink {
     app: String,
     /// One picture or film at a time, apart from `link`: a film takes seconds and must not hold up Set or Keep.
     camera: tokio::sync::Mutex<()>,
+    /// The app shows its replay only as a few pictures a second (its package is older than the recording).
+    pub choppy: bool,
+    /// Lantern refused a recording of this app's (a device may write its file another way than what `clip::check` takes), so
+    /// this card asks it for pictures from then on.
+    refused: AtomicBool,
     /// The knobs this card shows (a call may ask for fewer than the app has): the only ones it may set.
     pub ids: Vec<String>,
-    initial: Vec<(String, f64)>,
+    /// What the knobs were when the card opened: put back once, by whoever takes it.
+    initial: std::sync::Mutex<Vec<(String, f64)>>,
+    /// Set once the card is gone (see `close`): looks stop, and nothing turns the app for it again.
+    gone: tokio::sync::watch::Sender<bool>,
     /// How many Keeps have read the values and not been given up: while any has, nothing turns the app (a film that began before
     /// still plays the animation, which changes no value). A Keep that lost (two clients answering together) gives up only its own,
     /// so the winner's stays.
@@ -574,6 +650,9 @@ impl KnobLink {
     }
 
     fn unkept(&self) -> Result<(), String> {
+        if *self.gone.borrow() {
+            return Err(CLOSED.into());
+        }
         if self.keeping.load(Ordering::SeqCst) > 0 || self.kept.load(Ordering::SeqCst) {
             return Err("This card was kept already.".into());
         }
@@ -596,16 +675,43 @@ impl KnobLink {
         Ok((turn, Link::connect(&self.target, &self.app).await?))
     }
 
-    /// What the app's screen looks like now.
-    pub async fn snapshot(&self) -> Result<Frame, String> {
-        let (_turn, mut link) = self.camera().await?;
-        link.snapshot().await
+    /// Gives up a look, running or still waiting its turn, as soon as the card is gone.
+    async fn while_open<T>(&self, look: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+        let mut gone = self.gone.subscribe();
+        tokio::select! {
+            said = look => said,
+            _ = gone.wait_for(|gone| *gone) => Err(CLOSED.into()),
+        }
     }
 
-    /// Plays the animation again and films the screen as it plays (Replay on a card that can show the app).
-    pub async fn film(&self) -> Result<Vec<Frame>, String> {
-        let (_turn, mut link) = self.camera().await?;
-        link.film(FILM_FRAMES, FILM_EVERY_MS).await
+    /// What the app's screen looks like now.
+    pub async fn snapshot(&self) -> Result<Frame, String> {
+        self.while_open(async {
+            let (_turn, mut link) = self.camera().await?;
+            link.snapshot().await
+        })
+        .await
+    }
+
+    /// Plays the animation again and shows it (Replay on a card that can show the app): as a video, for a client that can play
+    /// one and an app that can record one, else as pictures taken along the way. Which is asked for is settled before the app is
+    /// asked, so the animation plays once. The one exception is the first recording Lantern refuses: the animation plays again
+    /// to be pictured, and nothing of the refused file is passed on.
+    pub async fn replayed(&self, video: bool) -> Result<Look, String> {
+        self.while_open(async {
+            let (_turn, mut link) = self.camera().await?;
+            if video && link.records && !self.refused.load(Ordering::SeqCst) {
+                match link.record().await? {
+                    Recording::Taken(look) => return Ok(look),
+                    Recording::Refused(what) => {
+                        self.refused.store(true, Ordering::SeqCst);
+                        crate::remote::push_log::CLIPS.note(&format!("refused a replay recording ({what}); that card shows its replays as pictures"));
+                    }
+                }
+            }
+            Ok(Look { frames: link.film(FILM_FRAMES, FILM_EVERY_MS).await?, video: None })
+        })
+        .await
     }
 
     /// Where the card's knobs are in the app right now: what Keep returns. Asked of the app, not taken from whoever answered.
@@ -629,6 +735,48 @@ impl KnobLink {
     pub fn commit(&self) {
         self.kept.store(true, Ordering::SeqCst);
     }
+
+    /// The card is gone (answered, cancelled or withdrawn). Its looks stop. Unless it was kept, or a Keep that has read the
+    /// values is about to say so, the knobs go back now: not when the last look lets go of the card, by which time a new card
+    /// may have read the turned values as the app's own.
+    pub fn close(self: &std::sync::Arc<Self>) {
+        self.gone.send_replace(true);
+        if self.kept.load(Ordering::SeqCst) || self.keeping.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        let card = self.clone();
+        self.runtime.spawn(async move {
+            // After any turn already on its way: none can start now.
+            let mut held = card.link.lock().await;
+            let initial = card.take_initial();
+            put_back(held.take(), &card.target, &card.app, initial).await;
+        });
+    }
+
+    fn take_initial(&self) -> Vec<(String, f64)> {
+        std::mem::take(&mut *self.initial.lock().unwrap())
+    }
+}
+
+/// Sets an app's knobs back to these values, on the card's connection or a new one.
+async fn put_back(mut held: Option<Link>, target: &Target, app: &str, initial: Vec<(String, f64)>) {
+    for (id, value) in initial {
+        if held.as_ref().is_none_or(|l| l.dead) {
+            held = Link::connect(target, app).await.ok();
+        }
+        let Some(link) = held.as_mut() else { return };
+        let _ = link.set(&id, value).await;
+    }
+}
+
+/// A card's hold on its connection, kept by the waiting card: letting go of it, however the card went, closes the card (see
+/// `KnobLink::close`).
+pub struct KnobHold(pub std::sync::Arc<KnobLink>);
+
+impl Drop for KnobHold {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 impl Drop for KnobLink {
@@ -636,19 +784,14 @@ impl Drop for KnobLink {
         if self.kept.load(Ordering::SeqCst) {
             return;
         }
+        // Still to do only for a card closed while a Keep was reading, when that Keep didn't land.
+        let initial = self.take_initial();
+        if initial.is_empty() {
+            return;
+        }
         let held = self.link.get_mut().take();
         let (target, app) = (self.target.clone(), self.app.clone());
-        let initial = std::mem::take(&mut self.initial);
-        self.runtime.spawn(async move {
-            let mut held = held;
-            for (id, value) in initial {
-                if held.as_ref().is_none_or(|l| l.dead) {
-                    held = Link::connect(&target, &app).await.ok();
-                }
-                let Some(link) = held.as_mut() else { return };
-                let _ = link.set(&id, value).await;
-            }
-        });
+        self.runtime.spawn(async move { put_back(held, &target, &app, initial).await });
     }
 }
 
@@ -680,9 +823,24 @@ pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), 
             return Err(format!("The animation \"{}\" names a knob \"{missing}\" that the card doesn't show. It shows: {}.", a.name, names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")));
         }
     }
-    // Whether the app can show its screen (an older package can't): the card offers a picture of the app only if it can.
-    let preview = link.snapshot().await.is_ok();
+    // Whether the app can show its screen. A package too old to is refused here, where Claude can still rebuild it, unless the
+    // call says to go on without a picture. One that only failed just now is shown with its picture to come: the card says so
+    // if it doesn't, and offers another try.
+    let preview = if args.without_screen {
+        false
+    } else {
+        match link.snapshot().await {
+            Err(why) if !link.records && why == UNKNOWN_OP => {
+                return Err(format!("{}'s LanternTweaks is too old to show its screen, so the card would have nothing to look at. Update the app's LanternTweaks package (apple/LanternTweaks in Lantern's repository), rebuild and launch the app, and call show_knobs again. If it can't be updated, call again with `without_screen: true`: the card then says to watch the app itself.", link.name));
+            }
+            _ => true,
+        }
+    };
     let mut input = json!({"title": args.title, "app": link.name, "tweaks": shown, "preview": preview});
+    // Where the person can watch it, for a card with no picture.
+    if args.host.is_some() {
+        input["device"] = json!(true);
+    }
     if let Some(i) = &args.instructions {
         input["instructions"] = json!(i);
     }
@@ -693,7 +851,9 @@ pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), 
     if !args.animations.is_empty() {
         input["animations"] = json!(args.animations);
     }
-    let knobs = KnobLink { ids: shown.iter().map(|k| k.id.clone()).collect(), initial: shown.iter().map(|k| (k.id.clone(), k.value)).collect(), link: tokio::sync::Mutex::new(Some(link)), target, app: args.app.clone(), camera: tokio::sync::Mutex::new(()), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
+    // An older package can show the screen only as a few pictures a second: Claude is told with the answer.
+    let choppy = preview && !link.records;
+    let knobs = KnobLink { choppy, refused: AtomicBool::new(false), ids: shown.iter().map(|k| k.id.clone()).collect(), initial: std::sync::Mutex::new(shown.iter().map(|k| (k.id.clone(), k.value)).collect()), gone: tokio::sync::watch::Sender::new(false), link: tokio::sync::Mutex::new(Some(link)), target, app: args.app.clone(), camera: tokio::sync::Mutex::new(()), keeping: AtomicUsize::new(0), kept: AtomicBool::new(false), runtime: tokio::runtime::Handle::current() };
     Ok((input, knobs))
 }
 
@@ -704,6 +864,8 @@ pub async fn open(args: &KnobsArgs, folder: &Path) -> Result<(Value, KnobLink), 
 pub struct KnobsAnswer {
     /// The knobs and their values in the app when the user kept them, in the order shown.
     pub values: Vec<(String, f64)>,
+    /// The card could show the app's replays only as a few pictures a second.
+    pub choppy: bool,
 }
 
 /// What a client may send for Keep: the choice and nothing the app has to trust (the values are asked of the app).
@@ -712,10 +874,14 @@ pub fn check_keep(message: &str) -> Result<(), String> {
     if v["choice"] == "keep" { Ok(()) } else { Err("The answer isn't one of the card's choices.".into()) }
 }
 
-/// The answer as the helper is given it: Keep with the values the app has.
-pub fn keep_message(values: &[(String, f64)]) -> String {
+/// The answer as the helper is given it: Keep with the values the app has, and whether its replays were choppy.
+pub fn keep_message(values: &[(String, f64)], choppy: bool) -> String {
     let map: serde_json::Map<String, Value> = values.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-    json!({"choice": "keep", "values": map}).to_string()
+    let mut message = json!({"choice": "keep", "values": map});
+    if choppy {
+        message["choppy"] = json!(true);
+    }
+    message.to_string()
 }
 
 impl KnobsAnswer {
@@ -726,13 +892,14 @@ impl KnobsAnswer {
         }
         let map = v["values"].as_object().ok_or("The answer has no values.")?;
         let values = map.iter().map(|(k, v)| v.as_f64().filter(|n| n.is_finite()).map(|n| (k.clone(), n)).ok_or("A value wasn't a number.")).collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { values })
+        Ok(Self { values, choppy: v["choppy"] == true })
     }
 
     /// What the model reads: the user's kept values, each name quoted.
     pub fn says(&self, title: &str, app: &str) -> String {
         let list = self.values.iter().map(|(k, v)| format!("{} = {}", json!(k), v)).collect::<Vec<_>>().join(", ");
-        format!("The user kept these knob values for {} in {}: {list}. They are set in the running app only, so write them into the code. If you have changed the code since, show the card again.", json!(title), json!(app))
+        let choppy = if self.choppy { " The card could show this app's replays only as a choppy few pictures a second: its LanternTweaks package is older than video replay, so update it and rebuild before the next card." } else { "" };
+        format!("The user kept these knob values for {} in {}: {list}. They are set in the running app only, so write them into the code. If you have changed the code since, show the card again.{choppy}", json!(title), json!(app))
     }
 }
 
@@ -754,21 +921,145 @@ mod tests {
         println!("knobs: {}", card["tweaks"].as_array().unwrap().iter().map(|k| format!("{}={}", k["id"], k["value"])).collect::<Vec<_>>().join(", "));
         println!("now: {}", link.set(name, value.parse().unwrap()).await.unwrap());
         link.replay().await.unwrap();
-        // `LANTERN_LIVE_FILM_DIR=<folder>` also takes a picture and a film and writes them there, to look at.
+        // `LANTERN_LIVE_FILM_DIR=<folder>` also takes a picture, a film (the old way) and, of an app that records, a video, and
+        // writes them there to look at, with what each cost.
         if let Ok(dir) = std::env::var("LANTERN_LIVE_FILM_DIR") {
             use base64::Engine as _;
-            let write = |name: String, frame: &Frame| {
-                let bytes = base64::engine::general_purpose::STANDARD.decode(&frame.data).unwrap();
-                std::fs::write(std::path::Path::new(&dir).join(name), bytes).unwrap();
-            };
-            write("still.jpg".into(), &link.snapshot().await.unwrap());
-            let film = link.film().await.unwrap();
-            println!("film: {} pictures, {} bytes, at {:?}", film.len(), film.iter().map(|f| f.data.len()).sum::<usize>(), film.iter().map(|f| f.at_ms).collect::<Vec<_>>());
+            let write = |name: String, data: &str| std::fs::write(std::path::Path::new(&dir).join(name), base64::engine::general_purpose::STANDARD.decode(data).unwrap()).unwrap();
+            write("still.jpg".into(), &link.snapshot().await.unwrap().data);
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let started = std::time::Instant::now();
+            let film = link.replayed(false).await.unwrap().frames;
+            println!("film: {} pictures, {} base64 bytes, at {:?}, asked for {} ms", film.len(), film.iter().map(|f| f.data.len()).sum::<usize>(), film.iter().map(|f| f.at_ms).collect::<Vec<_>>(), started.elapsed().as_millis());
             for (i, f) in film.iter().enumerate() {
-                write(format!("film-{i:02}.jpg"), f);
+                write(format!("film-{i:02}.jpg"), &f.data);
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let mut direct = Link::connect(&link.target, &link.app).await.unwrap();
+            if direct.records {
+                let started = std::time::Instant::now();
+                let reply = direct.call_within(json!({"op": "record"}), RECORD_SECONDS, FILM_LINE_MAX).await.unwrap();
+                let Recording::Taken(look) = look_of(&reply).unwrap() else { panic!("the Mac refused the app's recording: {}", reply["stats"]) };
+                let video = look.video.unwrap();
+                println!("video: {} base64 bytes ({} of the mp4) + {} of its last picture, {}x{}, {} ms, asked for {} ms, the app says {}", video.data.len(), video.data.len() / 4 * 3, look.frames[0].data.len(), video.width, video.height, video.duration_ms, started.elapsed().as_millis(), reply["stats"]);
+                write("clip.mp4".into(), &video.data);
+                write("settled.jpg".into(), &look.frames[0].data);
             }
         }
         println!("kept: {:?}", link.keep().await.unwrap());
+    }
+
+    async fn card_for(package: Package, call: Value) -> (tempfile::TempDir, FakeApp, Result<(Value, KnobLink), String>) {
+        let app = fake_app("secret", two_knobs()).await;
+        *app.package.lock().unwrap() = package;
+        let dir = tempfile::tempdir().unwrap();
+        running(dir.path(), app.port, "secret");
+        let opened = open(&KnobsArgs::parse(&call).unwrap(), dir.path()).await;
+        (dir, app, opened)
+    }
+
+    fn example() -> Value {
+        json!({"app": "com.example.App"})
+    }
+
+    fn asked(app: &FakeApp, op: &str) -> usize {
+        app.ops.lock().unwrap().iter().filter(|o| *o == op).count()
+    }
+
+    #[tokio::test]
+    async fn an_app_that_records_is_asked_for_a_video_only_by_a_client_that_can_play_one() {
+        let (_dir, app, opened) = card_for(Package::Records, example()).await;
+        let (card, link) = opened.unwrap();
+        assert_eq!(card["preview"], true);
+        assert!(!link.choppy);
+        let look = link.replayed(true).await.unwrap();
+        let video = look.video.unwrap();
+        // What the file's own boxes say, not what the app claimed beside it.
+        assert_eq!((video.width, video.height, video.duration_ms), (414, 900, 1200));
+        assert_eq!(look.frames.len(), 1, "the picture it ends on");
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (1, 0));
+        // A phone that can't play a video is sent pictures, and the app is asked only for those.
+        let look = link.replayed(false).await.unwrap();
+        assert!(look.video.is_none());
+        assert_eq!(look.frames.len(), FILM_FRAMES);
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn an_older_package_still_shows_pictures_and_claude_is_told_they_are_choppy() {
+        let (_dir, app, opened) = card_for(Package::Pictures, example()).await;
+        let (card, link) = opened.unwrap();
+        assert_eq!(card["preview"], true);
+        assert!(link.choppy);
+        // Never asked for what it doesn't have, so the animation plays once.
+        let look = link.replayed(true).await.unwrap();
+        assert!(look.video.is_none());
+        assert_eq!(look.frames.len(), FILM_FRAMES);
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (0, 1));
+        let kept = keep_message(&link.keep().await.unwrap(), link.choppy);
+        let said = KnobsAnswer::parse(&kept).unwrap().says("Ring", "com.example.App");
+        assert!(said.contains("choppy") && said.contains("rebuild"), "{said}");
+        let smooth = KnobsAnswer::parse(&keep_message(&[("Card radius".into(), 1.0)], false)).unwrap().says("Ring", "com.example.App");
+        assert!(!smooth.contains("choppy"), "{smooth}");
+    }
+
+    #[tokio::test]
+    async fn a_package_too_old_to_show_its_screen_is_refused_with_what_to_do_unless_told_to_go_on() {
+        let (_dir, _app, opened) = card_for(Package::NoScreen, example()).await;
+        let why = opened.err().unwrap();
+        assert!(why.contains("too old to show its screen") && why.contains("rebuild") && why.contains("without_screen"), "{why}");
+        // Told to go on: the card is shown, says it has no picture, and asks the app for none.
+        let (_dir, app, opened) = card_for(Package::NoScreen, json!({"app": "com.example.App", "without_screen": true})).await;
+        let (card, link) = opened.unwrap();
+        assert_eq!(card["preview"], false);
+        assert!(!link.choppy);
+        assert_eq!(asked(&app, "snapshot"), 0);
+        assert!(KnobsArgs::parse(&json!({"app": "com.example.App", "without_screen": "yes"})).is_err());
+        // What the helper sends on carries it.
+        assert_eq!(KnobsArgs::parse(&json!({"app": "com.example.App", "without_screen": true})).unwrap().input()["without_screen"], true);
+    }
+
+    #[tokio::test]
+    async fn a_picture_that_failed_just_now_is_still_offered_and_a_device_card_says_it_is_one() {
+        let (_dir, _app, opened) = card_for(Package::Busy, example()).await;
+        assert_eq!(opened.unwrap().0["preview"], true);
+        let app = fake_app("secret", two_knobs()).await;
+        let dir = tempfile::tempdir().unwrap();
+        private_file(dir.path(), "tokens.json", &json!({"com.example.App": {"host": "127.0.0.1", "port": app.port, "token": "secret"}}).to_string());
+        let args = KnobsArgs::parse(&json!({"app": "com.example.App", "host": "127.0.0.1", "port": app.port})).unwrap();
+        let (card, _link) = open(&args, dir.path()).await.unwrap();
+        assert_eq!(card["device"], true);
+    }
+
+    #[tokio::test]
+    async fn a_recording_the_mac_refuses_is_shown_as_pictures_and_never_asked_for_again() {
+        let (_dir, app, opened) = card_for(Package::RecordsRubbish, example()).await;
+        let (_, link) = opened.unwrap();
+        let look = link.replayed(true).await.unwrap();
+        assert!(look.video.is_none(), "the refused file is never passed on");
+        assert_eq!(look.frames.len(), FILM_FRAMES);
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (1, 1));
+        // This app's recordings are refused here, so the next replay plays once, as pictures.
+        assert!(link.replayed(true).await.unwrap().video.is_none());
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn when_the_pictures_fail_too_the_replay_fails_with_what_the_app_said_of_them() {
+        let (_dir, _app, opened) = card_for(Package::RubbishAndNoPictures, example()).await;
+        let why = opened.unwrap().1.replayed(true).await.unwrap_err();
+        assert!(why.contains("photographed"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn an_app_that_cant_record_just_now_keeps_its_own_message_and_is_asked_again() {
+        let (_dir, app, opened) = card_for(Package::CantRecord, example()).await;
+        let (_, link) = opened.unwrap();
+        for _ in 0..2 {
+            let why = link.replayed(true).await.unwrap_err();
+            assert!(why.contains("recorded"), "{why}");
+        }
+        assert_eq!((asked(&app, "record"), asked(&app, "film")), (2, 0));
     }
 
     #[test]
@@ -853,7 +1144,7 @@ mod tests {
         assert_eq!(card["animations"][0]["choices"][0]["values"]["Padding"], 24.0);
         let still = link.snapshot().await.unwrap();
         assert_eq!((still.data.as_str(), still.at_ms), ("/9j/4AAQSkZJRg==", 0));
-        let film = link.film().await.unwrap();
+        let film = link.replayed(false).await.map(|l| l.frames).unwrap();
         assert_eq!(film.len(), FILM_FRAMES);
         assert_eq!(film[3].at_ms, 3 * FILM_EVERY_MS);
         // An animation can only turn knobs the card shows.
@@ -952,7 +1243,7 @@ mod tests {
         let link = std::sync::Arc::new(link);
         let filming = tokio::spawn({
             let link = link.clone();
-            async move { link.film().await }
+            async move { link.replayed(false).await.map(|l| l.frames) }
         });
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(link.set("Card radius", 20.0).await, Ok(20.0));
@@ -1267,7 +1558,7 @@ mod tests {
         for bad in ["yes", "", r#"{"choice":"use","index":0}"#, r#"{"choice":"keep"#, "[]"] {
             assert!(check_keep(bad).is_err(), "{bad}");
         }
-        let message = keep_message(&[("Card radius".into(), 22.0), ("Spring \"bounce\"".into(), 0.25)]);
+        let message = keep_message(&[("Card radius".into(), 22.0), ("Spring \"bounce\"".into(), 0.25)], false);
         let answer = KnobsAnswer::parse(&message).unwrap();
         assert_eq!(answer.values.len(), 2);
         let says = answer.says("Card", "Example");
@@ -1297,6 +1588,29 @@ pub(crate) mod testing {
         pub sets: Arc<Mutex<Vec<(String, f64)>>>,
         /// How long a film takes to be answered.
         pub film_delay: Arc<Mutex<Duration>>,
+        /// What kind of package the app has (changed before a connection is made).
+        pub package: Arc<Mutex<Package>>,
+        /// Every request it was asked, in order.
+        pub ops: Arc<Mutex<Vec<String>>>,
+    }
+
+    /// Which LanternTweaks a made-up app has.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub(crate) enum Package {
+        /// Before pictures: it has never heard of `snapshot` or `film`.
+        NoScreen,
+        /// Pictures, but no recording.
+        Pictures,
+        /// Records.
+        Records,
+        /// Records, but what it sends isn't a video.
+        RecordsRubbish,
+        /// The same, and it can't be filmed either.
+        RubbishAndNoPictures,
+        /// Says it records, but can't just now.
+        CantRecord,
+        /// Has pictures, but can't take one just now.
+        Busy,
     }
 
     /// Values that make the made-up app misbehave when a knob is set to them: answer after Lantern has stopped waiting, answer with
@@ -1312,15 +1626,23 @@ pub(crate) mod testing {
         let seen = sets.clone();
         let film_delay = Arc::new(Mutex::new(Duration::ZERO));
         let slow = film_delay.clone();
+        let package = Arc::new(Mutex::new(Package::Pictures));
+        let kind = package.clone();
+        let ops = Arc::new(Mutex::new(Vec::new()));
+        let asked = ops.clone();
         tokio::spawn(async move {
             let values = Arc::new(Mutex::new(knobs.iter().map(|k| (k.0.to_string(), k.3)).collect::<Vec<_>>()));
             while let Ok((stream, _)) = listener.accept().await {
-                let (seen, values, knobs, slow) = (seen.clone(), values.clone(), knobs.clone(), slow.clone());
+                let (seen, values, knobs, slow, asked) = (seen.clone(), values.clone(), knobs.clone(), slow.clone(), asked.clone());
+                let package = *kind.lock().unwrap();
                 tokio::spawn(async move {
                     let (r, mut w) = stream.into_split();
                     let mut lines = BufReader::new(r).lines();
                     let nonce = [7u8; 16];
-                    let hello = json!({"hello": "lantern-tweaks", "v": 1, "app": "com.example.App", "name": "Example", "nonce": hex(&nonce)});
+                    let mut hello = json!({"hello": "lantern-tweaks", "v": 1, "app": "com.example.App", "name": "Example", "nonce": hex(&nonce)});
+                    if matches!(package, Package::Records | Package::RecordsRubbish | Package::RubbishAndNoPictures | Package::CantRecord) {
+                        hello["can"] = json!(["snapshot", "film", "video"]);
+                    }
                     w.write_all(format!("{hello}\n").as_bytes()).await.unwrap();
                     let Ok(Some(auth)) = lines.next_line().await else { return };
                     let auth: Value = serde_json::from_str(&auth).unwrap_or_default();
@@ -1346,7 +1668,35 @@ pub(crate) mod testing {
                             let delay = *slow.lock().unwrap();
                             tokio::time::sleep(delay).await;
                         }
+                        if let Some(op) = req["op"].as_str() {
+                            asked.lock().unwrap().push(op.to_string());
+                        }
+                        if package == Package::NoScreen && matches!(req["op"].as_str(), Some("snapshot" | "film" | "record")) {
+                            let _ = w.write_all(format!("{}\n", json!({"ok": false, "error": UNKNOWN_OP})).as_bytes()).await;
+                            continue;
+                        }
+                        let cant = match (package, req["op"].as_str()) {
+                            (Package::CantRecord, Some("record")) => Some("The screen can't be recorded right now."),
+                            (Package::RubbishAndNoPictures, Some("film")) => Some("The screen can't be photographed right now."),
+                            _ => None,
+                        };
+                        if let Some(error) = cant {
+                            let _ = w.write_all(format!("{}\n", json!({"ok": false, "error": error})).as_bytes()).await;
+                            continue;
+                        }
+                        if package == Package::Busy && req["op"] == "snapshot" {
+                            let _ = w.write_all(format!("{}\n", json!({"ok": false, "error": "The screen can't be photographed right now."})).as_bytes()).await;
+                            continue;
+                        }
                         let reply = match req["op"].as_str() {
+                            Some("record") => {
+                                use base64::Engine as _;
+                                let video = match package {
+                                    Package::RecordsRubbish | Package::RubbishAndNoPictures => b"not a video at all".to_vec(),
+                                    _ => crate::clip::tests::Made::default().bytes(),
+                                };
+                                json!({"ok": true, "video": base64::engine::general_purpose::STANDARD.encode(video), "still": "/9j/4AAQSkZJRg==", "width": 9999, "height": 9999, "duration_ms": 1})
+                            }
                             Some("list") => {
                                 let now = values.lock().unwrap().clone();
                                 let tweaks: Vec<Value> = knobs.iter().map(|k| json!({"id": k.0, "kind": k.0.strip_prefix("kind:").unwrap_or("number"), "min": k.1, "max": k.2, "default": k.3, "value": now.iter().find(|n| n.0 == k.0).unwrap().1})).collect();
@@ -1383,7 +1733,7 @@ pub(crate) mod testing {
                 });
             }
         });
-        FakeApp { port, sets, film_delay }
+        FakeApp { port, sets, film_delay, package, ops }
     }
 
     pub(crate) fn running(dir: &Path, port: u16, token: &str) {

@@ -153,7 +153,7 @@ export interface AgentTodo {
 export type UiEvent =
   | { kind: "provider_changed"; provider: ProviderInfo; key: string }
   | { kind: "session_started"; session_id: string; model: string; cwd: string; permission_mode: string; claude_version: string }
-  | { kind: "user_text"; text: string; at?: number; sent_by?: string; images?: number }
+  | { kind: "user_text"; text: string; at?: number; sent_by?: string; images?: number; record?: string }
   | { kind: "thinking"; parent: string | null }
   | { kind: "text_delta"; parent: string | null; block_id: string; text: string }
   | { kind: "assistant_text"; parent: string | null; block_id: string; text: string }

@@ -1637,6 +1637,19 @@ function playSetup(worker: string, how: string, fromLine = 0) {
 /** Documents exported in the mock, by the path "chosen" for them. */
 const mockExports: Record<string, string> = {};
 (globalThis as unknown as { claudeExports: () => Record<string, string> }).claudeExports = () => ({ ...mockExports });
+// The pictures of sent messages, by their id, as the transcript would keep them; and what was "dropped" on the window.
+const mockPictures: Record<string, unknown[]> = {};
+let mockDropped: unknown[] = [];
+/** From the browser console: `mockDrag(true)` shows a drag over the window, `mockDropFiles([...])` drops them (lib/drop.ts
+ * `DroppedFile`s), and `mockSay(slot, event)` sends a chat an event, as for a message from a phone. */
+Object.assign(globalThis as object, {
+  mockDrag: (over: boolean) => emit(over ? "tauri://drag-enter" : "tauri://drag-leave", { paths: [], position: { x: 0, y: 0 } }),
+  mockDropFiles: (files: { path: string }[]) => {
+    mockDropped = files;
+    return emit("tauri://drag-drop", { paths: files.map((f) => f.path), position: { x: 0, y: 0 } });
+  },
+  mockSay: (slot: string, event: UiEvent) => sendTo(slot)(event),
+});
 
 /** Files the user saved in the mock (and ones "Claude" changed since), over the built-in ones. */
 const mockFiles: Record<string, string> = {};
@@ -2546,8 +2559,18 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           void sendTo(slot)({ kind: "auto_paused", paused: false });
           return null;
         }
+        case "message_pictures":
+          return mockPictures[String(a.record)] ?? Promise.reject("Those pictures aren't in this chat's transcript.");
+        case "take_dropped_pictures": {
+          const dropped = mockDropped;
+          mockDropped = [];
+          return dropped;
+        }
+        case "save_picture":
+          return "/Users/you/Desktop/Picture.png";
         case "send_message": {
           const slot = String(a.slot);
+          if (a.record && Array.isArray(a.images)) mockPictures[String(a.record)] = a.images;
           const mode = slotMode[slot];
           // The cap on automatic turns, as the Mac counts it (lib::automatic): notes and every message of Lantern's own take
           // one, or are refused at the cap; a person's message (typed, or a click's) starts it again, and the window hears

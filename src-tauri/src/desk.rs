@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn reads_a_chat_as_what_was_said_without_lanterns_own_messages_and_keeps_its_end() {
         use crate::ui_event::UiEvent as U;
-        let user = |t: &str| U::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let user = |t: &str| U::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| U::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
         let events = vec![
             user("[Lantern: a note]\n\nShip the scanner"),
@@ -675,7 +675,7 @@ mod tests {
     #[test]
     fn the_reply_is_the_turns_last_words_once_it_ended_after_the_event_the_message_was_sent_at() {
         use crate::ui_event::UiEvent as U;
-        let user = |t: &str| U::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let user = |t: &str| U::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| U::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
         let helper = U::AssistantText { parent: Some("t".into()), block_id: "h".into(), text: "a helper's words".into() };
         let done = |is_error| U::TurnDone { is_error, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };

@@ -1,3 +1,5 @@
+import { disown } from "./images";
+import { draftOf, prependDraft } from "./paste";
 import { chatTitle, type AgentMeta } from "../sessions";
 import type { ReviewSetting } from "./reviewChain";
 import type { State } from "../store";
@@ -26,6 +28,8 @@ export interface SavedChat {
   folder: string;
   title: string;
   draft: string;
+  /** For a chat with no conversation and pictures in its text: what tells its pictures from another's (see draftKey). */
+  draftId?: string;
   /** The one on screen. */
   active: boolean;
   /** Absent for a chat that was not part of an orchestra. */
@@ -46,13 +50,24 @@ function withoutTeam(saved: SavedChat): SavedChat {
 }
 
 /**
+ * The box's text with the user's own messages Claude never read put in front of it: queued ones, and ones sent mid-turn
+ * that are still unread. Quitting loses the claude that had them and the queue with the window, so they come back as text.
+ */
+function withUnread(s: State, draft: string): string {
+  // (A phone's pictures were never here: its words name none of the ones that are.)
+  const unread = s.items.flatMap((it) => (it.type === "user" && s.unheard.includes(it.id) && !it.auto && !it.click && !it.web ? [it.images && !it.pictured ? disown(it.draft ?? draftOf(it.text), {}) : (it.draft ?? draftOf(it.text))] : []));
+  const queued = s.queued.filter((q) => !s.clicks.includes(q)).map(draftOf);
+  return [...unread, ...queued].reduceRight((box, text) => prependDraft(box, text), draft);
+}
+
+/**
  * One open chat as it is saved for the next launch, or null when it isn't worth bringing back: it has no conversation and
  * nothing typed, or it is an agent that can't come back inside its team.
  */
-export function savedChatOf(slot: string, slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}): SavedChat | null {
+export function savedChatOf(slot: string, slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}, draftIds: Record<string, string> = {}): SavedChat | null {
   const s = slots[slot];
   if (!s) return null;
-  const draft = drafts[slot]?.trim() ? drafts[slot] : "";
+  const draft = withUnread(s, drafts[slot]?.trim() ? drafts[slot] : "");
   // A chat with no messages in memory that went to sleep is saved as it was then (a team member keeps its part in the team):
   // asleep, waking (its history is on its way), or one that failed to wake.
   if (s.asleepSaved && s.items.length === 0 && s.sessionId) {
@@ -78,12 +93,14 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
     : meta && parentSession
       ? workerRole(meta, parentSession)
       : undefined;
-  return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, active: slot === active, ...(orchestra ? { orchestra } : {}) };
+  // With no conversation to name it by, a chat with pictures gets an id of its own, the same at every save.
+  const own = !sessionId && /\[Image #\d+\]/.test(draft) ? { draftId: (draftIds[slot] ??= crypto.randomUUID()) } : {};
+  return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, ...own, active: slot === active, ...(orchestra ? { orchestra } : {}) };
 }
 
 /** The open chats worth bringing back: those with a conversation or with text typed in their box. */
-export function chatsToSave(slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}): SavedChat[] {
-  return Object.keys(slots).flatMap((slot) => savedChatOf(slot, slots, active, drafts, titles, agents) ?? []);
+export function chatsToSave(slots: Record<string, State>, active: string, drafts: Record<string, string>, titles: Record<string, string>, agents: Record<string, AgentMeta> = {}, draftIds: Record<string, string> = {}): SavedChat[] {
+  return Object.keys(slots).flatMap((slot) => savedChatOf(slot, slots, active, drafts, titles, agents, draftIds) ?? []);
 }
 
 /**

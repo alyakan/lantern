@@ -177,7 +177,7 @@ mod tests {
     use crate::ui_event::Hunk;
 
     fn user(t: &str, by: Option<&str>) -> UiEvent {
-        UiEvent::UserText { text: t.into(), at: None, sent_by: by.map(String::from), images: 0 }
+        UiEvent::UserText { text: t.into(), at: None, sent_by: by.map(String::from), images: 0, record: None }
     }
 
     fn done() -> UiEvent {
@@ -191,8 +191,8 @@ mod tests {
         const MARK: &str = "ZZMARK";
         let m = || MARK.to_string();
         let events = vec![
-            UiEvent::UserText { text: m(), at: None, sent_by: Some(m()), images: 0 },
-            UiEvent::UserText { text: m(), at: None, sent_by: Some(SENT_BY.into()), images: 0 },
+            UiEvent::UserText { text: m(), at: None, sent_by: Some(m()), images: 0, record: None },
+            UiEvent::UserText { text: m(), at: None, sent_by: Some(SENT_BY.into()), images: 0, record: None },
             UiEvent::AssistantText { parent: Some("p".into()), block_id: "b".into(), text: m() },
             UiEvent::ToolStarted { parent: None, tool_use_id: "t1".into(), name: m(), summary: m() },
             UiEvent::ToolFinished { parent: None, tool_use_id: "t1".into(), is_error: true, output: m() },

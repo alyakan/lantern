@@ -55,26 +55,15 @@ private func hookSaid(_ items: [Item]) -> [String] {
 
 @Suite("A reply while the chat is open")
 struct LiveReplyTests {
-    /// After a reload the last hook run is still open (a history has no turn ends); the next message, sending or sent, closes it,
-    /// so the answer is never folded into the hook's row.
-    @Test func isDrawnOutsideTheLastHooksRowWhileTheMessageIsStillSending() {
+    /// A message still sending is under what the Mac tells meanwhile, which happened before the Mac had it: the last hook's
+    /// words stay the hook's. Its echo comes before anything of its own turn (the Mac tells of a message before Claude has it).
+    @Test func waitsUnderWhatTheLastHookStillSays() {
         var s = reduce(SyncState(), page(10, history, done: true))
         s = reduce(s, .sending(slot: "a", clientId: "c2", text: "second", at: 5))
-        // The echo is never applied here at first: the message stays sending while the answer's events come.
-        var seq = 11
-        for e in live.dropFirst().prefix(4) {
-            s = reduce(s, push(seq, e))
-            seq += 1
-            let items = s.views["a"]?.items ?? []
-            if case let .user(u)? = items.first(where: { $0.id == "local-c2" }) { #expect(u.sending) }
-            let drawn = outsideHooks(items)
-            #expect(!hookSaid(items).contains { $0.contains("Second") }, "folded into the hook row after \(e)")
-            switch e {
-            case .toolStarted, .toolFinished: #expect(drawn.steps >= 1, "steps folded into the hook after \(e)")
-            case .assistantText: #expect(drawn.said.contains("Second answer."))
-            default: break
-            }
-        }
+        s = reduce(s, push(11, .assistantText(.init(blockId: "h1b", text: "And saved."))))
+        let items = s.views["a"]?.items ?? []
+        #expect(items.last?.id == "local-c2")
+        #expect(hookSaid(items).last?.hasSuffix("And saved.") == true && !outsideHooks(items).said.contains("And saved."))
     }
 
     @Test func isDrawnOutsideTheLastHooksRowAtEachStepWithTheEchoToo() {

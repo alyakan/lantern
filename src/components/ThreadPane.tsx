@@ -13,6 +13,7 @@ import type { ThreadsView } from "../lib/threads";
 import type { ChatItem, MergeProposal, State } from "../store";
 import type { NewRule } from "../types";
 import { AgentMenu, type AgentMenuItem } from "./AgentMenu";
+import type { Resent, SentWith } from "./ChatStream";
 import { ChatView } from "./ChatView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { LeadContext } from "./FromLead";
@@ -40,7 +41,9 @@ export type PaneActions = {
   openThread: (slot: string) => void;
   stopShell: (slot: string, id: string) => void;
   shellInput: (slot: string, id: string, text: string) => void;
-  edit: (slot: string, draft: string) => void;
+  edit: (slot: string, draft: string, pictures?: SentWith) => void;
+  /** Retry and Regenerate: the message again, with any pictures it went with. */
+  resend: (slot: string, message: Resent) => void;
   loadEarlier: (slot: string) => Promise<void>;
   restored: (slot: string, since: string, result: RestoreResult, summary: string, files: { path: string; trashed: boolean }[]) => void;
   restoreUndone: (slot: string, id: number, text: string) => void;
@@ -105,8 +108,8 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
   const testRunFor = useCallback((id: string) => runs.find((r) => r.id === id), [runs]);
   const resend = useMemo(
     () => ({
-      onEdit: (draft: string) => actions.edit(slot, draft),
-      onResend: (p: { text: string; draft?: string; click?: boolean }) => (p.click ? actions.click(slot, p.text) : actions.send(slot, p.text, p.draft)),
+      onEdit: (draft: string, pictures?: SentWith) => actions.edit(slot, draft, pictures),
+      onResend: (p: Resent) => actions.resend(slot, p),
     }),
     [slot, actions],
   );

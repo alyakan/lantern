@@ -216,6 +216,18 @@ describe("Resume", () => {
     expect(act_.queue).toHaveBeenCalledWith("s1", []);
   });
 
+  it("hands the queued messages' pictures over with them", () => {
+    const act_ = actions();
+    let chats = withStatus(team(), { s1: "running" });
+    const { result, rerender } = renderHook(({ c }) => useTeamGuards(c, act_), { initialProps: { c: chats } });
+    reading(96);
+    const shot = { media_type: "image/png", data: "AAAA" };
+    chats = { ...chats, slots: { ...chats.slots, s1: { ...stopped(chats.slots.s1), queued: ["like [Image #1]"], pictures: { 1: shot } } } };
+    rerender({ c: chats });
+    act(() => result.current.resume());
+    expect(act_.send).toHaveBeenCalledWith("s1", `${CONTINUE_MESSAGE}\n\nlike [Image #1]`, false, { 1: shot });
+  });
+
   it("queues it behind an agent whose interrupt hasn't landed yet", () => {
     const act_ = actions();
     const chats = withStatus(team(), { w1: "running" });

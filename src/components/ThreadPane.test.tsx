@@ -5,7 +5,7 @@ import { initialState, type State } from "../store";
 import { ThreadPane, type PaneActions } from "./ThreadPane";
 
 const nothing = () => {};
-const actions = { decide: nothing, send: nothing, click: nothing, stop: nothing, openFile: nothing, openTestRun: nothing, openThread: nothing, stopShell: nothing, shellInput: nothing, edit: nothing, loadEarlier: async () => {}, restored: nothing, restoreUndone: nothing } satisfies PaneActions;
+const actions = { decide: nothing, send: nothing, click: nothing, stop: nothing, openFile: nothing, openTestRun: nothing, openThread: nothing, stopShell: nothing, shellInput: nothing, edit: nothing, resend: nothing, loadEarlier: async () => {}, restored: nothing, restoreUndone: nothing } satisfies PaneActions;
 
 const todos = (current: number) =>
   Array.from({ length: 8 }, (_, i) => ({ content: `Step ${i + 1}`, active_form: `Doing step ${i + 1}`, status: i < current ? "completed" : i === current ? "in_progress" : "pending" }) as const);

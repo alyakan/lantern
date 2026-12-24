@@ -13,10 +13,49 @@ export interface PastedImage {
 
 /** How many pictures a message carries at most (remote::protocol::IMAGES_MAX). */
 export const IMAGES_MAX = 4;
+/** Said when more were added than that. */
+export const TOO_MANY = `A message carries ${IMAGES_MAX} pictures at most. The first ${IMAGES_MAX} were added.`;
 /** The longest side a picture is sent at: Claude scales anything bigger down to about this anyway. */
 export const LONG_SIDE = 1568;
-/** Kept under the backend's 3 MB a picture, in base64 characters. */
-const DATA_MAX = Math.floor(((3 << 20) * 4) / 3) - 1024;
+/** Kept under a quarter of the backend's 5 MB a message (which is also under its 3 MB a picture), in base64 characters:
+ * a message of IMAGES_MAX pictures is never refused as too big together. */
+const DATA_MAX = Math.floor((((5 << 20) / IMAGES_MAX) * 4) / 3) - 1024;
+
+/**
+ * A message to send again with `images`: its tokens take them in order under new numbers from `from`, so none takes the
+ * place of a picture another message holds, and those with no token (a phone's) are named after the words.
+ */
+export function renumbered(text: string, images: PastedImage[], from: number): { text: string; pictures: Record<number, PastedImage> } {
+  const pictures: Record<number, PastedImage> = {};
+  let used = 0;
+  const next = () => {
+    const n = from + used;
+    pictures[n] = images[used++];
+    return imageToken(n);
+  };
+  let named = text.replace(/\[Image #(\d+)\]/g, (_, n) => (used < images.length ? next() : `(Image #${n})`));
+  while (used < images.length) named = `${named} ${next()}`.trimStart();
+  return { text: named, pictures };
+}
+
+/**
+ * `text` without the tokens whose pictures are `held`, as the box shows it: those are drawn as pictures. A token with no
+ * picture here stays, so the box can say the picture is missing.
+ */
+export function unpictured(text: string, held: Record<number, PastedImage>): string {
+  const left = text.replace(/[ \t]?\[Image #(\d+)\]/g, (token, n) => (held[Number(n)] ? "" : token));
+  return left === text ? text : left.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+}
+
+/** `text` naming every picture `held` that it doesn't name yet, after its words: as it is sent, and saved as a draft. */
+export function withTokens(text: string, held: Record<number, PastedImage>): string {
+  const unnamed = Object.keys(held).map(Number).filter((n) => !text.includes(imageToken(n))).map(imageToken);
+  if (unnamed.length === 0) return text;
+  return `${text}${text && !/\s$/.test(text) ? " " : ""}${unnamed.join(" ")}`;
+}
+
+/** A message's words, without the `[Image #n]` that stand for pictures drawn beside them. */
+export const wordsOf = (text: string) => text.replace(/[ \t]?\[Image #\d+\]/g, "").trim();
 
 /** What a picture shows as in the box: `[Image #2]`. */
 export const imageToken = (n: number) => `[Image #${n}]`;
@@ -39,6 +78,44 @@ export function imagesIn(text: string, kept: Record<number, PastedImage>): Paste
     }
   }
   return out;
+}
+
+/** The highest picture number any of `texts` names (0 for none): a new picture is numbered past it, so a token in an old
+ * message never comes to name a picture pasted later. */
+export function highestImage(texts: string[]): number {
+  let highest = 0;
+  for (const text of texts) for (const m of text.matchAll(/\[Image #(\d+)\]/g)) highest = Math.max(highest, Number(m[1]));
+  return highest;
+}
+
+/** The kept pictures `text` names, by their number: what a message that waits takes with it. */
+export function picturesIn(text: string, kept: Record<number, PastedImage>): Record<number, PastedImage> {
+  const out: Record<number, PastedImage> = {};
+  for (const m of text.matchAll(/\[Image #(\d+)\]/g)) {
+    const n = Number(m[1]);
+    if (kept[n]) out[n] = kept[n];
+  }
+  return out;
+}
+
+/**
+ * `text` with each token that isn't one of the message's `own` pictures reworded, so it can never take a picture that
+ * another message holds (`held`; left out: whatever is held, as for a message whose pictures were never here).
+ */
+export function disown(text: string, own: Record<number, PastedImage>, held?: Record<number, PastedImage>): string {
+  return text.replace(/\[Image #(\d+)\]/g, (token, n) => (!own[Number(n)] && (!held || held[Number(n)]) ? `(Image #${n})` : token));
+}
+
+/** How many of `texts`, from the first, can be joined into one message: as many as their pictures allow, and at least one. */
+export function batchOf(texts: string[], kept: Record<number, PastedImage>): number {
+  let count = 0;
+  let pictures = 0;
+  for (const text of texts) {
+    pictures += imagesIn(text, kept).length;
+    if (count > 0 && pictures > IMAGES_MAX) break;
+    count += 1;
+  }
+  return count;
 }
 
 /** The size a picture is drawn at: as it is, or scaled so its long side is `LONG_SIDE`. */

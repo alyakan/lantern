@@ -1,3 +1,4 @@
+import { batchOf, picturesIn, type PastedImage } from "./images";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { providerIdOf } from "./provider";
 import type { Chats } from "../sessions";
@@ -11,7 +12,8 @@ export interface GuardActions {
   /** Interrupts the chat's turn (it stays open and can be messaged). */
   stop(slot: string): void;
   /** `click`: all of it is Lantern's words, sent by the user's click (never theirs to an Auto judge). */
-  send(slot: string, text: string, click: boolean): void;
+  /** `pictures`: those the queued messages in `text` name, to go with them. */
+  send(slot: string, text: string, click: boolean, pictures?: Record<number, PastedImage>): void;
   queue(slot: string, items: string[]): void;
   /** Queues Lantern's words for a click behind what is queued. */
   queueClick(slot: string, text: string): void;
@@ -108,9 +110,17 @@ function useProviderGuard(chats: Chats, actions: GuardActions, provider: string,
         // What was queued for it while it was stopped goes along, so nothing waits behind a stopped agent. What the user
         // typed goes as theirs, so a queued click stays queued rather than join it.
         const typed = s.queued.filter((q) => !s.clicks.includes(q));
-        const along = typed.length ? typed : s.queued;
-        act.send(slot, [CONTINUE_MESSAGE, ...along].join("\n\n"), !typed.length);
-        if (s.queued.length > 0) act.queue(slot, typed.length ? s.queued.filter((q) => s.clicks.includes(q)) : []);
+        const fits = typed.length ? typed : s.queued;
+        // (Only as much as one message can carry pictures for: the rest goes when this turn ends.)
+        const along = fits.slice(0, batchOf(fits, s.pictures));
+        const text = [CONTINUE_MESSAGE, ...along].join("\n\n");
+        const pictures = picturesIn(text, s.pictures);
+        if (Object.keys(pictures).length > 0) act.send(slot, text, !typed.length, pictures);
+        else act.send(slot, text, !typed.length);
+        // What goes leaves the queue, one for one.
+        const rest = [...s.queued];
+        for (const q of along) rest.splice(rest.indexOf(q), 1);
+        if (s.queued.length > 0) act.queue(slot, rest);
       } else if (s.status === "running" && s.stopRequested) {
         // Its interrupt hasn't landed yet: the message goes out when its turn ends.
         act.queueClick(slot, CONTINUE_MESSAGE);

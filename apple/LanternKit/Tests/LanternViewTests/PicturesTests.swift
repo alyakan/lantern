@@ -125,3 +125,17 @@ struct FailureWordsTests {
         #expect(pictureCount(2, of: 3) == "3 of 3")
     }
 }
+
+@Suite("Swiping between the pictures of an update")
+struct PictureSetTests {
+    @Test func itOpensOnAllOfTheRowInItsOrderAtTheOneTapped() throws {
+        let set = try #require(PictureSet(row: ["e", "c", "a", "b"], tapped: "a"))
+        #expect(set.ids == ["e", "c", "a", "b"])
+        #expect(set.start == 2)
+    }
+
+    @Test func aPictureNotInTheRowOpensNothing() {
+        #expect(PictureSet(row: ["a"], tapped: "z") == nil)
+        #expect(PictureSet(row: [], tapped: "a") == nil)
+    }
+}

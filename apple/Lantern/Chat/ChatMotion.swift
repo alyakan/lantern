@@ -40,11 +40,6 @@ enum Motion {
         reduce ? .easeInOut(duration: 0.15 * slow) : .spring(duration: 0.38 * slow, bounce: 0)
     }
 
-    /// The chat going to its foot. Without motion it just is there (the row it went to fades in).
-    static func scrolling(reduce: Bool) -> Animation? {
-        reduce ? nil : .spring(duration: 0.45 * slow, bounce: 0)
-    }
-
     /// A message flying from the box into the chat: a touch of give where it lands, no more.
     static var flight: Animation { .spring(duration: 0.5 * slow, bounce: 0.08) }
 
@@ -290,6 +285,71 @@ extension View {
 
 // MARK: Following the foot
 
+/// Finds the scroll view the transcript is drawn in, so a glide can move it as a finger does. Setting SwiftUI's scroll position
+/// redraws the whole chat for every frame (a long one then glides at a few frames a second).
+struct ScrollFinder: UIViewRepresentable {
+    let found: (UIScrollView) -> Void
+
+    func makeUIView(context _: Context) -> Probe {
+        Probe(found: found)
+    }
+
+    func updateUIView(_: Probe, context _: Context) {}
+
+    final class Probe: UIView {
+        private let found: (UIScrollView) -> Void
+
+        init(found: @escaping (UIScrollView) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var above = superview
+            while let view = above, !(view is UIScrollView) { above = view.superview }
+            if let scroll = above as? UIScrollView { found(scroll) }
+        }
+    }
+}
+
+private extension UIScrollView {
+    /// The offset that shows the very end, as things stand now.
+    var footOffset: CGFloat {
+        max(-adjustedContentInset.top, contentSize.height + adjustedContentInset.bottom - bounds.height)
+    }
+}
+
+/// Calls `frame` on every display frame with how far into the glide it is (see GlideClock), until it says stop.
+@MainActor
+private final class FootGlideDriver: NSObject {
+    private var link: CADisplayLink?
+    private var clock = GlideClock()
+    private let frame: (Double) -> Bool
+
+    init(frame: @escaping (Double) -> Bool) {
+        self.frame = frame
+        super.init()
+        link = CADisplayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        if !frame(clock.tick(now: link.timestamp, next: link.targetTimestamp)) { stop() }
+    }
+}
+
 /// Whether the reader is at the foot of the chat, and how much arrived while they were not (the decision is FootState, in LanternView,
 /// where it is tested; this holds it for the views to watch).
 @Observable
@@ -304,12 +364,20 @@ final class FootTracker {
     @ObservationIgnored var phase: ScrollPhase = .idle
     /// The scroll offset, kept for the motion demo's flick (Debug builds read it; nothing else does).
     @ObservationIgnored var offsetY: CGFloat = 0
-    /// The chat is scrolling itself to the foot in the arrival's motion (the growth that comes with the row must not cut it short).
-    @ObservationIgnored private(set) var gliding = false
-    @ObservationIgnored private var glideSerial = 0
-    /// The glide that was running when the scroll last started animating: the one a scroll coming to rest may end (a previous scroll's
-    /// tail reaching rest must not end a newer glide).
-    @ObservationIgnored private var animatingGlide: Int?
+    /// The chat is carrying itself to the foot (the growth that comes meanwhile is part of the way there).
+    var gliding: Bool { glide != nil }
+    @ObservationIgnored private var glide: FootGlideDriver? {
+        didSet {
+            guard glide == nil else { return }
+            drawing?.releaseDraws()
+            drawing = nil
+        }
+    }
+
+    /// Where drawing is held for the tap's glide, until it ends.
+    @ObservationIgnored private var drawing: LanternStore.Sync?
+    /// The transcript's own scroll view.
+    @ObservationIgnored weak var scroll: UIScrollView?
     /// Growth that came while a finger was moving, to follow when the chat rests.
     @ObservationIgnored var growth = GrowthFollow()
     @ObservationIgnored private var state = FootState()
@@ -322,42 +390,15 @@ final class FootTracker {
         plan.token != handled && plan.animate && !plan.added.isEmpty && Foot.follows(pinned: pinned, own: plan.own)
     }
 
-    /// A glide starts. It also ends by itself after a while, if its completion never comes (the chat was already at the foot, or the
-    /// animation was replaced): a flag stuck on would stop the chat following growth and miscount a scroll the reader made as its own.
-    /// `timedOut` runs when it ended that way, to catch up with the growth that was skipped meanwhile.
-    func beginGlide(timedOut: @escaping () -> Void) -> Int {
-        gliding = true
-        glideSerial += 1
-        let mine = glideSerial
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5 + Motion.slow))
-            guard let self, gliding, glideSerial == mine else { return }
-            endGlide(mine)
-            timedOut()
-        }
-        return mine
-    }
-
-    /// A glide is over: only that one (its completion).
-    func endGlide(_ id: Int) {
-        guard id == glideSerial else { return }
-        gliding = false
-    }
-
-    /// The scroll started animating: whichever glide is running is the one its coming to rest ends.
-    func scrollAnimating() { animatingGlide = gliding ? glideSerial : nil }
-
-    /// The scroll came to rest after animating: it ends the glide that was running when it started, not a newer one.
-    func scrollRested() {
-        if let id = animatingGlide { endGlide(id) }
-        animatingGlide = nil
-    }
-
     /// A finger dragging, or a fling still running: following would fight it. A finger resting at the foot does not.
     var fingerMoving: Bool { phase == .interacting || phase == .decelerating }
 
+    /// A finger on the chat now, resting or dragging: a glide is its to take over. A fling left over from before is not (the tap
+    /// that started the glide stops it).
+    var touched: Bool { phase == .tracking || phase == .interacting || scroll?.isTracking == true }
+
     func scrolled(_ sample: FootState.Sample) {
-        state.scrolled(to: sample, byChat: Foot.chatScrolling(gliding: gliding, fingerMoving: fingerMoving), byReader: fingerMoving)
+        state.scrolled(to: sample, byChat: Foot.chatScrolling(gliding: gliding, fingerMoving: touched), byReader: fingerMoving)
         mirror()
     }
 
@@ -379,31 +420,48 @@ final class FootTracker {
 
     /// The reader tapped the jump button: pinned at once (as an own send is), then the chat glides to the foot and keeps following what
     /// grows, so it lands on the real foot of a reply that is still streaming, not on the end it had when they tapped.
-    func jumped(_ position: Binding<ScrollPosition>, reduce: Bool) {
+    func jumped(_ position: Binding<ScrollPosition>, reduce: Bool, holding sync: LanternStore.Sync) {
         state.jumped()
         mirror()
         glideToFoot(position, reduce: reduce)
+        // Redrawing a long chat takes far longer than a frame: what arrives during the glide is drawn when it ends.
+        guard gliding else { return }
+        sync.holdDraws(most: .seconds(GlideClock.longest * 2 * Motion.slow))
+        drawing = sync
     }
 
-    /// Scrolls to the foot in the arrival's motion, as a glide: the growth that comes meanwhile is carried by it, and when it is over
-    /// (or timed out) the chat lands exactly on the foot.
+    /// Carries the chat to the foot, drawing every frame itself: an animated scroll gives no sign of when it is over (SwiftUI
+    /// calls its completion before a frame has moved, and landing "exactly" then is the jump), and it keeps to the end the chat
+    /// had when it set off. From far up it starts near the foot; a finger takes over at once.
     func glideToFoot(_ position: Binding<ScrollPosition>, reduce: Bool) {
-        if reduce {
-            position.wrappedValue.scrollTo(edge: .bottom)
+        glide?.stop()
+        glide = nil
+        guard !reduce, scroll != nil else {
+            scrollToFootAtOnce(position)
             return
         }
-        let glide = beginGlide(timedOut: { [weak self] in self?.catchUp(position) })
-        withAnimation(Motion.scrolling(reduce: reduce)) {
-            position.wrappedValue.scrollTo(edge: .bottom)
-        } completion: { [weak self] in
-            self?.endGlide(glide)
-            self?.catchUp(position)
+        var plan: FootGlide?
+        glide = FootGlideDriver { [weak self] elapsed in
+            guard let self else { return false }
+            guard let scroll else {
+                glide = nil
+                return false
+            }
+            let seconds = elapsed / Motion.slow
+            let way = plan ?? FootGlide(distance: scroll.footOffset - scroll.contentOffset.y, screen: scroll.bounds.height)
+            plan = way
+            if touched {
+                state.glideInterrupted(remaining: scroll.footOffset - scroll.contentOffset.y)
+                mirror()
+            } else if seconds < FootGlide.duration {
+                scroll.contentOffset.y = scroll.footOffset - way.remaining(after: seconds)
+                return true
+            } else {
+                scrollToFootAtOnce(position)
+            }
+            glide = nil
+            return false
         }
-    }
-
-    /// A glide is over (it finished, or timed out): land exactly on the foot, whatever grew in the meantime (unless a finger has taken over).
-    func catchUp(_ position: Binding<ScrollPosition>) {
-        if Foot.followsGrowth(pinned: pinned, fingerMoving: fingerMoving) { scrollToFootAtOnce(position) }
     }
 
     func scrollToFootAtOnce(_ position: Binding<ScrollPosition>) {
@@ -426,12 +484,9 @@ private struct FootFollowing: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onScrollPhaseChange { old, new in
+            .onScrollPhaseChange { _, new in
                 tracker.phase = new
-                if new == .animating { tracker.scrollAnimating() }
                 guard new == .idle else { return }
-                // A programmatic scroll that has come to rest is over, whether or not its completion came.
-                if old == .animating { tracker.scrollRested() }
                 // A reply that grew under a fling is followed once the fling has stopped, if the reader is still at the foot. Asked
                 // every time, so that a rest during a glide does not leave the deferral set for a later, unrelated one.
                 let follow = tracker.growth.rested(pinned: tracker.pinned)

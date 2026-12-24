@@ -84,6 +84,30 @@ describe("the Ready to merge sheet", () => {
     await waitFor(() => expect(screen.getByRole("img", { name: "login.png" })).toBeTruthy());
   });
 
+  it("closes only a picture opened over it on Escape, and hands the keyboard back to its thumbnail", async () => {
+    const { onClose } = show(proposal, story());
+    const thumb = await screen.findByRole("button", { name: "Open login.png full size" });
+    fireEvent.click(thumb);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Picture 1 of 1" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Picture 1 of 1" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Ready to merge" })).toBeTruthy();
+    expect(document.activeElement).toBe(thumb);
+  });
+
+  it("keeps an open picture open when a refresh of the story lists none", async () => {
+    const sheet = (s: RemoteThreadStory) => (
+      <NodeActionsContext.Provider value={actions()}>
+        <ReadyToMerge proposal={proposal} story={s} onClose={() => {}} />
+      </NodeActionsContext.Provider>
+    );
+    const view = render(sheet(story()));
+    fireEvent.click(await screen.findByRole("button", { name: "Open login.png full size" }));
+    view.rerender(sheet(story({ images: [] })));
+    expect(screen.getByRole("dialog", { name: "Picture 1 of 1" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Proof" })).toBeNull();
+  });
+
   it("leaves out the tests, the pictures and the reviewer when there are none", () => {
     show(proposal, story({ tests: [], images: [] }));
     expect(screen.queryByRole("region", { name: "Tests" })).toBeNull();
@@ -200,8 +224,8 @@ describe("a thread's story header", () => {
   it("opens a picture full size and closes it again", async () => {
     render(<ThreadStory slot="w1" parent={parent} onOpenParent={() => {}} story={story()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open login.png full size" }));
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Picture 1 of 1" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

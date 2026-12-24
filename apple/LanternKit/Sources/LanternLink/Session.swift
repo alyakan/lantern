@@ -129,7 +129,7 @@ public final class Session {
     /// What a request that carries photos has: they are megabytes to get across, perhaps over a mobile connection.
     public static let uploadWait: Duration = .seconds(120)
     /// What this app can read beyond protocol 1, said in its hello: a Mac sends it nothing it doesn't list.
-    public static let phoneFeatures = ["extras", "desk", "single", "provider_usage", "work", "webclaude", "shapeitlive", "ship"]
+    public static let phoneFeatures = ["extras", "desk", "single", "provider_usage", "work", "webclaude", "shapeitlive", "ship", "tweakvideo"]
 
     public let welcome: Welcome
     private let link: any Link

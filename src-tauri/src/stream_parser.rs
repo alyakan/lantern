@@ -313,7 +313,7 @@ impl StreamParser {
         if parent.is_none() {
             if let Some(text) = crate::hooks::stop_feedback(&v["message"]) {
                 let at = v["timestamp"].as_str().and_then(crate::history::iso_ms);
-                return vec![UiEvent::UserText { text, at, sent_by: None, images: 0 }];
+                return vec![UiEvent::UserText { text, at, sent_by: None, images: 0, record: None }];
             }
         }
         let mut out = vec![];
@@ -1104,7 +1104,7 @@ mod tests {
         // As claude 2.1.308 sends it when an exit-2 Stop hook blocks the end of a turn.
         let line = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Stop hook feedback:\n[brain nudge]: Save what you learned.\n"}]},"parent_tool_use_id":null,"timestamp":"2026-10-28T08:31:18.468Z","isSynthetic":true}"#;
         let ev = p.parse_line(line);
-        assert!(matches!(&ev[..], [UiEvent::UserText { text, at: Some(_), sent_by: None, images: 0 }] if crate::hooks::post_text(text) == Some("Save what you learned.")), "{ev:?}");
+        assert!(matches!(&ev[..], [UiEvent::UserText { text, at: Some(_), sent_by: None, images: 0, record: None }] if crate::hooks::post_text(text) == Some("Save what you learned.")), "{ev:?}");
         // A subagent's is its own business.
         let sub = line.replace(r#""parent_tool_use_id":null"#, r#""parent_tool_use_id":"toolu_1""#);
         assert!(p.parse_line(&sub).is_empty());

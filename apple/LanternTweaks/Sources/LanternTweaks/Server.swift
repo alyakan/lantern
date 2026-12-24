@@ -152,7 +152,7 @@ final class TweakServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection, id: Int, address: String, signedIn: Once, lines: AsyncStream<Data>) async {
         let nonce = TweakAuth.newNonce()
-        send(connection, TweakWire.encode(["hello": "lantern-tweaks", "v": 1, "app": app.id, "name": app.name, "nonce": TweakAuth.hex(nonce)]))
+        send(connection, TweakWire.encode(["hello": "lantern-tweaks", "v": 1, "app": app.id, "name": app.name, "nonce": TweakAuth.hex(nonce), "can": TweakWire.can]))
         var proved = false
         for await line in lines {
             if !proved {

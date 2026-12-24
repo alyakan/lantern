@@ -56,6 +56,8 @@ pub struct Slot {
     /// Its claude was killed on purpose without the session's own stop (a sleep or a lead stop that couldn't take the session's
     /// lock): the end that follows is that, not a crash, so it is not told (see `quiet_end`).
     pub killed_on_purpose: std::sync::atomic::AtomicBool,
+    /// The transcript a chat shown read-only was read from: it runs no claude, so nothing else says where (see message_pictures).
+    pub read_from: Mutex<Option<PathBuf>>,
 }
 
 /// A message on its way to claude. Sending holds the session while the folder's restore point is taken (up to 8 seconds),
@@ -147,7 +149,7 @@ impl Slots {
         let socket = socket_dir.join(format!("lantern-{}-{id}.sock", std::process::id()));
         let claude_pid: Arc<std::sync::atomic::AtomicU32> = Arc::default();
         let bridge = PermissionBridge::start(socket, tagged(id, emit), folder_rules, auth(claude_pid.clone())).map_err(|e| e.to_string())?;
-        let slot = Arc::new(Slot { control: Default::default(), models: Default::default(), session: tokio::sync::Mutex::new(None), config: Mutex::new(None), changes: Arc::default(), bridge, file_index: Mutex::new(None), text_search: Default::default(), shells: Arc::default(), claude_pid, checkpoints: Default::default(), view_main: Default::default(), pin: Default::default(), settings_note: Mutex::new(None), hooks: Default::default(), sending: Default::default(), killed_on_purpose: Default::default() });
+        let slot = Arc::new(Slot { control: Default::default(), models: Default::default(), session: tokio::sync::Mutex::new(None), config: Mutex::new(None), changes: Arc::default(), bridge, file_index: Mutex::new(None), text_search: Default::default(), shells: Arc::default(), claude_pid, checkpoints: Default::default(), view_main: Default::default(), pin: Default::default(), settings_note: Mutex::new(None), hooks: Default::default(), sending: Default::default(), killed_on_purpose: Default::default(), read_from: Default::default() });
         slots.insert(id.to_string(), slot.clone());
         Ok(slot)
     }

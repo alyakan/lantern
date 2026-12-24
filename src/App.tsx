@@ -40,7 +40,7 @@ import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
 import { takesShellContext, withShellContext } from "./lib/shell";
 import { heldMidTurn, steers } from "./lib/midTurn";
-import { draftOf, prependDraft } from "./lib/paste";
+import { decodeDraft, draftOf, encodeDraft, prependDraft } from "./lib/paste";
 import { withPrompt } from "./lib/promptHistory";
 import { latestTurnOf, sinceLabel, withRevertNote, type RevertRequest } from "./lib/revert";
 import { withSkillNote } from "./lib/skillNote";
@@ -119,7 +119,11 @@ import { still } from "./lib/still";
 import { storyKeyOf } from "./lib/story";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
-import type { PastedImage } from "./lib/images";
+import { batchOf, disown, highestImage, IMAGES_MAX, imagesIn, nextImage, picturesIn, renumbered, withTokens, type PastedImage } from "./lib/images";
+import { insertPaths, type LateDrop, lateNote } from "./lib/drop";
+import { fetchSent, keepSent } from "./lib/sentPictures";
+import type { Resent, SentWith } from "./components/ChatStream";
+import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
 import { describeInput, docksInPlaceOfBox, PermissionCard } from "./components/PermissionCard";
 import { DockedPrompt } from "./components/QuestionCard";
 import { ReviewPanel } from "./components/ReviewPanel";
@@ -364,6 +368,8 @@ export default function App() {
   }, [chats.slots, chats.agents]);
   // The one actually drawn (the panel open, on its Threads tab): that one is read, kept awake, and not asked about twice.
   const [paneShown, setPaneShown] = useState<string | null>(null);
+  const latestShown = useRef(paneShown);
+  latestShown.current = paneShown;
   const [paneWide, setPaneWide] = useState(false);
   const paneFocus = useRef(false);
   // The push to a thread and back from it, once each; where it was opened from, for the focus to go back to.
@@ -396,7 +402,18 @@ export default function App() {
   // Each chat's unsent text, so switching away and back doesn't lose it. A ref: typing needn't re-render the app.
   const drafts = useRef<Record<string, string>>({});
   // And the pictures pasted into it, by their `[Image #n]`: in memory only (a draft saved for a restart keeps its text).
+  // How many pictures are on their way to each chat's box, and the box on screen that takes the ones an earlier box was
+  // reading.
+  const addingBy = useRef<Record<string, number>>({});
+  const boxes = useRef<Record<string, (late: LateDrop) => void>>({});
+  // What a drop couldn't add while its chat had no box on screen, for the next one to say.
+  const lateNotes = useRef<Record<string, string>>({});
   const draftImages = useRef<Record<string, Record<number, PastedImage>>>({});
+  /** What tells an unsaved chat's pictures from another's (see draftKey), by slot. */
+  const draftIds = useRef<Record<string, string>>({});
+  // Those of unsent text as they were kept for this launch (see lib/draftPictures.ts); null until they are read.
+  const keptPictures = useRef<KeptPictures | null>(null);
+  const [keptLoad] = useState(() => loadKeptPictures().then((kept) => (keptPictures.current = kept)));
   // How to start a chat again when its start failed: claude never got far enough to be restarted (see the banner).
   const relaunch = useRef<Record<string, () => void>>({});
   // Counts each chat's starts, so one that was cancelled can tell its late answer is stale.
@@ -752,17 +769,19 @@ export default function App() {
     delete ownPrefs.current[slot];
     delete drafts.current[slot];
     delete draftImages.current[slot];
+    delete draftIds.current[slot];
+    delete lateNotes.current[slot];
     delete relaunch.current[slot];
     api.closeSession(slot).catch(() => {});
   };
 
   /**
    * Leaving a chat keeps it open (running or not) so switching back is instant; only an empty chat with nothing typed
-   * is closed. Open chats are closed from the sidebar.
+   * is closed (one still reading a drop isn't empty yet). Open chats are closed from the sidebar.
    */
   const leave = (slot: string) => {
     const s = chats.slots[slot];
-    if (!s || s.items.length > 0 || isBusy(s) || drafts.current[slot]?.trim() || s.status === "asleep" || waking.current.has(slot)) return;
+    if (!s || s.items.length > 0 || isBusy(s) || drafts.current[slot]?.trim() || (addingBy.current[slot] ?? 0) > 0 || s.status === "asleep" || waking.current.has(slot)) return;
     // A thread, or a chat that started threads (an empty one can, from New Thread), stays: they report to each other.
     if (chats.agents[slot] || Object.values(chats.agents).some((a) => a.parent === slot)) return;
     forget(slot);
@@ -788,6 +807,8 @@ export default function App() {
     for (const slot of slots) {
       delete drafts.current[slot];
       delete draftImages.current[slot];
+      delete draftIds.current[slot];
+      delete lateNotes.current[slot];
       delete relaunch.current[slot];
       api.closeSession(slot).catch(() => {});
     }
@@ -1366,7 +1387,7 @@ export default function App() {
     for (const slot of [lead, ...asleep.filter((m) => m !== lead)]) {
       if (!now.has(slot)) continue;
       // Where each one is in the team now (a chat moved under a coordinator while asleep has the place it was given since).
-      const saved = asleep.includes(slot) ? savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents) : null;
+      const saved = asleep.includes(slot) ? savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current) : null;
       if (!saved) continue;
       waking.current.add(slot);
       const ready = restoreInto(slot, saved, opened);
@@ -1628,10 +1649,16 @@ export default function App() {
   // Per chat, so that filling one box leaves the other pane's as it is.
   const [boxEpochs, setBoxEpochs] = useState<Record<string, number>>({});
   const boxToFocus = useRef<Pane | null>(null);
-  const paneFor = (slot: string): Pane => (slot === active ? "main" : "side");
   const rebuildBox = (slot: string, focus?: Pane) => {
     if (focus) boxToFocus.current = focus;
     setBoxEpochs((all) => ({ ...all, [slot]: (all[slot] ?? 0) + 1 }));
+  };
+  /** The pane `slot` is drawn in as things are now, or none: for what answers later than it was asked. */
+  const paneOnScreen = (slot: string): Pane | undefined => (latestChats.current.active === slot ? "main" : latestShown.current === slot ? "side" : undefined);
+  // Its box is read again. The keys follow only if they were in that chat's pane already: the box is about to be replaced.
+  const refill = (slot: string) => {
+    const pane = paneOnScreen(slot);
+    rebuildBox(slot, pane && keyPane() === pane ? pane : undefined);
   };
   // A restore fills whichever chats it opens: whatever box is on screen is read again, and takes the focus.
   const [restoreEpoch, setRestoreEpoch] = useState(0);
@@ -1644,10 +1671,44 @@ export default function App() {
     boxToFocus.current = null;
     if (pane) document.querySelector<HTMLTextAreaElement>(`[data-pane=${pane}] .composer textarea`)?.focus();
   }, [boxEpochs]);
+  // Chats whose sent pictures are being read back, to go into the box or out again: one of each at a time.
+  const rereading = useRef(new Set<string>());
+  /** `then` with `text` and its pictures as `withSent` has them; a second click while they're read does nothing. */
+  const reread = (click: "edit" | "send", slot: string, sent: SentWith, text: string, draft: string | undefined, then: (again: Awaited<ReturnType<typeof withSent>>) => void) => {
+    const key = `${click} ${slot}`;
+    if (rereading.current.has(key)) return;
+    rereading.current.add(key);
+    withSent(slot, sent, text, draft)
+      .then((again) => {
+        const now = latestChats.current.slots[slot];
+        if (!now) return;
+        // Cleared, or given another conversation, meanwhile: the message isn't this one's to have.
+        if (!now.items.some((it) => it.id === sent.id)) return to(slot)({ type: "notice", text: `${click === "send" ? "Not sent again" : "Not put back in the box"}: this chat holds another conversation now.` });
+        then(again);
+      })
+      .finally(() => rereading.current.delete(key));
+  };
   // Edit: the message goes back in the box to send as a new one, in front of anything typed. Nothing is sent or removed.
-  const editInBox = (draft: string, slot = active) => {
-    drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", draft);
-    rebuildBox(slot, paneFor(slot));
+  const editInBox = (draft: string, sent?: SentWith, slot = active) => {
+    const put = (text: string) => {
+      drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", text);
+      // By the time the pictures are read it may be off screen, and then nothing takes the focus.
+      rebuildBox(slot, paneOnScreen(slot));
+    };
+    if (!sent) return put(draft);
+    reread(
+      "edit",
+      slot,
+      sent,
+      draft,
+      undefined,
+      (again) => {
+        draftImages.current[slot] = { ...draftImages.current[slot], ...again.pictures };
+        put(again.text);
+        const { missing, which } = again;
+        if (missing > 0) to(slot)({ type: "notice", text: `${which[0].toUpperCase()}${which.slice(1)} couldn't be read back, so ${missing === 1 ? "it was" : "they were"} left out.` });
+      },
+    );
   };
 
   // What won't go by itself (see the store's `returned`) goes back into that chat's box, saying why.
@@ -1655,8 +1716,10 @@ export default function App() {
     for (const [slot, s] of Object.entries(chats.slots)) {
       if (!s.returned.length) continue;
       drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", s.returned.map((r) => r.draft ?? draftOf(r.text)).join("\n\n"));
-      // The keys follow only if they were in that chat's pane already: its box is about to be replaced.
-      rebuildBox(slot, keyPane() === paneFor(slot) && (slot === active || slot === paneShown) ? paneFor(slot) : undefined);
+      // Their pictures go back with them.
+      const pictures = picturesIn(s.returned.map((r) => r.text).join("\n"), s.pictures);
+      if (Object.keys(pictures).length > 0) draftImages.current[slot] = { ...draftImages.current[slot], ...pictures };
+      refill(slot);
       // One line says why; a picture first, being the one that asks something of the user.
       const why = (["picture", "stopped", "moved", "cleared"] as const).find((w) => s.returned.some((r) => r.why === w))!;
       const body = {
@@ -1670,12 +1733,56 @@ export default function App() {
     }
   }, [chats.slots]);
 
+  // Pictures (and paths) that were still on their way when their box went, with no box for that chat on screen now: into
+  // its draft, and no other's.
+  const addLate = (slot: string, late: LateDrop) => {
+    const s = latestChats.current.slots[slot];
+    if (!s) return;
+    const held = draftImages.current[slot] ?? {};
+    const box = decodeDraft(drafts.current[slot] ?? "");
+    const said = [...s.items.flatMap((it) => (it.type === "user" ? [it.text] : [])), ...s.queued];
+    let n = Math.max(nextImage(box.text, { ...s.pictures, ...held }), highestImage(said) + 1);
+    const next = { ...held };
+    const fit = late.pictures.slice(0, Math.max(0, IMAGES_MAX - Object.keys(held).length));
+    for (const picture of fit) next[n++] = picture;
+    const note = lateNote(late, late.pictures.length - fit.length);
+    const before = lateNotes.current[slot];
+    if (note) lateNotes.current[slot] = before && !before.includes(note) ? `${before} ${note}` : note;
+    const words = late.paths.length > 0 ? insertPaths(box.text, box.text.length, box.text.length, late.paths).text : box.text;
+    const saved = encodeDraft(withTokens(words, next), box.pastes);
+    draftImages.current[slot] = next;
+    if (saved) drafts.current[slot] = saved;
+    else delete drafts.current[slot];
+    saveOpen();
+  };
+  // As this render has it: what calls it was made by an earlier one.
+  const addLateNow = useRef(addLate);
+  addLateNow.current = addLate;
+
+  // Its unsent text back in the box, and the pictures that text names with it.
+  const restoreDraft = (slot: string, c: SavedChat) => {
+    if (!c.draft) return;
+    drafts.current[slot] = c.draft;
+    if (c.draftId) draftIds.current[slot] = c.draftId;
+    else delete draftIds.current[slot];
+    const put = (kept: KeptPictures) => {
+      const pictures = picturesIn(c.draft, kept[draftKey(c)] ?? {});
+      const held = draftImages.current[slot] ?? {};
+      if (Object.keys(pictures).every((n) => held[Number(n)])) return;
+      draftImages.current[slot] = { ...pictures, ...held };
+      refill(slot);
+    };
+    // At once when they are read already, so no save in between sees this chat without them.
+    if (keptPictures.current) put(keptPictures.current);
+    else void keptLoad.then(put);
+  };
+
   // A chat from last time, into `slot`: its conversation continued, or (typed but never sent) a new one in its folder;
   // either way with its unsent text back in the box. A chat that was part of an orchestra comes back as part of it: a worker
   // finds its main agent among the open chats (or, when that is being restored too, in `opened`, by its session).
   // Resolves to whether it opened.
   const restoreInto = (slot: string, c: SavedChat, opened: Record<string, { slot: string; ready: Promise<boolean> }> = {}): Promise<boolean> => {
-    if (c.draft) drafts.current[slot] = c.draft;
+    restoreDraft(slot, c);
     const o = c.orchestra;
     let team: TeamRole | undefined;
     if (o?.role === "main") team = { role: "main", review: o.review ? readReview(o.review) : undefined, coordinator: !!o.coordinator };
@@ -1754,7 +1861,7 @@ export default function App() {
         slot = i === 0 ? takeSlot() : `s${++slotSeq.current}`;
         if (i !== 0) dispatchChats({ type: "add", slot });
         if (i !== 0 && lazy(c) && c.sessionId) {
-          if (c.draft) drafts.current[slot] = c.draft;
+          restoreDraft(slot, c);
           const o = c.orchestra;
           if (o?.role === "main") {
             to(slot)({ type: "orchestrator_set", on: true });
@@ -1873,7 +1980,9 @@ export default function App() {
   // `auto`: Lantern sends it, not the user: an automatic turn, which counts toward the cap of them, unless `byUser` (a person's
   // click sent it). `notes`: the notes that waited for it. `byUser` without `auto` is what Lantern writes for a click and the
   // chat shows as a message (see clickIn): the Mac gets both flags either way, so no Auto judge reads it as the user's words.
-  const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, images?: PastedImage[], notes = false, byUser = false) => {
+  // `pictures`: those that may go with it, by their `[Image #n]`: only the ones `text` names do. Whoever sends a message that
+  // waited hands the chat's own; a text that merely names a number (recalled, or a click's) gets none.
+  const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, pictures?: Record<number, PastedImage>, notes = false, byUser = false) => {
     // A slash command goes as typed: no note can be put in front of it, and a picked flavour waits for the next message.
     const slash = !takesShellContext(text);
     const pick = slash ? null : (switchTo?.flavour ?? chats.slots[slot]?.flavourPick ?? null);
@@ -1887,10 +1996,18 @@ export default function App() {
     const map = whole && chat.mode === "steps" ? architectureMap(pagesOf(chat.items)) : null;
     const broken = map?.kind === "broken" && mapNoted.current[slot] !== map.page ? mapNote(map) : null;
     if (map?.kind === "broken" && broken) mapNoted.current[slot] = map.page;
-    to(slot)({ type: "user_sent", text, ...(images?.length ? { images: images.length } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
-    // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue carries text only, and
-    // goes as typed: not Lantern's own messages.)
-    const holdBack = chat?.status === "running" && (!auto || byUser) && !images?.length;
+    const kept = auto || byUser ? {} : picturesIn(text, pictures ?? {});
+    // A token that came with no picture (recalled, typed) must not pick up one another message holds.
+    text = disown(text, kept, chat?.pictures ?? {});
+    draft = draft && disown(draft, kept, chat?.pictures ?? {});
+    const images = imagesIn(text, kept);
+    // A message with pictures goes under an id claude records it by, so they can be read back from its transcript.
+    const record = images.length ? crypto.randomUUID() : undefined;
+    if (record) keepSent(record, images);
+    to(slot)({ type: "user_sent", text, ...(record ? { pictures: kept, record } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
+    // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue goes as typed: not
+    // Lantern's own messages.)
+    const holdBack = chat?.status === "running" && (!auto || byUser);
     // Commands run since the last message go first, so Claude sees what they printed; skills named mid-message get
     // a note so Claude uses them.
     const items = chats.slots[slot]?.items ?? [];
@@ -1899,7 +2016,7 @@ export default function App() {
     const reverted = withRevertNote(withPageNote([unread, broken].filter(Boolean).join("\n\n") || null, pick ? withFlavourNote(pick, noted, { guide: guides[pick]?.text, explain, explainGuide: guides.explain?.text }) : noted), chats.slots[slot]?.revertNotes ?? []);
     // A chat opened from a place the folder moved from: Claude is told once that the paths in earlier messages are old.
     const moved = withMovedNote(reverted, chats.slots[slot]?.movedFrom ?? null, chats.slots[slot]?.folder ?? null);
-    api.sendMessage(slot, withShellContext(items, moved), auto || byUser, images, notes, byUser).then(
+    api.sendMessage(slot, withShellContext(items, moved), auto || byUser, images.length ? images : undefined, notes, byUser, record).then(
       (turn) => typeof turn === "number" && to(slot)({ type: "turn_numbered", turn }),
       // An automatic message the Mac refused (the chat had its cap of them) waits, in front of any notes that came since.
       // Notes that failed otherwise (its agent was down) wait again too, as the Mac keeps them, for when the chat runs again.
@@ -1914,6 +2031,17 @@ export default function App() {
 
   /** Sends what Lantern writes for a click of the user's (see sendIn's `byUser`). */
   const clickIn = (slot: string, text: string) => sendIn(slot, text, undefined, false, undefined, undefined, false, true);
+
+  /** `text` and its draft naming again the pictures a sent message took (see lib/images.ts `renumbered`). */
+  const withSent = async (slot: string, sent: SentWith, text: string, draft?: string) => {
+    const fetched = sent.record ? await fetchSent(slot, sent.record).catch(() => []) : [];
+    const images = fetched.slice(-sent.count).flatMap((p) => (p ? [{ media_type: p.media_type, data: p.data }] : []));
+    const from = nextImage(drafts.current[slot] ?? "", { ...chats.slots[slot]?.pictures, ...draftImages.current[slot] });
+    const again = renumbered(text, images, from);
+    const missing = sent.count - images.length;
+    const which = sent.count === 1 ? "its picture" : missing === sent.count ? "its pictures" : `${missing} of its ${sent.count} pictures`;
+    return { ...again, draft: draft && renumbered(draft, images, from).text, missing, which };
+  };
 
   // "!command" in the chat box: run in the chat's folder, its output streaming into the conversation.
   const shellSeq = useRef(0);
@@ -1937,7 +2065,7 @@ export default function App() {
   const guards = useTeamGuards(chats, {
     stop: (slot) => stopIn(slot),
     // Only the Resume button sends (after the plan's limit): the user's own message when it carries what they queued.
-    send: (slot, text, click) => (click ? clickIn(slot, text) : sendIn(slot, text)),
+    send: (slot, text, click, pictures) => (click ? clickIn(slot, text) : sendIn(slot, text, undefined, false, undefined, pictures)),
     queue: (slot, items) => to(slot)({ type: "queue_set", items }),
     queueClick: (slot, text) => to(slot)({ type: "click_queued", text }),
     warn: (text) => setHud({ key: Date.now(), kind: "warning", body: text }),
@@ -2002,7 +2130,7 @@ export default function App() {
     for (const { slot, text, click, rest } of due) {
       to(slot)({ type: "queue_set", items: rest });
       if (click) clickIn(slot, text);
-      else sendIn(slot, text);
+      else sendIn(slot, text, undefined, false, undefined, chats.slots[slot]?.pictures);
     }
     // Notes from an orchestra's workers go to the main agent as soon as it is idle (not only when a turn ends: it is
     // usually idle when a worker finishes), joined into one message. Not to a chat that was just sent its queue above: this
@@ -2256,11 +2384,15 @@ export default function App() {
         // only when there is nothing typed; otherwise they stay queued, for the end of this turn.
         const theirs = s.queued;
         const typed = theirs.filter((q) => !s.clicks.includes(q));
-        const along = typed.length ? typed : theirs;
+        const fits = typed.length ? typed : theirs;
+        const along = fits.slice(0, batchOf(fits, s.pictures));
         if (theirs.length) {
-          to(slot)({ type: "queue_set", items: typed.length ? theirs.filter((q) => s.clicks.includes(q)) : [] });
+          // What goes leaves the queue, one for one.
+          const rest = [...theirs];
+          for (const q of along) rest.splice(rest.indexOf(q), 1);
+          to(slot)({ type: "queue_set", items: rest });
           const text = `${CONTINUE_TEXT}\n\n${along.join("\n\n")}`;
-          if (typed.length) sendIn(slot, text);
+          if (typed.length) sendIn(slot, text, undefined, false, undefined, s.pictures);
           else clickIn(slot, text);
         } else sendIn(slot, CONTINUE_TEXT, undefined, true);
         endSwitch(slot, p);
@@ -2806,7 +2938,8 @@ export default function App() {
     openThread: (slot) => openThread(slot),
     stopShell: (slot, id) => void api.stopShell(slot, id).catch(() => {}),
     shellInput: (slot, id, text) => void api.shellInput(slot, id, text).catch((e) => to(slot)({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
-    edit: (slot, draft) => editInBox(draft, slot),
+    edit: (slot, draft, sent) => editInBox(draft, sent, slot),
+    resend: (slot, p) => resendIn(slot, p),
     loadEarlier: (slot) => loadEarlier(slot),
     restored: (slot, since, result, summary, files) => {
       to(slot)({ type: "restore_done", id: result.id, since, summary, files });
@@ -2954,7 +3087,27 @@ export default function App() {
 
   // Saved as they change, so a crash or force-quit leaves them to restore too.
   // A chat still open in a folder that has since moved is saved where the folder is now.
-  const saveOpen = () => save(toCurrentFolders(withOffered(chatsToSave(chats.slots, active, drafts.current, titles, chats.agents), offer), moves ?? []));
+  const saveOpen = () => {
+    save(toCurrentFolders(withOffered(chatsToSave(chats.slots, active, drafts.current, titles, chats.agents, draftIds.current), offer), moves ?? []));
+    savePictures();
+  };
+  // The pictures the saved text names, written only when they change; not before the last ones are read, which they'd replace.
+  const savePictures = () => {
+    const kept = keptPictures.current;
+    if (!kept) return;
+    const nothing = Object.keys(kept).length === 0 && Object.values(draftImages.current).every((p) => Object.keys(p).length === 0) && Object.values(chats.slots).every((s) => Object.keys(s.pictures).length === 0);
+    if (nothing) return;
+    const known = (slot: string, saved: SavedChat) => ({ ...kept[draftKey(saved)], ...chats.slots[slot].pictures, ...draftImages.current[slot] });
+    const openNow = Object.keys(chats.slots).flatMap((slot) => {
+      const saved = savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current);
+      return saved ? [{ saved, known: known(slot, saved) }] : [];
+    });
+    // Those still on offer keep theirs.
+    const next = picturesToKeep([...offer.map((saved) => ({ saved, known: kept[draftKey(saved)] ?? {} })), ...openNow]);
+    if (picturesSignature(next) === picturesSignature(kept)) return;
+    keptPictures.current = next;
+    void saveKeptPictures(next);
+  };
   useEffect(saveOpen, [chats.slots, chats.agents, active, titles, offer, moves]);
 
   // A chat that has sat idle off screen for the time in Settings goes to sleep: its claude is stopped and its messages are
@@ -2964,7 +3117,7 @@ export default function App() {
   // A team goes to sleep as one, once every member has rested: its Lead's slot stands for it in the clock.
   const sleepSlots = (slots: string[], idleMs: number) => {
     // What each one is, saved before any of them is put to sleep (an agent's is its place in the team: its Lead's session).
-    const saved = Object.fromEntries(slots.map((slot) => [slot, savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents)]));
+    const saved = Object.fromEntries(slots.map((slot) => [slot, savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current)]));
     for (const slot of slots) {
       const s = chats.slots[slot];
       // What it looked like when it went (sleep.log), to tell a chat that was idle from one that was at work.
@@ -3146,7 +3299,31 @@ export default function App() {
   const streamHandlers = useMemo(() => ({ ...steadyHandlers, testRunFor }), [steadyHandlers, testRunFor]);
   // Edit, Retry and Regenerate: only in a chat that's idle (not mid-turn, not ended) and not Step by step, whose pages
   // have their own flow.
-  const resendSteady = useSteady({ onEdit: editInBox, onResend: (p: { text: string; draft?: string; click?: boolean }) => (p.click ? clickIn(active, p.text) : sendIn(active, p.text, p.draft)) });
+  // As this render has it, for a message that goes once its pictures have been read.
+  const sendNow = useRef(sendIn);
+  sendNow.current = sendIn;
+  const resendSteady = useSteady({
+    onEdit: editInBox,
+    onResend: (p: Resent) => resendIn(active, p),
+  });
+  const resendIn = (slot: string, p: Resent) => {
+      if (p.click) return clickIn(slot, p.text);
+      if (!p.pictures) return sendIn(slot, p.text, p.draft);
+      reread(
+        "send",
+        slot,
+        p.pictures,
+        p.text,
+        p.draft,
+        (again) => {
+          // Never without a picture it went with.
+          if (again.missing > 0) return to(slot)({ type: "failed", text: `Not sent again: ${again.which} can't be read back.` });
+          // The chat as it is now: something else may have gone meanwhile.
+          if (latestChats.current.slots[slot].status !== "idle") return to(slot)({ type: "notice", text: "Not sent again: the chat was busy by the time its pictures were read." });
+          sendNow.current(slot, again.text, again.draft, false, undefined, again.pictures);
+        },
+      );
+  };
   const resendHandlers = state.status === "idle" && !stepsMode ? resendSteady : undefined;
   // The newest of the messages sent mid-turn that Claude hasn't read: stopping its turn has it read them all now.
   const notReadId = state.status === "running" && !state.stopRequested && steers(providerIdOf(state.provider)) ? state.items.filter((it) => it.type === "user" && !it.auto && state.unheard.includes(it.id)).map((it) => it.id).pop() : undefined;
@@ -3845,11 +4022,11 @@ export default function App() {
       // A coordinator can change provider with its threads open (they stay on theirs), and a thread on its own.
       providers={!side && providers.multi && state.folder ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
       accounts={!side && accounts.length > 0 && activeProvider === CLAUDE && state.folder && !followsLead(chats, active) ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
-      onSend={(text, draft, images) => {
-        if (!images && addTodoFromBox(text)) return;
+      onSend={(text, draft, pictures) => {
+        if (!pictures && addTodoFromBox(text)) return;
         // Starting something new instead: the chats from last time aren't offered any more.
         if (hero && !side) setOffer([]);
-        sendIn(slot, text, draft, false, undefined, images);
+        sendIn(slot, text, draft, false, undefined, pictures);
       }}
       onStop={() => stopIn(slot, true)}
       holds={holdsMessages(slot)}
@@ -3866,7 +4043,7 @@ export default function App() {
       holdsAgents={holdsAgents(slot)}
       model={s.model}
       idlePlaceholder={side ? "Reply in thread" : onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : coordinator ? "Tell the coordinator what you need…" : undefined}
-      sendAndNext={!side && stepsView && !onDeck ? (text) => sendIn(active, andNext(text)) : undefined}
+      sendAndNext={!side && stepsView && !onDeck ? (text, pictures) => sendIn(active, andNext(text), undefined, false, undefined, pictures) : undefined}
       hero={!side && hero}
       folder={s.folder}
       onOpenFolder={openFolder}
@@ -3885,7 +4062,7 @@ export default function App() {
       effort={{ chosen: settingsFor(slot).effort, onChoose: (next) => changeEffort(next, slot) }}
       preset={s.folder ? { presets, chosen: presetOf(slot).id, onChoose: (id) => switchPreset(findPreset(presets, id), slot), onEdit: () => openSettingsFrom(slot, "preset") } : undefined}
       usage={{ used: s.contextUsed, window: windowOf(s, windows), lastTurnMs: lastTurn?.type === "turn" ? lastTurn.durationMs : null, session: { cost: s.sessionCost, tokens: s.sessionTokens }, actions: s.folder && s.mode !== "steps" ? { onCompact: () => void api.conversationAction(slot, "compact").catch((e) => to(slot)({ type: "failed", text: errText(e) })), onClear: () => clearChat(slot), ...(holdsAgents(slot) ? {} : { onFresh: () => continueFresh(slot) }) } : undefined }}
-      queue={{ items: s.queued, set: (items) => to(slot)({ type: "queue_set", items }), clicks: s.clicks, resend: s.resend, heldUntil: queueWaitsFor(slot), sendClick: (text) => clickIn(slot, text) }}
+      queue={{ items: s.queued, set: (items, pictures) => to(slot)({ type: "queue_set", items, pictures }), pictures: s.pictures, lastPicture: () => highestImage([...s.items.flatMap((it) => (it.type === "user" ? [it.text] : [])), ...s.queued]), clicks: s.clicks, resend: s.resend, heldUntil: queueWaitsFor(slot), sendClick: (text) => clickIn(slot, text) }}
       pendingSwitch={
         switches[slot] && switches[slot].phase === "waiting"
           ? { text: describeChange(switches[slot].change, presetLabel), when: switches[slot].when, onNow: () => queueSwitch(slot, {}, "now"), onCancel: () => putSwitch(slot, null) }
@@ -3906,6 +4083,20 @@ export default function App() {
         images: draftImages.current[slot],
         saveImages: (images) => {
           draftImages.current[slot] = images;
+        },
+        note: lateNotes.current[slot],
+        noteShown: () => delete lateNotes.current[slot],
+        adding: (delta) => (addingBy.current[slot] = (addingBy.current[slot] ?? 0) + delta),
+        add: (late) => {
+          const box = boxes.current[slot];
+          if (box) box(late);
+          else addLateNow.current(slot, late);
+        },
+        listen: (take) => {
+          boxes.current[slot] = take;
+          return () => {
+            if (boxes.current[slot] === take) delete boxes.current[slot];
+          };
         },
       }}
       update={side ? undefined : updateOffer}

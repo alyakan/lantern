@@ -42,7 +42,7 @@ struct Waiting {
     images: Vec<crate::shape_images::Prepared>,
     /// A Knobs card's connection to the running app. Dropped with the card: a card that goes without being kept puts the app's
     /// knobs back as they were (see tweaks::KnobLink).
-    knobs: Option<Arc<crate::tweaks::KnobLink>>,
+    knobs: Option<crate::tweaks::KnobHold>,
 }
 
 fn now_ms() -> u64 {
@@ -283,7 +283,7 @@ impl PermissionBridge {
             match opened {
                 Ok((shown, link)) => {
                     req.input = shown;
-                    knobs = Some(Arc::new(link));
+                    knobs = Some(crate::tweaks::KnobHold(Arc::new(link)));
                 }
                 Err(why) => {
                     let resp = BridgeResponse { allow: false, message: Some(why), updated_input: None, failed: true };
@@ -443,7 +443,7 @@ impl PermissionBridge {
 
     /// A waiting Knobs card's connection to its app (None once it is answered, cancelled or withdrawn).
     pub fn knobs(&self, request_id: &str) -> Option<Arc<crate::tweaks::KnobLink>> {
-        self.pending.lock().unwrap().get(request_id).and_then(|w| w.knobs.clone())
+        self.pending.lock().unwrap().get(request_id).and_then(|w| w.knobs.as_ref().map(|hold| hold.0.clone()))
     }
 
     /// Where Knobs cards look for a Simulator app (tests; the user's own folder otherwise).
@@ -884,7 +884,7 @@ mod tests {
         assert!(bridge.knobs("perm-nope").is_none());
         let values = link.keep().await.unwrap();
         assert_eq!(values[0], ("Card radius".to_string(), 24.0));
-        let answer = crate::tweaks::keep_message(&values);
+        let answer = crate::tweaks::keep_message(&values, false);
         let answered = bridge.respond(&id, true, Some(answer.clone()), None);
         assert!(answered);
         crate::shape::card_done(Some(link), true, answered);
@@ -947,6 +947,42 @@ mod tests {
         crate::shape::card_done(link, true, answered);
         assert!(!asked.await.unwrap().allow);
         wait_for("a Close that won puts the knobs back whatever Keep read", || app.sets.lock().unwrap().iter().any(|s| s.0 == "Card radius" && s.1 == 18.0)).await;
+    }
+
+    #[tokio::test]
+    async fn closing_a_knobs_card_stops_its_replays_and_puts_the_knobs_back_at_once() {
+        let (bridge, mut rx, _dir) = setup();
+        let app = fake_app("secret", two_knobs()).await;
+        let tweaks = tempfile::tempdir().unwrap();
+        running(tweaks.path(), app.port, "secret");
+        bridge.set_tweaks_folder(tweaks.path());
+        let asked = ask_tool_in_background(&bridge, crate::shape::KNOBS, json!({"app": "com.example.App"}));
+        let id = match next_event(&mut rx).await {
+            UiEvent::PermissionRequested { request_id, .. } => request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        bridge.knobs(&id).unwrap().set("Card radius", 30.0).await.unwrap();
+        // One replay being filmed, a second waiting its turn.
+        *app.film_delay.lock().unwrap() = std::time::Duration::from_secs(3);
+        let look = || {
+            let link = bridge.knobs(&id).unwrap();
+            tokio::spawn(async move { link.replayed(false).await })
+        };
+        let (running_look, waiting_look) = (look(), look());
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let closed = std::time::Instant::now();
+        assert!(bridge.respond(&id, false, None, None));
+        wait_for("the knobs are put back", || app.sets.lock().unwrap().iter().any(|s| s.0 == "Card radius" && s.1 == 18.0)).await;
+        assert!(running_look.await.unwrap().is_err());
+        assert!(waiting_look.await.unwrap().is_err());
+        assert!(closed.elapsed() < std::time::Duration::from_millis(1500), "waited for the film: {:?}", closed.elapsed());
+        assert!(!asked.await.unwrap().allow);
+        // Once only: nothing is put back again when the last of it is let go, so a new card's turns are left alone.
+        let puts = app.sets.lock().unwrap().len();
+        assert_eq!(puts, 3, "{:?}", app.sets.lock().unwrap());
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        assert_eq!(app.sets.lock().unwrap().len(), puts);
+        assert_eq!(app.ops.lock().unwrap().iter().filter(|o| *o == "film").count(), 1, "the waiting one never reached the app");
     }
 
     /// Counts the connections made to a port on this machine.

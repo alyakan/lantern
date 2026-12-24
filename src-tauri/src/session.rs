@@ -117,6 +117,14 @@ impl Session {
         }
     }
 
+    /// `send_with`, under a message id of the caller's choosing where the provider keeps one (Claude Code does).
+    pub async fn send_as(&mut self, text: &str, images: Vec<InputImage>, id: Option<&str>) -> Result<(), String> {
+        match self {
+            Session::Claude(s) => s.send_as(text, images.into_iter().map(InputImage::claude).collect(), id).await,
+            _ => self.send_with(text, images).await,
+        }
+    }
+
     /// Each adapter encodes the same image input in its own protocol.
     pub async fn send_with(&mut self, text: &str, images: Vec<InputImage>) -> Result<(), String> {
         match self {

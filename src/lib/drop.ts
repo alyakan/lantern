@@ -1,4 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { TOO_MANY, type PastedImage } from "./images";
 
 /**
  * Files dropped on the window: their paths go into the box, as dropping them into a terminal running Claude Code does,
@@ -27,6 +28,26 @@ export interface DropPoint {
   x: number;
   y: number;
 }
+
+/** Whether a dropped path is meant as a picture, by its name: the backend then reads it (see src-tauri/src/pictures.rs). */
+export const isPicturePath = (path: string) => /\.(png|jpe?g|gif|webp|heic|heif|avif|tiff?)$/i.test(path);
+
+/** A dropped file the backend looked at: a picture (its bytes, as they are), one it couldn't read, or any other file. */
+export type DroppedFile = { path: string; name: string } & ({ kind: "picture"; media_type: string; data: string } | { kind: "unreadable" } | { kind: "file" } | { kind: "over_limit" });
+
+/**
+ * What was dropped or pasted on a box that had gone by the time it was read: the box now on screen for that chat takes
+ * it, or the chat's draft when there is none.
+ */
+export interface LateDrop {
+  paths: string[];
+  pictures: PastedImage[];
+  /** The line about what couldn't be added, for a box to show. */
+  note?: string;
+}
+
+/** What to say of a late drop: its own line, and that there were too many when `leftOut` of its pictures found no room. */
+export const lateNote = ({ note = "" }: LateDrop, leftOut: number): string => (leftOut > 0 && !note.includes(TOO_MANY) ? [note, TOO_MANY].filter(Boolean).join(" ") : note);
 
 export interface FileDrop {
   /** Files are being dragged over the window (true), or left it (false). */
