@@ -809,6 +809,11 @@
             }
             var release = chat("d", "Release 0.1.170", "lantern", .idle, ago: 35 * min, color: "#e0a100", preview: "Published the draft. Ready to install.")
             if Fixture.at == "paused-inbox" { release.autoPaused = true }
+            if Fixture.at?.hasPrefix("highlights") == true {
+                coordinator.title = Fixture.at == "highlights-bar" ? "Make the watch refresh by itself" : "Watch sync"
+                coordinator.status = ["highlights-going", "highlights-lands"].contains(Fixture.at ?? "") ? .working : Fixture.at == "highlights-ask" ? .needsYou : .idle
+                coordinator.activeAt = now - 4 * min
+            }
             let chats = threads + [
                 chat("a", "Phone reconnect after sleep", "lantern", calm ? .idle : .needsYou, ago: 2 * min, color: "#e0a100", preview: "Run npm test in mobile/?"),
                 coordinator,
@@ -899,6 +904,41 @@
         return v
     }
 
+    @MainActor
+    private func highlightsView(_ at: String) -> ChatView {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let min = 60000
+        func you(_ id: String, _ text: String, ago: Int) -> Item { .user(UserItem(id: id, text: text, at: now - ago * min, sentBy: nil)) }
+        func said(_ id: String, _ text: String, _ headline: String, _ lines: [(HighlightKind, String)] = [], more: Int = 0) -> Item {
+            let card = Highlights(headline: headline, lines: lines.map { HighlightLine(kind: $0.0, text: $0.1) }, more: more)
+            return .assistant(AssistantItem(id: id, text: text, streaming: false, highlights: at == "highlights-plain" ? nil : card))
+        }
+        func end(_ id: String) -> Item { .turn(TurnItem(id: id, isError: false, result: "ok", durationMs: 95_000)) }
+        var v = ChatView()
+        v.loaded = true
+        v.items = [
+            you("u1", "Why does the meal plan show last week on the watch?", ago: 64),
+            said("a1", "The watch keeps its own copy of the plan and only refreshes it when the phone app is opened.\n\nSo a plan changed on the web never reaches it until then.", "The watch only refreshes when you open the phone app",
+                 [(.ask, "Refresh it every hour in the background too?")]),
+            end("t1"),
+            you("u2", "Yes, every hour. And make the retry smarter, it hammers the server when it is down.", ago: 41),
+            said("a2", "Both are in. The watch now refreshes every hour, and a failed sync waits longer each time: 1, 2, 4, then 8 minutes.\n\n- `PlanSync.swift` holds the schedule.\n- A sync you start by hand still goes at once.\n- 14 new tests cover the schedule and the give-up.\n\nI couldn't test on a real watch, only in the simulator, where background refresh is faked. Please leave yours on the wrist for an hour and see whether the plan changes.\n\nOne test still fails now and then: `testTwoPhones` depends on the clock.",
+                 "Hourly refresh and a calmer retry are in", [(.todo, "Wear the watch for an hour and check the plan changes"), (.problem, "One test still fails now and then")]),
+            end("t2"),
+        ]
+        if at == "highlights-ask" {
+            v.items += [you("u3", "Looks right on my wrist. Send it to the team.", ago: 3),
+                        .prompt(PromptItem(id: "p9", toolName: "Approval", input: .object(["action": .string("send build 58 to the team"), "details": .string("All tests pass. It goes to 4 people.")]), state: .open, by: nil))]
+        }
+        if at == "highlights-going" || at == "highlights-lands" {
+            v.items += [you("u3", "Fix that flaky test, then get a build ready for the team", ago: 4), .step(StepItem(id: "s1", name: "Bash", summary: "swift test"))]
+            v.todos = [RemoteTodo(activeForm: "Finding why it fails", content: "Find why it fails", status: "completed"),
+                       RemoteTodo(activeForm: "Running it a hundred times", content: "Run it a hundred times", status: "in_progress"),
+                       RemoteTodo(activeForm: "Making the build", content: "Make the build", status: "pending")]
+        }
+        return v
+    }
+
     /// A chat in the middle of its work: a finished turn with its summary, a page, then a turn still going that waits on an approval.
     @MainActor
     private func chatView() -> ChatView {
@@ -921,6 +961,9 @@
         var v = ChatView()
         v.loaded = true
         if Fixture.requested == .chat, Fixture.at == "sent-photos" { return Fixture.sentPhotos(4) }
+        // `-at highlights`: a chat at rest with its highlights open. `-earlier` starts one reply back, `-back` turned over, `-flip` turns it
+        // after a moment, `-going` with Claude at work, `-ask` with a question open, `-plain` with replies that have no card, `-bar` closed.
+        if Fixture.requested == .chat, Fixture.at?.hasPrefix("highlights") == true { return highlightsView(Fixture.at ?? "") }
         // `-at paste`: your own long message in the chat, as a card that opens all of it.
         if Fixture.requested == .chat, Fixture.at == "paste" {
             v.items = [

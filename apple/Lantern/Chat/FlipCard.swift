@@ -51,7 +51,7 @@ private struct FlipSides<Front: View, Back: View>: View, Animatable {
         content
             // As tall as the card is just now, whatever the side itself asks for: the rest of it comes into view as the card grows.
             .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
-            .modifier(CardFace())
+            .modifier(FlipFace())
             .modifier(TurnEffect(angle: fades ? 0 : angle))
             .opacity(shown)
             .allowsHitTesting(shown > 0.99)
@@ -59,7 +59,7 @@ private struct FlipSides<Front: View, Back: View>: View, Animatable {
 }
 
 /// What both sides are made of.
-private struct CardFace: ViewModifier {
+struct FlipFace: ViewModifier {
     @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {

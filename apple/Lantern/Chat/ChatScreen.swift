@@ -85,6 +85,19 @@ struct ChatScreen: View {
     /// The timer that ends that hold: a second swipe (after a failed answer) cancels the first one's, so it can't cut this one short.
     @State private var allowedTimer: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The chat's highlights, grown out of the button in the bar.
+    #if DEBUG
+        @State private var highlights = Fixture.requested == .chat && Fixture.at?.hasPrefix("highlights") == true && !["highlights-bar", "highlights-open"].contains(Fixture.at ?? "")
+    #else
+        @State private var highlights = false
+    #endif
+    @Namespace private var zoom
+    /// What goes on in the chat, as the bar and the highlights say it.
+    @State private var live = LiveWords()
+    /// What to do once the highlights have closed: go to the box, or open a file a reply named.
+    @State private var afterHighlights: AfterHighlights?
+    /// Bumped to put the keyboard up in the message box.
+    @State private var typeNow = 0
     /// How tall the chat's own area is (under the bar, over the keyboard), for a docked card not to outgrow it.
     @State private var visibleHeight: CGFloat = 0
 
@@ -129,8 +142,10 @@ struct ChatScreen: View {
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let chat { bar(chat, changed: changedFiles(view?.items ?? []).count) }
+            if let chat { bar(chat, view: view, changed: changedFiles(view?.items ?? []).count) }
         }
+        .modifier(FollowsWords(live: live, words: liveWords(view)))
+        .modifier(GrownOutOfBar(shown: $highlights, closed: closedHighlights) { highlightsPage(asleep: chat?.status == .asleep) })
         .environment(\.openURL, OpenURLAction { url in
             if let path = FileLink.path(of: url) {
                 if widthClass == .regular { panel = .changes(focus: path) } else { changes = ChangesRequest(focus: path) }
@@ -202,6 +217,19 @@ struct ChatScreen: View {
         }
         .onAppear {
             #if DEBUG
+                // `-turned` shows a phone on its side. `-at highlights-open` opens the highlights after a moment, as a tap would,
+                // and closes them again.
+                if CommandLine.arguments.contains("-turned") {
+                    UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+                }
+                if Fixture.at == "highlights-open" {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(2))
+                        highlights = true
+                        try? await Task.sleep(for: .seconds(2.5 * Motion.slow))
+                        closeHighlights(.type)
+                    }
+                }
                 // `-at panel` opens the Changes panel a moment after launch, as a tap would (an iPad's sidebar slides away for it).
                 if Fixture.at == "panel" {
                     Task { @MainActor in
@@ -224,6 +252,41 @@ struct ChatScreen: View {
         .onChange(of: held) { _, now in model.drafts.setHeld(slot, now) }
         .onChange(of: chat?.activeAt) { _, at in
             if let at { model.seen.markSeen(slot, at: at) }
+        }
+    }
+
+    private func liveWords(_ view: ChatView?) -> String? {
+        pillWords(model.sync.state.chats, slot: slot, view: view, connected: model.isConnected, now: Int(Date().timeIntervalSince1970 * 1000))
+    }
+
+    private func highlightsPage(asleep: Bool) -> some View {
+        HighlightsPage(slot: slot, live: live, reply: asleep ? nil : { closeHighlights(.type) }, openFile: { closeHighlights(.file($0)) })
+            .themed()
+            .environment(model)
+            .modifier(ZoomOutOfButton(id: "highlights", namespace: zoom, reduced: Motion.reduced(reduceMotion)))
+    }
+
+    private enum AfterHighlights { case type, file(String) }
+
+    private func closeHighlights(_ then: AfterHighlights) {
+        afterHighlights = then
+        highlights = false
+        // The system says a page has closed only a good while after it is out of sight: the keyboard comes up as it lands.
+        if case .type = then {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(420))
+                if !highlights { typeNow += 1 }
+            }
+        }
+    }
+
+    private func closedHighlights() {
+        guard let then = afterHighlights else { return }
+        afterHighlights = nil
+        switch then {
+        // With a question docked in the box's place there is nothing to type into: it is what the reader came for.
+        case .type: typeNow += 1
+        case let .file(path): if widthClass == .regular { panel = .changes(focus: path) } else { changes = ChangesRequest(focus: path) }
         }
     }
 
@@ -326,7 +389,7 @@ struct ChatScreen: View {
                                 AutoPausedBar(slot: slot, text: line)
                                     .transition(.opacity)
                             }
-                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: threadsButton != nil ? 8 : 12)
+                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: threadsButton != nil ? 8 : 12, typeNow: typeNow)
                         }
                         .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
                         .transition(.opacity)
@@ -535,34 +598,23 @@ struct ChatScreen: View {
         #endif
     }
 
-    /// The chat's bar: the inbox, the title (which opens its settings), Changes, and More.
+    /// The chat's bar: the inbox, the chat itself (which opens its highlights), Changes, and More.
     @ToolbarContentBuilder
-    private func bar(_ chat: RemoteChat, changed count: Int) -> some ToolbarContent {
+    private func bar(_ chat: RemoteChat, view: ChatView?, changed count: Int) -> some ToolbarContent {
         // The other chats that need you or are working, a tap away.
         ToolbarItem(placement: .topBarLeading) {
             InboxButton(slot: slot, switchTo: switchTo)
         }
         ToolbarItem(placement: .principal) {
-            // The title opens the chat's settings; under it, the project, and what it runs on when that isn't the default.
-            // A coordinator says how many threads it has open, as Claude's projects do: "lantern · 3 threads".
+            // At rest its second line is the project, and what it runs on when that isn't the default. A coordinator says how many
+            // threads it has open, as Claude's projects do: "lantern · 3 threads".
             let open = chat.coordinator == true ? model.sync.state.chats.filter { $0.lead == slot && $0.slot != slot && $0.resolved != true }.count : 0
             let threads = open > 0 ? "\(open) \(open == 1 ? "thread" : "threads")" : nil
             let under = [chat.project, threads, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            Button { settings = true } label: {
-                VStack(spacing: 0) {
-                    HStack(spacing: 4) {
-                        if chat.coordinator == true { HubMark(size: 14).padding(.trailing, 2) }
-                        Text(chat.title ?? "Chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.faint)
-                    }
-                    if !under.isEmpty {
-                        Text(under).font(.lantern(.caption)).foregroundStyle(theme.muted).lineLimit(1)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(chat.title ?? "Chat"), chat settings")
-            .accessibilityHint("Opens this chat's permissions and models")
+            let sync = model.sync.state
+            let mark = chatMarkOf(sync.chats, slot: slot, view: view, waiting: sync.waiting, connected: model.isConnected, now: Int(Date().timeIntervalSince1970 * 1000))
+            ChatTitleButton(title: chat.title ?? "Chat", mark: mark, live: live.shown, resting: under) { highlights = true }
+                .matchedTransitionSource(id: "highlights", in: zoom)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
@@ -572,21 +624,19 @@ struct ChatScreen: View {
             }
             .accessibilityLabel(count == 0 ? "Changes" : "Changes, \(count) file\(count == 1 ? "" : "s")")
         }
-        if canFiles || canArtifacts {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    if canFiles {
-                        Button("Files", systemImage: "doc.text.magnifyingglass") { files = true }
-                    }
-                    if canArtifacts {
-                        Button("Artifacts", systemImage: "square.on.square") { artifacts = true }
-                    }
-                    Button("Chat settings", systemImage: "slider.horizontal.3") { settings = true }
-                } label: {
-                    Image(systemName: "ellipsis")
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                if canFiles {
+                    Button("Files", systemImage: "doc.text.magnifyingglass") { files = true }
                 }
-                .accessibilityLabel("More")
+                if canArtifacts {
+                    Button("Artifacts", systemImage: "square.on.square") { artifacts = true }
+                }
+                Button("Chat settings", systemImage: "slider.horizontal.3") { settings = true }
+            } label: {
+                Image(systemName: "ellipsis")
             }
+            .accessibilityLabel("More")
         }
     }
 
@@ -1087,6 +1137,30 @@ private final class Drawn {
 
     /// What coming to `rows` asks of the screen: whether to animate, and what arrived.
     func plan(_ rows: [TimelineRow]) -> ArrivalPlan { arrivals.plan(rows) }
+}
+
+private struct FollowsWords: ViewModifier {
+    let live: LiveWords
+    let words: String?
+
+    func body(content: Content) -> some View {
+        content.task(id: words) { await live.follow(words) }
+    }
+}
+
+/// The highlights over the chat: the whole screen on a phone, a tall card on an iPad.
+private struct GrownOutOfBar<Page: View>: ViewModifier {
+    @Binding var shown: Bool
+    let closed: () -> Void
+    @ViewBuilder var page: () -> Page
+
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            content.sheet(isPresented: $shown, onDismiss: closed) { page().presentationSizing(TallCard()) }
+        } else {
+            content.fullScreenCover(isPresented: $shown, onDismiss: closed) { page() }
+        }
+    }
 }
 
 /// A Cards deck to open, by its message's id.

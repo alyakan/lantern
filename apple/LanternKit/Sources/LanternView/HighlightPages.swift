@@ -14,6 +14,8 @@ public struct HighlightPage: Equatable, Sendable, Identifiable {
     /// What the user last asked before it, on one line, without Lantern's notes; "" when no words of theirs are loaded.
     public var asked: String
     public var headline: String
+    /// Without a card: the words that come after the headline, as plain ones, cut to a few lines; "" with one, or when there are none.
+    public var next: String
     /// What the card says under its headline, in Claude's own words; empty without a card.
     public var lines: [HighlightLine]
     /// How many lines the card had no place for.
@@ -25,11 +27,12 @@ public struct HighlightPage: Equatable, Sendable, Identifiable {
     /// Claude wrote the card: `headline` and `lines` are its own.
     public var written: Bool
 
-    public init(id: String, at: Int?, asked: String, headline: String, lines: [HighlightLine], more: Int, whole: String, streaming: Bool, written: Bool) {
+    public init(id: String, at: Int?, asked: String, headline: String, next: String = "", lines: [HighlightLine], more: Int, whole: String, streaming: Bool, written: Bool) {
         self.id = id
         self.at = at
         self.asked = asked
         self.headline = headline
+        self.next = next
         self.lines = lines
         self.more = more
         self.whole = whole
@@ -42,7 +45,53 @@ public struct HighlightPage: Equatable, Sendable, Identifiable {
 /// it made before a step. Only the replies that become pages are read.
 public func highlightPages(_ view: ChatView, most: Int) -> [HighlightPage] {
     guard most > 0 else { return [] }
-    return replies(view.items).suffix(most).map(page)
+    return replies(view.items).all.suffix(most).map(page)
+}
+
+/// What the highlights page shows: the replies there are to read, and, while Claude works on the next, what it was asked.
+public struct HighlightDeck: Equatable, Sendable {
+    public var pages: [HighlightPage]
+    /// Nil once there is a reply to read, or with nothing going on.
+    public var underway: Underway?
+
+    /// A turn with nothing to read yet.
+    public struct Underway: Equatable, Sendable {
+        /// What the user asked, on one line; "" when the turn is not about words of theirs.
+        public var asked: String
+        /// When, in ms.
+        public var at: Int?
+
+        public init(asked: String, at: Int?) {
+            self.asked = asked
+            self.at = at
+        }
+    }
+}
+
+/// `highlightPages`, held still while the chat works: what Claude says on its way may be a remark before its next step, so it is
+/// no page until the turn is over, unless Claude wrote its card.
+public func highlightDeck(_ view: ChatView, working: Bool, most: Int) -> HighlightDeck {
+    var found = replies(view.items)
+    guard working, found.going else { return HighlightDeck(pages: found.all.suffix(max(0, most)).map(page), underway: nil) }
+    if let open = found.open, open.parts.contains(where: { $0.highlights != nil }) {
+        return HighlightDeck(pages: found.all.suffix(max(0, most)).map(page), underway: nil)
+    }
+    found.open = nil
+    return HighlightDeck(pages: found.all.suffix(max(0, most)).map(page), underway: .init(asked: found.message.map(askedLine) ?? "", at: found.at))
+}
+
+private struct Found {
+    /// The replies of turns that are over.
+    var done: [Reply]
+    /// What was said since the last step of the turn that isn't.
+    var open: Reply?
+    /// Something came after the last turn's end: the next one is going.
+    var going: Bool
+    /// The message the last turn answers, unless it answers a hook.
+    var message: UserItem?
+    var at: Int?
+
+    var all: [Reply] { done + (open.map { [$0] } ?? []) }
 }
 
 /// What was said at a turn's end (in one block or several), and the message it followed.
@@ -52,12 +101,13 @@ private struct Reply {
     var at: Int?
 }
 
-private func replies(_ items: [Item]) -> [Reply] {
+private func replies(_ items: [Item]) -> Found {
     var out: [Reply] = []
     var said: [AssistantItem] = []
     var message: UserItem?
     var at: Int?
     var hook = false
+    var going = false
     // A turn ends at its end or (a chat replayed from its transcript has no turn ends) at the next message.
     func close() {
         if said.contains(where: { $0.highlights != nil || $0.text.contains { !$0.isWhitespace } }) {
@@ -70,36 +120,46 @@ private func replies(_ items: [Item]) -> [Reply] {
         case let .user(u):
             close()
             hook = false
+            going = true
             at = u.at
             // A message that is only Lantern's own notes asks nothing: what the user asked stays the one before.
             if u.images > 0 || !ownWords(u.text).isEmpty { message = u }
         case .turn:
             close()
             hook = false
+            going = false
         // What a post-hook makes Claude say answers the hook, not the user (the timeline keeps it apart too).
         case .hook:
             close()
             hook = true
+            going = true
         case .step:
             said = []
+            going = true
         case let .assistant(a):
             if !hook { said.append(a) }
+            going = true
         case .prompt, .desktop, .shell, .compact:
             break
         }
     }
+    let over = out.count
     close()
-    return out
+    return Found(done: Array(out.prefix(over)), open: out.count > over ? out.last : nil, going: going, message: hook ? nil : message, at: hook ? nil : at)
 }
+
+private func askedLine(_ message: UserItem) -> String { clip(oneLine(ownWords(message.text)), 200) }
 
 private func page(_ reply: Reply) -> HighlightPage {
     let card = reply.parts.lazy.compactMap(\.highlights).first
     let whole = reply.parts.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    let said = card == nil ? opening(whole) : (headline: "", next: "")
     return HighlightPage(
         id: reply.parts[0].id,
         at: reply.at,
-        asked: reply.message.map { clip(oneLine(ownWords($0.text)), 200) } ?? "",
-        headline: card?.headline ?? opening(whole),
+        asked: reply.message.map(askedLine) ?? "",
+        headline: card?.headline ?? said.headline,
+        next: said.next,
         lines: card?.lines ?? [],
         more: card?.more ?? 0,
         whole: whole,
@@ -127,16 +187,18 @@ private func ownWords(_ text: String) -> String {
     return rest
 }
 
-/// A reply's first sentence, as plain words. A heading, a code block or a table speaks for it only when it has no sentence.
-private func opening(_ markdown: String) -> String {
+/// A reply's first sentence (with the one after it, when it is only a few words) and what follows, as plain words. A heading, a code
+/// block or a table speaks for it only when it has no sentence.
+private func opening(_ markdown: String) -> (headline: String, next: String) {
     var heading: String?
     var other: String?
+    var prose: [String] = []
     for block in parseMarkdown(markdown) {
         switch block {
         case let .paragraph(spans), let .quote(spans):
-            return sentence(words(spans))
+            prose.append(oneLine(words(spans)))
         case let .list(list):
-            if let first = list.items.first { return sentence(words(first)) }
+            prose += list.items.map { oneLine(words($0)) }
         case let .heading(_, spans):
             heading = heading ?? words(spans)
         case let .code(code):
@@ -146,8 +208,22 @@ private func opening(_ markdown: String) -> String {
         case .rule:
             break
         }
+        // Enough for the headline and what follows it: the rest of a long reply isn't read.
+        if prose.reduce(0, { $0 + $1.count }) > 700 { break }
     }
-    return sentence(heading ?? other ?? "")
+    prose.removeAll(where: \.isEmpty)
+    guard let first = prose.first else { return (clip(sentence(oneLine(heading ?? other ?? "")), 200), "") }
+    var headline = sentence(first)
+    var left = first.dropFirst(headline.count).trimmingCharacters(in: .whitespaces)
+    if headline.count < 20, !left.isEmpty {
+        let more = sentence(left)
+        if more.count <= 130 {
+            headline += " " + more
+            left = left.dropFirst(more.count).trimmingCharacters(in: .whitespaces)
+        }
+    }
+    let next = ([left] + prose.dropFirst()).filter { !$0.isEmpty }.joined(separator: "\n")
+    return (clip(headline, 200), clip(next, 170))
 }
 
 /// What spans read as, with none of the marks inside their marks.
@@ -162,12 +238,40 @@ private func words(_ spans: [Span]) -> String {
     }.joined()
 }
 
-private func sentence(_ text: String) -> String {
-    let line = oneLine(text)
+/// The first sentence of a line.
+private func sentence(_ line: String) -> String {
     var first = line
     line.enumerateSubstrings(in: line.startIndex..., options: .bySentences) { found, _, _, stop in
         if let found { first = found.trimmingCharacters(in: .whitespaces) }
         stop = true
     }
-    return clip(first, 200)
+    return first
+}
+
+// MARK: What waits on you
+
+/// What the page says a chat waits on you for.
+public struct HighlightAsk: Equatable, Sendable {
+    /// Whose it is: a thread's title, nil for the chat's own.
+    public var from: String?
+    /// The question, or what it wants to do.
+    public var text: String
+    /// What Claude says about an approval, cut to a few lines; "" for anything else (its command or file is read where it is answered).
+    public var why: String
+
+    public init(from: String?, text: String, why: String = "") {
+        self.from = from
+        self.text = text
+        self.why = why
+    }
+}
+
+/// The one thing to answer first in chat `slot`: its own (the one docked in the box's place), then its threads'.
+public func highlightAsk(_ chats: [RemoteChat], slot: String, view: ChatView?, waiting: [Waiting], now: Int) -> HighlightAsk? {
+    if let own = view?.openPrompts.last {
+        guard let approval = approvalOf(own.toolName, own.input) else { return HighlightAsk(from: nil, text: promptView(own.toolName, own.input).title) }
+        // "send the build" is asked as "Send the build?".
+        return HighlightAsk(from: nil, text: approval.action.prefix(1).uppercased() + approval.action.dropFirst() + "?", why: clip(oneLine(approval.why), 170))
+    }
+    return threadAsksOf(chats, lead: slot, now: now, waiting: waiting).first.map { HighlightAsk(from: $0.title, text: $0.text) }
 }

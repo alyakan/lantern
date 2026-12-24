@@ -35,8 +35,8 @@ struct HighlightPagesTests {
         #expect(out.map(\.id) == ["a1", "a2"])
         #expect(out.map(\.asked) == ["Fix the crash", "And the docs?"])
         #expect(out.map(\.at) == [100, 200])
-        #expect(out.map(\.headline) == ["Fixed it.", "Done."])
-        #expect(out[0] == HighlightPage(id: "a1", at: 100, asked: "Fix the crash", headline: "Fixed it.", lines: [], more: 0, whole: "Fixed it. Tests pass.", streaming: false, written: false))
+        #expect(out.map(\.headline) == ["Fixed it. Tests pass.", "Done."])
+        #expect(out[0] == HighlightPage(id: "a1", at: 100, asked: "Fix the crash", headline: "Fixed it. Tests pass.", lines: [], more: 0, whole: "Fixed it. Tests pass.", streaming: false, written: false))
     }
 
     @Test func aChatReplayedWithNoTurnEndsIsCutAtItsMessages() {
@@ -134,7 +134,7 @@ struct HighlightPagesTests {
         #expect(headline("Shipped v0.1.193 with the fix in ChatScreen.swift. Then more.") == "Shipped v0.1.193 with the fix in ChatScreen.swift.")
         #expect(headline("## Summary\n\nThe **`retry`** works [in the log](https://example.com), _really_. More.") == "The retry works in the log, really.")
         #expect(headline("- First thing\n- Second") == "First thing")
-        #expect(headline("> Quoted words. Rest.") == "Quoted words.")
+        #expect(headline("> Quoted words. Rest.") == "Quoted words. Rest.")
         #expect(headline("```sh\ncargo test\n```\n\nThat ran it all.") == "That ran it all.")
         #expect(headline("Two lines\nof one sentence. Another.") == "Two lines of one sentence.")
     }
@@ -149,5 +149,81 @@ struct HighlightPagesTests {
         let long = headline(String(repeating: "word ", count: 100) + "end.")
         #expect(long?.count ?? 0 <= 200)
         #expect(long?.hasSuffix("…") == true)
+    }
+}
+
+@Suite("The highlights page while the chat works")
+struct HighlightDeckTests {
+    private func deck(_ items: [Item], working: Bool = true, most: Int = 20) -> HighlightDeck {
+        var view = ChatView()
+        view.items = items
+        return highlightDeck(view, working: working, most: most)
+    }
+
+    private let first: [Item] = [you("u1", "One", at: 100), claude("a1", "First."), ended]
+
+    @Test func whatWasAskedStandsInUntilThereIsAReply() {
+        let out = deck(first + [you("u2", "Two", at: 200), step("s1")])
+        #expect(out.pages.map(\.id) == ["a1"])
+        #expect(out.underway == .init(asked: "Two", at: 200))
+    }
+
+    @Test func wordsOnTheWayAreNoPageUntilTheTurnIsOver() {
+        let going = first + [you("u2", "Two", at: 200), claude("r1", "Let me look.")]
+        #expect(deck(going).pages.map(\.id) == ["a1"])
+        #expect(deck(going).underway?.asked == "Two")
+        let over = deck(going + [ended], working: false)
+        #expect(over.pages.map(\.id) == ["a1", "r1"])
+        #expect(over.underway == nil)
+    }
+
+    @Test func aCardClaudeWroteIsAPageAtOnce() {
+        let card = Highlights(headline: "It works", lines: [], more: 0)
+        let out = deck(first + [you("u2", "Two"), claude("a2", "It wo", streaming: true, card: card)])
+        #expect(out.pages.map(\.headline) == ["First.", "It works"])
+        #expect(out.underway == nil)
+    }
+
+    @Test func aTurnJustOverIsNotUnderWayWhileTheListStillSaysWorking() {
+        #expect(deck(first).underway == nil)
+        #expect(deck(first).pages.map(\.id) == ["a1"])
+    }
+
+    @Test func aRestingChatReplayedWithNoTurnEndShowsItsLastReply() {
+        let out = deck([you("u1", "One"), step("s1"), claude("a1", "First.")], working: false)
+        #expect(out.pages.map(\.id) == ["a1"])
+        #expect(out.underway == nil)
+    }
+
+    @Test func aHooksTurnAsksNothingOfTheUsers() {
+        #expect(deck(first + [.hook(HookItem(id: "h1", text: "Update the notes"))]).underway == .init(asked: "", at: nil))
+    }
+}
+
+@Suite("What a reply without a card opens with, and what waits")
+struct HighlightOpeningTests {
+    private func opened(_ reply: String) -> HighlightPage? { pages([claude("a", reply)]).first }
+
+    @Test func aFewWordsTakeTheSentenceAfterThem() {
+        let page = opened("Both are in. The watch now refreshes every hour. A failed sync waits longer.\n\n- One\n- Two")
+        #expect(page?.headline == "Both are in. The watch now refreshes every hour.")
+        #expect(page?.next == "A failed sync waits longer.\nOne\nTwo")
+    }
+
+    @Test func aSentenceOfItsOwnStandsAlone() {
+        let page = opened("The watch only refreshes when the phone app opens. So it lags.")
+        #expect(page?.headline == "The watch only refreshes when the phone app opens.")
+        #expect(page?.next == "So it lags.")
+    }
+
+    @Test func withACardNothingFollows() {
+        #expect(pages([claude("a", "One. Two.", card: Highlights(headline: "It works", lines: [], more: 0))]).first?.next == "")
+    }
+
+    @Test func theChatsOwnQuestionComesFirst() {
+        var view = ChatView()
+        view.items = [.prompt(PromptItem(id: "p", toolName: "Approval", input: .object(["action": .string("push the branch"), "details": .string("Tests\npass.")]), state: .open, by: nil))]
+        #expect(highlightAsk([], slot: "a", view: view, waiting: [], now: 0) == HighlightAsk(from: nil, text: "Push the branch?", why: "Tests pass."))
+        #expect(highlightAsk([], slot: "a", view: ChatView(), waiting: [], now: 0) == nil)
     }
 }

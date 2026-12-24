@@ -126,7 +126,7 @@ struct ThreadsButton: View {
 
 /// The sheet's way in and out: it zooms out of the button it came from and back into it. With Reduce Motion it is the system's
 /// plain cross-fade.
-private struct ZoomOutOfButton: ViewModifier {
+struct ZoomOutOfButton: ViewModifier {
     let id: String
     let namespace: Namespace.ID
     let reduced: Bool
