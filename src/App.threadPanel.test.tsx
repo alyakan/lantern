@@ -295,6 +295,48 @@ describe("a thread open beside its chat", () => {
     await waitFor(() => expect(sent("apply_preset").map((a) => [a.slot, a.effort])).toEqual([[own, "max"]]));
   });
 
+  it("says which chat a question in a window of its own is about, with two on screen", async () => {
+    const { slotOf, emit } = await launch();
+    const asked: Args[] = [];
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Args, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    internals.invoke = async (cmd, args = {}, options) => {
+      if (!cmd.startsWith("plugin:dialog|")) return answer(cmd, args, options);
+      asked.push(args);
+      return false;
+    };
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const own = slotOf("9b7e01");
+    const lead = slotOf("c0ffee");
+    const last = () => asked[asked.length - 1];
+    const settle = () => act(() => new Promise((r) => setTimeout(r, 60)));
+    const clear = async (pane: HTMLElement) => {
+      fireEvent.click(pane.querySelector<HTMLElement>(".context-used")!);
+      fireEvent.click(screen.getByRole("menuitem", { name: /^Clear/ }));
+      await settle();
+    };
+    await emit(own, { kind: "context_used", tokens: 50_000 });
+    await emit(lead, { kind: "context_used", tokens: 50_000 });
+    await settle();
+    await clear(side()!);
+    expect(last().title).toBe("Clear “Login form”?");
+    await clear(main());
+    expect(last().title).toBe("Clear “Coordinator”?");
+
+    await emit(own, { kind: "background_tasks", tasks: [{ id: "b1", task_type: "shell", description: "dev server" }] });
+    await settle();
+    fireEvent.click(within(side()!).getByRole("button", { name: /^Permissions/ }));
+    fireEvent.click(screen.getAllByRole("menuitemradio").find((o) => o.getAttribute("aria-checked") === "false")!);
+    await settle();
+    expect(last().message).toContain("running in “Login form”");
+
+    // With one chat on screen there is nothing to tell apart.
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await clear(main());
+    expect(last().title).toBe("Clear this conversation?");
+  });
+
   it("is never on both sides: switching to the thread itself leaves only the chat", async () => {
     const { slotOf } = await launch();
     await openThread();

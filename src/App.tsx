@@ -2013,6 +2013,9 @@ export default function App() {
     }
   }, [chats.slots, paused, guards.heldSlots.join(","), switches]);
 
+  // A question asked in a window of its own names its chat when a thread is beside its chat and it could be either of them.
+  const nameOnScreen = (slot: string) => (paneShown && (slot === paneShown || slot === active) ? `“${chats.agents[slot]?.name ?? chatTitle(chats.slots[slot], titles)}”` : null);
+
   /**
    * Restarting a chat's claude (a new mode, effort or preset) stops what it runs in the background: workflows,
    * background subagents and commands. With any running, ask first; `go` runs only if the answer is yes.
@@ -2022,7 +2025,7 @@ export default function App() {
     if (n > 0) {
       const them = n === 1 ? "it" : "them";
       const agent = agentName(chats.slots[slot]?.provider);
-      const sure = await ask(`${n === 1 ? "A background task is" : `${n} background tasks are`} running in this chat (a workflow, a subagent or a command). Changing this restarts ${agent}, which stops ${them}.`, {
+      const sure = await ask(`${n === 1 ? "A background task is" : `${n} background tasks are`} running in ${nameOnScreen(slot) ?? "this chat"} (a workflow, a subagent or a command). Changing this restarts ${agent}, which stops ${them}.`, {
         title: `Restart ${agent}?`,
         kind: "warning",
         okLabel: "Restart anyway",
@@ -2036,7 +2039,7 @@ export default function App() {
   // /clear drops the conversation (the files it changed stay), so it's asked about first.
   const clearChat = async (slot: string) => {
     const sure = await ask("The agent forgets this conversation. The files it changed stay as they are.", {
-      title: "Clear this conversation?",
+      title: nameOnScreen(slot) ? `Clear ${nameOnScreen(slot)}?` : "Clear this conversation?",
       kind: "warning",
       okLabel: "Clear",
       cancelLabel: "Keep it",
@@ -4379,7 +4382,7 @@ export default function App() {
         {askSwitch && chats.slots[askSwitch.slot] && (
           <div className="app-modal">
             <ConfirmDialog
-              title="Change this chat's settings now?"
+              title={nameOnScreen(askSwitch.slot) ? `Change the settings of ${nameOnScreen(askSwitch.slot)} now?` : "Change this chat's settings now?"}
               confirmLabel="Apply now"
               busyLabel="Applying…"
               busy={false}
