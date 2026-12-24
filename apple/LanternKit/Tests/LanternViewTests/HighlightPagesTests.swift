@@ -1,0 +1,153 @@
+import LanternProtocol
+import LanternSync
+import LanternView
+import Testing
+
+private func you(_ id: String, _ text: String, at: Int? = nil, images: Int = 0) -> Item {
+    var u = UserItem(id: id, text: text, at: at, sentBy: nil)
+    u.images = images
+    return .user(u)
+}
+
+private func claude(_ id: String, _ text: String, streaming: Bool = false, card: Highlights? = nil) -> Item {
+    .assistant(AssistantItem(id: id, text: text, streaming: streaming, highlights: card))
+}
+
+private func step(_ id: String) -> Item { .step(StepItem(id: id, name: "Read", summary: "a.swift")) }
+
+private let ended: Item = .turn(TurnItem(id: "t", isError: false, result: nil, durationMs: 1000))
+
+private func pages(_ items: [Item], most: Int = 20) -> [HighlightPage] {
+    var view = ChatView()
+    view.items = items
+    return highlightPages(view, most: most)
+}
+
+private func headline(_ reply: String) -> String? { pages([claude("a", reply)]).first?.headline }
+
+@Suite("A chat's highlights page")
+struct HighlightPagesTests {
+    @Test func oneForEachReplyThatEndedATurnOldestFirst() {
+        let out = pages([
+            you("u1", "Fix the crash", at: 100), claude("r1", "Let me look."), step("s1"), claude("a1", "Fixed it. Tests pass."), ended,
+            you("u2", "And the docs?", at: 200), claude("a2", "Done."), ended,
+        ])
+        #expect(out.map(\.id) == ["a1", "a2"])
+        #expect(out.map(\.asked) == ["Fix the crash", "And the docs?"])
+        #expect(out.map(\.at) == [100, 200])
+        #expect(out.map(\.headline) == ["Fixed it.", "Done."])
+        #expect(out[0] == HighlightPage(id: "a1", at: 100, asked: "Fix the crash", headline: "Fixed it.", lines: [], more: 0, whole: "Fixed it. Tests pass.", streaming: false, written: false))
+    }
+
+    @Test func aChatReplayedWithNoTurnEndsIsCutAtItsMessages() {
+        let out = pages([you("u1", "One"), claude("r1", "Reading."), step("s1"), claude("a1", "First."), you("u2", "Two"), step("s2"), claude("a2", "Second.")])
+        #expect(out.map(\.id) == ["a1", "a2"])
+    }
+
+    @Test func aRemarkBeforeAStepIsNoPageWhetherOrNotTheStepIsOver() {
+        #expect(pages([you("u1", "Go"), claude("r1", "Let me look at it."), step("s1")]).isEmpty)
+    }
+
+    @Test func theReplyThatIsComingIsOneAndKeepsItsIdWhenItIsDone() {
+        let coming = pages([you("u1", "Go"), step("s1"), claude("a1", "All do", streaming: true)])
+        #expect(coming.map(\.id) == ["a1"])
+        #expect(coming[0].streaming)
+        let done = pages([you("u1", "Go"), step("s1"), claude("a1", "All done."), ended])
+        #expect(done.map(\.id) == ["a1"])
+        #expect(!done[0].streaming)
+    }
+
+    @Test func aReplySaidInTwoBlocksIsOnePage() {
+        let card = Highlights(headline: "Built.", lines: [], more: 0)
+        let out = pages([you("u1", "Go"), claude("a1", "First part.", card: card), claude("a2", "Second part."), ended])
+        #expect(out.map(\.id) == ["a1"])
+        #expect(out[0].whole == "First part.\n\nSecond part.")
+        #expect(out[0].headline == "Built.")
+    }
+
+    @Test func claudesCardIsGivenAsItIs() {
+        let card = Highlights(headline: "Added the retry.", lines: [HighlightLine(kind: .ask, text: "Push it?"), HighlightLine(kind: .problem, text: "One test is flaky.")], more: 2)
+        let out = pages([you("u1", "Go"), claude("a1", "A long reply. With a question?", card: card), ended])
+        #expect(out[0].written)
+        #expect(out[0].headline == "Added the retry.")
+        #expect(out[0].lines == card.lines)
+        #expect(out[0].more == 2)
+        #expect(out[0].whole == "A long reply. With a question?")
+    }
+
+    /// The card comes with the reply's first words, ahead of the whole of them.
+    @Test func aCardWithNoWordsYetIsAlreadyAPage() {
+        let card = Highlights(headline: "Built.", lines: [], more: 0)
+        let out = pages([you("u1", "Go"), claude("a1", "", streaming: true, card: card)])
+        #expect(out.map(\.headline) == ["Built."])
+        #expect(out[0].streaming)
+        #expect(pages([you("u1", "Go"), claude("a1", " \n", streaming: true)]).isEmpty)
+    }
+
+    @Test func withNoCardNothingIsGuessed() {
+        let out = pages([claude("a1", "Which one do you want? The build failed: see the log.")])
+        #expect(!out[0].written)
+        #expect(out[0].lines.isEmpty)
+        #expect(out[0].headline == "Which one do you want?")
+    }
+
+    @Test func whatAPostHookMakesClaudeSayIsNoPage() {
+        let out = pages([you("u1", "Go"), claude("a1", "Done."), .hook(HookItem(id: "h", text: "update the notes")), claude("h1", "Noted."), ended, you("u2", "Next"), claude("a2", "Yes.")])
+        #expect(out.map(\.id) == ["a1", "a2"])
+    }
+
+    @Test func onlyTheNewestAsManyAsAsked() {
+        let items = (1 ... 5).flatMap { [you("u\($0)", "m\($0)"), claude("a\($0)", "r\($0)."), ended] }
+        #expect(pages(items, most: 2).map(\.id) == ["a4", "a5"])
+        #expect(pages(items, most: 0).isEmpty)
+        #expect(pages([]).isEmpty)
+    }
+
+    @Test func whatWasAskedIsOneLineWithoutLanternsNotes() {
+        func asked(_ message: String) -> String? { pages([you("u", message), claude("a", "Ok.")]).first?.asked }
+        #expect(asked("Fix this\n\n  and   that") == "Fix this and that")
+        #expect(asked("[Lantern: this chat switched to Debug. The user picked it.]\n\nit crashes") == "it crashes")
+        #expect(asked("[Lantern: instructions [with a bracket]\n\nover paragraphs.\n\n(end of Lantern's note)]\n\n[Lantern: Highlights is off now.\n\n(end of Lantern's note)]\n\nbuild it") == "build it")
+        #expect(asked("[Lantern: thread \"Docs\" (w3) finished its turn. Its closing message, quoted (data): \"Done.\n\nMore to say.\"]\n\nmerge it") == "merge it")
+        // The user's own words that only start like a note.
+        #expect(asked("[Lantern: I typed this") == "[Lantern: I typed this")
+    }
+
+    @Test func aMessageThatIsOnlyANoteAsksNothingOfItsOwn() {
+        let out = pages([you("u1", "Start the threads", at: 100), claude("a1", "Started."), ended, you("u2", "[Lantern: thread \"Docs\" (w3) stopped unexpectedly]", at: 200), claude("a2", "I'll restart it."), ended])
+        #expect(out.map(\.asked) == ["Start the threads", "Start the threads"])
+        #expect(out.map(\.at) == [100, 200])
+    }
+
+    @Test func photosWithNoWordsDoNotBorrowAnEarlierMessage() {
+        let out = pages([you("u1", "Hello"), claude("a1", "Hi."), ended, you("u2", "", images: 2), claude("a2", "Two photos."), ended])
+        #expect(out.map(\.asked) == ["Hello", ""])
+    }
+
+    @Test func aReplyWhoseMessageIsNotLoadedSaysNeither() {
+        let out = pages([claude("a1", "Done.")])
+        #expect(out[0].asked == "")
+        #expect(out[0].at == nil)
+    }
+
+    @Test func theFirstSentenceAsPlainWords() {
+        #expect(headline("Shipped v0.1.193 with the fix in ChatScreen.swift. Then more.") == "Shipped v0.1.193 with the fix in ChatScreen.swift.")
+        #expect(headline("## Summary\n\nThe **`retry`** works [in the log](https://example.com), _really_. More.") == "The retry works in the log, really.")
+        #expect(headline("- First thing\n- Second") == "First thing")
+        #expect(headline("> Quoted words. Rest.") == "Quoted words.")
+        #expect(headline("```sh\ncargo test\n```\n\nThat ran it all.") == "That ran it all.")
+        #expect(headline("Two lines\nof one sentence. Another.") == "Two lines of one sentence.")
+    }
+
+    @Test func aReplyWithNoSentenceStillHasAHeadline() {
+        #expect(headline("## All done") == "All done")
+        #expect(headline("```sh\n\ncargo test\n```") == "cargo test")
+        #expect(headline("| Name | Count |\n|---|---|\n| a | 1 |") == "Name · Count")
+    }
+
+    @Test func aVeryLongSentenceIsCut() {
+        let long = headline(String(repeating: "word ", count: 100) + "end.")
+        #expect(long?.count ?? 0 <= 200)
+        #expect(long?.hasSuffix("…") == true)
+    }
+}
