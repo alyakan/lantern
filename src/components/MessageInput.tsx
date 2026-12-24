@@ -882,7 +882,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
         <div className="composer-footer">
           {(attached.length > IMAGES_MAX || missing.length > 0 || (note && !terminal)) && (
             <span className="composer-note" role="status">
-              {attached.length > IMAGES_MAX ? `A message carries ${IMAGES_MAX} pictures at most` : missing.length > 0 ? `The picture for ${missing.join(" and ")} wasn't kept. Add it again.` : note}
+              {attached.length > IMAGES_MAX ? `${IMAGES_MAX} pictures at most. Remove ${attached.length - IMAGES_MAX} to send.` : missing.length > 0 ? `The picture for ${missing.join(" and ")} wasn't kept. Add it again.` : note}
             </span>
           )}
           {!terminal && providers && providers.options.length > 1 && <ProviderPicker options={providers.options} chosen={providers.chosen} onChoose={providers.onChoose} disabled={busy} />}
