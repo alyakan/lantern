@@ -24,7 +24,7 @@ function mount(find: (name: string) => string | null = () => "s2") {
   return { store, open };
 }
 
-const proposal = { id: "m1", worker: "s2", status: "open" } as State["proposals"][number];
+const proposal = { id: "m1", worker: "s2", status: "open" } as unknown as State["proposals"][number];
 
 describe("a started thread's line", () => {
   it("says when the thread needs you, or its branch waits to be merged, and opens the thread from anywhere on it", () => {

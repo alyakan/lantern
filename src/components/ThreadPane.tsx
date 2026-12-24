@@ -62,10 +62,13 @@ interface Props {
   onShown: (slot: string | null) => void;
   /** True once, when the user just opened it: the cursor goes into its box. */
   takeFocus: () => boolean;
+  /** Just opened from the list or the chat: it slides in. */
+  pushed?: boolean;
+  onSettled?: () => void;
 }
 
 /** A thread open in the side panel, in place of the list of threads: a whole chat with a box of its own, beside its lead's. */
-export function ThreadPane({ slot, state, view, name, proposal, actions, composer, extras, onBack, onOpenFull, onResolve, onShown, takeFocus }: Props) {
+export function ThreadPane({ slot, state, view, name, proposal, actions, composer, extras, onBack, onOpenFull, onResolve, onShown, takeFocus, pushed, onSettled }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [merging, setMerging] = useState(false);
@@ -127,7 +130,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
   };
 
   return (
-    <div className="thread-pane" data-pane="side" ref={root} onKeyDown={onKeyDown}>
+    <div className={`thread-pane${pushed ? " pushed" : ""}`} data-pane="side" ref={root} onKeyDown={onKeyDown} onAnimationEnd={pushed ? (e) => e.target === e.currentTarget && onSettled?.() : undefined}>
       <div className="thread-pane-head">
         <button type="button" className="thread-pane-back" aria-label="Back to the threads" title="Back to the threads (Esc in the empty box)" onClick={onBack}>
           <svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true">

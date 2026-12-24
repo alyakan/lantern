@@ -207,4 +207,37 @@ describe("a thread open beside its chat", () => {
     expect(box(main())).toBe(chatBox);
     expect(chatBox.value).toBe("half for the coordinator");
   });
+
+  it("says which pane has the keys, and gives them back to where the thread was opened from", async () => {
+    const { slotOf, emit } = await launch();
+    const say = async (slot: string, event: Args) => {
+      await emit(slot, event);
+      await act(() => new Promise((r) => setTimeout(r, 60)));
+    };
+    const keys = () => document.documentElement.dataset.keys;
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    act(() => box(side()!).focus());
+    expect(keys()).toBe("side");
+    act(() => box(main()).focus());
+    expect(keys()).toBe("main");
+
+    // Opened from its row: back there.
+    act(() => box(side()!).focus());
+    fireEvent.keyDown(box(side()!), { key: "Escape" });
+    await waitFor(() => expect(side()).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open Login form" }));
+    expect(keys()).toBe("main");
+
+    // Opened from its line in the chat: back there.
+    const lead = slotOf("c0ffee");
+    await say(lead, { kind: "tool_started", parent: null, tool_use_id: "st1", name: "mcp__lantern__start_thread", summary: "Login form" });
+    await say(lead, { kind: "tool_finished", parent: null, tool_use_id: "st1", is_error: false, output: `Started thread w1 ("Login form"). It runs on its own.` });
+    const line = await within(main()).findByRole("button", { name: /^Login form, .*Open thread$/ });
+    fireEvent.click(line);
+    await waitFor(() => expect(side()).not.toBeNull());
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(side()).toBeNull());
+    expect(document.activeElement).toBe(within(main()).getByRole("button", { name: /^Login form, .*Open thread$/ }));
+  });
 });

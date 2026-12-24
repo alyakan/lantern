@@ -12,17 +12,26 @@ const paneOf = (at: EventTarget | null): Pane | null => {
 };
 
 let workedIn: Pane = "main";
+// Which pane has the keys, said on the page for the styles to show it (styles.css). Never read back from there.
+const mark = () => {
+  if (typeof document !== "undefined") document.documentElement.dataset.keys = keyPane();
+};
 if (typeof window !== "undefined") {
   const note = (e: Event) => {
     workedIn = paneOf(e.target) ?? workedIn;
+    mark();
+    // A press moves the focus after this, and may move it to nothing at all.
+    if (e.type === "pointerdown") setTimeout(mark);
   };
   window.addEventListener("pointerdown", note, true);
   window.addEventListener("focusin", note, true);
+  window.addEventListener("focusout", () => setTimeout(mark), true);
 }
 
 /** Another chat came on screen: until the user goes into a thread beside it, the keys are its own. */
 export function keysToMain() {
   workedIn = "main";
+  mark();
 }
 
 // What is on screen, as told by what draws it. Never read from the page: a diagram in a message names its own classes, and
@@ -34,7 +43,11 @@ let covers = 0;
 export function useSidePaneUp() {
   useLayoutEffect(() => {
     sides++;
-    return () => void sides--;
+    mark();
+    return () => {
+      sides--;
+      mark();
+    };
   }, []);
 }
 
@@ -43,7 +56,11 @@ export function useChatCovered(on: boolean) {
   useLayoutEffect(() => {
     if (!on) return;
     covers++;
-    return () => void covers--;
+    mark();
+    return () => {
+      covers--;
+      mark();
+    };
   }, [on]);
 }
 

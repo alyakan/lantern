@@ -42,7 +42,7 @@ export function StartedLine({ name, where, find, onOpen }: { name: string; where
   );
   if (!slot || !onOpen) return <div className="thread-line gone">{inside}</div>;
   return (
-    <button type="button" className={`thread-line ${state}`} title={`Open beside this chat · ${where}`} aria-label={`${name}, ${LINE_WORDS[state!].toLowerCase()}. Open thread`} onClick={() => onOpen(slot)}>
+    <button type="button" data-thread={slot} className={`thread-line ${state}`} title={`Open beside this chat · ${where}`} aria-label={`${name}, ${LINE_WORDS[state!].toLowerCase()}. Open thread`} onClick={() => onOpen(slot)}>
       {inside}
     </button>
   );

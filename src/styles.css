@@ -4446,3 +4446,18 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 .split.wide > .split-side { position: absolute; top: 0; right: 0; bottom: 0; left: var(--edge); }
 .split.wide > .split-left { visibility: hidden; }
 .split.wide .split-handle { display: none; }
+/* A short push to a thread, and back from it. */
+.thread-pane.pushed { animation: pane-push var(--dur-2) var(--ease-out) backwards; }
+.tp.popped { animation: pane-pop var(--dur-2) var(--ease-out) backwards; }
+@keyframes pane-push { from { opacity: 0; transform: translateX(18px); } }
+@keyframes pane-pop { from { opacity: 0; transform: translateX(-18px); } }
+@keyframes pane-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .thread-pane.pushed, .tp.popped { animation-name: pane-fade; } }
+/* With a thread beside the chat, the pane that has the keys says so: its box keeps the ring of a focused one, and only its
+   docked request shows what a key would do. */
+:root[data-keys="main"] .split:has(.thread-pane):not(.wide) .chat-pane .composer-box,
+:root[data-keys="side"] .split:not(.wide) .thread-pane .composer-box { border-color: var(--faint); box-shadow: 0 0 0 3px var(--accent-soft), var(--glass-shadow); }
+:root[data-keys="side"] .split:has(.thread-pane) .chat-pane .permission.permission-dock,
+:root[data-keys="main"] .split:not(.wide) .thread-pane .permission.permission-dock { box-shadow: 0 0 0 1px var(--line-strong), var(--glass-shadow); }
+:root[data-keys="side"] .split:has(.thread-pane) .chat-pane :is(.permission-actions kbd, .question-hint),
+:root[data-keys="main"] .split:not(.wide) .thread-pane :is(.permission-actions kbd, .question-hint) { visibility: hidden; }

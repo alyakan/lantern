@@ -35,7 +35,7 @@ interface RowProps {
  * button (Answer, Merge) where the age would be, and the rest is in the row's menu. The chat's two thread settings sit
  * at the foot.
  */
-export function ThreadsTab({ lead, view, onOpen, onResolve, onRetryAccount, onAnswer }: { lead: string; view: ThreadsView | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void }) {
+export function ThreadsTab({ lead, view, popped, onSettled, onOpen, onResolve, onRetryAccount, onAnswer }: { /** Just come back to, from a thread: it slides back in. */ popped?: boolean; onSettled?: () => void; lead: string; view: ThreadsView | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void }) {
   const [resolvedOpen, setResolvedOpen] = useState(false);
   // Where each row was last drawn, to tell which one has changed group.
   const places = useRef(new Map<string, { group: ThreadGroupKey; moved: boolean }>());
@@ -87,7 +87,7 @@ export function ThreadsTab({ lead, view, onOpen, onResolve, onRetryAccount, onAn
     </ul>
   );
   return (
-    <div className="tp">
+    <div className={`tp${popped ? " popped" : ""}`} onAnimationEnd={popped ? (e) => e.target === e.currentTarget && onSettled?.() : undefined}>
       <div className="tp-list">
         {view.groups
           .filter((g) => g.key !== "resolved")
@@ -157,6 +157,7 @@ function ThreadListRow({ row, group, now, moved, onSettled, onOpen, onResolve, o
   const asks = group === "waiting";
   return (
     <Row
+      thread={row.slot}
       name={row.name}
       group={group}
       glyph={glyphOf(row, group)}
@@ -221,6 +222,7 @@ function ReadyRow({ row, group, moved, onSettled, onOpen, onResolve, onRetryAcco
   const retry = !!proposal.problem;
   return (
     <Row
+      thread={row.slot}
       name={row.name}
       group={group}
       glyph={glyphOf(row, group)}
@@ -287,7 +289,7 @@ function Folding({ fold, children }: { fold: boolean; children: ReactNode }) {
  * row opens it (`onOpen`); the rest of what can be done is in its menu, from the "…" that shows on hover or focus, or a
  * right click.
  */
-function Row({ name, group, glyph, age, line, tone, account, action, extras, after, menu, onOpen, moved, onSettled, fold }: { name: string; group: string; glyph: ReactNode; age?: string | null; line?: ReactNode; tone?: "lit" | "bad" | "why"; account?: ReactNode; action?: ReactNode; extras?: ReactNode; after?: ReactNode; menu: AgentMenuItem[]; onOpen?: () => void; moved?: boolean; onSettled?: () => void; /** A suggestion's row, which comes and goes by its height. */ fold?: { id: string; going: boolean; className: string } }) {
+function Row({ thread, name, group, glyph, age, line, tone, account, action, extras, after, menu, onOpen, moved, onSettled, fold }: { /** The thread the row is for: where the focus goes back to from it. */ thread?: string; name: string; group: string; glyph: ReactNode; age?: string | null; line?: ReactNode; tone?: "lit" | "bad" | "why"; account?: ReactNode; action?: ReactNode; extras?: ReactNode; after?: ReactNode; menu: AgentMenuItem[]; onOpen?: () => void; moved?: boolean; onSettled?: () => void; /** A suggestion's row, which comes and goes by its height. */ fold?: { id: string; going: boolean; className: string } }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const lineId = useId();
   const item = useRef<HTMLLIElement>(null);
@@ -311,7 +313,7 @@ function Row({ name, group, glyph, age, line, tone, account, action, extras, aft
           }}
           onAnimationEnd={(e) => e.target === e.currentTarget && onSettled?.()}
         >
-          {onOpen && <button type="button" className="tp-row-open" aria-label={`Open ${name}`} aria-describedby={line ? lineId : undefined} title={name} onClick={onOpen} />}
+          {onOpen && <button type="button" className="tp-row-open" data-thread={thread} aria-label={`Open ${name}`} aria-describedby={line ? lineId : undefined} title={name} onClick={onOpen} />}
           <span className="tp-glyph" aria-hidden>
             {glyph}
           </span>

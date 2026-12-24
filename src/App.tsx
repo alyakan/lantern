@@ -334,6 +334,10 @@ export default function App() {
   const [paneShown, setPaneShown] = useState<string | null>(null);
   const [paneWide, setPaneWide] = useState(false);
   const paneFocus = useRef(false);
+  // The push to a thread and back from it, once each; where it was opened from, for the focus to go back to.
+  const [paneMotion, setPaneMotion] = useState<"push" | "pop" | null>(null);
+  const openedFrom = useRef<Record<string, "line" | "row">>({});
+  const returnTo = useRef<string | null>(null);
   // Every project's chats, as a paired phone's Desk feed and Your work see them (lib/desks.ts); the Mac has no Desk of its own.
   const desks = NO_DESKS;
   // Every chat's state, for what reads one chat alone (a thread's merge card, the Threads line), so it redraws for that chat only.
@@ -3023,11 +3027,15 @@ export default function App() {
   const [threadsKey, setThreadsKey] = useState(0);
   // Clicking a thread of the chat on screen opens it beside the chat. Anything else (a thread's own lead or sibling, or one
   // working in cards, whose decks need the window) is switched to, as from the sidebar.
-  const openThread = (slot: string) => {
+  const openThread = (slot: string, from?: "line" | "row") => {
     const s = chats.slots[slot];
     if (!s || chats.agents[slot]?.parent !== active || (s.mode === "steps" && s.items.length > 0)) return switchTo(slot);
+    if (from) openedFrom.current[slot] = from;
     if (slot === paneShown) document.querySelector<HTMLTextAreaElement>("[data-pane=side] .composer-box textarea")?.focus();
-    else paneFocus.current = true;
+    else {
+      paneFocus.current = true;
+      setPaneMotion("push");
+    }
     setOpenThreadBy((all) => ({ ...all, [active]: slot }));
     setThreadsKey(Date.now());
     if (reviewCollapsed) setReviewCollapsed(false);
@@ -3066,7 +3074,7 @@ export default function App() {
     onOpenFile: openFile,
     // A thread's card in the chat (started, or its report) opens the thread, while it is still open.
     threadNamed: (name: string) => Object.entries(chats.agents).find(([slot, a]) => a.parent === active && a.name === name && !!chats.slots[slot])?.[0] ?? null,
-    onOpenThread: (slot: string) => openThread(slot),
+    onOpenThread: (slot: string) => openThread(slot, "line"),
     onStopShell: (id: string) => api.stopShell(active, id).catch(() => {}),
     // A reply that couldn't be typed says so in the command's block (the command most likely just ended).
     onShellInput: (id: string, text: string) => api.shellInput(active, id, text).catch((e) => dispatch({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
@@ -3869,7 +3877,13 @@ export default function App() {
           </div>
         )
       }
-      onBack={() => setOpenThreadBy((all) => ({ ...all, [active]: null }))}
+      pushed={paneMotion === "push"}
+      onSettled={() => setPaneMotion(null)}
+      onBack={() => {
+        returnTo.current = paneThread;
+        setPaneMotion("pop");
+        setOpenThreadBy((all) => ({ ...all, [active]: null }));
+      }}
       onOpenFull={() => switchTo(paneThread)}
       onResolve={(resolved) => dispatchChats({ type: "set_resolved", slot: paneThread, resolved })}
       onShown={setPaneShown}
@@ -3880,6 +3894,16 @@ export default function App() {
       }}
     />
   ) : undefined;
+  // Back on the list: the keys go to where the thread was opened from, its line in the chat or its row.
+  useLayoutEffect(() => {
+    const slot = returnTo.current;
+    if (!slot || paneThread) return;
+    returnTo.current = null;
+    const line = () => document.querySelector<HTMLElement>(`[data-pane=main] .thread-line[data-thread="${slot}"]`);
+    const row = () => document.querySelector<HTMLElement>(`.tp-row-open[data-thread="${slot}"]`);
+    const back = (openedFrom.current[slot] === "line" ? (line() ?? row()) : (row() ?? line())) ?? document.querySelector<HTMLElement>("[data-pane=main] .composer textarea");
+    back?.focus();
+  }, [paneThread]);
   // The Threads tab: always a coordinator's, and any chat's once one of its threads was opened beside it.
   const threadsHere = coordinator || (active in openThreadBy && !!threads && !threadParent);
   /** Continue for a chat paused after its cap of automatic turns: the Mac counts again and says so, and its waiting notes go. */
@@ -4085,7 +4109,7 @@ export default function App() {
                 findings={reviewSteps && pageFindings?.slot === active ? pageFindings.findings : null}
                 coordinator={
                   threadsHere
-                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], onOpen: openThread, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: openThread, openKey: threadsKey || undefined, thread: paneNode, lite: !coordinator }
+                    ? { lead: active, view: threads, popped: paneMotion === "pop", onSettled: () => setPaneMotion(null), suggestions: state.suggestions ?? [], onOpen: (slot) => openThread(slot, "row"), onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: (slot) => openThread(slot, "row"), openKey: threadsKey || undefined, thread: paneNode, lite: !coordinator }
                     : undefined
                 }
                 wide={{ on: wide, toggle: () => setPaneWide((on) => !on) }}
