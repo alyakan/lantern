@@ -58,6 +58,32 @@ describe("still", () => {
     expect(draws).toHaveBeenCalledTimes(2);
   });
 
+  it("hands the same functions, objects and elements on from one drawing to the next, so what is below can stay as it is", () => {
+    type P = { words: string; onPick: () => void; restore: { points: number; run: () => void }; top: React.ReactNode; where: { folder: string } };
+    const got: P[] = [];
+    const Take = still(function Take(props: P) {
+      got.push(props);
+      return null;
+    });
+    const run = vi.fn();
+    const same = () => {};
+    const el = (words: string) => <Take words={words} onPick={same} restore={{ points: 1, run: () => run(words) }} top={<b onClick={() => run(words)}>x</b>} where={{ folder: "/p" }} />;
+    const { rerender } = render(el("a"));
+    rerender(el("ab"));
+    rerender(el("abc"));
+    expect(got.map((p) => p.words)).toEqual(["a", "ab", "abc"]);
+    const [first, second, third] = got;
+    for (const now of [second, third]) {
+      expect(now.onPick).toBe(first.onPick);
+      expect(now.restore).toBe(first.restore);
+      expect(now.top).toBe(first.top);
+      expect(now.where).toBe(first.where);
+    }
+    // And they still call what is there now.
+    third.restore.run();
+    expect(run).toHaveBeenCalledWith("abc");
+  });
+
   it("draws again for a new function it reads while drawing", () => {
     draws.mockClear();
     const act = { go: () => {} };
