@@ -412,6 +412,12 @@ final class FootTracker {
         if abs(height - inset) > 0.5 { inset = height }
     }
 
+    /// At the foot again, after something other than the reader moved them off it.
+    func backAtTheFoot() {
+        state.jumped()
+        mirror()
+    }
+
     func arrived(_ plan: ArrivalPlan) -> FootState.Follow {
         let follow = state.arrived(plan)
         mirror()
@@ -482,9 +488,26 @@ private struct FootFollowing: ViewModifier {
     let tracker: FootTracker
     let plan: ArrivalPlan
     @Environment(\.accessibilityReduceMotion) private var reduceSetting
+    @Environment(\.verticalSizeClass) private var verticalSize
+    /// The wait to take a reader who was at the foot back to it, after a turn.
+    @State private var turned: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
+            // Turning the phone leaves a reader at the foot above it, more so with the keyboard up, which is put away and brought
+            // back meanwhile (see KeyboardAfterTurn). Once both are done they are taken back.
+            .onChange(of: verticalSize) {
+                guard tracker.pinned || turned != nil else { return }
+                turned?.cancel()
+                turned = Task {
+                    try? await Task.sleep(for: .milliseconds(1100))
+                    guard !Task.isCancelled else { return }
+                    turned = nil
+                    guard !tracker.touched else { return }
+                    tracker.backAtTheFoot()
+                    scrollToFootAtOnce()
+                }
+            }
             .onScrollPhaseChange { _, new in
                 tracker.phase = new
                 guard new == .idle else { return }

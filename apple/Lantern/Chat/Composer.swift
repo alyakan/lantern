@@ -68,6 +68,7 @@ struct Composer: View {
 
     var body: some View {
         field
+        .keyboardAfterTurn($focused, down: false)
         // A field keeps its old face while it has the keyboard, so "!" left a command in the words' face until the box was
         // left: the mode's own goes on its view at once.
         .onChange(of: terminal) { _, now in textView?.font = OnWordsLine.face(terminal: now, size: textSize) }
