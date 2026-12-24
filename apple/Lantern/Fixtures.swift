@@ -367,7 +367,7 @@
                 RemoteModels(models: ["opus-5-6", "sonnet-5-6", "haiku-5-5", "fable-5-2", "opus-5-5", "sonnet-5-5", "opus-4-6", "opus-4-5", "sonnet-4-5"].map { id in
                     let words = id.split(separator: "-")
                     return RemoteModel(effortLevels: words[0] == "haiku" ? [] : all, name: "\(words[0].capitalized) \(words[1]).\(words[2])", value: "claude-\(id)")
-                }, provider: "claude"),
+                } + (at.hasSuffix("-long") ? [RemoteModel(effortLevels: all, name: "Opus 5.6 (1M context)", value: "claude-opus-5-6-1m")] : []), provider: "claude"),
                 RemoteModels(models: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"].map { RemoteModel(effortLevels: ["low", "medium", "high"], name: $0, value: $0) }, provider: "codex"),
                 RemoteModels(models: ["gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen", "gemini-3.8-flash"].map { RemoteModel(effortLevels: [], name: $0, value: $0) }, provider: "antigravity"),
             ]

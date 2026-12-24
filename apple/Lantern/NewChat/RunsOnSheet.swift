@@ -63,7 +63,9 @@ struct RunsOnSheet: View {
             }
         }
         .sensoryFeedback(.selection, trigger: chosen)
-        .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.height(height)])
+        // The page further is longer: it can be pulled up.
+        .presentationDetents(textSize.isAccessibilitySize ? [.large] : path.isEmpty ? [.height(height)] : [.height(height), .large])
+        .presentationDragIndicator(path.isEmpty ? .hidden : .visible)
         .frame(width: onPad ? 380 : nil, height: onPad ? min(height, 620) : nil)
     }
 

@@ -41,6 +41,9 @@ struct NewChatSheet: View {
     @State private var choosing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
+    /// A phone on its side: over the keyboard there is room for the words only, so the line of buttons goes up beside the title.
+    @Environment(\.verticalSizeClass) private var verticalSize
+    private var onItsSide: Bool { verticalSize == .compact }
 
     /// The choices come up as a sheet on a phone, and from their button on an iPad.
     private let onPad = UIDevice.current.userInterfaceIdiom == .pad
@@ -83,6 +86,10 @@ struct NewChatSheet: View {
                 }
                 if let projects, !projects.isEmpty {
                     ToolbarItem(placement: .principal) { projectMenu(projects) }
+                }
+                if onItsSide {
+                    ToolbarItem(placement: .topBarTrailing) { line(start).dynamicTypeSize(...DynamicTypeSize.xxLarge) }
+                        .sharedBackgroundVisibility(.hidden)
                 }
             }
             // A bar, so the words fade out under it instead of running between its buttons.
@@ -154,14 +161,15 @@ struct NewChatSheet: View {
             .pickerStyle(.inline)
         } label: {
             VStack(spacing: 1) {
-                Text("New chat in").font(.lantern(.caption)).foregroundStyle(theme.muted)
+                // Guessed from the words, it says so, so a wrong guess is seen before it is sent.
+                Text(guessed ? "Sounds like" : "New chat in").font(.lantern(.caption)).foregroundStyle(theme.muted)
                 HStack(spacing: 6) {
                     if let project { Circle().fill(colorOf(project.name) ?? theme.faint).frame(width: 8, height: 8) }
                     Text(project?.name ?? "Pick a project").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink).lineLimit(1)
                     Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(theme.faint)
                 }
-                .contentTransition(.opacity)
             }
+            .contentTransition(.opacity)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -193,20 +201,23 @@ struct NewChatSheet: View {
             if !held.isEmpty {
                 HeldCards(held: $held, inset: 16)
             }
-            // One line, always: the model's name gives way first.
-            HStack(spacing: 8) {
-                if controlled {
-                    if !panel.isEmpty || hasCards { runsOnButton(start) }
-                    modeMenu(start)
-                }
-                Spacer(minLength: 0)
-                send
-            }
-            .padding(.horizontal, 16)
+            if !onItsSide { line(start).padding(.horizontal, 16) }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, onItsSide && held.isEmpty ? 0 : 10)
         // It stops growing where it would leave no room for the words, as the system's own bars do.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    /// One line, always: the model's name gives way first.
+    private func line(_ start: NewChatStart) -> some View {
+        HStack(spacing: 8) {
+            if controlled {
+                if !panel.isEmpty || hasCards { runsOnButton(start) }
+                modeMenu(start)
+            }
+            if !onItsSide { Spacer(minLength: 0) }
+            send
+        }
     }
 
     private func runsOnButton(_ start: NewChatStart) -> some View {
@@ -227,7 +238,7 @@ struct NewChatSheet: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .popover(isPresented: opened(onPad: true), arrowEdge: .bottom) { runsOnSheet }
+        .popover(isPresented: opened(onPad: true), arrowEdge: .bottom) { runsOnSheet.presentationCompactAdaptation(.popover) }
         .accessibilityLabel("Runs on: \(start.modelLabel)")
         .accessibilityHint("Chooses the agent and the model")
     }
@@ -237,7 +248,7 @@ struct NewChatSheet: View {
         let auto = start.choice.permissions == .auto
         return Menu {
             mode("Ask", "It asks you before it runs anything", "hand.raised", on: !auto) { picks.permissions = .ask }
-            mode("Auto", start.note ?? "Most actions run without asking", "bolt.shield", on: auto) { picks.permissions = .auto }
+            mode("Auto", start.note == autoOffNote ? "Off for phones in your Mac's Settings" : start.note ?? "Most actions run without asking", "bolt.shield", on: auto) { picks.permissions = .auto }
                 .disabled(start.note != nil)
         } label: {
             HStack(spacing: 6) {
@@ -338,8 +349,8 @@ struct NewChatSheet: View {
 
     #if DEBUG
         /// `-fixture newchat -at runs` (the choices open), `runs-effort`, `runs-codex`, `runs-preset`, `runs-other` (Claude
-        /// chosen on a project that runs elsewhere), `runs-old` (an older Mac), `runs-few` (two agents) and `runs-more` (the
-        /// page further); `closed-…` leaves them shut.
+        /// chosen on a project that runs elsewhere), `runs-old` (an older Mac), `runs-few` (two agents) `runs-more` (the
+        /// page further) and `closed-long` (the longest names); `closed-…` leaves them shut.
         private func stage() {
             guard let at = Fixture.at, at.hasPrefix("runs") || at.hasPrefix("closed") else { return }
             let picked: [NewChatPick] = switch at.split(separator: "-").dropFirst().first.map(String.init) {
@@ -349,7 +360,11 @@ struct NewChatSheet: View {
             case "other": [.agent("claude")]
             default: []
             }
-            if at.contains("effort") { picks.workflow = .steps }
+            if at.contains("long") {
+                picks = picks.choosing(.model("claude-opus-5-6-1m"), controls: controls, project: project?.id).choosing(.effort("xhigh"), controls: controls, project: project?.id)
+                    .choosing(.account("personal"), controls: controls, project: project?.id)
+            }
+            if at.contains("effort") || at.contains("long") { picks.workflow = .steps }
             for pick in picked { picks = picks.choosing(pick, controls: controls, project: project?.id) }
             Task {
                 try? await Task.sleep(for: .seconds(1.2))
