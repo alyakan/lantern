@@ -10,7 +10,7 @@ import { knownProject, menuBarChats, pushMenuBar, validChatText } from "./lib/me
 import { checkRemoteAccount, checkRemoteClose, checkRemoteModel, checkRemoteNewChat, checkRemoteSetAccount, checkRemoteSwitch, windowChats, windowModels, windowPresets, windowProviders, type RemoteContext, type RemoteNewChat, type RemoteSetAccount, type RemoteSetPermissions, type RemoteSetPreset, type RemoteSetWorkflow, type WindowAccount, type WindowPending, type WindowRun } from "./lib/remoteChats";
 import { changeOf, CONTINUE_TEXT, describe as describeChange, nextStep, queue as queueChange, ready as switchReady, wasStopped, type Change, type ConversationChange, type Current, type Pending, type When } from "./lib/pendingSwitch";
 import { connectedNames } from "./lib/remoteControl";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { api, type BranchReview, type ChangeScope, type CommitInfo, type RestoreResult, type RevertOutcome, type WorkView, type Worktree } from "./api";
 import { baseBranchOf, matchChanged, prNumberOf, reviewHints, reviewTargetOf, type PageFindings } from "./lib/review";
@@ -114,6 +114,7 @@ import { checkItems, type InboxItem, inboxItems } from "./lib/inbox";
 import { useTeamGuards } from "./lib/teamGuards";
 import { PlanPaused } from "./components/PlanPaused";
 import { usePeek } from "./lib/peek";
+import { still } from "./lib/still";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
 import type { PastedImage } from "./lib/images";
@@ -187,6 +188,15 @@ const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error 
 
 // A stable empty list, so a chat with no skills loaded yet doesn't hand the composer a new one each render.
 const NO_SKILLS: SkillEntry[] = [];
+// The chat on screen, a thread's box beside it and what docks in their place: each drawn again only when what it shows
+// changes, so a word streaming into one chat draws nothing of the other (lib/still.tsx).
+const Chat = still(ChatView, ["testRunFor"]);
+const Steps = still(StepsView, ["testRunFor"]);
+const Box = still(MessageInput);
+const Docked = still(PermissionCard);
+/** The line over the chat's box. It follows its threads, which the box around it need not be drawn again for. */
+const OverBox = createContext<ReactNode>(null);
+const AboveBox = () => <>{useContext(OverBox)}</>;
 
 /** A new chat's first message: what the user typed, or (`click`) words Lantern wrote or passes on, sent by their click. */
 type Opener = string | { click: string };
@@ -3141,14 +3151,15 @@ export default function App() {
   }, [active, archMap?.page]);
   // A box a part's chip named: the Plan tab comes up on the map with it lit.
   const [archBox, setArchBox] = useState<{ id: string; key: number } | null>(null);
-  const openArchitecture = {
+  const archSteady = useSteady({
     open: (box?: string) => {
       setReviewCollapsed(false);
       setArchOpenKey((k) => k + 1);
       if (box) setArchBox((b) => ({ id: box, key: (b?.key ?? 0) + 1 }));
     },
-    label: (id: string) => (archMap?.kind === "native" ? (archMap.spec.nodes.find((n) => n.id === id)?.label ?? id) : id),
-  };
+  });
+  // The same value while the map is the same: everything that reads it is drawn again for a new one.
+  const openArchitecture = useMemo(() => ({ open: archSteady.open, label: (id: string) => (archMap?.kind === "native" ? (archMap.spec.nodes.find((n) => n.id === id)?.label ?? id) : id) }), [archSteady, archMap]);
   // "How the modes work", open on a mode's page.
   const [guideAt, setGuideAt] = useState<GuideKey | null>(null);
   const [settingsAt, setSettingsAt] = useState<SettingsTab | null>(null);
@@ -3735,11 +3746,11 @@ export default function App() {
     const provider = providerIdOf(s.provider);
     const chosen = chatFlavourState(s);
     const lastTurn = [...s.items].reverse().find((it) => it.type === "turn");
-    return (
-    <MessageInput
+    const input = (
+    <Box
       key={`input-${slot}-${restoreEpoch}-${boxEpochs[slot] ?? 0}`}
       todos={!side && planInBar ? [] : s.todos}
-      above={side ? undefined : <ThreadsBar openSlot={paneShown} slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={openThread} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={openThread} todos={planInBar ? state.todos : undefined} />}
+      above={side ? undefined : <AboveBox />}
       status={s.status}
       waiting={s.status === "running" && hasPendingPrompt(s.items)}
       provider={s.provider}
@@ -3812,6 +3823,7 @@ export default function App() {
       update={side ? undefined : updateOffer}
     />
     );
+    return side ? input : <OverBox.Provider value={<ThreadsBar openSlot={paneShown} slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={openThread} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={openThread} todos={planInBar ? state.todos : undefined} />}>{input}</OverBox.Provider>;
   };
   const composer = composerFor(active);
 
@@ -3979,10 +3991,10 @@ export default function App() {
                     <FileLinksProvider key={active} slot={active} folder={state.folder} epoch={state.seq} onOpen={openLink} changed={reviewChanged}>
                       {stepsView ? (
                         <ReviewDiffsProvider value={reviewDiffs}>
-                        <StepsView key={`steps-${active}`} state={state} {...streamHandlers} onNext={(message) => sendIn(active, message ?? "Next")} onSend={(text, switchTo) => sendIn(active, text, undefined, false, switchTo ? { flavour: switchTo, explain: false } : undefined)} flavour={flavour} explain={explain} onPickFlavour={pickFlavourNow} onPage={setPageRange} onShown={(page) => setShownPage({ slot: active, page })} onReviewFile={(paths) => setReviewFiles((now) => (now.join("\n") === paths.join("\n") ? now : paths))} jump={pageJump?.slot === active ? pageJump : null} handoff={handoff} onFindings={(findings) => setPageFindings({ slot: active, findings })} reviewNotes={{ items: diffComments[active] ?? [], remove: (ids) => updateComments((all) => all.filter((c) => !ids.includes(c.id))) }} />
+                        <Steps key={`steps-${active}`} state={state} {...streamHandlers} onNext={(message) => sendIn(active, message ?? "Next")} onSend={(text, switchTo) => sendIn(active, text, undefined, false, switchTo ? { flavour: switchTo, explain: false } : undefined)} flavour={flavour} explain={explain} onPickFlavour={pickFlavourNow} onPage={setPageRange} onShown={(page) => setShownPage({ slot: active, page })} onReviewFile={(paths) => setReviewFiles((now) => (now.join("\n") === paths.join("\n") ? now : paths))} jump={pageJump?.slot === active ? pageJump : null} handoff={handoff} onFindings={(findings) => setPageFindings({ slot: active, findings })} reviewNotes={{ items: diffComments[active] ?? [], remove: (ids) => updateComments((all) => all.filter((c) => !ids.includes(c.id))) }} />
                         </ReviewDiffsProvider>
                       ) : (
-                        <ChatView
+                        <Chat
                           key={`chat-${active}`}
                           front
                           state={state}
@@ -4007,7 +4019,7 @@ export default function App() {
                     // Claude's question or approval waits where the message box is, as the Claude app asks: the box comes back
                     // once it is answered.
                     <div className="composer question-dock-wrap">
-                      <PermissionCard key={docked.id} docked item={docked} onDecide={decide} />
+                      <Docked key={docked.id} docked item={docked} onDecide={decide} />
                     </div>
                   ) : (
                     composer

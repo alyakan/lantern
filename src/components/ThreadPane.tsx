@@ -4,6 +4,7 @@ import { ArchitecturePane } from "../lib/architecturePane";
 import { FileLinksProvider } from "../lib/fileLinks";
 import { PaneContext, useSidePaneUp } from "../lib/pane";
 import { steers } from "../lib/midTurn";
+import { still } from "../lib/still";
 import { providerIdOf } from "../lib/provider";
 import { SlotContext } from "../lib/slot";
 import type { ThreadsView } from "../lib/threads";
@@ -16,6 +17,10 @@ import { docksInPlaceOfBox, PermissionCard } from "./PermissionCard";
 import { DockedPrompt } from "./QuestionCard";
 import { ReadyToMergeHost } from "./ThreadHeader";
 import { threadState } from "./ThreadsPane";
+
+// Drawn again only when what they show changes: a word streaming into the chat beside draws nothing here (lib/still.tsx).
+const Chat = still(ChatView, ["testRunFor"]);
+const Docked = still(PermissionCard);
 
 /**
  * What a thread open in the side panel asks the app to do. Every one names the chat it is for first, so nothing typed or
@@ -163,7 +168,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
                 <DockedPrompt.Provider value={docked?.id ?? null}>
                   <ArchitecturePane.Provider value={null}>
                     <FileLinksProvider slot={slot} folder={state.folder} epoch={state.seq} onOpen={(path) => actions.openFile(slot, path)}>
-                      <ChatView
+                      <Chat
                         state={state}
                         {...handlers}
                         testRunFor={testRunFor}
@@ -179,7 +184,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
                 {extras}
                 {docked ? (
                   <div className="composer question-dock-wrap">
-                    <PermissionCard key={docked.id} docked item={docked} onDecide={handlers.onDecide} />
+                    <Docked key={docked.id} docked item={docked} onDecide={handlers.onDecide} />
                   </div>
                 ) : (
                   composer
