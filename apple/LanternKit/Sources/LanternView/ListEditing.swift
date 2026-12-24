@@ -440,6 +440,16 @@ public enum BoxChange: Equatable, Sendable {
     case nothing
 }
 
+/// Return, asked of the box before the field acts on the key: what a list line makes of it (the selection replaced by the
+/// next item, or an empty item ending its list), from the field's own text and selection. Nil: the key keeps its own meaning.
+public func listReturn(text: String, selection: NSRange) -> ListEdit? {
+    guard let at = characterRange(selection, in: text) else { return nil }
+    var next = text
+    let from = next.index(next.startIndex, offsetBy: at.from), to = next.index(next.startIndex, offsetBy: at.to)
+    next.replaceSubrange(from ..< to, with: "\n")
+    return listTyping(old: text, new: next, caret: at.from + 1)
+}
+
 /// What a change to the box becomes. `ours`: the change is what a list rule, a held paste or sending itself just wrote, so
 /// nothing more is done with it (a renumbered list is a long stretch changed at once, and is no paste). Then a long paste
 /// is taken out; else the list rules, unless dictation or a keyboard still composing (Japanese, Chinese) wrote it.

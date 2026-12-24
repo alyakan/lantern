@@ -40,9 +40,6 @@ struct Composer: View {
     @State private var box = FieldSeen()
     /// The text a list rule (or sending) last put in the box, so that change is not ruled on again.
     @State private var listWrote: String?
-    /// A hardware Return just started a list item. The field leaves itself on that key anyway: this is the field and where its
-    /// cursor belongs, to take both back (SwiftUI's own focusing would put the cursor at the end).
-    @State private var listReturned: (field: UITextView?, at: NSRange)?
     #if DEBUG
         // `-fixture chat -at addcode` (or `addcode-file`): the Add code sheet already open, for its screenshots.
         @State private var addingCode: AddCodeSheet.Source? = Fixture.requested == .chat
@@ -197,9 +194,13 @@ struct Composer: View {
     }
 
     /// The box's text view: the one being typed into, else the one last seen. The cursor is read and written here, not
-    /// through SwiftUI's selection, which can be from an earlier text (and measuring it against this one crashed).
+    /// through SwiftUI's selection, which can be from an earlier text (and measuring it against this one crashed). It is
+    /// also asked to bring its Return here first (see ReturnKey).
     private var textView: UITextView? {
-        if focused, let view = UIResponder.firstNow() as? UITextView, view.isEditable { box.view = view }
+        if focused, let view = UIResponder.firstNow() as? UITextView, view.isEditable {
+            box.view = view
+            ReturnKey.ask(view) { takeReturn() }
+        }
         guard let view = box.view, view.window != nil else { return nil }
         return view
     }
@@ -247,31 +248,12 @@ struct Composer: View {
         apply(listToggle(text: was, from: at.0, to: at.1, kind: kind), from: was)
     }
 
-    /// A hardware keyboard's Return leaves the field; on a list line it starts the next item instead, as the on-screen key does.
-    private func returnInList() -> KeyPress.Result {
-        // One left from an earlier key must never move the cursor on a later one.
-        listReturned = nil
-        guard !terminal, !composing, let view = textView, let was = view.text,
-              let at = characterRange(view.selectedRange, in: was) else { return .ignored }
-        var next = was
-        let from = next.index(next.startIndex, offsetBy: at.from), to = next.index(next.startIndex, offsetBy: at.to)
-        next.replaceSubrange(from ..< to, with: "\n")
-        guard let edit = listTyping(old: was, new: next, caret: at.from + 1) else { return .ignored }
+    /// Return, before the field acts on it: on a list line the next item starts (or an empty one ends the list) inside the
+    /// key press itself, so the field keeps the keyboard and the next key lands after it.
+    private func takeReturn() -> Bool {
+        guard !composing, let view = textView, let was = view.text, let edit = listReturn(text: was, selection: view.selectedRange) else { return false }
         apply(edit, from: was)
-        listReturned = (view, fieldRange(from: edit.from, to: edit.to, in: edit.text))
-        return .handled
-    }
-
-    private func takeBackAfterReturn() {
-        guard let back = listReturned else { return }
-        listReturned = nil
-        Task {
-            guard let field = back.field, field.becomeFirstResponder() else {
-                focused = true
-                return
-            }
-            if NSMaxRange(back.at) <= field.text.utf16.count { field.selectedRange = back.at }
-        }
+        return true
     }
 
     private func take(_ items: [PhotosPickerItem]) async {
@@ -453,10 +435,6 @@ struct Composer: View {
                     .padding(.leading, terminal ? Self.inset : 0)
                     .padding(.vertical, 13)
                     .submitLabel(.return)
-                    .onSubmit(takeBackAfterReturn)
-                    .onKeyPress(keys: [.return], phases: .down) { press in
-                        press.modifiers.isDisjoint(with: [.command, .shift, .option, .control]) ? returnInList() : .ignored
-                    }
                 if dictation.listening, mode != .listening {
                     listeningButton
                 }

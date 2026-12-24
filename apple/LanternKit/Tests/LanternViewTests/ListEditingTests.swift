@@ -176,6 +176,35 @@ private func toggle(_ kind: ListKind, _ before: String) -> (String, ListAnnounce
     }
 }
 
+/// Return taken by the box's text view, in the same step as the key: the text and the cursor it asks for, from the field's own
+/// text and selection.
+@Suite struct ListReturnKey {
+    private func press(_ before: String) -> String? {
+        let b = split(before)
+        return listReturn(text: b.text, selection: fieldRange(from: b.from, to: b.to, in: b.text)).map { marked($0.text, $0.from, $0.to) }
+    }
+
+    @Test func onAListLineItIsTheBoxs() {
+        #expect(press("• a|") == "• a\n• |")
+        #expect(press("1. a|") == "1. a\n2. |")
+        #expect(press("• 🎉👨‍👩‍👧 “two” 👍🏽|") == "• 🎉👨‍👩‍👧 “two” 👍🏽\n• |")
+        #expect(press("• a[bc]d") == "• a\n• |d")
+        #expect(press("• a\n• |") == "• a\n|")
+        #expect(press("1. a\n2. |\nafter") == "1. a\n|\nafter")
+    }
+
+    @Test func elsewhereTheKeyKeepsItsOwnMeaning() {
+        for before in ["|", "plain|", "|• a", "5. five|", "!- a|", "/x\n- a|", "```\n• a|"] {
+            #expect(press(before) == nil, "\(before)")
+        }
+    }
+
+    @Test func aSelectionThatIsNotInTheTextIsNotMeasured() {
+        #expect(listReturn(text: "• a", selection: NSRange(location: 9, length: 0)) == nil)
+        #expect(listReturn(text: "• a", selection: NSRange(location: NSNotFound, length: 0)) == nil)
+    }
+}
+
 @Suite struct ListBackspacing {
     @Test func afterAMarkerRemovesTheMarkerNotTheLine() {
         #expect(backspace("a\n• |milk") == ("a\n|milk", .ended))
