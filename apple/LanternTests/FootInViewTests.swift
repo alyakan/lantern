@@ -9,20 +9,20 @@ import UIKit
 @Suite("The foot of a card being replied to")
 struct FootInViewTests {
     /// A scroll view with room for `room` of the `content` points in it.
-    private func card(on: Bool, content: CGFloat, room: CGFloat) -> some View {
+    private func card(on: Bool, content: CGFloat, room: CGFloat, atEnd: Bool) -> some View {
         ScrollView { Color.clear.frame(height: content) }
-            .keepingFootInView(on, content: content, limit: room)
+            .keepingFootInView(on, atEnd: atEnd, content: content, limit: room)
             .frame(height: room)
     }
 
     /// How far each card in turn is scrolled, the same view taking each shape after the last.
-    private func offsets(_ shapes: [(on: Bool, content: CGFloat, room: CGFloat)]) async throws -> [CGFloat] {
+    private func offsets(_ shapes: [(on: Bool, content: CGFloat, room: CGFloat)], atEnd: Bool = true) async throws -> [CGFloat] {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         var host: UIHostingController<AnyView>?
         var seen: [CGFloat] = []
         for shape in shapes {
-            let view = AnyView(card(on: shape.on, content: shape.content, room: shape.room))
+            let view = AnyView(card(on: shape.on, content: shape.content, room: shape.room, atEnd: atEnd))
             if let host {
                 host.rootView = view
             } else {
@@ -56,6 +56,15 @@ struct FootInViewTests {
 
     @Test func leavesACardThatIsNotBeingRepliedToWhereItIs() async throws {
         #expect(try await offsets([(on: false, content: 400, room: 300), (on: false, content: 450, room: 200)]) == [0, 0])
+    }
+
+    /// Typing above the end: the line that goes in is where the cursor is, not at the foot. The keyboard arriving still goes.
+    @Test func staysPutAsALineGoesInAboveTheEndButStillFollowsTheRoom() async throws {
+        #expect(try await offsets([
+            (on: true, content: 400, room: 300),
+            (on: true, content: 450, room: 300),
+            (on: true, content: 450, room: 200),
+        ], atEnd: false) == [100, 100, 250])
     }
 
     @Test func doesNothingToACardThatFits() async throws {
