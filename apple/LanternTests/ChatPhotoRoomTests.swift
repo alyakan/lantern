@@ -67,6 +67,60 @@ struct ChatPhotoRoomTests {
         }
     }
 
+    /// A chat on screen before the Mac has answered, with none or one of two photos kept: the room is there, and the link
+    /// coming, going, and coming back as an old Mac's moves nothing.
+    @Test(arguments: [0, 1])
+    func staysAsItIsAsTheLinkComesAndGoes(kept: Int) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = Fixture.chat.model(appVersion: "1")
+        let photo = try #require(Fixture.samplePhoto(.systemTeal)).uri
+        var you = UserItem(id: "u", text: "these", at: nil, sentBy: nil)
+        (you.images, you.record) = (2, "0b1c2d3e-0000-4000-8000-000000000001")
+        if kept == 1 { (you.thumbs, you.places) = ([photo], [0]) }
+        var items: [Item] = (0 ..< 40).map { .assistant(AssistantItem(id: "r\($0)", text: "row number \($0)", streaming: false)) }
+        items[2] = .user(you)
+        var view = ChatView()
+        view.loaded = true
+        view.items = items
+
+        model.sync.pretend(features: nil)
+        model.sync.pretend(view, for: "b")
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIHostingController(rootView: ChatScreen(slot: "b").environment(model))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(900))
+        let probe = try #require(all(ScrollFinder.Probe.self, in: window).first, "the chat is drawn")
+        let scroll = try #require(sequence(first: probe as UIView, next: \.superview).compactMap { $0 as? UIScrollView }.first)
+        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height * 0.6), animated: false)
+        try await Task.sleep(for: .milliseconds(500))
+
+        func read() -> [String: CGFloat] {
+            var lines: [String: CGFloat] = [:]
+            for view in all(UITextView.self, in: window) where view.text.hasPrefix("row number") {
+                let y = view.convert(view.bounds, to: window).minY.rounded()
+                if y > 100, y < 700 { lines[view.text] = y }
+            }
+            return lines
+        }
+        let (lines, height) = (read(), scroll.contentSize.height)
+        #expect(!lines.isEmpty)
+        let waiting: [PhotoTile] = [kept == 1 ? .picture(photo) : .coming, .coming]
+        #expect(model.sync.photoTiles(you) == waiting)
+
+        let links: [(String, [String]?)] = [("the link came", ["messagepictures"]), ("it was lost", nil), ("an old Mac answered", ["images"])]
+        for (step, (what, features)) in links.enumerated() {
+            model.sync.pretend(features: features)
+            // Something the screen doesn't show, so it draws again.
+            view.seq = step + 1
+            model.sync.pretend(view, for: "b")
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(abs(scroll.contentSize.height - height) < 0.5, "\(what): the chat is \(scroll.contentSize.height) tall, was \(height)")
+            #expect(read() == lines, "\(what): the lines read moved")
+        }
+    }
+
     /// One photo of three is gone: the two that are here open the viewer, on the one pressed, and it goes through those two.
     @Test func opensOnTheOnePressedAmongTheMessagesPhotos() async throws {
         try AccessibilityForTests.on()
@@ -97,8 +151,9 @@ struct ChatPhotoRoomTests {
         try await Task.sleep(for: .milliseconds(1500))
         let viewer = try #require(window.rootViewController?.presentedViewController, "the viewer is up")
         let shown = elements(in: viewer.view).compactMap(\.accessibilityLabel)
-        // The second of the two that are here, which is the message's third.
-        #expect(shown.contains("Picture 2 of 2") && shown.contains("Photo 3"), "\(shown)")
+        // The second of the two that are here. No other number beside that one, to see or to hear.
+        #expect(shown.contains("Picture 2 of 2") && shown.contains("Photo"), "\(shown)")
+        #expect(!shown.contains { $0.hasPrefix("Photo ") }, "\(shown)")
         viewer.dismiss(animated: false)
     }
 

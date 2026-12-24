@@ -248,11 +248,12 @@ private struct Reader {
 
     static let id = "0b1c2d3e-0000-4000-8000-000000000001"
 
-    init(_ folder: URL, features: [String] = ["messagepictures"], store: (any PhotoStore)? = nil) async {
+    /// `connected`: false for a chat on screen before the Mac has answered (`connect()` is its answer).
+    init(_ folder: URL, features: [String] = ["messagepictures"], store: (any PhotoStore)? = nil, connected: Bool = true) async {
         r = Rig(pictures: store ?? FilePhotoStore(folder: folder), retryAfter: .milliseconds(5))
         await r.sync.restoreHeld()
         mac = FakeSession(epoch: 1, answers: ["message_picture": json(#"{"media_type":"image/jpeg","data":"\#(jpeg(40).base64EncodedString())"}"#)], features: features)
-        r.sync.onSession(mac)
+        if connected { r.sync.onSession(mac) }
         r.sync.apply(.pushed(.chats(.init(chats: [chat("a", session: "s1")]))))
         r.sync.apply(.pushed(.reset(.init(done: true, events: [.userText(.init(at: 5600, images: 2, record: Self.id, sentBy: nil, text: "look"))], hidden: 0, page: 0, seq: 1, slot: "a"))))
         r.sync.flush()
@@ -264,6 +265,14 @@ private struct Reader {
         guard let item = user(r.items().first) else { return }
         await r.sync.loadPictures("a", itemId: item.id)
         await r.sync.picturesKept()
+        r.sync.flush()
+    }
+
+    /// The Mac answers, and what that sets going is done.
+    func connect() async {
+        r.sync.onSession(mac)
+        await settle()
+        await r.sync.picturesAsked()
         r.sync.flush()
     }
 
@@ -299,6 +308,76 @@ struct FetchedPhotosTests {
         // The next time the app runs, they are here already.
         let again = await Reader(folder)
         #expect(again.thumbs.count == 2 && again.asks.isEmpty, "\(again.thumbs)")
+    }
+
+    /// A chat drawn before the Mac has answered keeps the pictures' room, and its row asks only that once.
+    @Test func haveTheirRoomAndComeWhenTheMacAnswers() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder, connected: false)
+        #expect(phone.tiles == [.coming, .coming], "\(String(describing: phone.tiles))")
+        await phone.load()
+        #expect(phone.asks.isEmpty && phone.tiles == [.coming, .coming])
+        await phone.connect()
+        #expect(phone.indexes == [0, 1] && phone.thumbs.count == 2, "\(phone.indexes) \(phone.thumbs)")
+    }
+
+    @Test func haveTheRestOfTheirRoomWithOneKeptAndNoMac() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let before = await Reader(folder)
+        before.answers { if $0 == 1 { throw LinkError.linkLost("gone") } else { nil } }
+        await before.load()
+        let phone = await Reader(folder, connected: false)
+        #expect(phone.tiles == [.picture(phone.thumbs.first ?? ""), .coming], "\(String(describing: phone.tiles))")
+        await phone.load()
+        await phone.connect()
+        #expect(phone.indexes == [1] && phone.thumbs.count == 2, "\(phone.indexes)")
+    }
+
+    /// The count says it only once a Mac has said it can't send them, or they are all gone.
+    @Test func sayHowManyForAMacThatCantSendThemOrWhenAllAreGone() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = await Reader(folder, features: ["images"], connected: false)
+        #expect(old.tiles == [.coming, .coming])
+        await old.load()
+        await old.connect()
+        #expect(old.asks.isEmpty && old.tiles == nil, "\(String(describing: old.tiles))")
+
+        let first = await Reader(folder)
+        first.answers { _ in JSONValue.null }
+        await first.load()
+        let after = await Reader(folder, connected: false)
+        #expect(after.tiles == nil, "\(String(describing: after.tiles))")
+    }
+
+    @Test func keepTheirRoomWhileTheLinkIsLost() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.mac.fail["message_picture"] = LinkError.linkLost("gone")
+        await phone.load()
+        #expect(phone.tiles == [.coming, .coming])
+        phone.mac.fail = [:]
+        await phone.connect()
+        #expect(phone.thumbs.count == 2, "\(phone.indexes)")
+    }
+
+    /// Mid-turn the Mac has not written a queued message down yet, however often a turn ends.
+    @Test(arguments: [ChatStatus.working, .needsYou])
+    func areNotGivenUpOnWhileTheChatWorks(status: ChatStatus) async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.r.sync.apply(.pushed(.chats(.init(chats: [chat("a", status: status, session: "s1")]))))
+        phone.mac.fail["message_picture"] = gone
+        await phone.load()
+        for _ in 0 ..< 4 { await turnEnds(phone) }
+        #expect(phone.tiles == [.coming, .coming], "\(String(describing: phone.tiles))")
+        phone.mac.fail = [:]
+        await turnEnds(phone)
+        #expect(phone.thumbs.count == 2, "\(phone.asks.count)")
     }
 
     @Test func areNotAskedOfAMacThatDoesntSayItHasThem() async {

@@ -423,7 +423,8 @@ public final class Sync {
         @ObservationIgnored private var pretended: [String]?
 
         /// Says what a Mac can do with none behind it (screenshots and tests only).
-        public func pretend(features: [String]) {
+        /// Nil: as before any Mac has answered.
+        public func pretend(features: [String]?) {
             pretended = features
         }
 
@@ -1375,8 +1376,22 @@ public final class Sync {
         u.photoTiles(canFetch: canFetch(u), notHad: u.record.flatMap { picturesNotHad[$0] } ?? [])
     }
 
+    /// Before any Mac has answered they are taken to be on their way: their room is there from the start, not made later.
     private func canFetch(_ u: UserItem) -> Bool {
-        has("messagepictures") && u.record != nil && (1 ... Self.picturesMost).contains(u.images)
+        (!macHasAnswered || has("messagepictures")) && u.record != nil && (1 ... Self.picturesMost).contains(u.images)
+    }
+
+    private var macHasAnswered: Bool {
+        #if DEBUG
+            if pretended != nil { return true }
+        #endif
+        return session != nil
+    }
+
+    /// Whether the chat is in a turn (running, or waiting on a prompt): what was sent in it may not be written down yet.
+    private func midTurn(_ slot: String) -> Bool {
+        let status = state.chats.first { $0.slot == slot }?.status
+        return status == .working || status == .needsYou
     }
 
     /// The pictures still to ask for.
@@ -1390,6 +1405,8 @@ public final class Sync {
     public func loadPictures(_ slot: String, itemId: String) async {
         guard case let .user(u)? = state.views[slot]?.items.first(where: { $0.kind == .user && $0.id == itemId }), let record = u.record,
               refusedPictures[record] == nil, canFetch(u), !wanted(u).isEmpty else { return }
+        // No Mac to ask yet, and the row asks only once: asked when one answers (see onSession).
+        guard session != nil else { return refusedPictures[record] = slot }
         await fetchPictures(slot, record).value
     }
 
@@ -1413,6 +1430,7 @@ public final class Sync {
         let era = era
         let fetch = Task {
             var asked = Asked.unreached
+            let wasMidTurn = midTurn(slot)
             for attempt in 0 ..< 2 {
                 if attempt > 0 { try? await Task.sleep(for: retryAfterFor) }
                 let before = fetchWork
@@ -1431,7 +1449,11 @@ public final class Sync {
             case .done: break
             case .unreached: refusedPictures[record] = slot
             case .denied:
-                // An error may pass: given up on for this run only.
+                // An error may pass: given up on for this run only. One given mid-turn says nothing yet, and isn't counted.
+                if wasMidTurn || midTurn(slot) {
+                    refusedPictures[record] = slot
+                    break
+                }
                 picturesDenied[record, default: 0] += 1
                 if picturesDenied[record, default: 0] < Self.denialsMost {
                     refusedPictures[record] = slot

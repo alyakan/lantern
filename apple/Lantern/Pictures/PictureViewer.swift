@@ -14,19 +14,22 @@ struct PictureViewer: View {
     var picking = false
     /// The page the viewer is on, as the user pages (the card behind it follows).
     var onPage: ((Int) -> Void)?
+    /// False for pictures with no names of their own: only the dots are under them.
+    var captions = true
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var index: Int
     @State private var fitted = true
 
-    init(items: [PictureItem], loader: PictureLoader, start: Int = 0, pick: ((Int) -> Void)? = nil, picking: Bool = false, onPage: ((Int) -> Void)? = nil) {
+    init(items: [PictureItem], loader: PictureLoader, start: Int = 0, pick: ((Int) -> Void)? = nil, picking: Bool = false, onPage: ((Int) -> Void)? = nil, captions: Bool = true) {
         self.items = items
         self.loader = loader
         self.start = start
         self.pick = pick
         self.picking = picking
         self.onPage = onPage
+        self.captions = captions
         _index = State(initialValue: min(max(0, start), max(0, items.count - 1)))
     }
 
@@ -89,18 +92,30 @@ struct PictureViewer: View {
                 .padding(.top, 4)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 12) {
-                    caption(centered: false, lines: 3)
-                    if items.count > 1 { dots }
-                    pickButton
-                }
-                .padding(18)
-                .frame(maxWidth: 560)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity)
+                if captions { captionCard } else { bareDots }
             }
+    }
+
+    private var captionCard: some View {
+        VStack(spacing: 12) {
+            caption(centered: false, lines: 3)
+            if items.count > 1 { dots }
+            pickButton
+        }
+        .padding(18)
+        .frame(maxWidth: 560)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var bareDots: some View {
+        dots
+            .padding(.horizontal, 14)
+            .frame(height: 28)
+            .glassEffect(.regular, in: Capsule())
+            .padding(.bottom, 6)
     }
 
     // MARK: Parts

@@ -359,7 +359,8 @@ private struct SentPhotosSheet: View {
     }
 
     var body: some View {
-        PictureViewer(items: request.photos.enumerated().map { PictureItem(id: $0.offset, label: "Photo \($0.element.place)") }, loader: loader, start: request.start)
+        // No captions: a photo's place in its message would be a second number beside the viewer's count.
+        PictureViewer(items: request.photos.indices.map { PictureItem(id: $0, label: "Photo") }, loader: loader, start: request.start, captions: false)
             .task {
                 loader.fetch = { index in
                     guard let url = URL(string: request.photos[index].uri), let image = await Self.read(url) else { throw CocoaError(.fileReadUnknown) }
