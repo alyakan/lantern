@@ -56,15 +56,18 @@ describe("ChatView", () => {
     Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
     let top = 0;
     Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
-    chat.scrollTo = ((opts: ScrollToOptions) => (top = opts.top ?? top)) as typeof chat.scrollTo;
 
     top = 1500;
     byHand(chat);
     expect(screen.queryByRole("button", { name: /Latest/ })).toBeNull();
     top = 600;
     byHand(chat);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
     fireEvent.click(screen.getByRole("button", { name: /Latest/ }));
-    expect(top).toBe(2000);
+    vi.advanceTimersByTime(500);
+    vi.useRealTimers();
+    // There, by the glide (ChatView.glide.test.tsx).
+    expect(top).toBe(1500);
     byHand(chat);
     expect(screen.queryByRole("button", { name: /Latest/ })).toBeNull();
   });
@@ -325,6 +328,50 @@ describe("ChatView", () => {
     }
   });
 
+  it("keeps the reader where they read as the chat resizes, and remembers the place as it is by then", () => {
+    let resized = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items }} onDecide={() => {}} onOpenFile={() => {}} />);
+      const chat = container.querySelector(".chat") as HTMLElement;
+      let top = 0;
+      Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
+      Object.defineProperty(chat, "scrollHeight", { value: 2000, configurable: true });
+      Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
+      chat.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, width: 600 }) as DOMRect;
+      /** Draws `el` at `y` in the chat's content, `height` tall (jsdom has no layout). */
+      const draw = (el: Element, y: number, height: number) => (el.getBoundingClientRect = () => ({ top: y - top, bottom: y + height - top, height, width: 600 }) as DOMRect);
+      const turn = chat.querySelector("[data-turn]") as HTMLElement;
+      const reply = turn.querySelector(".msg.assistant") as HTMLElement;
+      const paragraph = reply.querySelector("p") as HTMLElement;
+      draw(turn, 0, 900);
+      draw(reply, 0, 900);
+      draw(paragraph, 300, 300);
+      top = 450;
+      byHand(chat);
+      fireEvent.scroll(chat);
+      // Something above the paragraph, in the same reply, takes its height (a picture loading).
+      draw(turn, 0, 1020);
+      draw(reply, 0, 1020);
+      draw(paragraph, 420, 300);
+      resized();
+      expect(top).toBe(570);
+      expect(recallScroll("s1:chat")).toMatchObject({ px: 570, width: 600 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("announces that Claude is thinking while it runs", () => {
     render(<ChatView state={{ ...initialState, status: "running", folder: "/p", items }} onDecide={() => {}} onOpenFile={() => {}} />);
     expect(screen.getByRole("status", { name: "Claude is thinking" })).toBeInTheDocument();
@@ -340,7 +387,10 @@ describe("ChatView", () => {
     Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
     top = 600;
     byHand(chat);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
     rerender(<ChatView state={{ ...initialState, status: "running", folder: "/p", items: [...items, { type: "user", id: "u2", text: "Also this" }] }} {...props} />);
-    expect(top).toBe(2000);
+    vi.advanceTimersByTime(500);
+    vi.useRealTimers();
+    expect(top).toBe(1500);
   });
 });

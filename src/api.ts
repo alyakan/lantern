@@ -10,6 +10,7 @@ import type { PairView, RemoteView } from "./lib/remoteControl";
 import type { WebCard, WebClaudeView } from "./lib/webClaude";
 import type { ArtifactListing } from "./lib/artifacts";
 import type { PastedImage } from "./lib/images";
+import type { DroppedFile } from "./lib/drop";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
 import type { WindowDesk } from "./lib/desk";
 import type { WindowWork } from "./lib/phoneWork";
@@ -156,7 +157,14 @@ export const api = {
   /** `images`: pictures pasted into the box (see lib/images.ts), sent to Claude with the text. */
   /** `notes`: its threads' notes, an automatic turn, which the Mac refuses once the chat has had its cap of them (lib/autoTurns.ts). */
   /** `byUser`: an `auto` message a person sent with a click; every other `auto` one is an automatic turn (see auto_turns.rs). */
-  sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[], notes?: boolean, byUser?: boolean) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}), ...(notes ? { notes } : {}), ...(byUser ? { byUser } : {}) }),
+  sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[], notes?: boolean, byUser?: boolean, record?: string) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}), ...(notes ? { notes } : {}), ...(byUser ? { byUser } : {}), ...(record ? { record } : {}) }),
+  /** The pictures of a sent message, read from the chat's transcript (null: one that isn't fit to show). */
+  // Null: the chat's transcript has no such message.
+  messagePictures: (slot: string, record: string) => invoke<(PastedImage | null)[] | null>("message_pictures", { slot, record }),
+  /** The pictures among the files just dropped on the window: the backend reads the drop itself, and no path goes to it. */
+  takeDroppedPictures: () => invoke<DroppedFile[]>("take_dropped_pictures"),
+  /** Asks where to save a picture, and writes it there. Null: the user cancelled. */
+  savePicture: (image: PastedImage) => invoke<string | null>("save_picture", { data: image.data }),
   /** Continue for a chat paused after its cap of automatic turns: it counts again, and its waiting notes go. */
   continueAutoTurns: (slot: string) => invoke<void>("continue_auto_turns", { slot }),
   /**

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { initialState, type ChatItem, type State } from "../store";
 import type { Flavour } from "../lib/flavour";
+import { recallScroll } from "../lib/scrollMemory";
 import { StepsView, UPDATE_STEP } from "./StepsView";
 import { COMMIT_NEXT, SKIP_COMMIT_NEXT, UPDATE_MAP } from "../lib/steps";
 
@@ -571,5 +572,72 @@ describe("StepsView", () => {
     expect(document.querySelector(".flavour-badge")).toHaveTextContent("explaining");
     rerender(<StepsView state={state({ items })} {...handlers("architecture")} />);
     expect(document.querySelector(".flavour-badge")).toHaveTextContent("Design");
+  });
+});
+
+describe("StepsView's pill to the bottom", () => {
+  // A step with a question under it, Claude still answering: the page follows its own end while it's near it.
+  const talking: ChatItem[] = [...items, { type: "user", id: "u3", text: "Why a new function?" }, { type: "assistant", id: "a3", text: "Because" }];
+  const answering = (text: string) => state({ status: "running", items: [...talking.slice(0, -1), { type: "assistant", id: "a3", text }] });
+
+  /** The page on screen, 1500px tall in a 500px view (jsdom lays nothing out), read from 100px down. */
+  function reading() {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+    const view = render(<StepsView state={answering("Because")} {...handlers()} />);
+    const page = current() as HTMLElement;
+    const size = { height: 1500, top: 100 };
+    Object.defineProperty(page, "scrollHeight", { get: () => size.height, configurable: true });
+    Object.defineProperty(page, "clientHeight", { value: 500, configurable: true });
+    Object.defineProperty(page, "scrollTop", { get: () => size.top, set: (v: number) => (size.top = Math.max(0, Math.min(v, size.height - 500))), configurable: true });
+    fireEvent.scroll(page);
+    fireEvent.click(screen.getByRole("button", { name: /Bottom/ }));
+    const frames = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        act(() => void vi.advanceTimersByTime(16));
+        fireEvent.scroll(page);
+      }
+    };
+    const more = (text: string, grown: number) => {
+      size.height = grown;
+      view.rerender(<StepsView state={answering(text)} {...handlers()} />);
+    };
+    return { page, size, frames, more };
+  }
+
+  it("glides there, and the words still arriving don't snap the last of the way", () => {
+    try {
+      const { page, frames, more } = reading();
+      expect(page.scrollTop).toBe(100);
+      frames(10);
+      const near = page.scrollTop;
+      // Within the distance at which the page would follow by itself, and not there yet.
+      expect(1000 - near).toBeGreaterThan(0);
+      expect(1000 - near).toBeLessThan(160);
+      more("Because it is", 1520);
+      expect(page.scrollTop).toBe(near);
+      frames(20);
+      expect(page.scrollTop).toBe(1020);
+      more("Because it is shared", 1560);
+      expect(page.scrollTop).toBe(1060);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops at the wheel, and remembers the end if you leave it to glide", () => {
+    try {
+      const { page, frames } = reading();
+      expect(recallScroll(`s1:${page.dataset.key}`)).toBe(1500);
+      frames(4);
+      // Its own frames aren't the place to come back to.
+      expect(recallScroll(`s1:${page.dataset.key}`)).toBe(1500);
+      const at = page.scrollTop;
+      fireEvent.wheel(page);
+      frames(30);
+      expect(page.scrollTop).toBe(at);
+      expect(recallScroll(`s1:${page.dataset.key}`)).toBe(at);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

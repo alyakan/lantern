@@ -92,6 +92,14 @@ describe("queuesToSend", () => {
     expect(at(["summarize it", "and docs"])).toEqual({ slot: "s1", text: "summarize it", click: true, rest: ["and docs"] });
   });
 
+  it("joins messages with pictures only as far as one message can carry them", () => {
+    const pictures = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, { media_type: "image/png", data: "AAA" }]));
+    const queued = ["a [Image #1] [Image #2]", "b [Image #3] [Image #4]", "c [Image #5]", "d"];
+    const [due] = queuesToSend({ s1: "running" }, { s1: { ...ready, queued, pictures } });
+    expect(due.text).toBe("a [Image #1] [Image #2]\n\nb [Image #3] [Image #4]");
+    expect(due.rest).toEqual(["c [Image #5]", "d"]);
+  });
+
   it("keeps the queue when claude ended unexpectedly or restarted", () => {
     expect(queuesToSend({ s1: "ended" }, { s1: { ...ready, queued: ["next"] } })).toEqual([]);
     expect(queuesToSend({ s1: "starting" }, { s1: { ...ready, queued: ["next"] } })).toEqual([]);
@@ -182,5 +190,16 @@ describe("displayTitles (a coordinator keeps its name)", () => {
 
   it("changes nothing for a project with no coordinator", () => {
     expect(displayTitles({ s2: plain }, { plain: "A" }, { x: "B" })).toEqual({ plain: "A", x: "B" });
+  });
+});
+
+describe("a chat that begins with a picture", () => {
+  const begins = (text: string, images?: number) => chatTitle({ ...initialState, items: [{ type: "user", id: "u1", text, ...(images ? { images } : {}) }] });
+
+  it("is named by its words, never by [Image #1]", () => {
+    expect(begins("what is this [Image #1]", 1)).toBe("what is this");
+    expect(begins("[Image #1]", 1)).toBe("Picture");
+    // Typed words that only look like one are the user\x27s own.
+    expect(begins("what is [Image #1]")).toBe("what is [Image #1]");
   });
 });

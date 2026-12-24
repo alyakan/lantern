@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Status } from "../store";
 import { AgentPlanSheet } from "./AgentPlanSheet";
 import type { Account, AgentTodo, FoundFile, ModelOption, ProviderInfo, RecentFolder, SessionSummary, SkillEntry, SlashCommand } from "../types";
@@ -8,8 +9,11 @@ import { useShortcut } from "../lib/shortcuts";
 import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
 import { waitsForTurnEnd } from "../lib/midTurn";
-import { insertPaths, onFileDrop } from "../lib/drop";
-import { IMAGES_MAX, imagesIn, imageToken, nextImage, shrinkImage, type PastedImage } from "../lib/images";
+import { insertPaths, isPicturePath, onFileDrop, type DroppedFile, type LateDrop, lateNote } from "../lib/drop";
+import { blobOf } from "../lib/sentPictures";
+import { api } from "../api";
+import { PictureViewer } from "./PictureViewer";
+import { disown, unpictured, withTokens, IMAGES_MAX, TOO_MANY, imagesIn, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
 import { describeCommands, replaceTrigger, sections as menuSections, triggerAt, type MenuCommand } from "../lib/complete";
 import { CompletionMenu, type McpIssue } from "./CompletionMenu";
@@ -41,10 +45,10 @@ interface Props {
   /** Replaces the usual "Ask Claude…" when idle (e.g. on a Step-by-step page). */
   idlePlaceholder?: string;
   /** On a Step-by-step page: ⌘Enter (or the button) sends the message and approves the step, moving on. */
-  sendAndNext?: (text: string) => void;
-  /** `draft`: the box as typed, encoded (see lib/paste.ts), so the message keeps its paste placeholders. `images`: the pictures
-   * pasted into it, in order (see lib/images.ts). */
-  onSend: (text: string, draft?: string, images?: PastedImage[]) => void;
+  sendAndNext?: (text: string, pictures?: Record<number, PastedImage>) => void;
+  /** `draft`: the box as typed, encoded (see lib/paste.ts), so the message keeps its paste placeholders. `pictures`: those
+   * pasted into it, by the `[Image #n]` that names each in `text` (see lib/images.ts). */
+  onSend: (text: string, draft?: string, pictures?: Record<number, PastedImage>) => void;
   onStop: () => void;
   /** While Claude starts, a way out: Cancel stops the start. */
   onCancelStart?: () => void;
@@ -75,7 +79,9 @@ interface Props {
   /** `clicks`: the ones Lantern wrote for a click, which `sendClick` sends as such. They are never put in the box, where
    * sending them would make them the user's own words. `resend`: the ones claude never read, which go once the chat can take
    * them rather than at the end of a turn. `heldUntil`: when they all go instead, while App holds the queue back. */
-  queue?: { items: string[]; set: (next: string[]) => void; clicks?: string[]; sendClick?: (text: string) => void; resend?: string[]; heldUntil?: string };
+  /** `pictures`: those of the chat's messages that wait (queued, or unread), by their `[Image #n]`. `set` takes those of a
+   * message it adds. */
+  queue?: { items: string[]; set: (next: string[], pictures?: Record<number, PastedImage>) => void; pictures?: Record<number, PastedImage>; /** The highest picture number the chat's messages name. */ lastPicture?: () => number; clicks?: string[]; sendClick?: (text: string) => void; resend?: string[]; heldUntil?: string };
   /** A message typed while the agent works is queued for the end of its turn, not sent at once (see lib/midTurn.ts). */
   holds?: boolean;
   /** Context use and timing for the footer meter. */
@@ -99,7 +105,21 @@ interface Props {
   /** `images`: the pictures pasted into the draft, by their `[Image #n]`, kept with it so switching chats doesn't lose them. */
   /** A card in the chat waits for the user's answer: Claude isn't working meanwhile, so the box doesn't look like it is. */
   waiting?: boolean;
-  draft?: { initial: string; save: (text: string) => void; images?: Record<number, PastedImage>; saveImages?: (images: Record<number, PastedImage>) => void };
+  draft?: {
+    initial: string;
+    save: (text: string) => void;
+    images?: Record<number, PastedImage>;
+    saveImages?: (images: Record<number, PastedImage>) => void;
+    /** Changes the chat's count of pictures on their way by `delta`, and returns it: kept outside the box, which can go. */
+    adding?: (delta: number) => number;
+    /** Hands what finished after this box had gone to the chat's box, or its draft when none is on screen. */
+    add?: (late: LateDrop) => void;
+    /** This box takes those while it's on screen; returns how to stop. */
+    listen?: (take: (late: LateDrop) => void) => () => void;
+    /** What couldn't be added while no box of this chat was on screen, for this one to say; `noteShown` once it has. */
+    note?: string;
+    noteShown?: () => void;
+  };
   /** A downloaded update of Lantern, shown under the box until it's taken or left for quitting. */
   update?: { version: string; busy: number; onRestart: () => void; onLater: () => void };
   /** Lines that sit over the box with the checklist's: the chat's threads (see ThreadsBar). */
@@ -126,17 +146,27 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const commands = caps.supports_skills ? allCommands : NO_COMMANDS;
   const skillIndex = caps.supports_skills ? allSkills : undefined;
   const mcpIssues = caps.supports_skills ? allIssues : undefined;
-  // A draft with big pastes in it comes back as the box had it: their placeholders, and the text they stand for.
-  const [restored] = useState(() => decodeDraft(draft?.initial ?? ""));
+  // A draft with big pastes in it comes back as the box had it: their placeholders, and the text they stand for. Its
+  // pictures are drawn above the text, so their tokens aren't in it.
+  const [restored] = useState(() => {
+    const kept = decodeDraft(draft?.initial ?? "");
+    return { ...kept, text: unpictured(kept.text, draft?.images ?? {}) };
+  });
+  // The pictures added to the box, by their number in `[Image #n]`: what they are named by when the message is sent.
+  const [pictures, setPictures] = useState<Record<number, PastedImage>>(() => draft?.images ?? {});
+  const images = useRef(pictures);
   const [text, setTextState] = useState(restored.text);
   // The box's text as it is now, for work that finishes later (a pasted picture being shrunk).
   const latestText = useRef(text);
   latestText.current = text;
   const pastes = useRef<Pastes>(restored.pastes);
+  // Saved naming its pictures, so a restart can tell which to keep (see lib/draftPictures.ts).
+  const saveDraft = (words: string) => draft?.save(encodeDraft(withTokens(words, images.current), pastes.current));
   const setText = (next: string) => {
     pastes.current = inUse(next, pastes.current);
+    latestText.current = next;
     setTextState(next);
-    draft?.save(encodeDraft(next, pastes.current));
+    saveDraft(next);
   };
   // What goes out: each placeholder replaced by the text it stands for.
   const expand = (t: string) => expandPastes(t, pastes.current);
@@ -144,7 +174,13 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   // The queue belongs to the chat (App sends it when the turn ends, even in the background); a local one otherwise.
   const [ownQueue, setOwnQueue] = useState<string[]>([]);
   const queued = queue?.items ?? ownQueue;
-  const setQueued = queue?.set ?? setOwnQueue;
+  const ownPictures = useRef<Record<number, PastedImage>>({});
+  const keptPictures = queue ? (queue.pictures ?? {}) : ownPictures.current;
+  const setQueued = (next: string[], pictures?: Record<number, PastedImage>) => {
+    if (queue) return pictures ? queue.set(next, pictures) : queue.set(next);
+    ownPictures.current = { ...ownPictures.current, ...pictures };
+    setOwnQueue(next);
+  };
   const clicked = (q: string) => !!queue?.clicks?.includes(q);
   // Those a restart sends by itself. The rest go when a turn ends, crashed chat or not (see queuesToSend).
   const awaitsRestart = (q: string) => (status === "ended" || status === "starting") && !!queue?.resend?.includes(q);
@@ -156,16 +192,85 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   // Terminal mode, like Claude Code's: the "!" that starts it isn't shown; the box shows the command after it.
   const terminal = !!onRun && text.startsWith("!");
   const shown = terminal ? text.slice(1) : text;
-  // Pictures pasted into the box, by their number in `[Image #n]`; one whose token is deleted isn't sent.
-  const images = useRef<Record<number, PastedImage>>(draft?.images ?? {});
   const keepImages = (next: Record<number, PastedImage>) => {
     images.current = next;
+    setPictures(next);
     draft?.saveImages?.(next);
+    saveDraft(latestText.current);
   };
-  const attached = terminal ? [] : imagesIn(text, images.current);
-  // A held message with pictures goes when Claude is free: the queue carries text only.
-  const waitsForImages = running && (holds || waitsForTurnEnd(shown.trim())) && attached.length > 0;
-  const canSend = canType && shown.trim() !== "" && !waitsForImages && attached.length <= IMAGES_MAX;
+  // What is drawn above the text, and goes with it. A command takes none.
+  const attached = terminal ? [] : Object.keys(pictures).map(Number);
+  // Pictures on their way (being read or shrunk): counted at once, so nothing is sent without them and two pastes can't
+  // both take the last place. The chat keeps the count, so a box that comes back while they're on their way has it too.
+  const addingNow = useRef(draft?.adding?.(0) ?? 0);
+  const [adding, setAdding] = useState(addingNow.current);
+  const countAdding = (delta: number) => {
+    addingNow.current = draft?.adding ? draft.adding(delta) : addingNow.current + delta;
+    setAdding(addingNow.current);
+  };
+  // Whether this box is still on screen for work that finishes later.
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // What couldn't be added, in a line under the text.
+  const [note, setNote] = useState<string | null>(() => draft?.note ?? null);
+  useEffect(() => {
+    if (draft?.note) draft.noteShown?.();
+  }, []);
+  const canSend = canType && adding === 0 && (shown.trim() !== "" || attached.length > 0) && attached.length <= IMAGES_MAX;
+  // Named in the text but not here: a restart couldn't keep it, or the words were recalled from a message sent before.
+  const missing = terminal ? [] : [...new Set(text.match(/\[Image #\d+\]/g) ?? [])].filter((token) => imagesIn(token, images.current).length === 0);
+  // The one opened large, by its place in the row.
+  const [viewing, setViewing] = useState<number | null>(null);
+  const thumbnails = useRef<HTMLUListElement>(null);
+  // Kept for a picture that is still being shrunk: its number must be none of those waiting to be sent or read.
+  const waitingPictures = useRef(keptPictures);
+  waitingPictures.current = keptPictures;
+  const lastPicture = useRef(queue?.lastPicture);
+  lastPicture.current = queue?.lastPicture;
+  // Messages back in the box bring their pictures with them.
+  const takeBack = (texts: string[]) => keepImages({ ...images.current, ...picturesIn(texts.join("\n"), waitingPictures.current) });
+
+  /** Adds pictures from a paste or a drop, shrunk to send; past what a message carries, the first ones. */
+  const addPictures = async (found: { name: string; blob: () => Blob }[], also: { unreadable: string[]; over: boolean; paths: string[] } = { unreadable: [], over: false, paths: [] }) => {
+    const room = Math.max(0, IMAGES_MAX - Object.keys(images.current).length - addingNow.current);
+    const taken = found.slice(0, room);
+    countAdding(taken.length);
+    const ready = await Promise.all(taken.map(async (f) => shrinkImage(f.blob()).catch(() => null)));
+    countAdding(-taken.length);
+    const unreadable = [...also.unreadable, ...taken.filter((_, i) => !ready[i]).map((f) => f.name)];
+    const over = also.over || found.length > taken.length;
+    const said = [unreadable.length > 0 ? `Couldn’t read ${unreadable.join(" and ")}.` : "", over ? TOO_MANY : ""].filter(Boolean).join(" ");
+    const shrunk = ready.filter((image): image is PastedImage => !!image);
+    // The box went meanwhile (another chat, or this one drawn again): it writes nothing, and its own chat takes them.
+    if (!mounted.current) return draft?.add?.({ paths: also.paths, pictures: shrunk, ...(said ? { note: said } : {}) });
+    number(shrunk);
+    setNote(said || null);
+  };
+  /** Puts shrunk pictures in the box, under numbers no other picture has; returns how many there was no room for. */
+  const number = (shrunk: PastedImage[]) => {
+    let next = images.current;
+    let n = Math.max(nextImage(latestText.current, { ...waitingPictures.current, ...next }), (lastPicture.current?.() ?? 0) + 1);
+    const fit = shrunk.slice(0, Math.max(0, IMAGES_MAX - Object.keys(next).length));
+    for (const image of fit) next = { ...next, [n++]: image };
+    if (next !== images.current) keepImages(next);
+    return shrunk.length - fit.length;
+  };
+  const removePicture = (n: number) => {
+    const { [n]: _gone, ...rest } = images.current;
+    keepImages(rest);
+    setNote(null);
+    area.current?.focus();
+  };
+  /** The pictures a message just took leave the box. */
+  const spend = (sent: Record<number, PastedImage>) => {
+    keepImages(Object.fromEntries(Object.entries(images.current).filter(([n]) => !(n in sent))));
+    setNote(null);
+  };
   const placeholder =
     status === "no_folder"
       ? "Open a folder to start"
@@ -192,7 +297,8 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     const full = queued[i];
     const kept = queuedBox.current.get(full);
     if (kept) pastes.current = { ...pastes.current, ...kept.pastes };
-    setText([kept?.box ?? full, text].filter((t) => t.trim()).join("\n\n"));
+    takeBack([full]);
+    setText([unpictured(kept?.box ?? full, images.current), text].filter((t) => t.trim()).join("\n\n"));
     setQueued(queued.filter((_, j) => j !== i));
     area.current?.focus();
   };
@@ -205,8 +311,10 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
       setQueued([full, ...rest]);
       onStop();
     } else {
+      const pictures = picturesIn(full, waitingPictures.current);
       setQueued(rest);
       if (clicked(full)) queue?.sendClick?.(full);
+      else if (Object.keys(pictures).length > 0) onSend(full, undefined, pictures);
       else onSend(full);
     }
   };
@@ -215,11 +323,12 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   // (its button is there to press again).
   const stop = () => {
     if (queued.length > 0) {
+      takeBack(queued.filter((full) => !clicked(full)));
       const back = queued.filter((full) => !clicked(full)).map((full) => {
         const kept = queuedBox.current.get(full);
-        if (!kept) return full;
+        if (!kept) return unpictured(full, images.current);
         pastes.current = { ...pastes.current, ...kept.pastes };
-        return kept.box;
+        return unpictured(kept.box, images.current);
       });
       setText([...back, text].filter((t) => t.trim()).join("\n\n"));
       setQueued([]);
@@ -268,33 +377,47 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const sendText = (t: string) => {
     const full = expand(t);
     remember(t);
+    const named = picturesIn(t, images.current);
+    const sent = Object.keys(named).length > 0 ? named : undefined;
     if (running && (holds || waitsForTurnEnd(full))) {
-      queuedBox.current.set(full, { box: t, pastes: inUse(t, pastes.current) });
-      setQueued([...queued, full]);
+      // One that waits mustn't name a picture another waiting message holds (sendIn sees to those that go now).
+      const waits = disown(full, named, waitingPictures.current);
+      queuedBox.current.set(waits, { box: disown(t, named, waitingPictures.current), pastes: inUse(t, pastes.current) });
+      setQueued([...queued, waits], sent);
     } else {
-      const sent = imagesIn(t, images.current);
       const draft = encodeDraft(t, inUse(t, pastes.current));
-      if (sent.length > 0) onSend(full, draft, sent);
+      if (sent) onSend(full, draft, sent);
       else onSend(full, draft);
-      keepImages({});
     }
+    spend(named);
   };
 
   // A sent prompt joins the folder's history, kept as its draft so ↑ brings the paste placeholders back too.
-  const remember = (t: string) => history?.remember(encodeDraft(t, inUse(t, pastes.current)));
+  const remember = (t: string) => {
+    // ↑ brings back the words: a picture isn't kept with them.
+    const words = unpictured(t, images.current);
+    if (words) history?.remember(encodeDraft(words, inUse(words, pastes.current)));
+  };
 
   const submit = () => {
     if (!canSend) return;
     // A command runs now, even while Claude works: it doesn't wait in the queue.
     if (terminal) onRun!(shown.trim());
-    else sendText(text.trim());
+    else sendText(withTokens(text.trim(), images.current));
     setText("");
+  };
+
+  const andNextWith = (t: string) => {
+    remember(t);
+    const named = picturesIn(t, images.current);
+    if (Object.keys(named).length > 0) sendAndNext!(expand(t), named);
+    else sendAndNext!(expand(t));
+    spend(named);
   };
 
   const submitAndNext = () => {
     if (!canSend || !sendAndNext || running || terminal) return;
-    remember(text.trim());
-    sendAndNext(expand(text.trim()));
+    andNextWith(withTokens(text.trim(), images.current));
     setText("");
   };
 
@@ -307,9 +430,10 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const showRecalled = (at: number, typed: string) => {
     const kept = decodeDraft(history!.entries[at]);
     pastes.current = kept.pastes;
-    caretTo.current = kept.text.length;
-    setRecall({ at, shown: kept.text, typed });
-    setText(kept.text);
+    const words = unpictured(kept.text, images.current);
+    caretTo.current = words.length;
+    setRecall({ at, shown: words, typed });
+    setText(words);
   };
   const restoreTyped = (typed: string) => {
     const kept = decodeDraft(typed);
@@ -365,8 +489,9 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   // Files dropped on the window go into the box as their paths, at the caret, as in a terminal (see lib/drop.ts).
   const [dropping, setDropping] = useState(false);
   const dropInto = useRef<(paths: string[]) => void>(() => {});
-  dropInto.current = (paths) => {
-    if (!canType) return;
+  // Read from here once the backend has answered, as the box is then.
+  const insert = useRef<(paths: string[]) => void>(() => {});
+  insert.current = (paths) => {
     // In terminal mode the box shows the text without its "!".
     const shift = terminal ? 1 : 0;
     const el = area.current;
@@ -377,7 +502,51 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     setText(next.text);
     el?.focus();
   };
+  const addDropped = (files: DroppedFile[]) => {
+    const others = files.filter((f) => f.kind === "file").map((f) => f.path);
+    // A box that has gone writes nothing: the paths go with the pictures.
+    const here = mounted.current;
+    if (here && others.length > 0) insert.current(others);
+    void addPictures(
+      files.flatMap((f) => (f.kind === "picture" ? [{ name: f.name, blob: () => blobOf(f) }] : [])),
+      { unreadable: files.filter((f) => f.kind === "unreadable").map((f) => f.name), over: files.some((f) => f.kind === "over_limit"), paths: here ? [] : others },
+    );
+  };
+  dropInto.current = (paths) => {
+    if (!canType) return;
+    setNote(null);
+    // Pictures go in as pictures; any other file as its path.
+    if (terminal || caps.supports_images === false || !paths.some(isPicturePath)) return insert.current(paths);
+    // Their places are taken before the Mac has looked at them, so a message can't leave without them.
+    const room = IMAGES_MAX - Object.keys(images.current).length - addingNow.current;
+    const taken = Math.max(1, Math.min(paths.filter(isPicturePath).length, room));
+    countAdding(taken);
+    const asPaths = () => (mounted.current ? insert.current(paths) : draft?.add?.({ paths, pictures: [] }));
+    void Promise.resolve()
+      .then(() => api.takeDroppedPictures())
+      .then(
+        (files) => {
+          countAdding(-taken);
+          if (files.length > 0) addDropped(files);
+          else asPaths();
+        },
+        () => {
+          countAdding(-taken);
+          asPaths();
+        },
+      );
+  };
   useEffect(() => onFileDrop({ over: setDropping, drop: (paths) => dropInto.current(paths) }), []);
+  // What a box that has since gone was still reading for this chat: taken by this one, which keeps its cursor.
+  const receive = useRef<(late: LateDrop) => void>(() => {});
+  receive.current = (late) => {
+    countAdding(0);
+    const left = number(late.pictures);
+    if (late.paths.length > 0) insert.current(late.paths);
+    const said = lateNote(late, left);
+    if (said) setNote(said);
+  };
+  useLayoutEffect(() => draft?.listen?.((late) => receive.current(late)), []);
   useLayoutEffect(() => {
     if (caretTo.current === null || !area.current) return;
     area.current.setSelectionRange(caretTo.current, caretTo.current);
@@ -421,14 +590,13 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     if (!predicting.current) typed.current = text;
   }, [text]);
   const sendDeclining = (next: boolean) => {
-    const value = typed.current.trim();
+    const value = terminal ? typed.current.trim() : withTokens(typed.current.trim(), images.current);
     if (!canSend || !value) return;
     declined.current = Date.now();
     if (terminal) {
       if (value.slice(1).trim()) onRun!(value.slice(1).trim());
     } else if (next && sendAndNext && !running) {
-      remember(value);
-      sendAndNext(expand(value));
+      andNextWith(value);
     }
     else sendText(value);
     setText("");
@@ -491,17 +659,22 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
               </button>
             </li>
           )}
-          {queued.map((q, i) => (
+          {queued.map((q, i) => {
+            const own = picturesIn(q, keptPictures);
+            const words = unpictured(queuedBox.current.get(q)?.box ?? q, own);
+            const thumbs = Object.entries(own).map(([n, p]) => <img key={n} className="queue-picture" src={`data:${p.media_type};base64,${p.data}`} alt="" />);
+            return (
             <li key={i} className="queue-item">
               {/* One that waits for a restart says so, rather than look like it's next. */}
               <span className="queue-label" title={goes(q)}>
                 {status === "ended" && awaitsRestart(q) ? "Held until restart" : "Queued"}
               </span>
+              {thumbs}
               {clicked(q) ? (
                 <span className="queue-text">{q}</span>
               ) : (
-                <button className="queue-text" title="Edit: takes it back to the box" onClick={() => editQueued(i)}>
-                  {queuedBox.current.get(q)?.box ?? q}
+                <button className="queue-text" title="Edit: takes it back to the box" aria-label={words ? undefined : thumbs.length === 1 ? "1 picture" : `${thumbs.length} pictures`} onClick={() => editQueued(i)}>
+                  {words}
                 </button>
               )}
               {/* Once Claude is free there is nothing to stop; gone, there is nothing to send to. */}
@@ -514,7 +687,8 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
                 ×
               </button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
       {asideOpen && (
@@ -539,6 +713,48 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
             onOpenSettings={onOpenSettings}
           />
         )}
+        {!terminal && (attached.length > 0 || adding > 0) && (
+          // A click here is for the pictures, not for the text under them.
+          <ul ref={thumbnails} className="composer-pictures" aria-label="Pictures to send" onClick={(e) => e.stopPropagation()}>
+            {attached.map((n, i) => (
+              <li key={n}>
+                <button
+                  type="button"
+                  className="composer-picture"
+                  aria-label={`Open picture ${i + 1}`}
+                  onClick={() => setViewing(i)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Backspace" && e.key !== "Delete") return;
+                    e.preventDefault();
+                    removePicture(n);
+                  }}
+                >
+                  <img src={`data:${pictures[n].media_type};base64,${pictures[n].data}`} alt="" draggable={false} />
+                </button>
+                <button type="button" className="composer-picture-remove" aria-label={`Remove picture ${i + 1}`} title="Remove" onClick={() => removePicture(n)}>
+                  <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+                    <path d="M1.5 1.5l5 5M6.5 1.5l-5 5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                </button>
+              </li>
+            ))}
+            {Array.from({ length: adding }, (_, i) => (
+              <li key={`adding-${i}`}>
+                <div className="composer-picture adding" role="img" aria-label="Adding a picture" />
+              </li>
+            ))}
+          </ul>
+        )}
+        {viewing !== null &&
+          createPortal(
+            <PictureViewer
+              pictures={attached.map((n) => ({ ...pictures[n], url: `data:${pictures[n].media_type};base64,${pictures[n].data}` }))}
+              start={viewing}
+              origin={(i) => thumbnails.current?.querySelectorAll<HTMLElement>("button.composer-picture")[i] ?? null}
+              onClose={() => setViewing(null)}
+            />,
+            document.body,
+          )}
         <div className="composer-line">
           {terminal && (
             <span className="terminal-prompt" aria-hidden>
@@ -557,28 +773,20 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
             disabled={!canType}
             placeholder={placeholder}
             onChange={(e) => {
+              setNote(null);
               setText(terminal ? `!${e.target.value}` : e.target.value);
               setCaret(e.target.selectionStart ?? e.target.value.length);
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onPaste={(e) => {
+              setNote(null);
               // A big paste goes in as a placeholder (its text is kept for sending); a small one as usual.
               if (terminal) return;
-              // A picture goes in as `[Image #n]`, as in Claude Code's terminal, once it's been shrunk to send.
-              const picture = caps.supports_images !== false ? Array.from(e.clipboardData.files ?? []).find((f) => f.type.startsWith("image/")) : undefined;
-              if (picture) {
+              // A picture goes above the text, once it's been shrunk to send.
+              const files = caps.supports_images !== false ? Array.from(e.clipboardData.files ?? []).filter((f) => f.type.startsWith("image/")) : [];
+              if (files.length > 0) {
                 e.preventDefault();
-                const { selectionStart: from, selectionEnd: to } = e.currentTarget;
-                void shrinkImage(picture).then((image) => {
-                  if (!image) return;
-                  const box = latestText.current;
-                  const n = nextImage(box, images.current);
-                  keepImages({ ...images.current, [n]: image });
-                  const token = imageToken(n);
-                  const at = Math.min(from, box.length);
-                  caretTo.current = at + token.length;
-                  setText(box.slice(0, at) + token + box.slice(Math.min(to, box.length)));
-                });
+                void addPictures(files.map((f) => ({ name: f.name, blob: () => f })));
                 return;
               }
               const pasted = e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
@@ -663,9 +871,9 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
           />
         </div>
         <div className="composer-footer">
-          {(waitsForImages || attached.length > IMAGES_MAX) && (
-            <span className="terminal-hint" role="status">
-              {attached.length > IMAGES_MAX ? `A message carries ${IMAGES_MAX} pictures at most` : `Pictures go once ${agent} is done`}
+          {(attached.length > IMAGES_MAX || missing.length > 0 || (note && !terminal)) && (
+            <span className="composer-note" role="status">
+              {attached.length > IMAGES_MAX ? `A message carries ${IMAGES_MAX} pictures at most` : missing.length > 0 ? `The picture for ${missing.join(" and ")} wasn't kept. Add it again.` : note}
             </span>
           )}
           {!terminal && providers && providers.options.length > 1 && <ProviderPicker options={providers.options} chosen={providers.chosen} onChoose={providers.onChoose} disabled={busy} />}

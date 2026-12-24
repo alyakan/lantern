@@ -244,8 +244,8 @@ describe("a message claude never read, when that claude is gone", () => {
     expect(fresh.returned).toEqual([{ text: "and add tests", why: "cleared" }, { text: "later", why: "cleared" }]);
   });
 
-  it("goes back to the box when it had a picture, which isn't kept to send again", () => {
-    const s = ev(reducer(working(), { type: "user_sent", text: "like this", images: 1 }), crashed);
+  it("goes back to the box when a phone sent pictures with it: the Mac never had them", () => {
+    const s = ev(ev(working(), { kind: "user_text", text: "like this", sent_by: "phone-1", images: 1 }), crashed);
     expect(rows(s)).toEqual(["you:add retries", "agent:Looking"]);
     expect(s.returned).toEqual([{ text: "like this", why: "picture" }]);
     expect(s.queued).toEqual([]);
@@ -265,5 +265,93 @@ describe("a message claude never read, when that claude is gone", () => {
     const s = ev(reducer(working(), { type: "user_sent", text: "CI failed", auto: true }), crashed);
     expect(s.queued).toEqual([]);
     expect(rows(s)).toContain("you:CI failed (note)");
+  });
+});
+
+describe("a message with a picture, sent while a turn runs", () => {
+  const shot = { media_type: "image/png", data: "iVBORw0KGgo=" };
+  const text = "like this [Image #1]";
+  const crashed: UiEvent = { kind: "session_ended", code: 1, stderr_tail: "" };
+  const withPicture = (s: State = working()) => reducer(s, { type: "user_sent", text, pictures: { 1: shot } });
+
+  it("says how many it carries, and keeps them only until the agent has read it", () => {
+    let s = withPicture(ev(working(), step("t1")));
+    expect(s.items[s.items.length - 1]).toMatchObject({ type: "user", images: 1 });
+    expect(s.pictures).toEqual({ 1: shot });
+    s = ev(s, stepDone("t1"));
+    expect(s.pictures).toEqual({});
+  });
+
+  it("keeps none of one that started a turn: nothing sends it again", () => {
+    const s = reducer({ ...initialState, folder: "/p", status: "idle" }, { type: "user_sent", text, pictures: { 1: shot } });
+    expect(s.items[s.items.length - 1]).toMatchObject({ type: "user", images: 1 });
+    expect(s.pictures).toEqual({});
+  });
+
+  it("goes again, with its picture, after a crash", () => {
+    const s = ev(withPicture(), crashed);
+    expect(s.queued).toEqual([text]);
+    expect(s.resend).toEqual([text]);
+    expect(s.returned).toEqual([]);
+    expect(s.pictures).toEqual({ 1: shot });
+  });
+
+  it("gives no other message its picture, even one a phone sent that names the same number", () => {
+    const sent = ev(withPicture(), { kind: "user_text", text: "and [Image #1]", sent_by: "phone-1", images: 1 });
+    const s = ev(sent, crashed);
+    expect(s.queued).toEqual([text]);
+    expect(s.returned).toEqual([{ text: "and (Image #1)", why: "picture" }]);
+  });
+
+  it("goes back to the box with its picture after a Stop", () => {
+    const s = ev(ev(withPicture(), { kind: "turn_stopping" }), crashed);
+    expect(s.returned).toEqual([{ text, why: "stopped" }]);
+    expect(s.queued).toEqual([]);
+    expect(s.pictures).toEqual({ 1: shot });
+    expect(reducer(s, { type: "returned_taken" }).pictures).toEqual({});
+  });
+
+  it("keeps its picture when it never reached the agent", () => {
+    const s = reducer(withPicture(), { type: "send_held", text });
+    expect(s.queued).toEqual([text]);
+    expect(s.pictures).toEqual({ 1: shot });
+  });
+
+  it("keeps it across a reload of the same conversation, and takes it to the box for another", () => {
+    const s = ev(ev(withPicture(), init), crashed);
+    expect(reducer(s, { type: "history_loaded", sessionId: "s1", events: [] }).pictures).toEqual({ 1: shot });
+    const moved = reducer(s, { type: "history_loaded", sessionId: "other", events: [] });
+    expect(moved.returned).toEqual([{ text, why: "moved" }]);
+    expect(moved.pictures).toEqual({ 1: shot });
+  });
+
+  it("goes back to the box with its picture when the chat is cleared", () => {
+    const s = ev(withPicture(), { kind: "conversation_reset" });
+    expect(s.returned).toEqual([{ text, why: "cleared" }]);
+    expect(s.pictures).toEqual({ 1: shot });
+  });
+
+  it("keeps the pictures of a queued message, until it leaves the queue", () => {
+    let s = reducer(working(), { type: "queue_set", items: ["later", text], pictures: { 1: shot } });
+    expect(s.pictures).toEqual({ 1: shot });
+    s = reducer(s, { type: "queue_set", items: ["later"] });
+    expect(s.pictures).toEqual({});
+  });
+});
+
+describe("the pictures of a sent message are found by its id", () => {
+  const idle: State = { ...initialState, folder: "/p", status: "idle" };
+  const shot = { media_type: "image/png", data: "AAAA" };
+  const record = "c9138a94-6e44-4ee3-86a0-3c7248384dae";
+  const last = (s: State) => s.items[s.items.length - 1] as Extract<ChatItem, { type: "user" }>;
+
+  it("kept on a message sent from this window", () => {
+    const s = reducer(idle, { type: "user_sent", text: "see [Image #1]", pictures: { 1: shot }, record });
+    expect(last(s).record).toBe(record);
+  });
+
+  it("kept on one from a phone or from the chat\x27s history", () => {
+    const s = ev(idle, { kind: "user_text", text: "see [Image #1]", images: 1, record } as UiEvent);
+    expect(last(s).record).toBe(record);
   });
 });

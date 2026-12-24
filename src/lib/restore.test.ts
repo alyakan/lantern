@@ -27,6 +27,27 @@ describe("chatsToSave", () => {
   });
 });
 
+describe("chatsToSave, with messages Claude never read", () => {
+  // Quitting loses the claude that had them, and the queue with the window: they are saved as the box's text.
+  it("saves the user's own, queued or unread, in front of what's typed", () => {
+    const s = talked("a");
+    const unread = { type: "user" as const, id: "u9", text: "and add tests", at: 1 };
+    const slots = { s1: { ...s, items: [...s.items, unread], unheard: ["u9"], queued: ["then bump [Image #2]", "Free up disk space"], clicks: ["Free up disk space"] } };
+    expect(chatsToSave(slots, "s1", { s1: "half typed" }, {})[0].draft).toBe("and add tests\n\nthen bump [Image #2]\n\nhalf typed");
+  });
+
+  it("leaves out what Claude has read, web Claude's work and Lantern's own", () => {
+    const s = talked("a");
+    const items = [
+      ...s.items,
+      { type: "user" as const, id: "u7", text: "read already", at: 1 },
+      { type: "user" as const, id: "u8", text: "web work", at: 1, click: true, web: true },
+      { type: "user" as const, id: "u9", text: "a note", at: 1, auto: true },
+    ];
+    expect(chatsToSave({ s1: { ...s, items, unheard: ["u8", "u9"] } }, "s1", {}, {})[0].draft).toBe("");
+  });
+});
+
 describe("chatsToSave, for a team", () => {
   const agent = { parent: "s1", name: "Login form", brief: "", folder: "/wt/login", branch: "lantern/login", base: "main", isolation: "worktree" as const };
   const team = (worker: Partial<State> = {}) => ({ s1: { ...talked("lead"), orchestrator: true }, s2: { ...talked("w1", "/wt/login"), ...worker } });

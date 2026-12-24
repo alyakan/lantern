@@ -200,8 +200,30 @@ const INJECTED_TAGS: &[&str] = &[
     "<task-notification>",
 ];
 
+/// `prompt` without the `[Image #n]` that stand for its pictures.
+fn without_pictures(prompt: &str) -> String {
+    let mut out = String::with_capacity(prompt.len());
+    let mut rest = prompt;
+    while let Some(at) = rest.find("[Image #") {
+        let after = &rest[at + "[Image #".len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && after[digits..].starts_with(']') {
+            out.push_str(rest[..at].trim_end_matches([' ', '\t']));
+            rest = &after[digits + 1..];
+        } else {
+            out.push_str(&rest[..at + 1]);
+            rest = &rest[at + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn title_of(prompt: &str) -> String {
-    let line = prompt.lines().next().unwrap_or("").trim();
+    let words = without_pictures(prompt);
+    let line = words.lines().next().unwrap_or("").trim();
+    // A message of pictures alone.
+    let line = if line.is_empty() && words.len() < prompt.len() { "Picture" } else { line };
     if line.chars().count() <= TITLE_MAX {
         line.to_string()
     } else {
@@ -572,6 +594,64 @@ pub fn page(mut events: Vec<UiEvent>, before: Option<usize>, count: usize) -> Pa
     Page { events: shown, hidden: first }
 }
 
+/// The id a message's pictures are asked for by: the one it was sent under (a message claude read mid-turn keeps it as its
+/// source's), else its record's.
+fn picture_id(r: &Value) -> Option<String> {
+    r["attachment"]["source_uuid"].as_str().or_else(|| r["uuid"].as_str()).map(String::from)
+}
+
+/// How long after a message was sent claude may have dated it, and how much before (one clock wrote both), in milliseconds.
+const DATED_WITHIN: u64 = 120_000;
+const DATED_BEFORE: u64 = 1_000;
+
+/// Gives the events of a saved chat that have pictures but no id (saved before there were ids) theirs from `transcript`,
+/// newest first and in order. A message takes one only when the words, the number of pictures and the time all agree:
+/// showing nothing is better than showing another message's picture.
+pub fn fill_records(events: &mut [UiEvent], transcript: &Path) {
+    if !events.iter().any(|e| matches!(e, UiEvent::UserText { images, record: None, .. } if *images > 0)) {
+        return;
+    }
+    let written: Vec<(String, u32, Option<String>, Option<u64>)> = records(transcript)
+        .filter(in_conversation)
+        .filter_map(|r| {
+            let (text, images) = replayed_prompt(mid_turn_prompt(&r).as_ref().unwrap_or(&r))?;
+            (images > 0).then(|| (text, images, picture_id(&r), r["timestamp"].as_str().and_then(iso_ms)))
+        })
+        .collect();
+    // Only what was written before the last one taken is left to take.
+    let mut upto = written.len();
+    for event in events.iter_mut().rev() {
+        let UiEvent::UserText { text, images, record, at, .. } = event else { continue };
+        if *images == 0 {
+            continue;
+        }
+        if record.is_some() {
+            if let Some(own) = written[..upto].iter().rposition(|w| w.2 == *record) {
+                upto = own;
+            }
+            continue;
+        }
+        // What claude was sent may hold more than what was saved (a note, a hook's words), never something else.
+        let saved = without_lantern_note(text).trim();
+        let mut alike = written[..upto].iter().enumerate().filter(|(_, (said, count, ..))| {
+            let said = said.trim();
+            count == images && (saved == said || (!saved.is_empty() && !said.is_empty() && (said.contains(saved) || saved.contains(said))))
+        });
+        let chosen = match *at {
+            Some(sent) => alike.filter_map(|(i, w)| w.3.filter(|dated| dated + DATED_BEFORE >= sent && *dated <= sent + DATED_WITHIN).map(|dated| (dated.abs_diff(sent), i))).min().map(|(_, i)| i),
+            // No time to go by: only when nothing else could be meant.
+            None => match (alike.next(), alike.next()) {
+                (Some((i, _)), None) => Some(i),
+                _ => None,
+            },
+        };
+        if let Some(i) = chosen {
+            record.clone_from(&written[i].2);
+            upto = i;
+        }
+    }
+}
+
 /// Rebuilds a session's UI events by feeding its transcript through the live stream parser.
 pub fn replay(path: &Path) -> Replay {
     let mut parser = StreamParser::default();
@@ -580,7 +660,7 @@ pub fn replay(path: &Path) -> Replay {
         // A Stop hook's feedback is written as meta, but it splits the answer from what Claude did for the hook.
         if r["type"] == "user" && r["isMeta"] == true && r["isSidechain"] != true {
             if let Some(text) = crate::hooks::stop_feedback(&r["message"]) {
-                events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images: 0 });
+                events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images: 0, record: None });
                 continue;
             }
         }
@@ -594,7 +674,8 @@ pub fn replay(path: &Path) -> Replay {
             continue;
         }
         if let Some((text, images)) = replayed_prompt(mid_turn_prompt(&r).as_ref().unwrap_or(&r)) {
-            events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images });
+            let record = if images > 0 { picture_id(&r) } else { None };
+            events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images, record });
             continue;
         }
         let line = match r["type"].as_str() {
@@ -714,7 +795,7 @@ mod tests {
     fn turns(n: usize) -> Vec<UiEvent> {
         let mut events = vec![UiEvent::ContextUsed { tokens: 1 }];
         for i in 0..n {
-            events.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0 });
+            events.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0, record: None });
             events.push(UiEvent::AssistantText { parent: None, block_id: format!("a{i}"), text: format!("a{i}") });
         }
         events
@@ -776,7 +857,7 @@ mod tests {
         // 10 turns of 200 events each: a page takes the last two (400) and leaves the third (600) for Show earlier.
         let mut all = Vec::new();
         for i in 0..10 {
-            all.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0 });
+            all.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0, record: None });
             all.extend((0..199).map(|_| UiEvent::ContextUsed { tokens: 1 }));
         }
         let last = page(all.clone(), None, 25);
@@ -792,7 +873,7 @@ mod tests {
         }
         assert_eq!(seen, all.len());
         // One turn bigger than the budget still comes whole.
-        let mut huge = vec![UiEvent::UserText { text: "big".into(), at: None, sent_by: None, images: 0 }];
+        let mut huge = vec![UiEvent::UserText { text: "big".into(), at: None, sent_by: None, images: 0, record: None }];
         huge.extend((0..900).map(|_| UiEvent::ContextUsed { tokens: 1 }));
         assert_eq!(page(huge, None, 25).events.len(), 901);
     }
@@ -993,6 +1074,15 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_with_pictures_names_its_chat_by_its_words() {
+        assert_eq!(title_of("what is this [Image #1]"), "what is this");
+        assert_eq!(title_of("[Image #1] against [Image #12]"), "against");
+        assert_eq!(title_of("[Image #1] [Image #2]"), "Picture");
+        // Anything else in brackets is the user's own.
+        assert_eq!(title_of("fix [Image #x] and [1]"), "fix [Image #x] and [1]");
+    }
+
+    #[test]
     fn titles_come_from_a_rename_then_claude_codes_title_then_lanterns_then_the_prompt() {
         let ai = rec(json!({"type": "ai-title", "aiTitle": "Retry transient errors", "sessionId": "x"}));
         let renamed = rec(json!({"type": "custom-title", "customTitle": "Retries", "sessionId": "x"}));
@@ -1046,7 +1136,7 @@ mod tests {
         let r = replay(&path);
         let kinds: Vec<String> = r.events.iter().map(|e| serde_json::to_value(e).unwrap()["kind"].as_str().unwrap().to_string()).collect();
         assert_eq!(kinds, vec!["user_text", "assistant_text", "tool_started", "edit_applied", "tool_finished", "assistant_text", "user_text"]);
-        assert_eq!(r.events[0], UiEvent::UserText { text: "Add retries to fetchJson\nfor transient errors".into(), at: None, sent_by: None, images: 0 });
+        assert_eq!(r.events[0], UiEvent::UserText { text: "Add retries to fetchJson\nfor transient errors".into(), at: None, sent_by: None, images: 0, record: None });
         let blocks: Vec<&str> = r.events.iter().filter_map(|e| match e {
             UiEvent::AssistantText { block_id, .. } => Some(block_id.as_str()),
             _ => None,
@@ -1129,6 +1219,58 @@ mod tests {
         let order: Vec<&str> = events.iter().filter_map(|e| match e { UiEvent::UserText { .. } => Some("user"), UiEvent::AssistantText { .. } => Some("assistant"), _ => None }).collect();
         assert_eq!(order, vec!["user", "assistant", "user", "assistant", "user", "assistant"]);
         assert_eq!(page(events, None, 2).hidden, 1);
+    }
+
+    #[test]
+    fn a_message_with_pictures_is_replayed_with_the_id_they_are_asked_for_by() {
+        let img = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        let body = [
+            rec(json!({"type": "user", "uuid": "at-rest", "cwd": FOLDER, "entrypoint": "cli", "message": {"role": "user", "content": [img, {"type": "text", "text": "look"}]}})),
+            rec(json!({"type": "attachment", "uuid": "own", "cwd": FOLDER, "entrypoint": "cli", "attachment": {"type": "queued_command", "commandMode": "prompt", "source_uuid": "mid-turn", "prompt": [img, {"type": "text", "text": "and this"}]}})),
+            rec(json!({"type": "user", "uuid": "words", "cwd": FOLDER, "entrypoint": "cli", "message": {"role": "user", "content": "just words"}})),
+        ]
+        .join("\n");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("s.jsonl");
+        std::fs::write(&path, body).unwrap();
+        let got: Vec<(String, Option<String>)> = replay(&path).events.into_iter().filter_map(|e| if let UiEvent::UserText { text, record, .. } = e { Some((text, record)) } else { None }).collect();
+        assert_eq!(got, vec![("look".to_string(), Some("at-rest".to_string())), ("and this".to_string(), Some("mid-turn".to_string())), ("just words".to_string(), None)]);
+
+        // A saved chat's events from before there were ids get theirs from the transcript, newest first, while they agree.
+        let said = |text: &str, images: u32| UiEvent::UserText { text: text.into(), at: None, sent_by: None, images, record: None };
+        let mut saved = vec![said("from an older session", 1), said("look", 1), said("and this", 1), said("just words", 0)];
+        fill_records(&mut saved, &path);
+        let ids: Vec<Option<String>> = saved.iter().map(|e| if let UiEvent::UserText { record, .. } = e { record.clone() } else { None }).collect();
+        assert_eq!(ids, vec![None, Some("at-rest".into()), Some("mid-turn".into()), None]);
+        let mut other = vec![said("two of them", 2)];
+        fill_records(&mut other, &path);
+        assert!(matches!(&other[0], UiEvent::UserText { record: None, .. }));
+    }
+
+    #[test]
+    fn an_old_saved_message_takes_only_the_pictures_written_when_it_was_sent() {
+        let img = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}});
+        // Messages that are only a picture, as a phone sends them: nothing but their time tells them apart.
+        let written = |uuid: &str, time: &str| rec(json!({"type": "user", "uuid": uuid, "timestamp": time, "cwd": FOLDER, "entrypoint": "cli", "message": {"role": "user", "content": [img]}}));
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("s.jsonl");
+        std::fs::write(&path, [written("ten", "2026-12-23T10:00:00.100Z"), written("eleven", "2026-12-23T11:00:00.100Z")].join("\n")).unwrap();
+        let ten = iso_ms("2026-12-23T10:00:00Z").unwrap();
+        let hour = 3_600_000;
+        let said = |at: u64, record: Option<&str>| UiEvent::UserText { text: String::new(), at: Some(at), sent_by: None, images: 1, record: record.map(Into::into) };
+        let ids = |mut saved: Vec<UiEvent>| {
+            fill_records(&mut saved, &path);
+            saved.into_iter().map(|e| if let UiEvent::UserText { record, .. } = e { record } else { None }).collect::<Vec<_>>()
+        };
+        let owned = |ids: &[Option<&str>]| ids.iter().map(|id| id.map(String::from)).collect::<Vec<_>>();
+        assert_eq!(ids(vec![said(ten, None), said(ten + hour, None)]), owned(&[Some("ten"), Some("eleven")]));
+        // Neither of one the transcript doesn't have: sent an hour before anything in it, or between the two.
+        assert_eq!(ids(vec![said(ten - hour, None)]), owned(&[None]));
+        assert_eq!(ids(vec![said(ten + hour / 2, None)]), owned(&[None]));
+        // Sent seconds before the one that was written: that is the later one's.
+        assert_eq!(ids(vec![said(ten - 3000, None), said(ten, None)]), owned(&[None, Some("ten")]));
+        // One that has its id already keeps it, and takes none of the others' places.
+        assert_eq!(ids(vec![said(ten + hour, None), said(ten + hour + 5000, Some("joined"))]), owned(&[Some("eleven"), Some("joined")]));
     }
 
     #[test]

@@ -19,7 +19,7 @@ fn tool() -> UiEvent {
 }
 
 fn hook_says(text: &str) -> UiEvent {
-    UiEvent::UserText { text: format!("{}{text}\n", crate::hooks::STOP_PREFIX), at: None, sent_by: None, images: 0 }
+    UiEvent::UserText { text: format!("{}{text}\n", crate::hooks::STOP_PREFIX), at: None, sent_by: None, images: 0, record: None }
 }
 
 #[tokio::test]

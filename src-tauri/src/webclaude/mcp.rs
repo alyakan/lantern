@@ -524,7 +524,7 @@ mod tests {
         }
         fn chat_events(&self, slot: &str) -> Option<Vec<crate::ui_event::UiEvent>> {
             (slot == "s1").then(|| vec![
-                crate::ui_event::UiEvent::UserText { text: "Make it blue".into(), at: None, sent_by: Some("desktop".into()), images: 0 },
+                crate::ui_event::UiEvent::UserText { text: "Make it blue".into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None },
                 crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "It's blue.".into() },
             ])
         }
@@ -572,7 +572,7 @@ mod tests {
             use crate::ui_event::{Hunk, UiEvent};
             let pad = "x".repeat(super::super::transcript::OUTPUT_MAX - 10);
             (slot == "s1").then(|| vec![
-                UiEvent::UserText { text: format!("use {ADDRESS} with {KEY}"), at: None, sent_by: Some("desktop".into()), images: 0 },
+                UiEvent::UserText { text: format!("use {ADDRESS} with {KEY}"), at: None, sent_by: Some("desktop".into()), images: 0, record: None },
                 UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("calling {ADDRESS}") },
                 UiEvent::ToolStarted { parent: None, tool_use_id: "t1".into(), name: "Bash".into(), summary: format!("curl {ADDRESS} -H 'x-api-key: {KEY}'") },
                 // The key lies across the place the output is cut: hiding after the cut would leave the start of it.
@@ -946,7 +946,7 @@ mod tests {
         // Following the canvas from there: only what comes after counts, and the user's own next turn comes back too.
         let next = async {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            s.on_event("s1", &crate::ui_event::UiEvent::UserText { text: "Make it red".into(), at: None, sent_by: Some("desktop".into()), images: 0 }, 3);
+            s.on_event("s1", &crate::ui_event::UiEvent::UserText { text: "Make it red".into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None }, 3);
             s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "c".into(), text: "Red now.".into() }, 3);
             s.on_event("s1", &done(), 3);
         };
