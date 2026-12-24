@@ -18,6 +18,8 @@ final class FakeSession: MacSession {
     var reply: ((Request) throws -> JSONValue?)?
     /// Ops whose answers wait until let go, one by one, in the order they were asked.
     var gated: Set<String> = []
+    /// Ops answered with nothing, as a real Mac answers a request that only has to be done.
+    var silent: Set<String> = []
     private var gates: [CheckedContinuation<Void, Never>] = []
     /// Answers `new_chat` itself when set (to hold it, or refuse it later).
     var newChat: (() async throws -> JSONValue?)?
@@ -37,7 +39,7 @@ final class FakeSession: MacSession {
         if let error = failOnce.removeValue(forKey: op) { throw error }
         if let error = fail[op] { throw error }
         if let answer = try reply?(request) { return answer }
-        return answers[op] ?? .null
+        return silent.contains(op) ? nil : answers[op] ?? .null
     }
 
     func letGo() {

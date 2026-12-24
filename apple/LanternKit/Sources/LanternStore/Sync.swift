@@ -488,8 +488,11 @@ public final class Sync {
             if statuses(c.chats) != statuses(state.chats) || c.chats.contains(where: { $0.status == .needsYou }) {
                 Task { await self.refreshWaiting() }
             }
+            let started = mayHaveStarted(c.chats)
             // Messages that waited for the Mac are checked against it: in the state before they are looked at.
             apply(.pushed(msg))
+            // Before what waited is sent, so that it goes with the note that asks for cards.
+            for slot in started { tellHighlights(slot) }
             if !freshChats.isOpen || hasWaiting { flush() }
             freshChats.open()
             listed()
@@ -669,7 +672,11 @@ public final class Sync {
             Task {
                 // Closed since: following it now would leave the Mac thinking it is looked at.
                 guard !self.away, self.followed.contains(slot) else { return }
-                _ = try? await self.ask(request)
+                do {
+                    // A real Mac answers with nothing: only a refusal or a failure is left unsaid.
+                    _ = try await self.ask(request)
+                    self.tellHighlights(slot)
+                } catch {}
             }
         }
         Task { await self.refreshWaiting() }
@@ -689,6 +696,7 @@ public final class Sync {
                 _ = try await self.ask(request)
                 // It answered: the words that said it couldn't load go.
                 self.apply(.loadStarted(slot: slot))
+                self.tellHighlights(slot)
             } catch {
                 // Still not: the next beat asks again.
             }
@@ -1881,8 +1889,17 @@ public final class Sync {
         didSet { for slot in highlighted.subtracting(oldValue) { tellHighlights(slot) } }
     }
 
-    /// Tells the Mac that `slot` wants cards: when its page is first opened, and each time the chat is followed after that, for
-    /// the Mac forgets when it starts again. Never a Mac that doesn't list "highlights" (an older one ends the connection at a
+    /// The chats of a list just come that may have a claude starting which was not told: listed for the first time (all of them,
+    /// in the first list of a new run of the Mac) or woken. Read before the list goes into the state.
+    private func mayHaveStarted(_ chats: [RemoteChat]) -> [String] {
+        let listed = state.chatsEpoch == state.epoch ? state.chats : []
+        let asleep = Dictionary(listed.map { ($0.slot, $0.status == .asleep) }, uniquingKeysWith: { first, _ in first })
+        return chats.filter { chat in asleep[chat.slot].map { $0 && chat.status != .asleep } ?? true }.map(\.slot)
+    }
+
+    /// Tells the Mac that `slot` wants cards: when its page is first opened, and after that each time the chat is followed (again
+    /// too, and on each beat that asks after it), listed for the first time or woken, for the Mac forgets when it starts again,
+    /// and may not have listed the chat yet the first time. Never a Mac that doesn't list "highlights" (an older one ends the connection at a
     /// request it doesn't know): that one is asked once it has them.
     private func tellHighlights(_ slot: String) {
         guard has("highlights"), highlighted.contains(slot) else { return }

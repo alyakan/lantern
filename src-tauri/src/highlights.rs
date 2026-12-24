@@ -36,6 +36,10 @@ impl Told {
         self.on = on;
     }
 
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
     /// What goes in front of the next message, until `heard` says it went.
     pub fn note(&self) -> Option<String> {
         let end = crate::args::NOTE_END;
@@ -62,6 +66,43 @@ impl Told {
     /// Cleared, or another conversation: it never heard of them.
     pub fn new_conversation(&mut self) {
         (self.believes, self.fresh, self.ever) = (false, false, false);
+    }
+}
+
+/// The most chats a wish is kept for (the newest): a paired phone can't grow it without end.
+pub const WANTED_KEPT: usize = 100;
+
+/// The chats a phone wants cards for, kept apart from Told: a chat asleep, or restored and not opened, has no Slot to hold it,
+/// and is given it when it gets one. A wish is good for one chat id with one conversation, exactly: the window numbers its
+/// chats afresh after a reload, so an id alone may come to be another chat.
+#[derive(Debug, Default)]
+pub struct Wanted(Vec<(String, Option<String>)>);
+
+impl Wanted {
+    pub fn set(&mut self, slot: &str, conversation: Option<&str>, on: bool) {
+        self.0.retain(|(s, _)| s != slot);
+        if on {
+            self.0.push((slot.to_string(), conversation.map(str::to_string)));
+            if self.0.len() > WANTED_KEPT {
+                self.0.remove(0);
+            }
+        }
+    }
+
+    /// Whether the chat now opening in `slot` is one a wish was made for. A wish for another conversation there is forgotten.
+    pub fn opening(&mut self, slot: &str, conversation: Option<&str>) -> bool {
+        let Some(i) = self.0.iter().position(|(s, _)| s == slot) else { return false };
+        let same = self.0[i].1.as_deref() == conversation;
+        if !same {
+            self.0.remove(i);
+        }
+        same
+    }
+
+    /// The window's chats now, each with its conversation: a wish for one that is gone, or is now another, is forgotten. (One
+    /// whose chat went on under a new id is written again when its Slot goes: see keep_highlights.)
+    pub fn listed(&mut self, chats: &[(&str, Option<&str>)]) {
+        self.0.retain(|(slot, conversation)| chats.contains(&(slot.as_str(), conversation.as_deref())));
     }
 }
 
@@ -479,6 +520,53 @@ fn fit(mut lines: Vec<HighlightLine>) -> (Vec<HighlightLine>, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wish_goes_to_the_conversation_it_was_asked_for_and_no_other() {
+        let mut w = Wanted::default();
+        w.set("s1", Some("abc"), true);
+        assert!(w.opening("s1", Some("abc")));
+        assert!(w.opening("s1", Some("abc")), "and again, each time it wakes");
+        // The window numbers its chats afresh after a reload: the same id may be another chat.
+        assert!(!w.opening("s1", Some("other")));
+        assert!(!w.opening("s1", Some("abc")), "forgotten, not kept for later");
+        w.set("s2", Some("abc"), true);
+        assert!(!w.opening("s2", None), "a new conversation is not the one asked for");
+        w.set("s3", None, true);
+        assert!(w.opening("s3", None), "a new chat, asked before it started");
+        assert!(!w.opening("s3", Some("other")), "a wish with no conversation is for no saved one");
+        w.set("s4", Some("abc"), true);
+        w.set("s4", None, false);
+        assert!(!w.opening("s4", Some("abc")), "switched off");
+    }
+
+    #[test]
+    fn a_chat_the_window_no_longer_has_is_forgotten() {
+        let mut w = Wanted::default();
+        for slot in ["closed", "asleep", "reused"] {
+            w.set(slot, Some("abc"), true);
+        }
+        w.set("new", None, true);
+        w.listed(&[("asleep", Some("abc")), ("reused", Some("zzz")), ("new", None)]);
+        assert!(!w.opening("closed", Some("abc")));
+        assert!(w.opening("asleep", Some("abc")));
+        assert!(!w.opening("reused", Some("zzz")) && !w.opening("reused", Some("abc")), "never rewritten to the new chat");
+        assert!(w.opening("new", None));
+    }
+
+    #[test]
+    fn only_the_newest_wishes_are_kept() {
+        let mut w = Wanted::default();
+        for i in 0..=WANTED_KEPT {
+            w.set(&format!("s{i}"), None, true);
+        }
+        assert!(!w.opening("s0", None));
+        assert!(w.opening("s1", None) && w.opening(&format!("s{WANTED_KEPT}"), None));
+        // Asked again, a chat counts as new, and takes no second place.
+        w.set("s1", None, true);
+        w.set("more", None, true);
+        assert!(w.opening("s1", None) && !w.opening("s2", None));
+    }
 
     const GOOD: &str = "<highlights>\nheadline: The export is built.\nask: Push it now\ntodo: Set EXPORT_BUCKET on the server.\nmore: 1\n</highlights>\n\nThe export is built and **two tests fail**.\n";
 

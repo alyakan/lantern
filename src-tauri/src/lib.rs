@@ -132,6 +132,8 @@ pub struct AppState {
     chat_search: Arc<history_search::ChatSearch>,
     /// The side chats that are open: quick questions about a chat, in their own read-only claude (see aside.rs).
     asides: aside::Asides,
+    /// The chats a paired phone wants highlight cards for, whether or not they have a Slot (see highlights.rs).
+    highlights_wanted: std::sync::Mutex<highlights::Wanted>,
     /// The Desks' agents (see desk_agent.rs).
     desk_agents: Arc<desk_agent::DeskAgents>,
     /// What the user saved for each project: the setup run in a new worktree, and the Run command (the window sends it).
@@ -566,6 +568,36 @@ fn ceiling_of(main: Option<(Mode, bool, provider::Capabilities)>) -> Mode {
 fn settings_changed(before: Option<(Mode, bool, Role)>, cfg: &SessionConfig) -> bool {
     let after = (cfg.mode, args::is_auto(cfg.mode, cfg.auto_approve), cfg.helper.role.clone());
     matches!(cfg.provider, ProviderId::Claude | ProviderId::Gateway) && before.is_some_and(|b| b != after)
+}
+
+/// A phone's switch for a chat's cards, kept for the chat whether or not it has a Slot, and told to its Slot when it has one.
+fn want_highlights(wanted: &std::sync::Mutex<highlights::Wanted>, slots: &Slots, slot: &str, conversation: Option<&str>, on: bool) {
+    wanted.lock().unwrap().set(slot, conversation, on);
+    if let Ok(s) = slots.get(slot) {
+        s.highlights.lock().unwrap().switch(on);
+    }
+}
+
+/// Before chat `slot`'s claude starts on `conversation`: on if a phone wants cards for this very chat, else off (a Slot kept
+/// across a window reload may be another chat's now).
+fn give_highlights(wanted: &std::sync::Mutex<highlights::Wanted>, slot: &str, s: &Slot, conversation: Option<&str>) {
+    let on = wanted.lock().unwrap().opening(slot, conversation);
+    s.highlights.lock().unwrap().switch(on);
+}
+
+/// As chat `slot` is closed, which is also how it goes to sleep: a chat that had cards on is wanted for the conversation it
+/// ends on. One closed for good leaves the window's list, and is forgotten with it.
+fn keep_highlights(wanted: &std::sync::Mutex<highlights::Wanted>, slot: &str, s: &Slot, conversation: Option<&str>) {
+    if s.highlights.lock().unwrap().on() {
+        wanted.lock().unwrap().set(slot, conversation, true);
+    }
+}
+
+/// The above for a chat of the running app, before the hub forgets it.
+fn keep_highlights_of(state: &AppState, slot: &str) {
+    if let Ok(s) = state.slots.get(slot) {
+        keep_highlights(&state.highlights_wanted, slot, &s, state.remote.hub.chat(slot).and_then(|c| c.session_id).as_deref());
+    }
 }
 
 /// `text` with Lantern's notes in front of it, or None when there are none.
@@ -1300,8 +1332,9 @@ impl remote::gateway::Host for RemoteHost {
     }
 
     fn set_highlights(&self, slot: &str, on: bool) -> Result<(), String> {
-        let s = self.app.state::<AppState>().slots.get(slot)?;
-        s.highlights.lock().unwrap().switch(on);
+        let state = self.app.state::<AppState>();
+        let conversation = state.remote.hub.chat(slot).and_then(|c| c.session_id);
+        want_highlights(&state.highlights_wanted, &state.slots, slot, conversation.as_deref(), on);
         Ok(())
     }
 
@@ -3776,6 +3809,7 @@ async fn start_session(app: AppHandle, state: State<'_, AppState>, slot: String,
 async fn start_agent(app: &AppHandle, state: &State<'_, AppState>, slot: &str, claude_path: String, folder: String, settings: Settings) -> Result<ProviderInfo, String> {
     let (app, slot) = (app.clone(), slot.to_string());
     let s = slot_for(&app, state, &slot)?;
+    give_highlights(&state.highlights_wanted, &slot, &s, None);
     let asked = settings.mode;
     let cfg = new_config(state, &s, claude_path, folder, settings, None).await?;
     enroll(state, &slot, &s, &cfg.helper.role);
@@ -4208,6 +4242,8 @@ async fn apply_preset(app: AppHandle, state: State<'_, AppState>, slot: String, 
 /// Stops a chat and forgets it. Closing one that doesn't exist is fine.
 #[tauri::command]
 async fn close_session(state: State<'_, AppState>, slot: String) -> Result<(), String> {
+    // Before anything waits: the window's list without this chat must come after, to forget it.
+    keep_highlights_of(&state, &slot);
     state.orchestra.forget(&slot);
     state.asides.stop_slot(&slot).await;
     state.remote.hub.closed(&slot);
@@ -4221,6 +4257,9 @@ async fn close_session(state: State<'_, AppState>, slot: String) -> Result<(), S
 /// and the worktrees of the threads are cleared of build output once their processes are gone.
 #[tauri::command]
 async fn sleep_team(state: State<'_, AppState>, slots: Vec<String>) -> Result<(), String> {
+    for slot in &slots {
+        keep_highlights_of(&state, slot);
+    }
     // While the orchestra still knows them.
     state.orchestra.leave_to_rest(&state.rests, &slots);
     // The threads first, then the chat that knows them; all of them before anything here waits, so a chat opened again
@@ -5476,6 +5515,7 @@ fn remote_window_controls(state: State<'_, AppState>, presets: Vec<remote::proto
 /// What the window knows of its open chats, for the session hub: the titles it shows, and which are asleep.
 #[tauri::command]
 fn remote_window_chats(state: State<'_, AppState>, chats: Vec<remote::WindowChat>) {
+    state.highlights_wanted.lock().unwrap().listed(&chats.iter().map(|c| (c.slot.as_str(), c.session_id.as_deref())).collect::<Vec<_>>());
     state.remote.window_chats(&chats);
 }
 
@@ -6508,6 +6548,7 @@ async fn open_session(
     session_id: String,
 ) -> Result<OpenedSession, String> {
     let s = slot_for(&app, &state, &slot)?;
+    give_highlights(&state.highlights_wanted, &slot, &s, Some(&session_id));
     let archived = state.conversations.get(&session_id);
     // A session that a saved chat holds as its last id (not the one it was started with) is another conversation here: what that
     // one ran on is carried into it, so a chat that ran on an endpoint isn't known as one that ran on none.
@@ -6897,7 +6938,7 @@ pub fn run() {
                     eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
                 }
             });
-            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, rests, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))), web_claude_public())) });
+            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, rests, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), highlights_wanted: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))), web_claude_public())) });
             // A chat's log made after its thread parked learns that from the orchestra.
             {
                 let (orchestra, hub) = (app.state::<AppState>().orchestra.clone(), app.state::<AppState>().remote.hub.clone());
@@ -8608,6 +8649,57 @@ mod tests {
         // A chat that never ran has nothing to correct, and only Claude Code's prompt says these settings.
         assert!(!settings_changed(None, &normal(Mode::Auto, false)));
         assert!(!settings_changed(was(Mode::Ask, false), &SessionConfig { provider: ProviderId::Fake, ..normal(Mode::Auto, false) }));
+    }
+
+    /// A chat asleep, or restored and not opened, has no Slot: what a phone asks of it is there when it gets one, so the first
+    /// message after a wake carries the note.
+    /// A chat asleep, or restored and not opened, has no Slot: what a phone asks of it is there when it gets one, so the first
+    /// message after a wake carries the note.
+    #[tokio::test]
+    async fn a_wish_for_a_chat_with_no_claude_reaches_its_first_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wanted, slots) = (std::sync::Mutex::default(), Slots::default());
+        let open = |slots: &Slots| slots.get_or_create("s1", dir.path(), |_| {}, Arc::new(permission::rules::FolderRules::load(None)), |_| Arc::new(|_| true)).unwrap();
+        // As open_session and start_agent do it: the wish given, then launch's clearing, then the message.
+        let wake = |conversation: Option<&str>| {
+            let s = open(&slots);
+            give_highlights(&wanted, "s1", &s, conversation);
+            s.highlights.lock().unwrap().new_conversation();
+            s
+        };
+        let sent = |s: &Slot| in_front(&[s.highlights.lock().unwrap().note().as_deref()], "hello");
+        let noted = |s: &Slot| sent(s).is_some_and(|m| m.starts_with(highlights::NOTE_ON_START) && m.ends_with("\n\nhello"));
+        want_highlights(&wanted, &slots, "s1", Some("abc"), true);
+        let s = wake(Some("abc"));
+        assert!(noted(&s));
+        // Told once: asked again (a phone says it again each time it follows the chat), nothing is told twice.
+        let note = s.highlights.lock().unwrap().note().unwrap();
+        s.highlights.lock().unwrap().heard(&note);
+        want_highlights(&wanted, &slots, "s1", Some("abc"), true);
+        assert_eq!(sent(&s), None);
+        // It went on as another conversation (/clear), then was put to sleep and woken: still wanted.
+        keep_highlights(&wanted, "s1", &s, Some("def"));
+        wanted.lock().unwrap().listed(&[("s1", Some("def"))]);
+        slots.remove("s1").unwrap().shut_down().await;
+        let again = wake(Some("def"));
+        assert!(noted(&again));
+        // Closed for good, and the id given to another chat.
+        keep_highlights(&wanted, "s1", &again, Some("def"));
+        slots.remove("s1").unwrap().shut_down().await;
+        wanted.lock().unwrap().listed(&[]);
+        assert_eq!(sent(&wake(Some("def"))), None);
+        // A Slot still up from before a window reload, opened as another chat.
+        want_highlights(&wanted, &slots, "s1", Some("def"), true);
+        assert!(noted(&open(&slots)), "asked of a chat that is up: it has it at once");
+        assert_eq!(sent(&wake(Some("other"))), None);
+        // Switched off, a chat is not wanted when it next wakes.
+        want_highlights(&wanted, &slots, "s1", Some("other"), true);
+        want_highlights(&wanted, &slots, "s1", Some("other"), false);
+        keep_highlights(&wanted, "s1", &open(&slots), Some("other"));
+        slots.remove("s1").unwrap().shut_down().await;
+        let last = wake(Some("other"));
+        assert_eq!(sent(&last), None);
+        last.shut_down().await;
     }
 
     #[test]
