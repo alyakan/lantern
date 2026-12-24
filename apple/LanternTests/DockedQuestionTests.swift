@@ -138,6 +138,101 @@ struct DockedQuestionTests {
         #expect(shown.seen.contains(shown.field), "\(shown.field) in \(shown.seen)")
     }
 
+    /// Presses the card's button with this label, as VoiceOver would.
+    private func press(_ label: String, in root: NSObject) -> Bool {
+        if root.accessibilityLabel == label, root.accessibilityTraits.contains(.button) { return root.accessibilityActivate() }
+        var inside: [Any] = root.accessibilityElements ?? []
+        if inside.isEmpty, let view = root as? UIView { inside = view.subviews }
+        return inside.contains { ($0 as? NSObject).map { press(label, in: $0) } ?? false }
+    }
+
+    /// The reply's field is made anew after Back, and after the card is folded away and back: what is typed then goes after
+    /// the words that were kept.
+    @Test(arguments: [["Back", "Reply instead"], ["Make the decision small", "Show the decision again"]])
+    func goesOnAtTheEndOfAReplyOpenedAgain(by presses: [String]) async throws {
+        let item = PromptItem(id: "q", toolName: "Bash", input: .object(["command": .string("npm test")]), state: .open, by: nil)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            DecisionDock(item: item, limit: 600, answer: { _, _, _ in true }, details: {})
+        }
+        .environment(Fixture.chat.model(appVersion: "1")))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func field() async throws -> UITextView {
+            try await Task.sleep(for: .milliseconds(900))
+            return try #require(all(UITextView.self, in: window).filter(\.isEditable).first)
+        }
+        try await Task.sleep(for: .milliseconds(600))
+        try #require(press("Reply instead", in: window))
+        let first = try await field()
+        #expect(first.becomeFirstResponder())
+        first.insertText("run only the network tests")
+        try await Task.sleep(for: .milliseconds(600))
+        first.selectedRange = NSRange(location: 8, length: 0)
+        try await Task.sleep(for: .milliseconds(600))
+        for label in presses {
+            try #require(press(label, in: window))
+            try await Task.sleep(for: .milliseconds(900))
+        }
+        let again = try await field()
+        #expect(again.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(600))
+        again.insertText(" now")
+        #expect(again.text == "run only the network tests now")
+    }
+
+    /// In the reply itself: lines typed at its end keep the card at its foot, and one put in higher up leaves the cursor in sight.
+    @Test func followsAReplyTypedAtItsEndAndNotOneChangedHigherUp() async throws {
+        let item = PromptItem(id: "q", toolName: "Bash", input: .object(["command": .string("npm test")]), state: .open, by: nil)
+        let model = Fixture.chat.model(appVersion: "1")
+        func view(room: CGFloat) -> AnyView {
+            AnyView(VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                DecisionDock(item: item, limit: room, answer: { _, _, _ in true }, details: {})
+            }
+            .environment(model)
+            .environment(\.dynamicTypeSize, .accessibility5))
+        }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: view(room: 600))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(600))
+        try #require(press("Reply instead", in: window))
+        try await Task.sleep(for: .milliseconds(900))
+        let field = try #require(all(UITextView.self, in: window).filter { $0.isEditable }.first)
+        #expect(field.becomeFirstResponder())
+        host.rootView = view(room: 237)
+        try await Task.sleep(for: .milliseconds(1200))
+        field.insertText("one\ntwo")
+        try await Task.sleep(for: .milliseconds(800))
+        let card = try #require(all(UIScrollView.self, in: window).first { !($0 is UITextView) })
+        let end = card.contentSize.height + card.adjustedContentInset.bottom - card.bounds.height
+        #expect(abs(card.contentOffset.y - end) <= 1, "card \(card.contentOffset.y) of \(end)")
+        field.selectedRange = NSRange(location: 3, length: 0)
+        try await Task.sleep(for: .milliseconds(400))
+        field.insertText("\n")
+        try await Task.sleep(for: .milliseconds(800))
+        let seen = card.convert(card.bounds.inset(by: card.adjustedContentInset), to: window).intersection(window.bounds).insetBy(dx: -1, dy: -1)
+        let caret = field.convert(field.caretRect(for: try #require(field.selectedTextRange).end), to: window)
+        #expect(seen.contains(caret), "\(caret) in \(seen)")
+    }
+
+    /// The follow to the foot is for typing at the end: a change higher up leaves the card where the cursor is.
+    @Test(arguments: [
+        ("", "r", true), ("run", "run it", true), ("run it", "run", true), ("aaa", "aaaa", true), ("run\n", "run\n\n", true),
+        // A word put right as the space after it goes in.
+        ("run teh ", "run the", true),
+        ("one\ntwo", "one\n\ntwo", false), ("run tests", "run only tests", false), ("run it", "Run it", false),
+    ])
+    func tellsTypingAtTheEndFromAChangeAboveIt(old: String, new: String, atEnd: Bool) {
+        #expect(changedAtEnd(from: old, to: new) == atEnd, "\(old) to \(new)")
+    }
+
     private func all<T: UIView>(_: T.Type, in view: UIView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(T.self, in: $0) }
     }

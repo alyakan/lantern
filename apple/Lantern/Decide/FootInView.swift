@@ -19,6 +19,12 @@ extension Optional where Wrapped == TextSelection {
     }
 }
 
+/// Whether a change to typed words was at their end, for a field that isn't asked where its cursor is: words added to or
+/// taken off the end, or the last word put right. A change higher up leaves the last character as it was.
+func changedAtEnd(from old: String, to new: String) -> Bool {
+    new.hasPrefix(old) || old.hasPrefix(new) || old.last != new.last
+}
+
 private struct FootInView: ViewModifier {
     let on: Bool
     let field: Int

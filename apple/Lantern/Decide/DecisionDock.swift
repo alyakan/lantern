@@ -26,7 +26,9 @@ struct DecisionDock: View {
     @State private var tries = 0
     @State private var cardHeight: CGFloat = 0
     @FocusState private var noteFocused: Bool
-    @State private var noteCursor: TextSelection?
+    /// Whether the note was last typed in at its end. Not asked of the field: one bound to its cursor, made again with its
+    /// words (after Back, or a fold), puts the cursor after their first letter.
+    @State private var noteAtEnd = true
     /// The question's field that has the keyboard, and the height of the form it is in.
     @State private var typedField: TypedField?
     @State private var formHeight: CGFloat = 0
@@ -78,7 +80,7 @@ struct DecisionDock: View {
         // While something is typed in it, the field and the buttons under it stay in sight: the keyboard can leave the card
         // less room than it needs. An earlier question's field has no buttons under it, so it is the field's foot that shows.
         .keepingFootInView(field != nil || (replying && noteFocused && sent == nil), field: field?.index ?? 0,
-                           atEnd: field?.atEnd ?? noteCursor.atEnd(of: note),
+                           atEnd: field?.atEnd ?? noteAtEnd,
                            offset: field.flatMap { $0.last ? nil : max(0, cardHeight - max(0, formRoom - $0.foot) - min(cardHeight, limit ?? cardHeight)) },
                            content: field?.height ?? cardHeight, limit: limit)
         // Its shadow may spill out of the scroll view, but only while nothing scrolls (clipped, it is what keeps a long card inside).
@@ -219,10 +221,11 @@ struct DecisionDock: View {
 
     private var replyBox: some View {
         VStack(spacing: 10) {
-            TextField("Tell Claude what to do instead", text: $note, selection: $noteCursor, axis: .vertical)
+            TextField("Tell Claude what to do instead", text: $note, axis: .vertical)
                 .font(.lantern(.callout))
                 .lineLimit(1 ... 5)
                 .focused($noteFocused)
+                .onChange(of: note) { old, new in noteAtEnd = changedAtEnd(from: old, to: new) }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
