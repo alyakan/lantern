@@ -31,6 +31,16 @@ describe("files dropped on the window", () => {
     vi.mocked(shrinkImage).mockReset().mockResolvedValue({ media_type: "image/png", data: "iVBORw0KGgo=" });
   });
 
+  it("are refused out loud, not lost, by a box that can't be typed in", () => {
+    const { rerender } = render(box({ status: "ended" }));
+    act(() => dropper().drop(["/Users/r/plan.pdf"]));
+    expect(said()).toBe("Files can’t be added to this chat right now.");
+    expect(area().value).toBe("");
+    // Said of the chat as it was: gone once it takes them again.
+    rerender(box());
+    expect(said()).toBeNull();
+  });
+
   it("go into the box as their paths, at the caret, quoted when they have spaces", () => {
     render(box());
     fireEvent.change(area(), { target: { value: "what's in" } });

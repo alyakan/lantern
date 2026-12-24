@@ -9,11 +9,11 @@ import { useShortcut } from "../lib/shortcuts";
 import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
 import { waitsForTurnEnd } from "../lib/midTurn";
-import { insertPaths, isPicturePath, onFileDrop, type DropPoint, type DroppedFile, type LateDrop, lateNote } from "../lib/drop";
+import { insertPaths, isPicturePath, notAdded, onFileDrop, type DropPoint, type DroppedFile, type LateDrop, lateNote } from "../lib/drop";
 import { blobOf } from "../lib/sentPictures";
 import { api } from "../api";
 import { PictureViewer } from "./PictureViewer";
-import { disown, unpictured, withTokens, IMAGES_MAX, TOO_MANY, imagesIn, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
+import { disown, unpictured, withTokens, IMAGES_MAX, imagesIn, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
 import { describeCommands, replaceTrigger, sections as menuSections, triggerAt, type MenuCommand } from "../lib/complete";
 import { CompletionMenu, type McpIssue } from "./CompletionMenu";
@@ -111,6 +111,8 @@ interface Props {
     save: (text: string) => void;
     images?: Record<number, PastedImage>;
     saveImages?: (images: Record<number, PastedImage>) => void;
+    /** A picture is open large from this box, or has been shut: the box stays meanwhile. */
+    viewing?: (open: boolean) => void;
     /** Changes the chat's count of pictures on their way by `delta`, and returns it: kept outside the box, which can go. */
     adding?: (delta: number) => number;
     /** Hands what finished after this box had gone to the chat's box, or its draft when none is on screen. */
@@ -137,6 +139,9 @@ interface Props {
   /** A new Claude chat's account, when accounts have been added (Settings → Accounts). */
   accounts?: { list: Account[]; chosen: string; onChoose: (id: string) => void; /** The chat has been going: moving it restarts it on the same conversation. */ started?: boolean; /** Its threads, which go with it. */ threads?: number; /** They are on their way to the account chosen last. */ moving?: boolean };
 }
+
+/** Said of a drop on a box that can't be typed in (the chat isn't running). */
+const NO_FILES = "Files can’t be added to this chat right now.";
 
 export function MessageInput({ todos = [], status, waiting = false, idlePlaceholder, sendAndNext, onSend, onStop, onCancelStart, onRun, permissions, workflow, flavour = null, onPermissionsChange, onWorkflowChange, holdsAgents, model, branch, hero, folder, onOpenFolder, sessions, folders, models, usage, queue, commands: allCommands = [], skillIndex: allSkills, findFiles, mcpIssues: allIssues, onOpenSettings, draft, effort: allEffort, preset: allPreset, update, history, provider, providers, accounts, pendingSwitch, above, holds = false }: Props) {
   const caps = capabilitiesOf(provider);
@@ -227,6 +232,13 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   const missing = terminal ? [] : [...new Set(text.match(/\[Image #\d+\]/g) ?? [])].filter((token) => imagesIn(token, images.current).length === 0);
   // The one opened large, by its place in the row.
   const [viewing, setViewing] = useState<number | null>(null);
+  // While it is, the box stays: a request coming in takes its place only once the picture is shut.
+  const looking = viewing !== null;
+  useLayoutEffect(() => {
+    if (!looking) return;
+    draft?.viewing?.(true);
+    return () => draft?.viewing?.(false);
+  }, [looking]);
   const thumbnails = useRef<HTMLUListElement>(null);
   // Kept for a picture that is still being shrunk: its number must be none of those waiting to be sent or read.
   const waitingPictures = useRef(keptPictures);
@@ -245,7 +257,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     countAdding(-taken.length);
     const unreadable = [...also.unreadable, ...taken.filter((_, i) => !ready[i]).map((f) => f.name)];
     const over = also.over || found.length > taken.length;
-    const said = [unreadable.length > 0 ? `Couldn’t read ${unreadable.join(" and ")}.` : "", over ? TOO_MANY : ""].filter(Boolean).join(" ");
+    const said = notAdded(unreadable, over);
     const shrunk = ready.filter((image): image is PastedImage => !!image);
     // The box went meanwhile (another chat, or this one drawn again): it writes nothing, and its own chat takes them.
     if (!mounted.current) return draft?.add?.({ paths: also.paths, pictures: shrunk, ...(said ? { note: said } : {}) });
@@ -517,7 +529,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     );
   };
   dropInto.current = (paths) => {
-    if (!canType) return;
+    if (!canType) return setNote(NO_FILES);
     setNote(null);
     // Pictures go in as pictures; any other file as its path.
     if (terminal || caps.supports_images === false || !paths.some(isPicturePath)) return insert.current(paths);
@@ -540,6 +552,9 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
         },
       );
   };
+  useEffect(() => {
+    if (canType) setNote((now) => (now === NO_FILES ? null : now));
+  }, [canType]);
   // With two boxes on screen, a drop is for the pane it lands on (else the one with the keys), and only that box asks the
   // Mac for the pictures.
   useEffect(() => {
@@ -882,7 +897,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
         <div className="composer-footer">
           {(attached.length > IMAGES_MAX || missing.length > 0 || (note && !terminal)) && (
             <span className="composer-note" role="status">
-              {attached.length > IMAGES_MAX ? `A message carries ${IMAGES_MAX} pictures at most` : missing.length > 0 ? `The picture for ${missing.join(" and ")} wasn't kept. Add it again.` : note}
+              {attached.length > IMAGES_MAX ? `${IMAGES_MAX} pictures at most. Remove ${attached.length - IMAGES_MAX} to send.` : missing.length > 0 ? `The picture for ${missing.join(" and ")} wasn't kept. Add it again.` : note}
             </span>
           )}
           {!terminal && providers && providers.options.length > 1 && <ProviderPicker options={providers.options} chosen={providers.chosen} onChoose={providers.onChoose} disabled={busy} />}

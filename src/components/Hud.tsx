@@ -1,6 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactElement } from "react";
 import { HudCheckIcon, HudFailIcon, HudStopIcon, WaitIcon } from "./icons";
 import { whenFocused } from "../lib/windowFocus";
+import { somethingOver } from "../lib/pane";
 import { playChime, setChime, useChimeOn } from "../lib/chime";
 
 export type HudKind = "finished" | "stopped" | "failed" | "waiting" | "warning";
@@ -42,17 +43,19 @@ export function Hud({ event, onOpenChat }: { event: HudEvent | null; onOpenChat?
       if (event.chat) playChime(event.kind === "finished" ? "good" : "attention");
     });
   }, [event?.key, event === null]);
-  // Esc dismisses it, unless you're typing or a menu is open (Esc is theirs then).
+  // Esc dismisses it, unless you're typing or something is open over the page (Esc is theirs then). Heard on the way down,
+  // so that press is the toast's alone and answers no request waiting behind it (see lib/pane.ts).
   useEffect(() => {
     if (!shown) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const el = document.activeElement;
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || document.querySelector(".menu, [role='dialog']")) return;
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || somethingOver()) return;
+      e.preventDefault();
       setShown(null);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [shown]);
   if (!shown) return null;
 

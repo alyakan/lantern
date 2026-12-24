@@ -214,6 +214,18 @@ describe("a picture pasted into the box", () => {
     expect(sendAndNext).toHaveBeenCalledWith("[Image #1]", { 1: shot });
   });
 
+  it("says why Send is grey with more pictures than a message carries, and how many to remove", () => {
+    // An edited or a returned message brings its pictures to a box that already holds some.
+    render(box({ draft: { initial: "look", save: () => {}, images: { 1: shot, 2: shot, 3: shot, 4: shot, 5: shot, 6: shot }, saveImages: () => {} } }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(said()).toBe("4 pictures at most. Remove 2 to send.");
+    fireEvent.click(screen.getByRole("button", { name: "Remove picture 1" }));
+    expect(said()).toBe("4 pictures at most. Remove 1 to send.");
+    fireEvent.click(screen.getByRole("button", { name: "Remove picture 1" }));
+    expect(said()).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  });
+
   it("says so when the text names a picture that isn't there, as after a restart that lost it", () => {
     render(box({ draft: { initial: "look [Image #1]", save: () => {} } }));
     expect(screen.getByRole("status").textContent).toBe("The picture for [Image #1] wasn't kept. Add it again.");

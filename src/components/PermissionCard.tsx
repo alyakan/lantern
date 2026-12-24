@@ -11,7 +11,7 @@ import { KNOBS_TOOL, VARIATIONS_TOOL } from "../lib/shape";
 import { VariationsCard } from "./VariationsCard";
 import { KnobsCard } from "./KnobsCard";
 import { useRequestCopy } from "./CardCopy";
-import { PaneContext, useInKeyPane } from "../lib/pane";
+import { PaneContext, somethingOver, useInKeyPane } from "../lib/pane";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 
@@ -32,7 +32,7 @@ function allowChord(e: KeyboardEvent): boolean {
   if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t as HTMLElement | null)?.isContentEditable) return false;
   // Only from the page, the card itself or the chat: the places Escape denies from (ChatView).
   if (t && t !== document.body && !t.closest(".permission-dock, .chat-wrap")) return false;
-  return !document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"]');
+  return !somethingOver();
 }
 
 /**

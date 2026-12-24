@@ -65,6 +65,12 @@ const type = (pane: HTMLElement, text: string) => {
 };
 const request = (id: string, command: string) => ({ kind: "permission_requested", request_id: id, tool_name: "Bash", input: { command } });
 const asks = () => within(main()).queryByRole("region", { name: "A thread needs you" });
+/** Long enough for a request to have been seen: an Escape pressed sooner was on its way before it, and denies nothing. */
+const seen = async () => {
+  // Drawn first (events are drawn a frame at a time, and `act` holds the drawing until it ends), then left up.
+  await act(() => new Promise((r) => setTimeout(r, 60)));
+  await act(() => new Promise((r) => setTimeout(r, ALLOW_ARRIVE_MS + 50)));
+};
 
 async function openThread(name = "Login form") {
   const row = async () => screen.queryByRole("button", { name: `Open ${name}` });
@@ -218,6 +224,7 @@ describe("a thread open beside its chat", () => {
     const later = () => act(() => new Promise((r) => setTimeout(r, 60)));
     await emit(lead, request("perm-lead", "npm run lint"));
     await within(main()).findByRole("button", { name: "Allow" });
+    await seen();
     const denied = () => sent("respond_permission").map((a) => [a.slot, a.requestId, a.allow]);
     const escape = (repeat = false) => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape", repeat });
 
@@ -252,6 +259,7 @@ describe("a thread open beside its chat", () => {
     const lead = slotOf("c0ffee");
     await emit(lead, request("perm-lead", "npm run lint"));
     await within(main()).findByRole("button", { name: "Allow" });
+    await seen();
     act(() => box(side()!).focus());
     fireEvent.keyDown(box(side()!), { key: "Escape" });
     await waitFor(() => expect(side()).toBeNull());
@@ -655,6 +663,7 @@ describe("pictures with a thread open beside its chat", () => {
     await waitFor(() => expect(shown(main())).toHaveLength(1));
     await emit(lead, request("perm-lead", "npm run lint"));
     await within(main()).findByRole("button", { name: "Allow" });
+    await seen();
     const viewer = () => document.querySelector("dialog.picture-viewer");
     fireEvent.click(shown(main())[0]);
     await waitFor(() => expect(viewer()).not.toBeNull());
@@ -672,12 +681,154 @@ describe("pictures with a thread open beside its chat", () => {
     expect(sent("respond_permission")).toMatchObject([{ slot: lead, requestId: "perm-lead" }]);
   });
 
+  it("denies nothing on a second press after Escape shut a picture's menu", async () => {
+    const { sent, drop, emit, lead } = await opened();
+    await drop(100, "chat.png");
+    type(main(), "look at this");
+    await waitFor(() => expect(shown(main())).toHaveLength(1));
+    await emit(lead, request("perm-lead", "npm run lint"));
+    await within(main()).findByRole("button", { name: "Allow" });
+    await seen();
+    fireEvent.contextMenu(shown(main())[0]);
+    fireEvent.keyDown(await screen.findByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
+  });
+
+  it.each([
+    ["the chat", 100, () => main(), "c0ffee"],
+    ["its thread", 900, () => side()!, "9b7e01"],
+  ])("keeps a picture open from %s's box when a request takes the box's place", async (_, x, pane, chat) => {
+    const { sent, drop, emit, slotOf } = await opened();
+    await drop(x, "waiting.png");
+    const viewer = () => document.querySelector("dialog.picture-viewer");
+    fireEvent.click(within(pane()).getByRole("button", { name: "Open picture 1" }));
+    await waitFor(() => expect(viewer()).not.toBeNull());
+    await emit(slotOf(chat), request("perm-1", "npm run lint"));
+    await seen();
+    expect(viewer()).not.toBeNull();
+    fireEvent.keyDown(viewer()!, { key: "Escape" });
+    await waitFor(() => expect(viewer()).toBeNull());
+    // Now the request has the box's place, and that press was the picture's.
+    await within(pane()).findByRole("button", { name: "Allow" });
+    expect(pane().querySelector(".composer-box")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
+  });
+
+  it("gives a request its moment when it comes into sight, from behind a picture or the side panel", async () => {
+    const { sent, drop, emit, lead } = await opened();
+    await drop(100, "waiting.png");
+    const viewer = () => document.querySelector<HTMLElement>("dialog.picture-viewer");
+    fireEvent.click(within(main()).getByRole("button", { name: "Open picture 1" }));
+    await waitFor(() => expect(viewer()).not.toBeNull());
+    await emit(lead, request("perm-lead", "npm run lint"));
+    await seen();
+    // Shut with the pointer, and Escape pressed at once.
+    const press = (button: HTMLElement) => {
+      fireEvent.pointerDown(button);
+      fireEvent.click(button);
+    };
+    const escape = () => {
+      fireEvent.pointerDown(main());
+      act(() => (document.activeElement as HTMLElement | null)?.blur());
+      fireEvent.keyDown(document.body, { key: "Escape" });
+    };
+    press(within(viewer()!).getByRole("button", { name: "Close" }));
+    await within(main()).findByRole("button", { name: "Allow" });
+    escape();
+    expect(sent("respond_permission")).toEqual([]);
+
+    await seen();
+    press(screen.getByRole("button", { name: "Full width" }));
+    await seen();
+    press(screen.getByRole("button", { name: "Show the chat again" }));
+    escape();
+    expect(sent("respond_permission")).toEqual([]);
+
+    await seen();
+    escape();
+    await waitFor(() => expect(sent("respond_permission")).toMatchObject([{ slot: lead, requestId: "perm-lead" }]));
+  });
+
+  const dropFile = (x: number, path: string) => act(async () => void (await (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("tauri://drag-drop", { paths: [path], position: { x, y: 10 } })));
+
+  it.each([
+    ["the chat", 100, () => main(), () => side()!, "c0ffee"],
+    ["its thread", 900, () => side()!, () => main(), "9b7e01"],
+  ])("keeps what is dropped on %s while a request stands where its box is, and says so", async (_, x, pane, other, chat) => {
+    const { sent, drop, emit, slotOf } = await opened();
+    fireEvent.focus(window);
+    await emit(slotOf(chat), request("perm-1", "npm run lint"));
+    await within(pane()).findByRole("button", { name: "Allow" });
+    await seen();
+    await drop(x, "waiting.png");
+    expect(await screen.findByText(/It’s in the message box once you’ve answered/)).toBeTruthy();
+    // Escape while that is said puts it away, and is no answer to the request.
+    fireEvent.pointerDown(pane());
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
+    await dropFile(x, "/Users/r/notes.txt");
+    fireEvent.click(within(pane()).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(box(pane())).not.toBeNull());
+    expect([held(pane()), held(other())]).toEqual([1, 0]);
+    expect(box(pane()).value).toContain("/Users/r/notes.txt");
+    expect(box(other()).value).toBe("");
+  });
+
+  it("keeps what is dropped on the panel at full width for the chat it hides, and says so", async () => {
+    const { drop } = await opened();
+    fireEvent.focus(window);
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(side()).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Full width" }));
+    await drop(900, "behind.png");
+    expect(await screen.findByText("Added to your message. It’s in the chat behind the panel.")).toBeTruthy();
+    expect(held(main())).toBe(1);
+  });
+
   it("puts a picture pasted into a pane in that pane's box", async () => {
     await opened();
     const file = new File(["x"], "pasted.png", { type: "image/png" });
     await act(async () => void fireEvent.paste(box(side()!), { clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => file }], files: [file], types: ["Files"], getData: () => "" } }));
     await waitFor(() => expect(held(side()!)).toBe(1));
     expect(held(main())).toBe(0);
+  });
+
+  it("leaves the keys where you went while an edited message's pictures were read back", async () => {
+    const { sent, drop, emit, own } = await opened();
+    await drop(900, "thread.png");
+    type(side()!, "what is wrong here?");
+    await waitFor(() => expect(sent("send_message")).toHaveLength(1));
+    await emit(own, { kind: "text_delta", parent: null, block_id: "picture-reply", text: "The button is off." });
+    await emit(own, { kind: "turn_done", is_error: false, result: "ok", cost_usd: null, duration_ms: 100, auth_hint: false, denied: 0, context_window: null });
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    const all = await within(side()!).findAllByRole("button", { name: "Edit" });
+    const edit = all[all.length - 1];
+    act(() => edit.focus());
+    fireEvent.click(edit);
+    // Gone to the other chat before the pictures are back.
+    act(() => box(main()).focus());
+    await waitFor(() => expect(box(side()!).value).toBe("what is wrong here?"));
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(document.activeElement).toBe(box(main()));
+  });
+
+  it("puts the keys in the box an edited message went back to", async () => {
+    const { sent, emit, own } = await opened();
+    type(side()!, "shorter, please");
+    await waitFor(() => expect(sent("send_message")).toHaveLength(1));
+    await emit(own, { kind: "text_delta", parent: null, block_id: "plain-reply", text: "Done." });
+    await emit(own, { kind: "turn_done", is_error: false, result: "ok", cost_usd: null, duration_ms: 100, auth_hint: false, denied: 0, context_window: null });
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    const all = await within(side()!).findAllByRole("button", { name: "Edit" });
+    const edit = all[all.length - 1];
+    act(() => edit.focus());
+    fireEvent.click(edit);
+    await waitFor(() => expect(box(side()!).value).toBe("shorter, please"));
+    expect(document.activeElement).toBe(box(side()!));
   });
 
   it("regenerates a thread's answer with its picture, in the thread", async () => {

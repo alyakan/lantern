@@ -11,6 +11,9 @@ const paneOf = (at: EventTarget | null): Pane | null => {
   return found;
 };
 
+/** What lies over the page and has the keys that answer a request to itself while it is there: a window, a menu, a pop-up. */
+export const somethingOver = () => !!document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], .menu, .always-menu');
+
 let workedIn: Pane = "main";
 // Which pane has the keys, said on the page for the styles to show it (styles.css). Never read back from there.
 const mark = () => {
@@ -26,18 +29,25 @@ if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", note, true);
   window.addEventListener("focusin", note, true);
   window.addEventListener("focusout", () => setTimeout(mark), true);
-  // Anything else done since that Escape: the next one is meant.
+  // An Escape that had something else to do is no answer to a request, and nor is one pressed after it: a second press may
+  // already be on its way. Anything else done since, and the next one is meant.
   window.addEventListener("pointerdown", () => (escaped = false), true);
-  window.addEventListener("keydown", (e) => e.key !== "Escape" && (escaped = false), true);
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key !== "Escape") escaped = false;
+      // Something is over the page: the press is its. Asked on the way down, before anything has closed.
+      else if (somethingOver()) escaped = true;
+    },
+    true,
+  );
+  // Or something answered it on the way (a recalled prompt taken back, a thread left), and said so.
+  window.addEventListener("keydown", (e) => e.key === "Escape" && e.defaultPrevented && (escaped = true));
 }
 
-// Escape took the keys out of a thread, or shut a picture held over the chat. A second press may already be on its way,
-// and it is no answer to what the chat it lands in is asking.
 let escaped = false;
-export const leftByEscape = () => {
-  escaped = true;
-};
-export const stillLeaving = () => escaped;
+/** Escape was last used for something else: see the listeners above. */
+export const escapeSpent = () => escaped;
 
 /**
  * The keys go to that pane: its box, or the request standing where the box was. The request itself takes them, never one of
