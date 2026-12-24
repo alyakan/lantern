@@ -271,7 +271,8 @@ fn named_in(said: &[UiEvent], into: Held, id: &str) -> Option<Vec<Option<RemoteI
     };
     let (mut all, mut mine, mut last) = (0, None, 0);
     for other in into.merged? {
-        let (at, images) = saved(&other)?;
+        // One the saved events don't know (a task notification, say) counts as none: if it brought any, the sum won't fit.
+        let Some((at, images)) = saved(&other) else { continue };
         // Pictures listed in another order than they were sent can't be told apart by place: none is given.
         if images > 0 {
             if at < last {
@@ -730,7 +731,7 @@ mod tests {
 
     #[test]
     fn named_photos_are_given_only_when_the_counts_add_up() {
-        // One named has a count Lantern doesn't know.
+        // One Lantern doesn't know brought a picture: the counts fall short.
         let (_dir, file) = merged(SECOND, json!([FIRST, NOTICE]), &[&[1], &[4], &[2]]);
         assert_eq!(gets(&file, &[sent(FIRST, 1), sent(SECOND, 1), turn_done()], true, FIRST, 1), Ok(vec![None]));
         // The record holds more than the counts say.
@@ -738,6 +739,17 @@ mod tests {
         assert_eq!(gets(&file, &[sent(FIRST, 1), sent(SECOND, 1), turn_done()], true, FIRST, 1), Ok(vec![None]));
         // Saved events that don't have the message asked about may only not have been read: asked again.
         assert!(gets(&file, &[], true, FIRST, 1).is_err());
+    }
+
+    /// A task notification queued with the photos is listed too, and brings none.
+    #[test]
+    fn an_id_lantern_doesnt_know_counts_as_no_pictures_when_the_counts_still_fit() {
+        for (others, each) in [(json!([NOTICE, FIRST]), [&[][..], &[1], &[2]]), (json!([FIRST, NOTICE]), [&[1][..], &[], &[2]])] {
+            let (_dir, file) = merged(SECOND, others, &each);
+            let said = [sent(FIRST, 1), sent(SECOND, 1), turn_done()];
+            assert_eq!(gets(&file, &said, true, FIRST, 1), Ok(pngs(&[1])));
+            assert_eq!(gets(&file, &said, true, SECOND, 1), Ok(pngs(&[2])));
+        }
     }
 
     /// Which pictures are whose rests on the list being in the order they were sent: otherwise nothing is given.
