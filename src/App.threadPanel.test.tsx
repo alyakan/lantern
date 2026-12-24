@@ -11,6 +11,8 @@ configure({ asyncUtilTimeout: 20_000 });
 vi.mock("./monaco", () => ({ LIGHT_THEME: "lantern-light", DARK_THEME: "lantern-dark", addProjectLibs: () => () => {} }));
 vi.mock("@monaco-editor/react", () => ({ default: () => null, Editor: () => null, DiffEditor: () => null, loader: { config: () => {} } }));
 vi.mock("./components/FullDiff", () => ({ default: () => null }));
+// (There is no canvas here to shrink a picture with.)
+vi.mock("./lib/images", async (actual) => ({ ...(await actual<typeof import("./lib/images")>()), shrinkImage: async () => ({ media_type: "image/png", data: "iVBORw0KGgo=" }) }));
 
 const FOLDER = "/Users/you/projects/acme-api";
 const thread = (sessionId: string, title: string): SavedChat => ({
@@ -562,5 +564,100 @@ describe("the edges of a thread open beside its chat", () => {
     fireEvent.click(open);
     await waitFor(() => expect(box(main()).placeholder).not.toMatch(/coordinator/i));
     expect(side()).toBeNull();
+  });
+});
+
+describe("pictures with a thread open beside its chat", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    clearMocks();
+    localStorage.clear();
+    localStorage.setItem("settings.lastFolder", JSON.stringify(FOLDER));
+    localStorage.setItem("session.openChats", JSON.stringify(saved));
+  });
+
+  const PICTURE = { media_type: "image/png", data: "iVBORw0KGgo=" };
+
+  /** The app with the thread open, and a way to drop a picture on either pane. */
+  async function opened() {
+    const app = await launch();
+    let dropped: Args[] = [];
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Args, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    internals.invoke = async (cmd, args = {}, options) => (cmd === "take_dropped_pictures" ? dropped : answer(cmd, args, options));
+    await openThread();
+    await waitFor(() => expect(app.slotOf("9b7e01")).toBeTruthy());
+    // The chat is left of 500, the thread right of it.
+    document.elementFromPoint = (x: number) => (x < 500 ? main() : side());
+    const drop = async (x: number, name: string) => {
+      dropped = [{ path: `/Users/r/${name}`, name, kind: "picture", ...PICTURE }];
+      await act(async () => void (await (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("tauri://drag-drop", { paths: [`/Users/r/${name}`], position: { x, y: 10 } })));
+      await act(() => new Promise((r) => setTimeout(r, 60)));
+    };
+    return { ...app, drop, lead: app.slotOf("c0ffee"), own: app.slotOf("9b7e01") };
+  }
+  const held = (pane: HTMLElement) => within(pane).queryAllByRole("button", { name: /^Open picture \d+$/ }).length;
+  const shown = (pane: HTMLElement) => within(pane).queryAllByRole("button", { name: /^Open picture \d+ of \d+$/ });
+
+  it("keeps a picture dropped on a pane in that pane's box, and sends it with that chat's message", async () => {
+    const { sent, drop, lead, own } = await opened();
+    await drop(900, "thread.png");
+    expect([held(main()), held(side()!)]).toEqual([0, 1]);
+    await drop(100, "chat.png");
+    expect([held(main()), held(side()!)]).toEqual([1, 1]);
+
+    type(side()!, "look at this");
+    await waitFor(() => expect(sent("send_message")).toHaveLength(1));
+    expect(sent("send_message")[0]).toMatchObject({ slot: own, images: [PICTURE] });
+    expect([held(main()), held(side()!)]).toEqual([1, 0]);
+    await waitFor(() => expect(shown(side()!)).toHaveLength(1));
+    expect(shown(main())).toHaveLength(0);
+
+    type(main(), "and at this");
+    await waitFor(() => expect(sent("send_message")).toHaveLength(2));
+    expect(sent("send_message")[1]).toMatchObject({ slot: lead, images: [PICTURE] });
+  });
+
+  it("keeps the thread's pictures for it while its box is off screen", async () => {
+    const { drop } = await opened();
+    await drop(900, "thread.png");
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(side()).toBeNull());
+    expect(held(main())).toBe(0);
+    await openThread();
+    expect([held(main()), held(side()!)]).toEqual([0, 1]);
+  });
+
+  it("closes only the picture on Escape, when it was opened from the thread", async () => {
+    const { sent, drop, emit, lead } = await opened();
+    await drop(900, "thread.png");
+    type(side()!, "look at this");
+    await waitFor(() => expect(shown(side()!)).toHaveLength(1));
+    await emit(lead, request("perm-lead", "npm run lint"));
+    await within(main()).findByRole("button", { name: "Allow" });
+    const viewer = () => document.querySelector("dialog.picture-viewer");
+    fireEvent.click(shown(side()!)[0]);
+    await waitFor(() => expect(viewer()).not.toBeNull());
+    // Even were the keyboard left in the thread's empty box, Escape is the picture's.
+    fireEvent.keyDown(box(side()!), { key: "Escape" });
+    expect(side()).not.toBeNull();
+    fireEvent.keyDown(viewer()!, { key: "Escape" });
+    await waitFor(() => expect(viewer()).toBeNull());
+    expect(side()).not.toBeNull();
+    expect(sent("respond_permission")).toEqual([]);
+    expect(sent("interrupt")).toEqual([]);
+  });
+
+  it("regenerates a thread's answer with its picture, in the thread", async () => {
+    const { sent, drop, emit, own } = await opened();
+    await drop(900, "thread.png");
+    type(side()!, "what is wrong here?");
+    await waitFor(() => expect(sent("send_message")).toHaveLength(1));
+    await emit(own, { kind: "text_delta", parent: null, block_id: "picture-reply", text: "The button is off." });
+    await emit(own, { kind: "turn_done", is_error: false, result: "ok", cost_usd: null, duration_ms: 100, auth_hint: false, denied: 0, context_window: null });
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    fireEvent.click(await within(side()!).findByRole("button", { name: /^Regenerate/ }));
+    await waitFor(() => expect(sent("send_message")).toHaveLength(2));
+    expect(sent("send_message")[1]).toMatchObject({ slot: own, images: [PICTURE] });
   });
 });

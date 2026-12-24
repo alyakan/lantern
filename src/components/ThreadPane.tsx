@@ -144,6 +144,8 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
     const t = e.target as HTMLTextAreaElement;
     // With its story open, Escape is the story's.
     if (about || e.key !== "Escape" || e.repeat || e.defaultPrevented) return;
+    // A picture open large, or any other window over this one, has this Escape.
+    if (document.querySelector("dialog[open]")) return;
     const emptyBox = t.tagName === "TEXTAREA" && !!t.closest(".composer-box") && t.value === "";
     // Not from a field, nor with something open over the card: that Escape is theirs.
     const request = !!t.closest(".question-dock-wrap") && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"], .always-menu');
