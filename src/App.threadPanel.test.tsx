@@ -680,6 +680,40 @@ describe("pictures with a thread open beside its chat", () => {
     expect(held(main())).toBe(0);
   });
 
+  it("leaves the keys where you went while an edited message's pictures were read back", async () => {
+    const { sent, drop, emit, own } = await opened();
+    await drop(900, "thread.png");
+    type(side()!, "what is wrong here?");
+    await waitFor(() => expect(sent("send_message")).toHaveLength(1));
+    await emit(own, { kind: "text_delta", parent: null, block_id: "picture-reply", text: "The button is off." });
+    await emit(own, { kind: "turn_done", is_error: false, result: "ok", cost_usd: null, duration_ms: 100, auth_hint: false, denied: 0, context_window: null });
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    const all = await within(side()!).findAllByRole("button", { name: "Edit" });
+    const edit = all[all.length - 1];
+    act(() => edit.focus());
+    fireEvent.click(edit);
+    // Gone to the other chat before the pictures are back.
+    act(() => box(main()).focus());
+    await waitFor(() => expect(box(side()!).value).toBe("what is wrong here?"));
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(document.activeElement).toBe(box(main()));
+  });
+
+  it("puts the keys in the box an edited message went back to", async () => {
+    const { sent, emit, own } = await opened();
+    type(side()!, "shorter, please");
+    await waitFor(() => expect(sent("send_message")).toHaveLength(1));
+    await emit(own, { kind: "text_delta", parent: null, block_id: "plain-reply", text: "Done." });
+    await emit(own, { kind: "turn_done", is_error: false, result: "ok", cost_usd: null, duration_ms: 100, auth_hint: false, denied: 0, context_window: null });
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    const all = await within(side()!).findAllByRole("button", { name: "Edit" });
+    const edit = all[all.length - 1];
+    act(() => edit.focus());
+    fireEvent.click(edit);
+    await waitFor(() => expect(box(side()!).value).toBe("shorter, please"));
+    expect(document.activeElement).toBe(box(side()!));
+  });
+
   it("regenerates a thread's answer with its picture, in the thread", async () => {
     const { sent, drop, emit, own } = await opened();
     await drop(900, "thread.png");

@@ -1692,8 +1692,8 @@ export default function App() {
   const editInBox = (draft: string, sent?: SentWith, slot = active) => {
     const put = (text: string) => {
       drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", text);
-      // By the time the pictures are read it may be off screen, and then nothing takes the focus.
-      rebuildBox(slot, paneOnScreen(slot));
+      // By the time the pictures are read, the user may be in the other pane, or the chat off screen.
+      refill(slot);
     };
     if (!sent) return put(draft);
     reread(
