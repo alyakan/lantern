@@ -136,6 +136,35 @@
             return preparePhoto(image)
         }
 
+        /// A chat with `count` made-up photos you sent, and a question waiting, which docks where the box is (`-at sent-photos`
+        /// shows four). A row wider than the screen takes the whole page with it, the docked question too.
+        static func sentPhotos(_ count: Int) -> ChatView {
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            let colors: [UIColor] = [.systemOrange, .systemTeal, .systemIndigo, .systemGreen]
+            var mine = UserItem(id: "u1", text: "Which of these should the header use?", at: now - 60000, sentBy: nil)
+            mine.thumbs = (0 ..< count).compactMap { samplePhoto(colors[$0 % colors.count])?.uri }
+            mine.images = mine.thumbs.count
+            func option(_ label: String, _ description: String) -> JSONValue {
+                .object(["label": .string(label), "description": .string(description)])
+            }
+            var view = ChatView()
+            view.loaded = true
+            view.items = [
+                .assistant(AssistantItem(id: "a0", text: "Send me the screens and I will compare them with the design.", streaming: false)),
+                .user(mine),
+                .assistant(AssistantItem(id: "a1", text: "I have looked at all of them, and they differ in the header.", streaming: false)),
+                .prompt(PromptItem(id: "q1", toolName: "AskUserQuestion", input: .object(["questions": .array([.object([
+                    "question": .string("Which header should the chat screen use?"), "header": .string("Header"), "multiSelect": .bool(false),
+                    "options": .array([
+                        option("The large title", "The chat's name on its own line, with the project under it."),
+                        option("The compact one", "Name and project on one line, so more of the chat shows."),
+                        option("Neither yet", "Keep what is there and look again after the release."),
+                    ]),
+                ])])]), state: .open, by: nil)),
+            ]
+            return view
+        }
+
         /// A long paste of your own: the whole log, which the chat draws as a card that opens all of it.
         static let samplePaste = """
         Here is the whole log from this morning, so you can see what the phone did while I was away:
@@ -321,6 +350,32 @@
             providers: [RemoteProvider(auto: true, id: "claude", name: "Claude", presets: true), RemoteProvider(auto: false, id: "codex", name: "Codex", presets: false)],
             runs: [RemoteProjectRun(folder: nil, model: "Opus 5.5", provider: "claude")]
         )
+
+        /// New chat's choices, as many as a Mac in daily use lists: six agents, nine Claude models, three accounts, four presets.
+        /// `-at …-few`: two agents and three models; `…-other`: a project that runs on Antigravity; `…-old`: an older Mac, with
+        /// presets only.
+        static var newChatControls: Controls {
+            var made = controls
+            let at = at ?? ""
+            if at.hasSuffix("-old") { return Controls(allowAuto: true, presets: controls.presets) }
+            if at.hasSuffix("-few") { return made }
+            let all = ["low", "medium", "high", "xhigh", "max"]
+            made.accounts = [RemoteAccount(id: "work", name: "Work"), RemoteAccount(id: "personal", name: "Personal")]
+            made.providers? += [("gemini", "Gemini"), ("antigravity", "Antigravity"), ("gateway:deepseek", "DeepSeek"), ("gateway:llama", "llama.cpp")]
+                .map { RemoteProvider(auto: false, id: $0.0, name: $0.1, presets: false) }
+            made.models = [
+                RemoteModels(models: ["opus-5-6", "sonnet-5-6", "haiku-5-5", "fable-5-2", "opus-5-5", "sonnet-5-5", "opus-4-6", "opus-4-5", "sonnet-4-5"].map { id in
+                    let words = id.split(separator: "-")
+                    return RemoteModel(effortLevels: words[0] == "haiku" ? [] : all, name: "\(words[0].capitalized) \(words[1]).\(words[2])", value: "claude-\(id)")
+                } + (at.hasSuffix("-long") ? [RemoteModel(effortLevels: all, name: "Opus 5.6 (1M context)", value: "claude-opus-5-6-1m")] : []), provider: "claude"),
+                RemoteModels(models: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"].map { RemoteModel(effortLevels: ["low", "medium", "high"], name: $0, value: $0) }, provider: "codex"),
+                RemoteModels(models: ["gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen", "gemini-3.8-flash"].map { RemoteModel(effortLevels: [], name: $0, value: $0) }, provider: "antigravity"),
+            ]
+            made.presets += [RemotePreset(id: "balanced", name: "Balanced", summary: "Sonnet 5.6 · Opus advisor"), RemotePreset(id: "light", name: "Light", summary: "Haiku 5.5 for everything")]
+            made.runs = at.contains("-other") ? [RemoteProjectRun(folder: nil, model: "gemini-4-neon", provider: "antigravity")]
+                : [RemoteProjectRun(effort: "high", folder: nil, model: "Opus 5.6", provider: "claude")]
+            return made
+        }
 
         /// What the made-up chat's provider can do.
         static var configuration: ConversationConfiguration { ConversationConfiguration(
@@ -865,6 +920,7 @@
         }
         var v = ChatView()
         v.loaded = true
+        if Fixture.requested == .chat, Fixture.at == "sent-photos" { return Fixture.sentPhotos(4) }
         // `-at paste`: your own long message in the chat, as a card that opens all of it.
         if Fixture.requested == .chat, Fixture.at == "paste" {
             v.items = [

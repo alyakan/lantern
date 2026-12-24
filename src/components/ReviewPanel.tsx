@@ -43,7 +43,7 @@ import { useTabOverflow } from "../lib/useTabOverflow";
 import { commentsMessage, type CommentControls } from "../lib/diffComments";
 import { CommentBar } from "./DiffComments";
 import { matchChanged, type PageFindings, type Verdict } from "../lib/review";
-import type { ThreadsView } from "../lib/threads";
+import { needsCount, type ThreadsView } from "../lib/threads";
 import type { ThreadSuggestion } from "../types";
 import { SuggestedTab, ThreadsTab } from "./ThreadsPane";
 
@@ -285,7 +285,7 @@ export function ReviewPanel(props: Props) {
   const strip = base.includes(tab) ? base : [...base, tab];
   // The tab whose panel shows: none of these while a coordinator's own tab is open.
   const shownTab: Tab | null = coordTab ? null : tab;
-  const waiting = coord?.view?.counts.waiting ?? 0;
+  const waiting = coord?.view ? needsCount(coord.view) : 0;
   // In a narrow pane the tabs that don't fit go into the ⋯ menu, whole; the open one always shows.
   const tabRow = useRef<HTMLDivElement>(null);
   const away = useTabOverflow(tabRow, coordTab ?? tab);

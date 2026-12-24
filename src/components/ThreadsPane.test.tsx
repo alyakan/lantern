@@ -23,7 +23,7 @@ const TITLES: Record<ThreadGroupKey, string> = { waiting: "Waiting on you", read
 const viewOf = (groups: Partial<Record<ThreadGroupKey, ThreadRow[]>>): ThreadsView => ({
   lead: "lead",
   groups: (Object.keys(TITLES) as ThreadGroupKey[]).filter((k) => groups[k]?.length).map((k) => ({ key: k, title: TITLES[k], rows: groups[k]! })),
-  counts: { total: 4, waiting: 1, ready: 1, working: 1, resolved: 1 },
+  counts: { total: (["waiting", "ready", "working", "idle"] as const).reduce((n, k) => n + (groups[k]?.length ?? 0), 0), waiting: groups.waiting?.length ?? 0, ready: groups.ready?.length ?? 0, working: groups.working?.length ?? 0, resolved: groups.resolved?.length ?? 0 },
 });
 
 const login = row("w1", "Login form", { status: "waiting", asks: "Remember the email?", askKind: "question" });
@@ -67,11 +67,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("a coordinator's Threads tab", () => {
-  it("groups the threads, each row with at most one plain line under its name", () => {
+  it("says where things stand, then the threads by what they need, each with at most one plain line", () => {
     show();
-    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Waiting on you1", "Ready to merge1", "Working1", "Idle1", "Resolved1"]);
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["2 need you, 1 working", "Finished", "Resolved1"]);
+    expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["Login form", "API docs", "Sync layer", "Insights tab"]);
     expect(card("Login form")).toHaveTextContent("Remember the email?");
-    expect(card("Sync layer")).toHaveTextContent("Editing store.ts · 3 steps");
+    expect(card("Sync layer")).toHaveTextContent("Editing store.ts");
     expect(card("Insights tab")).toHaveTextContent("Built the chart.");
     expect(card("Insights tab")).not.toHaveTextContent("Report");
     expect(card("API docs")).toHaveTextContent("2 commits · +30 −4");
@@ -314,7 +315,7 @@ describe("a coordinator's Threads tab", () => {
     const parked = row("w7", "Webhooks", { dot: "parked", said: "I started the build.", account });
     const busy = row("w2", "Sync layer", { status: "working", step: { text: "Editing store.ts", count: 3 }, account });
     show({ view: viewOf({ working: [busy], idle: [broke, parked] }) });
-    for (const [name, line] of [["Release notes", "Stopped on an error"], ["Webhooks", "Waiting on a background job"], ["Sync layer", "Editing store.ts · 3 steps"]]) {
+    for (const [name, line] of [["Release notes", "Stopped on an error"], ["Webhooks", "Waiting on a background job"], ["Sync layer", "Editing store.ts"]]) {
       expect(card(name).querySelector(".tp-line")).toHaveTextContent(line);
       expect(card(name)).toHaveTextContent(account.text);
     }
@@ -335,11 +336,72 @@ describe("a coordinator's Threads tab", () => {
     expect(a.approveMerge).toHaveBeenCalledTimes(1);
   });
 
-  it("gives green only to a branch waiting to merge", () => {
-    show();
-    expect(card("API docs").querySelector(".tp-glyph .node-dot")).toHaveClass("ready");
-    expect(card("Insights tab").querySelector(".tp-glyph .node-dot")).toHaveClass("idle");
-    expect(card("Insights tab").querySelector(".tp-glyph .node-dot")).not.toHaveClass("ready");
+  it("marks only a thread at work, with a ring that fills as its checklist does", () => {
+    const counted = row("w8", "Search", { status: "working", dot: "working", step: { text: "Adding tests", count: 9 }, progress: { done: 1, total: 4, current: "Adding tests" } });
+    show({ view: viewOf({ waiting: [login], ready: [docs], working: [sync, counted], idle: [insights] }) });
+    for (const name of ["Login form", "API docs", "Insights tab"]) expect(card(name).querySelector(".tp-glyph")).toBeNull();
+    expect(card("Search")).toHaveTextContent("Adding tests · 2 of 4");
+    expect(card("Search").querySelector(".tp-ring .part")).toHaveAttribute("stroke-dasharray", "0.375 1");
+    expect(card("Search").querySelector(".tp-ring")).not.toHaveClass("turning");
+    expect(card("Sync layer").querySelector(".tp-ring")).toHaveClass("turning");
+  });
+
+  it("shows the newest finished threads and keeps the rest behind Show more", () => {
+    const at = (n: number) => Date.now() - n * 60 * 60_000;
+    // The list has them in the order they started; the last one is the newest.
+    const many = [7, 6, 5, 4, 3, 2, 1].map((n) => row(`f${n}`, `Done ${n}`, { since: at(n) }));
+    const { update } = show({ view: viewOf({ idle: many }) });
+    const names = () => screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"));
+    expect(screen.getByRole("heading", { name: "All quiet" })).toBeInTheDocument();
+    expect(names()).toEqual(["Done 1", "Done 2", "Done 3", "Done 4", "Done 5"]);
+    fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+    expect(names()).toHaveLength(7);
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(names()).toHaveLength(5);
+    // One more is a row, not a button that shows one row.
+    update({ view: viewOf({ idle: many.slice(1) }) });
+    expect(names()).toHaveLength(6);
+    expect(screen.queryByRole("button", { name: /Show/ })).toBeNull();
+  });
+
+  it("comes back from a thread with the same rows open, and starts afresh otherwise", () => {
+    const many = [1, 2, 3, 4, 5, 6, 7].map((n) => row(`f${n}`, `Done ${n}`));
+    const v = viewOf({ idle: many, resolved: [spike] });
+    show({ view: v });
+    fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+    fireEvent.click(screen.getByRole("button", { name: /Resolved/ }));
+    cleanup();
+    show({ view: v, popped: true });
+    expect(screen.getAllByRole("article")).toHaveLength(8);
+    cleanup();
+    show({ view: v });
+    expect(screen.getAllByRole("article")).toHaveLength(5);
+  });
+
+  it("puts the thread that finished last first, however long ago it was asked", () => {
+    const now = Date.now();
+    const long = row("w1", "Long job", { since: now - 3 * 60 * 60_000, active: now - 60_000 });
+    const short = row("w2", "Short job", { since: now - 30 * 60_000, active: now - 20 * 60_000 });
+    show({ view: viewOf({ idle: [short, long] }) });
+    expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["Long job", "Short job"]);
+    expect(card("Long job").querySelector(".tp-age")).toHaveTextContent("1m");
+  });
+
+  it("says a branch waiting to merge is from a thread that stopped on an error", () => {
+    show({ view: viewOf({ ready: [{ ...docs, status: "failed" }] }) });
+    expect(card("API docs")).toHaveTextContent("Stopped on an error · 2 commits");
+    expect(shown("API docs")).toEqual(["Merge into main"]);
+  });
+
+  it("never folds a thread with a problem behind Show more: it is a card, over what is at work", () => {
+    const old = Date.now() - 90 * 24 * 60 * 60_000;
+    const quiet = [1, 2, 3, 4, 5, 6, 7].map((n) => row(`f${n}`, `Done ${n}`, { since: Date.now() }));
+    const broke = row("w6", "Release notes", { status: "failed", since: old });
+    const stuck = row("w7", "Webhooks", { since: old, account: { text: "Still on Work: the move failed.", failed: true } });
+    const lost = row("w8", "Imports", { since: old, space: { cleared: 0, offer: null, aside: "/w/.removing/1" } });
+    show({ view: viewOf({ working: [sync], idle: [...quiet, broke, stuck, lost] }) });
+    expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label")).slice(0, 4)).toEqual(["Release notes", "Webhooks", "Imports", "Sync layer"]);
+    expect(screen.getAllByRole("heading")[0]).toHaveTextContent(/^3 need you, 1 working$/);
   });
 
   it("shows no age on a row with a button, so the button has the row's side to itself", () => {

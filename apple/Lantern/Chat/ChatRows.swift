@@ -126,21 +126,25 @@ struct UserBubble: View {
             }
             // The photos this phone sent with it, above the words.
             if !item.thumbs.isEmpty {
-                HStack(spacing: 6) {
-                    Spacer(minLength: 48)
+                PhotoGrid(side: item.thumbs.count == 1 ? 180 : 96) {
                     ForEach(item.thumbs, id: \.self) { uri in
-                        AsyncImage(url: URL(string: uri)) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
-                            theme.raised
-                        }
-                        .frame(width: item.thumbs.count == 1 ? 180 : 96, height: item.thumbs.count == 1 ? 180 : 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        // The square is the grid's; the picture fills it, and what hangs over is cut off.
+                        theme.raised
+                            .overlay {
+                                AsyncImage(url: URL(string: uri)) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Color.clear
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                 }
                 .opacity(item.sending || item.held ? 0.6 : 1)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(photosLabel(item.thumbs.count))
+                .padding(.leading, 48)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             if !item.text.isEmpty {
                 let sent = sentMessages(item.text)
@@ -266,6 +270,42 @@ struct UserBubble: View {
         .opacity(faint ? 0.6 : 1)
         .accessibilityLabel("Long message, \(piece.size)")
         .accessibilityHint("Opens all of it")
+    }
+}
+
+/// The photos you sent: squares at the right, three in a row, four as two and two. Never wider than the room, whatever the
+/// number and however narrow the screen (the squares get smaller): one row wider than the screen takes the page with it.
+private struct PhotoGrid: Layout {
+    var side: CGFloat
+    var spacing: CGFloat = 6
+
+    private func columns(_ count: Int) -> Int { count == 4 ? 2 : min(count, 3) }
+
+    private func tile(_ count: Int, in width: CGFloat?) -> CGFloat {
+        guard let width, width.isFinite else { return side }
+        let columns = CGFloat(columns(count))
+        return max(0, min(side, ((width - spacing * (columns - 1)) / columns).rounded(.down)))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let columns = columns(subviews.count)
+        let tile = tile(subviews.count, in: proposal.width)
+        func span(_ n: Int) -> CGFloat { CGFloat(n) * tile + CGFloat(n - 1) * spacing }
+        return CGSize(width: span(columns), height: span((subviews.count + columns - 1) / columns))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let columns = columns(subviews.count)
+        let tile = tile(subviews.count, in: bounds.width)
+        for (i, view) in subviews.enumerated() {
+            // Each row ends at the right edge, a shorter last one too.
+            let row = i / columns, inRow = min(columns, subviews.count - row * columns)
+            let x = bounds.maxX - CGFloat(inRow - i % columns) * (tile + spacing) + spacing
+            let y = bounds.minY + CGFloat(row) * (tile + spacing)
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: tile, height: tile))
+        }
     }
 }
 

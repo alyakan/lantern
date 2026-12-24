@@ -29,13 +29,14 @@ public final class AppModel {
     public init(
         transport: any Transport, store: any MacStore, secrets: any SecretStore = ExpoKeychain.app, discovery: (any Discovery)? = nil,
         deviceName: String, appVersion: String, now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 },
-        outboxFile: URL? = nil, outboxLocked: @escaping @MainActor @Sendable () -> Bool = { false }
+        outboxFile: URL? = nil, outboxLocked: @escaping @MainActor @Sendable () -> Bool = { false }, photoFolder: URL? = nil
     ) {
         self.now = now
         // What waits for the Mac, in a file of the app's (nil: kept while the app runs only, as previews and tests do).
         // `outboxLocked`: whether the phone hasn't been unlocked since it started, when the file can't be read yet.
         outbox = outboxFile.map { FileOutbox(url: $0, legacy: KeychainOutbox(store: secrets), locked: outboxLocked) } ?? NoOutbox()
-        sync = Sync(outbox: outbox)
+        // Copies of the pictures sent from here, to put back on their messages (nil: none are kept).
+        sync = Sync(outbox: outbox, pictures: photoFolder.map { FilePhotoStore(folder: $0) } ?? NoPhotos())
         seen = SeenMarks(store: secrets)
         pins = Pins(store: secrets)
         home = HomePrefs(store: secrets)

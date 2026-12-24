@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
-import { restKey, askCardsOf, parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf, threadsWords } from "./threads";
+import { restKey, askCardsOf, needsCount, threadsHeadline, parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf, threadsWords } from "./threads";
 import { POST_PREFIX } from "./chatHooks";
 
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p" };
@@ -162,6 +162,52 @@ describe("threadsOf", () => {
 
   it("counts what the line over the box says", () => {
     expect(threadsOf(three(), "s1")!.counts).toEqual({ total: 3, waiting: 1, ready: 0, working: 1, resolved: 0 });
+  });
+});
+
+describe("the Threads list's headline", () => {
+  const view = (c: Chats) => threadsOf(c, "s1")!;
+
+  it("counts what waits on the user first, then what is at work", () => {
+    expect(threadsHeadline(view(three()))).toEqual({ first: "1 needs you", rest: "1 working" });
+    expect(needsCount(view(three()))).toBe(1);
+    const failed = view(set(three(), "w1", { status: "ended", banner: { kind: "error", text: "Lost" } } as Partial<State>));
+    expect(failed.groups.find((g) => g.key === "idle")?.rows[0].status).toBe("failed");
+    expect(threadsHeadline(failed)).toEqual({ first: "2 need you", rest: "1 working" });
+  });
+
+  it("is All quiet when nothing works or waits", () => {
+    let c = start(initialChats(lead), "w1", "Login form");
+    c = set(c, "w1", said("Done."));
+    expect(threadsHeadline(view(c))).toEqual({ first: "All quiet", rest: "" });
+  });
+});
+
+describe("needsCount", () => {
+  it("counts a thread at work that couldn't be moved to its coordinator's account, once, and no resolved one", () => {
+    const stuck = { text: "Still on Work: the move failed.", failed: true };
+    const c = three();
+    const v = threadsOf(c, "s1", { w3: stuck })!;
+    expect(threadsHeadline(v)).toEqual({ first: "2 need you", rest: "" });
+    const done = threadsOf(chatsReducer(c, { type: "set_resolved", slot: "w1", resolved: true }), "s1", { w1: stuck })!;
+    expect(needsCount(done)).toBe(1);
+  });
+});
+
+describe("when a thread last did something", () => {
+  it("is its newest step's end, not when it was asked", () => {
+    const items = [{ type: "user", id: "u", text: "Go", at: 10 }, { type: "tool", id: "t", name: "Edit", summary: "", status: "done", output: "", edit: null, children: [], endedAt: 90 }, { type: "assistant", id: "a", text: "Done." }] as unknown as State["items"];
+    const c = set(start(initialChats(lead), "w1", "Login form"), "w1", { status: "idle", items });
+    expect(threadsOf(c, "s1")!.groups[0].rows[0]).toMatchObject({ since: 10, active: 90 });
+  });
+});
+
+describe("a thread asleep since a restart", () => {
+  it("says what it last said and when, from its saved chat", () => {
+    let c = start(initialChats(lead), "w1", "Login form");
+    const asleepSaved = { sessionId: "x", folder: "/p", title: "Login form", draft: "", active: false, last: { said: "The form works.", at: 42 } };
+    c = set(c, "w1", { status: "asleep", sessionId: "x", items: [], asleepSaved });
+    expect(threadsOf(c, "s1")!.groups[0].rows[0]).toMatchObject({ said: "The form works.", active: 42 });
   });
 });
 

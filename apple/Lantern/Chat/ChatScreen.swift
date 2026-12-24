@@ -210,7 +210,6 @@ struct ChatScreen: View {
                     }
                 }
             #endif
-            model.sync.follow(slot, screen: screen)
             // What was typed here (or on its start's page) and not sent is back in the box, with the photos attached
             // and the pastes held above it.
             if draft.isEmpty { draft = model.drafts.load(slot) }
@@ -218,13 +217,20 @@ struct ChatScreen: View {
             if held.isEmpty { held = model.drafts.held(slot) }
             if let chat { model.seen.markSeen(slot, at: chat.activeAt) }
         }
-        .onDisappear { model.sync.unfollow(slot, screen: screen) }
+        // Followed by this, not by onAppear and onDisappear (see WhileInWindow).
+        .background(following)
         .onChange(of: draft) { _, now in model.drafts.save(slot, now) }
         .onChange(of: photos) { _, now in model.drafts.setPhotos(slot, now) }
         .onChange(of: held) { _, now in model.drafts.setHeld(slot, now) }
         .onChange(of: chat?.activeAt) { _, at in
             if let at { model.seen.markSeen(slot, at: at) }
         }
+    }
+
+    private var following: WhileInWindow {
+        let sync = model.sync
+        let screen = screen
+        return WhileInWindow(id: slot, came: { sync.follow($0, screen: screen) }, left: { sync.unfollow($0, screen: screen) })
     }
 
     /// The panel beside the chat: its Changes, or the deck. Its own view when the panel is set again (a different file or deck)

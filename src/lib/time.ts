@@ -11,6 +11,16 @@ export function elapsed(ms: number): string {
   return `${Math.floor(s / 3600)}h${m ? ` ${m}m` : ""}`;
 }
 
+/** How long ago in one unit, for a list's edge: "now", "6m", "3h", "2d", then "Dec 3". */
+export function shortAgo(ms: number, now = Date.now()): string {
+  const d = now - ms;
+  if (d < MIN) return "now";
+  if (d < HOUR) return `${Math.floor(d / MIN)}m`;
+  if (d < DAY) return `${Math.floor(d / HOUR)}h`;
+  if (d < 7 * DAY) return `${Math.floor(d / DAY)}d`;
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 /** When a message was sent: "14:02" today, "Yesterday 14:02", then "Sep 28, 14:02". */
 export function messageTime(ms: number, now = Date.now()): string {
   const at = new Date(ms);

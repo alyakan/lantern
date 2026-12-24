@@ -4,6 +4,7 @@ import { chatTitle, type AgentMeta } from "../sessions";
 import type { ReviewSetting } from "./reviewChain";
 import type { State } from "../store";
 import type { RelocationEntry } from "../types";
+import { lastWords, type LastWords } from "./threads";
 import { savedModeOf, STEPS_AUTO } from "./workflow";
 
 /**
@@ -34,6 +35,8 @@ export interface SavedChat {
   active: boolean;
   /** Absent for a chat that was not part of an orchestra. */
   orchestra?: SavedTeamRole;
+  /** A thread's latest words, for its row in the Threads list while it sleeps with no messages loaded. */
+  last?: LastWords;
 }
 
 const KEY = "session.openChats";
@@ -93,9 +96,10 @@ export function savedChatOf(slot: string, slots: Record<string, State>, active: 
     : meta && parentSession
       ? workerRole(meta, parentSession)
       : undefined;
+  const last = meta && sessionId ? lastWords(s.items) : null;
   // With no conversation to name it by, a chat with pictures gets an id of its own, the same at every save.
   const own = !sessionId && /\[Image #\d+\]/.test(draft) ? { draftId: (draftIds[slot] ??= crypto.randomUUID()) } : {};
-  return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, ...own, active: slot === active, ...(orchestra ? { orchestra } : {}) };
+  return { sessionId, folder: s.folder, title: meta?.name ?? chatTitle(s, titles), draft, ...own, active: slot === active, ...(orchestra ? { orchestra } : {}), ...(last ? { last } : {}) };
 }
 
 /** The open chats worth bringing back: those with a conversation or with text typed in their box. */

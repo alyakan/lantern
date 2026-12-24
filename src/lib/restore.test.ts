@@ -83,6 +83,21 @@ describe("chatsToSave, for a team", () => {
   });
 });
 
+describe("a thread's latest words", () => {
+  const meta = { parent: "s1", name: "Login form", brief: "", folder: "/p", branch: null, base: null, isolation: "shared" as const };
+  const items = [{ type: "user", id: "u", text: "Do it", at: 42 }, { type: "assistant", id: "a", text: "## Report\n\nThe form works." }] as State["items"];
+
+  it("are saved with it, kept while it sleeps, and never saved for the user's own chats", () => {
+    const slots = { s1: { ...talked("lead"), orchestrator: true }, w1: chat({ folder: "/p", sessionId: "w", items }), own: chat({ folder: "/p", sessionId: "o", items }) };
+    const [main, worker, own] = chatsToSave(slots, "s1", {}, {}, { w1: meta });
+    expect(worker.last).toEqual({ said: "The form works.", at: 42 });
+    expect(main).not.toHaveProperty("last");
+    expect(own).not.toHaveProperty("last");
+    const asleep = { ...slots, w1: chat({ folder: "/p", sessionId: "w", status: "asleep", asleepSaved: worker }) };
+    expect(chatsToSave(asleep, "s1", {}, {}, { w1: meta })[1].last).toEqual({ said: "The form works.", at: 42 });
+  });
+});
+
 describe("restorable", () => {
   const lead = saved({ sessionId: "lead", orchestra: { role: "main" } });
   const worker = (over: Partial<SavedChat> = {}) => saved({ sessionId: "w1", folder: "/wt/login", orchestra: { role: "worker", name: "W", parentSession: "lead", branch: null, base: null, isolation: "worktree" }, ...over });
