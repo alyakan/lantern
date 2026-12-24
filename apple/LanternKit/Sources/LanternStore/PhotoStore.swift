@@ -6,9 +6,9 @@ import LanternSync
 nonisolated public protocol PhotoStore: Sendable {
     /// What is kept. Nil when it is there but can't be read now (the phone hasn't been unlocked since it started).
     func load() async -> [SentPhotos]?
-    /// Keeps one message's pictures, under the file names its record gives them: the messages whose pictures went to make room
-    /// (their client ids), or nil when these couldn't be kept.
-    func keep(_ record: SentPhotos, pictures: [Data]) async -> [String]?
+    /// Keeps one message's pictures, under the file names its record gives them (nil: that file is kept already): the messages
+    /// whose pictures went to make room (their client ids), or nil when these couldn't be kept.
+    func keep(_ record: SentPhotos, pictures: [Data?]) async -> [String]?
     /// Writes down what was learned of messages already kept.
     func learn(_ records: [SentPhotos]) async
     /// Lets go of one message's pictures.
@@ -23,7 +23,7 @@ nonisolated public protocol PhotoStore: Sendable {
 nonisolated public struct NoPhotos: PhotoStore {
     public init() {}
     public func load() async -> [SentPhotos]? { [] }
-    public func keep(_: SentPhotos, pictures _: [Data]) async -> [String]? { nil }
+    public func keep(_: SentPhotos, pictures _: [Data?]) async -> [String]? { nil }
     public func learn(_: [SentPhotos]) async {}
     public func drop(_: String) async {}
     public func forget() async {}
@@ -31,7 +31,7 @@ nonisolated public struct NoPhotos: PhotoStore {
 }
 
 /// The pictures as small copies in a folder of the app's own, left out of backups, with a list of which message each is of. A
-/// message's pictures are kept or let go together: some of them alone would read as all there were.
+/// message's pictures are let go together.
 public actor FilePhotoStore: PhotoStore {
     /// Where the app keeps them.
     public nonisolated static var appURL: URL? {
@@ -58,21 +58,23 @@ public actor FilePhotoStore: PhotoStore {
 
     public func load() async -> [SentPhotos]? { read() }
 
-    public func keep(_ record: SentPhotos, pictures: [Data]) async -> [String]? {
-        guard var records = read(), record.files.count == pictures.count, !pictures.isEmpty, record.files.allSatisfy(Self.plain) else { return nil }
+    public func keep(_ record: SentPhotos, pictures: [Data?]) async -> [String]? {
+        guard var records = read(), record.files.count == pictures.count, Self.says(record), record.files.allSatisfy(Self.plain) else { return nil }
+        // Those written now: the ones to take back should it fail.
+        let new = zip(record.files, pictures).compactMap { name, picture in picture.map { (name: name, data: $0) } }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             leaveOutOfBackups(folder)
-            for (name, picture) in zip(record.files, pictures) {
+            for (name, picture) in new {
                 // Bytes that don't read as a picture would show as a blank square.
                 guard let copy = Self.small(picture) else {
-                    remove(record.files)
+                    remove(new.map(\.name))
                     return nil
                 }
                 try write(copy, to: name)
             }
         } catch {
-            remove(record.files)
+            remove(new.map(\.name))
             return nil
         }
         let replaced = records.first { $0.clientId == record.clientId }?.files ?? []
@@ -86,7 +88,7 @@ public actor FilePhotoStore: PhotoStore {
             sizes.remove(at: oldest)
         }
         guard save(records) else {
-            remove(record.files)
+            remove(new.map(\.name))
             return nil
         }
         remove(replaced.filter { !record.files.contains($0) } + gone.flatMap(\.files))
@@ -98,9 +100,10 @@ public actor FilePhotoStore: PhotoStore {
         var changed = false
         for record in learned {
             guard let i = records.firstIndex(where: { $0.clientId == record.clientId }) else { continue }
-            let files = records[i].files
+            let kept = records[i]
             records[i] = record
-            records[i].files = files
+            // Which files there are, and of what, is `keep`'s to say.
+            (records[i].files, records[i].places, records[i].gone) = (kept.files, kept.places, kept.gone)
             changed = true
         }
         if changed { _ = save(records) }
@@ -135,7 +138,7 @@ public actor FilePhotoStore: PhotoStore {
             return []
         }
         let whole = records.filter { r in
-            !r.files.isEmpty && r.files.allSatisfy { Self.plain($0) && FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+            Self.says(r) && r.files.allSatisfy { Self.plain($0) && FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
         }
         // What the list doesn't name is left over from a write that was cut short.
         let named = Set(whole.flatMap(\.files))
@@ -143,6 +146,11 @@ public actor FilePhotoStore: PhotoStore {
         remove(there.filter { $0 != Self.listName && !named.contains($0) })
         index = whole
         return whole
+    }
+
+    /// Whether a record says anything: pictures, or that some are gone.
+    private nonisolated static func says(_ r: SentPhotos) -> Bool {
+        (!r.files.isEmpty || r.gone?.isEmpty == false) && (r.places.map { $0.count == r.files.count } ?? true)
     }
 
     /// A file of this folder's own, not a way to another.

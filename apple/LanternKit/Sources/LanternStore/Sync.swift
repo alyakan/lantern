@@ -292,12 +292,11 @@ public final class Sync {
     /// The messages (by the Mac's name for each, with its chat) whose pictures didn't come and are to be asked for again: when
     /// the chat's turn ends or it comes again, and on a new connection.
     @ObservationIgnored private var refusedPictures: [String: String] = [:]
-    /// Those not to be asked for again while the app runs: gone, unfit, unable to be kept, or refused too often.
-    @ObservationIgnored private var noMorePictures: Set<String> = []
+    /// The pictures that won't come while the app runs, by message and index: unfit, unable to be kept, let go to make room,
+    /// or refused too often. (Those the Mac no longer has are written down with the message's others.) The rows read it.
+    public private(set) var picturesNotHad: [String: Set<Int>] = [:]
     /// How often the Mac has answered that it hasn't a message's pictures.
     @ObservationIgnored private var picturesDenied: [String: Int] = [:]
-    /// What the Mac has answered for a message\x27s pictures while others are still to come, by index (nil: gone): not asked twice.
-    @ObservationIgnored private var picturesCome: [String: [Int: Data?]] = [:]
     /// The messages being asked for now.
     @ObservationIgnored private var fetches: [String: Task<Void, Never>] = [:]
     /// Every message sent that the Mac hasn't said it took, in the order they were written, kept on this phone (see `Held`).
@@ -531,9 +530,8 @@ public final class Sync {
         sentPhotos = []
         photosRead = false
         refusedPictures = [:]
-        noMorePictures = []
+        picturesNotHad = [:]
         picturesDenied = [:]
-        picturesCome = [:]
         fetches = [:]
         lastEpoch = nil
         session = nil
@@ -1356,10 +1354,7 @@ public final class Sync {
             let gone = await self.photoStore.keep(record, pictures: pictures)
             guard era == self.era else { return }
             // Those that went to make room; or this one, which couldn’t be kept.
-            let lost = Set(gone ?? [record.clientId])
-            let records = self.sentPhotos.filter { lost.contains($0.clientId) }
-            self.sentPhotos.removeAll { lost.contains($0.clientId) }
-            self.takeOff(records)
+            self.letGo(gone ?? [record.clientId])
             if shownAfter, gone != nil {
                 self.sentPhotos.append(record)
                 self.showPhotos()
@@ -1375,11 +1370,26 @@ public final class Sync {
     /// How one go at a message's pictures went: nothing left to ask, the Mac answered no, or it couldn't be reached.
     private enum Asked { case done, denied, unreached }
 
-    /// Asks the Mac for the pictures of a message that has none here (one sent from the Mac, or from before they were kept), and
-    /// keeps them: what is on this phone is used first.
+    /// What to draw where a message's pictures go (nil: the count says it).
+    public func photoTiles(_ u: UserItem) -> [PhotoTile]? {
+        u.photoTiles(canFetch: canFetch(u), notHad: u.record.flatMap { picturesNotHad[$0] } ?? [])
+    }
+
+    private func canFetch(_ u: UserItem) -> Bool {
+        has("messagepictures") && u.record != nil && (1 ... Self.picturesMost).contains(u.images)
+    }
+
+    /// The pictures still to ask for.
+    private func wanted(_ u: UserItem) -> [Int] {
+        let notHad = u.record.flatMap { picturesNotHad[$0] } ?? []
+        return u.picturesWanted.filter { !notHad.contains($0) }
+    }
+
+    /// Asks the Mac for the pictures of a message that aren't here (one sent from the Mac, or from before they were kept), and
+    /// keeps each as it comes: what is on this phone is used first.
     public func loadPictures(_ slot: String, itemId: String) async {
         guard case let .user(u)? = state.views[slot]?.items.first(where: { $0.kind == .user && $0.id == itemId }), let record = u.record,
-              refusedPictures[record] == nil, !noMorePictures.contains(record) else { return }
+              refusedPictures[record] == nil, canFetch(u), !wanted(u).isEmpty else { return }
         await fetchPictures(slot, record).value
     }
 
@@ -1421,14 +1431,12 @@ public final class Sync {
             case .done: break
             case .unreached: refusedPictures[record] = slot
             case .denied:
+                // An error may pass: given up on for this run only.
                 picturesDenied[record, default: 0] += 1
                 if picturesDenied[record, default: 0] < Self.denialsMost {
                     refusedPictures[record] = slot
                 } else {
-                    noMorePictures.insert(record)
-                    // What did come stays.
-                    if let u = message(slot, record) { _ = await keepCome(slot, record, text: u.text) }
-                    picturesCome[record] = nil
+                    picturesNotHad[record] = Set(0 ..< Self.picturesMost)
                 }
             }
         }
@@ -1436,15 +1444,13 @@ public final class Sync {
         return fetch
     }
 
-    /// One go at a message's pictures. What comes is kept; a picture the Mac answers it hasn't (or one that doesn't read as
-    /// sent) is left out, and the message's count says it was there.
+    /// One go at a message's pictures. Each answer is kept as it comes: a picture, or that the Mac no longer has it.
     private func askPictures(_ slot: String, _ record: String) async -> Asked {
         retryRestore()
         await picturesKept()
-        guard has("messagepictures"), !noMorePictures.contains(record), let u = message(slot, record), u.thumbs.isEmpty,
-              (1 ... Self.picturesMost).contains(u.images) else { return .done }
+        guard let u = message(slot, record), canFetch(u) else { return .done }
         let era = era
-        for index in 0 ..< u.images where picturesCome[record]?[index] == nil {
+        for index in wanted(u) {
             let answer: JSONValue?
             do {
                 answer = try await ask(.messagePicture(.init(count: u.images, index: index, record: record, slot: slot)), within: Session.uploadWait)
@@ -1454,13 +1460,16 @@ public final class Sync {
             }
             // The phone was unpaired meanwhile: they were that Mac's.
             guard era == self.era else { return .done }
-            let image = answer.flatMap { try? JSONDecoder().decode(RemoteImage.self, from: JSONEncoder().encode($0)) }
-            picturesCome[record, default: [:]].updateValue(image.flatMap { Data(base64Encoded: $0.data) }, forKey: index)
+            var written = false
+            if answer == nil || answer == .null {
+                written = await keepAnswer(slot, u, index, nil)
+            } else if let image = try? JSONDecoder().decode(RemoteImage.self, from: JSONEncoder().encode(answer)),
+                      let data = Data(base64Encoded: image.data) {
+                written = await keepAnswer(slot, u, index, data)
+            }
+            // Not a picture as sent, or one that couldn't be written (a full disk, bytes that are no picture).
+            if era == self.era, !written { picturesNotHad[record, default: []].insert(index) }
         }
-        let came = picturesCome[record]?.values.count { $0 != nil } ?? 0
-        let stayed = await keepCome(slot, record, text: u.text)
-        // Some gone, or they couldn't be kept (a full disk, bytes that are no picture): no better next time.
-        if era == self.era, !stayed || came < u.images { noMorePictures.insert(record) }
         return .done
     }
 
@@ -1469,14 +1478,47 @@ public final class Sync {
         state.views[slot]?.items.lazy.compactMap { if case let .user(u) = $0, u.record == record { u } else { nil } }.first
     }
 
-    /// Writes what came of a message's pictures and puts them on it: whether they stayed.
-    private func keepCome(_ slot: String, _ record: String, text: String) async -> Bool {
-        guard let came = picturesCome.removeValue(forKey: record)?.compactMapValues({ $0 }), !came.isEmpty else { return false }
-        var kept = newRecord("record:\(record)", slot: slot, text: text, count: came.count)
-        kept.record = record
-        writePhotos(kept, came.sorted { $0.key < $1.key }.map(\.value), shownAfter: true)
-        await picturesKept()
-        return sentPhotos.contains { $0.record == record }
+    /// Writes down one more answer for a message's pictures (nil: that one is gone) and shows it. Whether it was written.
+    private func keepAnswer(_ slot: String, _ u: UserItem, _ index: Int, _ picture: Data?) async -> Bool {
+        guard let record = u.record else { return false }
+        let era = era
+        let before = photoWork
+        let work = Task {
+            await before?.value
+            guard era == self.era else { return false }
+            var kept = self.sentPhotos.first { $0.clientId == "record:\(record)" } ?? self.newRecord("record:\(record)", slot: slot, text: u.text, count: 0)
+            kept.record = record
+            var places = kept.places ?? Array(0 ..< kept.files.count)
+            guard !places.contains(index), kept.gone?.contains(index) != true else { return true }
+            var pictures: [Data?] = kept.files.map { _ in nil }
+            if let picture {
+                let at = places.firstIndex { $0 > index } ?? places.count
+                places.insert(index, at: at)
+                kept.files.insert("\(UUID().uuidString).jpg", at: at)
+                pictures.insert(picture, at: at)
+            } else {
+                kept.gone = (kept.gone ?? []) + [index]
+            }
+            kept.places = places == Array(0 ..< u.images) ? nil : places
+            guard let lost = await self.photoStore.keep(kept, pictures: pictures), era == self.era else { return false }
+            self.sentPhotos.removeAll { $0.clientId == kept.clientId }
+            self.sentPhotos.append(kept)
+            self.letGo(lost)
+            self.showPhotos()
+            return true
+        }
+        photoWork = Task { _ = await work.value }
+        return await work.value
+    }
+
+    /// Messages whose pictures were let go to make room (or couldn't be kept). One the Mac names isn't asked for again while
+    /// the app runs: fetching it would let another go.
+    private func letGo(_ clientIds: [String]) {
+        let lost = Set(clientIds)
+        let records = sentPhotos.filter { lost.contains($0.clientId) }
+        sentPhotos.removeAll { lost.contains($0.clientId) }
+        for record in records.compactMap(\.record) { picturesNotHad[record] = Set(0 ..< Self.picturesMost) }
+        takeOff(records)
     }
 
     /// Pictures whose files are gone come off their messages, which say how many there were again (not blank squares).
@@ -1488,7 +1530,7 @@ public final class Sync {
             var shown = view
             shown.items = view.items.map { item in
                 guard case var .user(u) = item, u.thumbs.contains(where: gone.contains) else { return item }
-                u.thumbs = []
+                (u.thumbs, u.places, u.gone) = ([], nil, nil)
                 return .user(u)
             }
             shown.photos = view.photos?.filter { !$0.value.contains(where: gone.contains) }

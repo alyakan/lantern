@@ -17,6 +17,8 @@ struct ChatActions {
     var retry: (String) -> Void = { _ in }
     /// Asks the Mac for the photos of a message that has none here.
     var photos: (String) -> Void = { _ in }
+    /// What to draw where a message's pictures go (nil: the count).
+    var tiles: (UserItem) -> [PhotoTile]? = { $0.photoTiles(canFetch: false, notHad: []) }
     var retryTurn: (() -> Void)?
     /// Opens a prompt whole, to read all of it before deciding.
     var decide: (String) -> Void = { _ in }
@@ -59,7 +61,7 @@ struct TimelineRowView: View {
     var body: some View {
         switch row {
         case let .user(item, showTime):
-            UserBubble(item: item, showTime: showTime, now: now, flying: flying, photos: actions.photos, retry: actions.retry)
+            UserBubble(item: item, showTime: showTime, now: now, flying: flying, tiles: actions.tiles(item), photos: actions.photos, retry: actions.retry)
         case let .assistant(item, _):
             // A reply that finishes becomes (same id) a summary, a page or a deck: what it was and what it is must not cross-fade
             // while the row's size changes (the words would show twice, a step apart), so each just is there.
@@ -109,8 +111,11 @@ struct UserBubble: View {
     let showTime: Bool
     let now: Int
     var flying = false
+    var tiles: [PhotoTile]?
     var photos: (String) -> Void = { _ in }
     let retry: (String) -> Void
+    /// Room was made for pictures. Should they all turn out gone while it is on screen it stays, so nothing moves.
+    @State private var madeRoom = false
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
     /// A long message being read in full, once its bubble is tapped.
@@ -127,25 +132,15 @@ struct UserBubble: View {
                     .opacity(flying ? 0 : 1)
                     .animation(.smooth(duration: 0.25), value: flying)
             }
-            // The photos this phone sent with it, above the words.
-            if !item.thumbs.isEmpty {
-                PhotoGrid(side: item.thumbs.count == 1 ? 180 : 96) {
-                    ForEach(item.thumbs, id: \.self) { uri in
-                        // The square is the grid's; the picture fills it, and what hangs over is cut off.
-                        theme.raised
-                            .overlay {
-                                AsyncImage(url: URL(string: uri)) { image in
-                                    image.resizable().scaledToFill()
-                                } placeholder: {
-                                    Color.clear
-                                }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
+            // Its photos, above the words: a tile each, there before the pictures are.
+            if let room {
+                PhotoGrid(side: room.count == 1 ? 180 : 96) {
+                    ForEach(room.indices, id: \.self) { PhotoSquare(tile: room[$0]) }
                 }
+                .onAppear { madeRoom = true }
                 .opacity(item.sending || item.held ? 0.6 : 1)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(photosLabel(item.thumbs.count))
+                .accessibilityLabel(spoken(room))
                 .padding(.leading, 48)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -174,18 +169,27 @@ struct UserBubble: View {
                     .foregroundStyle(theme.muted)
                     .opacity(flying ? 0 : 1)
                     .animation(.smooth(duration: 0.25), value: flying)
-            } else if item.images > item.thumbs.count {
-                // Under the ones there are, too: some alone would read as all there were.
-                Label(item.images == 1 ? "1 photo" : "\(item.images) photos", systemImage: "photo")
+            } else if room == nil, item.images > 0 {
+                Label(photosLabel(item.images), systemImage: "photo")
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)
-                    .task(id: item.record) { if item.record != nil { photos(item.id) } }
             }
         }
+        .task(id: item.record) { if item.record != nil, item.images > item.thumbs.count { photos(item.id) } }
         .padding(.top, 8)
         .sheet(item: $reading) { read in
             PastedSheet(text: read.text, title: read.title).themed()
         }
+    }
+
+    private var room: [PhotoTile]? {
+        tiles ?? (madeRoom && item.images > 0 ? Array(repeating: .missing, count: item.images) : nil)
+    }
+
+    /// One count for the message, and how many of them are missing.
+    private func spoken(_ room: [PhotoTile]) -> String {
+        let missing = room.count { $0 == .missing }
+        return photosLabel(room.count) + (missing > 0 ? ", \(missing) missing" : "")
     }
 
     /// Faint while the message is being taken; fully there once it was.
@@ -311,6 +315,31 @@ private struct PhotoGrid: Layout {
             let y = bounds.minY + CGFloat(row) * (tile + spacing)
             view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: tile, height: tile))
         }
+    }
+}
+
+/// One of a message's photos. The square is the grid's; the picture fills it, what hangs over is cut off, and it fades in.
+private struct PhotoSquare: View {
+    let tile: PhotoTile
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        theme.raised
+            .overlay {
+                switch tile {
+                case let .picture(uri):
+                    AsyncImage(url: URL(string: uri), transaction: Transaction(animation: .easeIn(duration: 0.25))) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill().transition(.opacity) }
+                    }
+                case .coming:
+                    EmptyView()
+                case .missing:
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.system(size: 22))
+                        .foregroundStyle(theme.muted)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 

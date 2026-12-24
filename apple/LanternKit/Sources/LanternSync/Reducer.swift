@@ -546,7 +546,8 @@ private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
             base.commands = view.commands
             base.items = view.items.filter(unsent)
             var photos = view.resetting ? view.photos ?? [:] : [:]
-            for case let .user(u) in view.items where !u.thumbs.isEmpty { photos[u.id] = u.thumbs }
+            // (Only whole sets: what is kept says which is which of the others, and puts them back.)
+            for case let .user(u) in view.items where !u.thumbs.isEmpty && u.places == nil { photos[u.id] = u.thumbs }
             base.photos = photos.isEmpty ? nil : photos
         }
         var next = applyAll(base, m.events)

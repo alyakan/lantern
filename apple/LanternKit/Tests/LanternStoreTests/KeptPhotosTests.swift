@@ -268,6 +268,8 @@ private struct Reader {
     }
 
     var thumbs: [String] { user(r.items().first)?.thumbs ?? [] }
+    /// What the message's row draws where its pictures go.
+    var tiles: [PhotoTile]? { user(r.items().first).flatMap(r.sync.photoTiles) }
     var asks: [Request] { mac.ops("message_picture") }
     /// Which pictures were asked for, in order.
     var indexes: [Int] { asks.compactMap { if case let .messagePicture(p) = $0 { p.index } else { nil } } }
@@ -419,7 +421,8 @@ struct FetchedPhotosTests {
         var down = true
         phone.answers { if $0 == 1, down { throw LinkError.linkLost("gone") } else { nil } }
         await phone.load()
-        #expect(phone.thumbs.isEmpty)
+        // The one that came shows while the other is still on its way.
+        #expect(phone.thumbs.count == 1 && phone.tiles == [.picture(phone.thumbs[0]), .coming], "\(String(describing: phone.tiles))")
         down = false
         await turnEnds(phone)
         #expect(phone.indexes == [0, 1, 1, 1], "\(phone.indexes)")
@@ -439,19 +442,102 @@ struct FetchedPhotosTests {
         #expect(phone.thumbs.count == 1, "\(phone.thumbs)")
     }
 
-    /// An error may pass, so it is given three goes; what did come is then shown.
-    @Test func thatCameStayWhenTheMacKeepsSayingNoToTheRest() async {
+    /// An error may pass: after three goes what came is shown, the rest given up on, and asked for again after a restart.
+    @Test func thatTheMacKeepsSayingNoToAreGivenUpForThisRunOnly() async {
         let folder = newFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let phone = await Reader(folder)
         phone.answers { if $0 == 1 { throw LinkError.mac("busy") } else { nil } }
         await phone.load()
-        await turnEnds(phone)
-        #expect(phone.thumbs.isEmpty)
-        await turnEnds(phone)
-        await turnEnds(phone)
+        #expect(phone.thumbs.count == 1)
+        for _ in 0 ..< 4 { await turnEnds(phone) }
         #expect(phone.indexes == [0, 1, 1, 1, 1, 1, 1], "\(phone.indexes)")
-        #expect(phone.thumbs.count == 1 && phone.thumbs.allSatisfy(exists), "\(phone.thumbs)")
+        #expect(phone.tiles == [.picture(phone.thumbs[0]), .missing], "\(String(describing: phone.tiles))")
+
+        let restarted = await Reader(folder)
+        #expect(restarted.tiles == [.picture(restarted.thumbs.first ?? ""), .coming], "\(String(describing: restarted.tiles))")
+        await restarted.load()
+        #expect(restarted.indexes == [1], "only the one it lacks: \(restarted.indexes)")
+        #expect(restarted.thumbs.count == 2 && restarted.thumbs.allSatisfy(exists), "\(restarted.thumbs)")
+    }
+
+    @Test func noneOfWhichCameAreLeftToTheCountAndAskedForAfterARestart() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.mac.fail["message_picture"] = gone
+        await phone.load()
+        for _ in 0 ..< 3 { await turnEnds(phone) }
+        #expect(phone.tiles == nil && phone.thumbs.isEmpty)
+
+        let restarted = await Reader(folder)
+        await restarted.load()
+        #expect(restarted.indexes == [0, 1] && restarted.thumbs.count == 2, "\(restarted.indexes)")
+    }
+
+    @Test func theMacNoLongerHasStayKnownAfterARestart() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.answers { $0 == 0 ? JSONValue.null : nil }
+        await phone.load()
+        #expect(phone.tiles == [.missing, .picture(phone.thumbs.first ?? "")], "\(String(describing: phone.tiles))")
+
+        let restarted = await Reader(folder)
+        #expect(restarted.tiles == [.missing, .picture(restarted.thumbs.first ?? "")], "\(String(describing: restarted.tiles))")
+        await restarted.load()
+        #expect(restarted.asks.isEmpty)
+    }
+
+    /// Every one of them gone: the count says it, from the first draw after a restart too.
+    @Test func theMacHasNoneOfAreLeftToTheCountAfterARestartToo() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.answers { _ in JSONValue.null }
+        #expect(phone.tiles == [.coming, .coming])
+        await phone.load()
+        #expect(phone.tiles == nil)
+
+        let restarted = await Reader(folder)
+        #expect(restarted.tiles == nil, "\(String(describing: restarted.tiles))")
+        await restarted.load()
+        #expect(restarted.asks.isEmpty)
+    }
+
+    @Test func haveNoRoomWhereTheMacCannotBeAskedForThem() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder, features: [])
+        #expect(phone.tiles == nil)
+    }
+
+    /// Fetching them again would let another message's go, and so round and round.
+    @Test func letGoToMakeRoomAreNotAskedForAgainThisRun() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder, store: FilePhotoStore(folder: folder, limit: 1))
+        await phone.load()
+        #expect(phone.thumbs.count == 2)
+        await phone.r.sync.send("a", "more", images: [picked(3)], clientId: "m-2")
+        await phone.r.sync.picturesKept()
+        phone.r.sync.flush()
+        #expect(phone.thumbs.isEmpty && phone.tiles == nil, "\(String(describing: phone.tiles))")
+        await phone.load()
+        #expect(phone.indexes == [0, 1], "\(phone.indexes)")
+    }
+
+    /// The list as the app has written it so far, with none of what is new in it: it still reads.
+    @Test func keptBeforeTheseWereWrittenDownStillRead() async throws {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try jpeg(40).write(to: folder.appendingPathComponent("one.jpg"))
+        let list = #"[{"clientId":"m-1","slot":"a","epoch":1,"session":"s1","text":"look","sentAt":5600,"at":5600,"record":"r","files":["one.jpg"]}]"#
+        try Data(list.utf8).write(to: folder.appendingPathComponent("sent.json"))
+        let records = await FilePhotoStore(folder: folder).load()
+        #expect(records?.map(\.files) == [["one.jpg"]])
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("one.jpg").path))
     }
 
     @Test func areGivenUpAfterTheMacHasSaidNoThreeTimesOverButNeverForALostLink() async {

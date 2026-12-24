@@ -39,6 +39,21 @@ private func shown(_ records: [SentPhotos], _ events: [RemoteEvent], hidden: Int
 
 @Suite("Pictures put back on the message they were sent with")
 struct SentPhotosTests {
+    /// Two lists can name one message: the one that fits it is used, wherever it comes in them.
+    @Test func thatDontFitAMessageDoNotKeepAnotherOfItsNameOffIt() {
+        var sent = kept()
+        sent.record = "r"
+        var fetched = kept("record:r")
+        (fetched.record, fetched.files, fetched.places, fetched.gone) = ("r", ["two.jpg"], [1], [0])
+        var records = [sent, fetched]
+        var chat = view([])
+        var message = UserItem(id: "u", text: "look", at: 5000, sentBy: nil)
+        (message.images, message.record) = (3, "r")
+        chat.items = [.user(message)]
+        place(&records, &chat)
+        #expect(pictures(chat) == [["kept:two.jpg"]])
+    }
+
     @Test func goBackOnTheMessageTheHistoryDatesAsItWasSent() {
         var records = [kept()]
         var chat = view([replayed("look", at: 5800)])

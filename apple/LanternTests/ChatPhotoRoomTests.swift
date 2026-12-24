@@ -1,0 +1,72 @@
+import LanternStore
+import LanternSync
+import SwiftUI
+import Testing
+import UIKit
+@testable import Lantern
+
+/// A message's pictures come late, asked of the Mac one by one. Their room is there before they are: none of them moves what
+/// someone is reading.
+@MainActor
+@Suite("The room a message's pictures have", .serialized)
+struct ChatPhotoRoomTests {
+    @Test(arguments: [1, 2, 3, 4, 5], [DynamicTypeSize.large, .accessibility5])
+    func isThereBeforeTheyAre(count: Int, size: DynamicTypeSize) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = Fixture.chat.model(appVersion: "1")
+        model.sync.pretend(features: ["messagepictures"])
+        let photo = try #require(Fixture.samplePhoto(.systemTeal)).uri
+
+        /// A long chat with one message of `count` pictures near its top, `here` of them on the phone; `lost`: the first is
+        /// one the Mac no longer has.
+        func chat(_ here: Int, lost: Bool = false) -> ChatView {
+            var items: [Item] = (0 ..< 40).map { .assistant(AssistantItem(id: "r\($0)", text: "row number \($0)", streaming: false)) }
+            var you = UserItem(id: "u", text: "these", at: nil, sentBy: nil)
+            (you.images, you.record) = (count, "0b1c2d3e-0000-4000-8000-000000000001")
+            you.thumbs = (0 ..< here).map { "\(photo)#\($0)" }
+            if lost { (you.places, you.gone) = (Array((1 ..< count).prefix(here)), [0]) } else if here < count { you.places = Array(0 ..< here) }
+            items[2] = .user(you)
+            var view = ChatView()
+            view.loaded = true
+            view.items = items
+            return view
+        }
+
+        model.sync.pretend(chat(0), for: "b")
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIHostingController(rootView: ChatScreen(slot: "b").environment(model).environment(\.dynamicTypeSize, size))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(900))
+        let probe = try #require(all(ScrollFinder.Probe.self, in: window).first, "the chat is drawn")
+        let scroll = try #require(sequence(first: probe as UIView, next: \.superview).compactMap { $0 as? UIScrollView }.first)
+        // A reader who scrolled up, the message above what they read.
+        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height * 0.6), animated: false)
+        try await Task.sleep(for: .milliseconds(500))
+
+        /// Where the lines on screen are.
+        func read() -> [String: CGFloat] {
+            var lines: [String: CGFloat] = [:]
+            for view in all(UITextView.self, in: window) where view.text.hasPrefix("row number") {
+                let y = view.convert(view.bounds, to: window).minY.rounded()
+                if y > 100, y < 700 { lines[view.text] = y }
+            }
+            return lines
+        }
+        let (lines, height) = (read(), scroll.contentSize.height)
+        #expect(!lines.isEmpty)
+        // Some of them, then all of them, then all but one the Mac no longer has.
+        for (here, lost) in [((count + 1) / 2, false), (count, false), (count - 1, true)] {
+            model.sync.pretend(chat(here, lost: lost), for: "b")
+            try await Task.sleep(for: .milliseconds(500))
+            let what = "with \(here) of \(count)\(lost ? ", one gone," : "")"
+            #expect(abs(scroll.contentSize.height - height) < 0.5, "\(what) the chat is \(scroll.contentSize.height) tall, was \(height)")
+            #expect(read() == lines, "\(what) the lines read moved")
+        }
+    }
+
+    private func all<T: UIView>(_: T.Type, in view: UIView) -> [T] {
+        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(T.self, in: $0) }
+    }
+}

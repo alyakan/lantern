@@ -22,6 +22,10 @@ public struct SentPhotos: Codable, Equatable, Sendable {
     public var record: String?
     /// The names of its pictures' files, one for each.
     public var files: [String]
+    /// For those fetched from the Mac while some are still to come, or never will: which of the message's pictures each file is
+    /// (nil: all of them, in order), and those the Mac answered it hasn't. Optional, so lists written before them still read.
+    public var places: [Int]?
+    public var gone: [Int]?
 
     public init(clientId: String, slot: String, epoch: Int? = nil, session: String? = nil, text: String, sentAt: Int, at: Int? = nil, toldAt: Int? = nil, tookAt: Int? = nil, files: [String]) {
         self.clientId = clientId
@@ -47,6 +51,35 @@ private let datedAtOnce = 10_000
 /// How far this phone's clock is let be from the Mac's.
 private let clocksApart = 60_000
 
+/// What goes in one of a sent message's picture tiles: the picture, the quiet room for one on its way, or one not to be had.
+public enum PhotoTile: Equatable, Sendable {
+    case picture(String)
+    case coming
+    case missing
+}
+
+extension UserItem {
+    /// Which of the message's pictures are neither here nor gone.
+    public var picturesWanted: [Int] {
+        if !thumbs.isEmpty, places == nil { return [] }
+        let done = Set(places ?? []).union(gone ?? [])
+        return (0 ..< images).filter { !done.contains($0) }
+    }
+
+    /// A tile for each of the message's pictures, so their room is there before they are. Nil when none is here or can be had:
+    /// the count is then all there is to say. `canFetch`: the Mac can be asked for them; `notHad`: those that won't come now.
+    public func photoTiles(canFetch: Bool, notHad: Set<Int>) -> [PhotoTile]? {
+        guard images > 0 else { return nil }
+        let coming = canFetch ? Set(picturesWanted).subtracting(notHad) : []
+        guard !thumbs.isEmpty || !coming.isEmpty else { return nil }
+        return (0 ..< images).map { i in
+            let at = if let places { places.firstIndex(of: i) } else { Int?.some(i) }
+            if let at, thumbs.indices.contains(at) { return .picture(thumbs[at]) }
+            return coming.contains(i) ? .coming : .missing
+        }
+    }
+}
+
 private func words(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
 /// Puts kept pictures back on the messages of one chat (`view`, at `slot`), and writes down in `records` what was learned of them.
@@ -58,13 +91,15 @@ public func putBackPhotos(_ records: inout [SentPhotos], in view: inout ChatView
         if let mine = r.session, let session { return mine == session }
         return r.slot == slot && r.epoch == epoch
     }
-    /// As many pictures as the message had. Those fetched from the Mac may be fewer (it no longer has the rest): the message
-    /// still says how many there were.
-    func takes(_ u: UserItem, _ r: SentPhotos) -> Bool {
-        u.images == r.files.count || (r.clientId.hasPrefix("record:") && r.files.count < u.images)
-    }
     func put(_ record: SentPhotos, on index: Int) {
-        guard case var .user(u) = view.items[index], u.thumbs.isEmpty, takes(u, record) else { return }
+        guard case var .user(u) = view.items[index] else { return }
+        if record.clientId.hasPrefix("record:") {
+            // Fetched from the Mac, and maybe still filling up: the message is as the record says. A whole set it has stays.
+            guard u.thumbs.isEmpty || u.places != nil, record.files.count <= u.images else { return }
+            (u.places, u.gone) = (record.places, record.gone)
+        } else {
+            guard u.thumbs.isEmpty, u.images == record.files.count else { return }
+        }
         u.thumbs = record.files.map(uri)
         view.items[index] = .user(u)
     }
@@ -74,8 +109,9 @@ public func putBackPhotos(_ records: inout [SentPhotos], in view: inout ChatView
     }
     // The Mac's name for a message: there is no doubt whose pictures they are.
     for i in view.items.indices {
-        guard case let .user(u) = view.items[i], let id = u.record, let r = records.firstIndex(where: { $0.record == id }) else { continue }
-        put(records[r], on: i)
+        guard case let .user(u) = view.items[i], let id = u.record else { continue }
+        // Each that names it: one that doesn't fit (`put` says) is not to keep another off.
+        for record in records where record.record == id { put(record, on: i) }
     }
     // A message still under the id it was sent with: there is no doubt here either.
     var here: Set<String> = []
