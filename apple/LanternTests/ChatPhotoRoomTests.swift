@@ -17,14 +17,14 @@ struct ChatPhotoRoomTests {
         model.sync.pretend(features: ["messagepictures"])
         let photo = try #require(Fixture.samplePhoto(.systemTeal)).uri
 
-        /// A long chat with one message of `count` pictures near its top, `here` of them on the phone; `lost`: the first is
-        /// one the Mac no longer has.
-        func chat(_ here: Int, lost: Bool = false) -> ChatView {
+        /// A long chat with one message of `count` pictures near its top, `here` of them on the phone; `lost`: how many of
+        /// the first ones the Mac no longer has.
+        func chat(_ here: Int, lost: Int = 0) -> ChatView {
             var items: [Item] = (0 ..< 40).map { .assistant(AssistantItem(id: "r\($0)", text: "row number \($0)", streaming: false)) }
             var you = UserItem(id: "u", text: "these", at: nil, sentBy: nil)
             (you.images, you.record) = (count, "0b1c2d3e-0000-4000-8000-000000000001")
             you.thumbs = (0 ..< here).map { "\(photo)#\($0)" }
-            if lost { (you.places, you.gone) = (Array((1 ..< count).prefix(here)), [0]) } else if here < count { you.places = Array(0 ..< here) }
+            if lost > 0 { (you.places, you.gone) = (Array((lost ..< count).prefix(here)), Array(0 ..< lost)) } else if here < count { you.places = Array(0 ..< here) }
             items[2] = .user(you)
             var view = ChatView()
             view.loaded = true
@@ -56,14 +56,27 @@ struct ChatPhotoRoomTests {
         }
         let (lines, height) = (read(), scroll.contentSize.height)
         #expect(!lines.isEmpty)
-        // Some of them, then all of them, then all but one the Mac no longer has.
-        for (here, lost) in [((count + 1) / 2, false), (count, false), (count - 1, true)] {
+        // Some of them, then all of them, then all but one the Mac no longer has, then none left: the room stays while it is
+        // on screen.
+        for (here, lost) in [((count + 1) / 2, 0), (count, 0), (count - 1, 1), (0, count)] {
             model.sync.pretend(chat(here, lost: lost), for: "b")
             try await Task.sleep(for: .milliseconds(500))
-            let what = "with \(here) of \(count)\(lost ? ", one gone," : "")"
+            let what = "with \(here) of \(count), \(lost) gone,"
             #expect(abs(scroll.contentSize.height - height) < 0.5, "\(what) the chat is \(scroll.contentSize.height) tall, was \(height)")
             #expect(read() == lines, "\(what) the lines read moved")
         }
+    }
+
+    /// Drawn without anyone saying what goes in the tiles (a chat still starting): the pictures it has are still drawn.
+    @Test func isThereForAMessageThatOnlyHasItsPictures() throws {
+        let photo = try #require(Fixture.samplePhoto(.systemTeal)).uri
+        func height(_ pictures: Int) -> CGFloat {
+            var item = UserItem(id: "start-1", text: "look", at: nil, sentBy: nil)
+            (item.images, item.thumbs) = (pictures, (0 ..< pictures).map { "\(photo)#\($0)" })
+            return UIHostingController(rootView: UserBubble(item: item, showTime: false, now: 0) { _ in })
+                .sizeThatFits(in: CGSize(width: 360, height: 10000)).height
+        }
+        #expect(height(2) - height(0) >= 96, "\(height(2)) with two pictures, \(height(0)) with none")
     }
 
     private func all<T: UIView>(_: T.Type, in view: UIView) -> [T] {

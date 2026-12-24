@@ -39,6 +39,19 @@ private func shown(_ records: [SentPhotos], _ events: [RemoteEvent], hidden: Int
 
 @Suite("Pictures put back on the message they were sent with")
 struct SentPhotosTests {
+    /// The Mac tells of a message again while only some of its pictures are here: each stays in its own place.
+    @Test func keepWhichIsWhichWhenTheMessageIsToldOfAgain() {
+        var message = UserItem(id: "local-m-1", text: "look", at: 5000, sentBy: nil)
+        (message.images, message.thumbs, message.places, message.gone) = (3, ["kept:two.jpg"], [1], [0])
+        var chat = view([])
+        chat.items = [.user(message)]
+        var state = SyncState()
+        state.views["a"] = chat
+        let next = reduce(state, .pushed(.event(.init(event: told("look", at: 6000, by: "phone:m-1", images: 3), seq: 1, slot: "a"))))
+        let again = next.views["a"]?.items.compactMap { if case let .user(u) = $0 { u } else { nil } }.first
+        #expect(again?.thumbs == ["kept:two.jpg"] && again?.places == [1] && again?.gone == [0], "\(String(describing: again))")
+    }
+
     /// Two lists can name one message: the one that fits it is used, wherever it comes in them.
     @Test func thatDontFitAMessageDoNotKeepAnotherOfItsNameOffIt() {
         var sent = kept()

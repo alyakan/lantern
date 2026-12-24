@@ -153,7 +153,8 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         if let mine, case let .user(kept) = items[mine] {
             // An opening message keeps its id, so its row doesn't come in again; the pictures this phone sent are still where it kept them.
             if kept.opening { item.id = kept.id }
-            if !kept.thumbs.isEmpty { item.thumbs = kept.thumbs }
+            if !kept.thumbs.isEmpty { (item.thumbs, item.places) = (kept.thumbs, kept.places) }
+            item.gone = kept.gone
             v.items[mine] = .user(item)
             v.thinking = true
             if e.sentBy != nil { wasSent(&v, item.id) }

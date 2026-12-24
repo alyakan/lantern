@@ -183,7 +183,8 @@ struct UserBubble: View {
     }
 
     private var room: [PhotoTile]? {
-        tiles ?? (madeRoom && item.images > 0 ? Array(repeating: .missing, count: item.images) : nil)
+        // Pictures the message itself has are drawn whoever draws it (a chat still starting says nothing of tiles).
+        tiles ?? item.photoTiles(canFetch: false, notHad: []) ?? (madeRoom && item.images > 0 ? Array(repeating: .missing, count: item.images) : nil)
     }
 
     /// One count for the message, and how many of them are missing.
