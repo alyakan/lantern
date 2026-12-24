@@ -417,20 +417,8 @@ private struct PageCard: View {
             // they are clipped to a frame that shrinks to nothing (the gap above them inside it), rather than faded where they were
             // while the card around them closes.
             if !row.page.actions.isEmpty, row.live || actionsHeight != nil {
-                HStack(spacing: 10) {
-                    ForEach(row.page.actions, id: \.label) { action in
-                        Button(action.label) {
-                            if let reply = action.reply { send(reply) }
-                        }
-                        .buttonStyle(.plain)
-                        .font(.lantern(.callout).weight(.semibold))
-                        .foregroundStyle(action.primary ? theme.onAccent : theme.ink)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                        .background(action.primary ? theme.accent : theme.raised, in: Capsule())
-                        .disabled(action.reply == nil && action.go == nil)
-                    }
+                PageButtons(actions: row.page.actions) { action in
+                    if let reply = action.reply { send(reply) }
                 }
                 .padding(.top, 14)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if row.live, $0 > 0 { actionsHeight = $0 } }
