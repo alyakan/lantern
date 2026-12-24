@@ -395,8 +395,8 @@ private func apart(_ items: [Item]) -> (main: [Item], hooks: [Int: HookRun]) {
         default:
             break
         }
-        // The hook is over at its turn's end, or at the next message, sending or not (a history has no turn ends, and a message
-        // still sending would otherwise fold the answer into the last hook's row).
+        // The hook is over at its turn's end, or at the next message, sending or not (a history made from claude's transcript has
+        // no turn ends, and a message still sending would otherwise fold the answer into the last hook's row).
         if var r = run {
             let ends: Bool = switch item {
             case .turn, .user: true

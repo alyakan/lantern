@@ -15,7 +15,8 @@ private func page(_ seq: Int, _ events: [RemoteEvent], page: Int = 0, done: Bool
 
 private let hookEvent = RemoteEvent.hookTurn(.init(text: "Update the brain if needed"))
 
-/// A history that ends in an answer, its hook and the hook's reply, with no turn end (a history has none).
+/// A history that ends in an answer, its hook and the hook's reply, with no turn end, as one made from claude's own transcript
+/// has it (a chat the Mac saved itself keeps the ends, see `ended`).
 private let history: [RemoteEvent] = [
     .userText(.init(at: 1, images: nil, sentBy: "phone-abc:c1", text: "first")),
     .assistantText(.init(blockId: "a1", text: "First answer.")),
@@ -112,5 +113,39 @@ struct LiveReplyTests {
         s = reduce(s, push(12, live[4]))
         s = reduce(s, page(10, Array(history.suffix(2)), page: 1, done: true))
         #expect(hold.items(s.views["a"]!, now: 500).contains { $0.id == "a2" })
+    }
+}
+
+/// What the Mac sends of a chat it saved: a post-hook's turn has its end, after the hook's words.
+private let ended: [RemoteEvent] = history + [.turnDone(.init(contextWindow: nil, durationMs: 200, isError: false, result: nil))]
+
+/// A turn claude starts by itself (a background job finished): no message of anyone's begins it.
+private let wake: [RemoteEvent] = [
+    .sessionStarted(.init(sessionId: "s")),
+    .toolStarted(.init(name: "Read", summary: "log", toolUseId: "w9")),
+    .toolFinished(.init(isError: false, toolUseId: "w9")),
+    .textDelta(.init(blockId: "w1", text: "The job")),
+    .assistantText(.init(blockId: "w1", text: "The job is done.")),
+    .turnDone(.init(contextWindow: nil, durationMs: 300, isError: false, result: nil)),
+]
+
+/// Where the reply claude started by itself is drawn: as its own, or in the hook's row.
+private func wakeIsItsOwn(_ items: [Item]) -> Bool {
+    outsideHooks(items).said.contains { $0.hasPrefix("The job") } && !hookSaid(items).contains { $0.contains("The job") }
+}
+
+@Suite("A turn claude starts by itself after a post-hook")
+struct SelfStartedTurnTests {
+    /// The end the Mac saved is all that says the hook is over: no message of anyone's comes before the new reply.
+    @Test func isDrawnAsItsOwnAsItStreamsAndAfterReopening() {
+        var s = reduce(SyncState(), page(10, ended, done: true))
+        for (n, e) in wake.enumerated() {
+            s = reduce(s, push(11 + n, e))
+            if case .textDelta = e { #expect(wakeIsItsOwn(s.views["a"]?.items ?? []), "while it streams") }
+        }
+        #expect(wakeIsItsOwn(s.views["a"]?.items ?? []), "when it ended")
+        // Opened again: the Mac sends the same events as history.
+        s = reduce(s, page(20, ended + wake, done: true))
+        #expect(wakeIsItsOwn(s.views["a"]?.items ?? []), "after reopening")
     }
 }
