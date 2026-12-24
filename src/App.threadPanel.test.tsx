@@ -146,6 +146,36 @@ describe("a thread open beside its chat", () => {
     await waitFor(() => expect(asks()).not.toBeNull());
   });
 
+  it("gives the keys to the request standing where a box was, never to one of its buttons", async () => {
+    const { sent, slotOf, emit } = await launch();
+    // A first look, for the thread's chat to be loaded; its request arrives while the list is up.
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const lead = slotOf("c0ffee");
+    const own = slotOf("9b7e01");
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(side()).toBeNull());
+    await emit(own, request("perm-thread", "npm test -- login"));
+    await emit(lead, request("perm-lead", "npm run lint"));
+    // Events are drawn a frame at a time.
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    const card = (pane: HTMLElement) => pane.querySelector<HTMLElement>(".question-dock-wrap > .permission")!;
+
+    const pane = await openThread();
+    await waitFor(() => expect(document.activeElement).toBe(card(pane)));
+    expect(document.documentElement.dataset.keys).toBe("side");
+    fireEvent.keyDown(document.activeElement!, { key: "Enter" });
+    expect(sent("respond_permission")).toEqual([]);
+
+    // ⌃⌘0 goes to the chat, whose box has a request in its place too.
+    fireEvent.keyDown(document.activeElement!, { key: "0", code: "Digit0", metaKey: true, ctrlKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(card(main())));
+    expect(document.documentElement.dataset.keys).toBe("main");
+    await act(() => new Promise((r) => setTimeout(r, ALLOW_ARRIVE_MS + 50)));
+    fireEvent.keyDown(document.activeElement!, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(sent("respond_permission").map((a) => [a.slot, a.requestId])).toEqual([[lead, "perm-lead"]]));
+  });
+
   it("goes back to the list on Escape in its empty box, without stopping or denying anything", async () => {
     const { sent, slotOf, emit } = await launch();
     const pane = await openThread();

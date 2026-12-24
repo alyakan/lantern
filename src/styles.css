@@ -4090,8 +4090,9 @@ button.thread-line:focus-visible { outline: 2px solid var(--accent-ink); outline
 .thread-line .thread-line-dot { width: 7px; height: 7px; animation: none; }
 .thread-line-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .thread-line-word { flex: none; color: var(--muted-text); }
-.thread-line.asks .thread-line-word, .thread-line.needs .thread-line-word, .thread-line.ready .thread-line-word { color: var(--accent-ink); font-weight: 600; }
-.thread-line.failed .thread-line-word { color: var(--del); }
+/* The states are marked is-*: a bare .asks or .failed is another component's rule. */
+.thread-line.is-asks .thread-line-word, .thread-line.is-needs .thread-line-word, .thread-line.is-ready .thread-line-word { color: var(--accent-ink); font-weight: 600; }
+.thread-line.is-failed .thread-line-word { color: var(--del); }
 .thread-line-dots { flex: none; display: inline-flex; gap: 3px; }
 .thread-line-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: thread-line-dot 1.5s ease-in-out infinite; }
 .thread-line-dots i:nth-child(2) { animation-delay: 0.2s; }
@@ -4455,12 +4456,14 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 @media (prefers-reduced-motion: reduce) { .thread-pane.pushed, .tp.popped { animation-name: pane-fade; } }
 /* With a thread beside the chat, the pane that has the keys says so: its box keeps the ring of a focused one, and only its
    docked request shows what a key would do. */
-:root[data-keys="main"] .split:has(.thread-pane):not(.wide) .chat-pane .composer-box,
-:root[data-keys="side"] .split:not(.wide) .thread-pane .composer-box { border-color: var(--faint); box-shadow: 0 0 0 3px var(--accent-soft), var(--glass-shadow); }
+:root[data-keys="main"] .split:has(.thread-pane):not(.wide) .chat-pane :is(.composer-box, .question-dock),
+:root[data-keys="side"] .split:not(.wide) .thread-pane :is(.composer-box, .question-dock) { border-color: var(--faint); box-shadow: 0 0 0 3px var(--accent-soft), var(--glass-shadow); }
 :root[data-keys="side"] .split:has(.thread-pane) .chat-pane .permission.permission-dock,
 :root[data-keys="main"] .split:not(.wide) .thread-pane .permission.permission-dock { box-shadow: 0 0 0 1px var(--line-strong), var(--glass-shadow); }
 :root[data-keys="side"] .split:has(.thread-pane) .chat-pane :is(.permission-actions kbd, .question-hint),
 :root[data-keys="main"] .split:not(.wide) .thread-pane :is(.permission-actions kbd, .question-hint) { visibility: hidden; }
+/* A docked request handed the keys (focusPane): the ring above says so, not the browser's outline. */
+.question-dock-wrap > .permission:focus { outline: none; }
 /* In a thread beside its chat: what the coordinator wrote is a line to open, the checklist a card at the end of the
    conversation, and the thread's story behind its name. */
 .from-lead { align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }

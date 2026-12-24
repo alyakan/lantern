@@ -28,6 +28,18 @@ if (typeof window !== "undefined") {
   window.addEventListener("focusout", () => setTimeout(mark), true);
 }
 
+/**
+ * The keys go to that pane: its box, or the request standing where the box was. The request itself takes them, never one of
+ * its buttons, so a plain Enter allows nothing.
+ */
+export function focusPane(pane: Pane) {
+  const at = document.querySelector<HTMLElement>(`[data-pane=${pane}]`);
+  const box = at?.querySelector<HTMLElement>(".composer-box textarea");
+  const card = box ? null : at?.querySelector<HTMLElement>(".question-dock-wrap > .permission");
+  if (card) card.tabIndex = -1;
+  (box ?? card)?.focus({ preventScroll: true });
+}
+
 /** Another chat came on screen: until the user goes into a thread beside it, the keys are its own. */
 export function keysToMain() {
   workedIn = "main";

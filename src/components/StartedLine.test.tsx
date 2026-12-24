@@ -32,6 +32,8 @@ describe("a started thread's line", () => {
     expect(screen.getByRole("button", { name: "Login form, done. Open thread" })).toHaveTextContent(/^Login form$/);
     act(() => store.set({ s1: lead, s2: { ...thread, items: [{ type: "permission", id: "p", toolName: "Bash", input: { command: "ls" }, decision: null }] } }));
     expect(screen.getByRole("button", { name: "Login form, needs you. Open thread" })).toHaveTextContent("Needs you");
+    // The state is marked is-needs: a bare "asks" or "failed" would take another component's spacing and colour.
+    expect(screen.getByRole("button", { name: /needs you/ })).toHaveClass("thread-line", "is-needs", { exact: true });
     act(() => store.set({ s1: { ...lead, proposals: [proposal] }, s2: thread }));
     expect(screen.getByRole("button", { name: "Login form, ready to merge. Open thread" })).toHaveTextContent("Ready to merge");
     fireEvent.click(screen.getByText("Login form"));

@@ -152,7 +152,7 @@ import { ProjectSetupDialog } from "./components/ProjectSetupDialog";
 import { RunPanel } from "./components/RunPanel";
 import { SetupNotice } from "./components/SetupNotice";
 import { GoneThreadPane, ThreadPane, type PaneActions } from "./components/ThreadPane";
-import { keyPane, keysToMain, type Pane } from "./lib/pane";
+import { focusPane, keyPane, keysToMain, type Pane } from "./lib/pane";
 import "./styles.css";
 
 /** How many `name` steps have finished, subagents' included. */
@@ -3074,7 +3074,7 @@ export default function App() {
     const room = document.querySelector<HTMLElement>(".split")?.clientWidth;
     if (!s || chats.agents[slot]?.parent !== active || (s.mode === "steps" && s.items.length > 0) || (!!room && room < BOTH_PANES)) return switchTo(slot);
     if (from) openedFrom.current[slot] = from;
-    if (slot === paneShown) document.querySelector<HTMLTextAreaElement>("[data-pane=side] .composer-box textarea")?.focus();
+    if (slot === paneShown) focusPane("side");
     else {
       paneFocus.current = true;
       setPaneMotion("push");
@@ -3095,7 +3095,7 @@ export default function App() {
     leadSlot,
     (leadView?.groups ?? []).filter((g) => g.key !== "resolved").flatMap((g) => g.rows.map((r) => r.slot)),
     active,
-    (slot) => (slot === active ? document.querySelector<HTMLTextAreaElement>("[data-pane=main] .composer-box textarea")?.focus() : openThread(slot)),
+    (slot) => (slot === active ? focusPane("main") : openThread(slot)),
     paneShown,
   );
   const showThreads = () => {

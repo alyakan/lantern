@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import type { RestoreResult } from "../api";
 import { ArchitecturePane } from "../lib/architecturePane";
 import { FileLinksProvider } from "../lib/fileLinks";
-import { PaneContext, useSidePaneUp } from "../lib/pane";
+import { focusPane, PaneContext, useSidePaneUp } from "../lib/pane";
 import { steers } from "../lib/midTurn";
 import { useDismiss } from "../lib/useDismiss";
 import { still } from "../lib/still";
@@ -85,7 +85,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
     return () => onShown(null);
   }, [slot]);
   useEffect(() => {
-    if (takeFocus()) root.current?.querySelector<HTMLElement>(".composer-box textarea")?.focus({ preventScroll: true });
+    if (takeFocus()) focusPane("side");
   }, [slot]);
 
   const handlers = useMemo(
