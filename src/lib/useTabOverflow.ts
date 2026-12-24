@@ -9,6 +9,8 @@ const px = (value: string) => parseFloat(value) || 0;
  */
 export function useTabOverflow(row: RefObject<HTMLElement | null>, selected: string | null): Set<string> {
   const [away, setAway] = useState("");
+  // The last tab picked while it was away: it stays in the row when another is picked.
+  const brought = useRef<string | null>(null);
   const measure = useRef(() => {});
   measure.current = () => {
     const bar = row.current;
@@ -19,12 +21,10 @@ export function useTabOverflow(row: RefObject<HTMLElement | null>, selected: str
     const chrome = getComputedStyle(track);
     const more = bar.lastElementChild === track ? 0 : (bar.lastElementChild as HTMLElement).offsetWidth + px(pad.columnGap);
     const room = bar.clientWidth - px(pad.paddingLeft) - px(pad.paddingRight) - more - px(chrome.paddingLeft) - px(chrome.paddingRight) - px(chrome.borderLeftWidth) - px(chrome.borderRightWidth);
-    const gone = fitTabs(
-      tabs.map((t) => t.offsetWidth),
-      tabs.findIndex((t) => t.dataset.tab === selected),
-      room,
-      px(chrome.columnGap),
-    );
+    const at = (id: string | null) => tabs.findIndex((t) => t.dataset.tab === id);
+    const fit = (picked: number) => fitTabs(tabs.map((t) => t.offsetWidth), picked, room, px(chrome.columnGap), at(brought.current));
+    if (fit(-1).includes(at(selected))) brought.current = selected;
+    const gone = fit(at(selected));
     setAway(gone.map((i) => tabs[i].dataset.tab).join(" "));
   };
   // After every render (a count or a tab added), and when the panel or a tab changes size (a drag, the text size setting).

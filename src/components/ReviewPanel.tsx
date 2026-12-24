@@ -49,8 +49,6 @@ import { SuggestedTab, ThreadsTab } from "./ThreadsPane";
 
 /** A coordinator's own tabs, in front of the others. */
 type CoordTab = "threads" | "suggested";
-/** The other tabs a coordinator's strip shows, as Claude's project pane does: what changed, and the pull requests. */
-const COORD_STRIP: Tab[] = ["changes", "pulls"];
 
 const FullDiff = lazy(() => import("./FullDiff"));
 
@@ -280,9 +278,8 @@ export function ReviewPanel(props: Props) {
   const allRevert = scopeRevert !== null && scopeRevert !== "unknown" && !(scopeRevert.scope === "turn" && scopeRevert.turn !== null) ? scopeRevert : null;
   const revertOff = scopeRevert === "unknown" ? "This step's changes aren't known: the chat was reopened after it." : (rv?.blocked ?? null);
   const fileRevert = rv && scopeRevert !== null ? { off: revertOff, onFile: (file: ChangedFile) => scopeRevert !== "unknown" && setReverting({ title: `Revert ${basename(relativeTo(file.path, props.folder))}?`, files: [file], request: scopeRevert }) } : undefined;
-  // The strip: the pinned tabs, then the open one if it isn't pinned, so you always see where you are.
-  const base = coord && !coord.lite ? COORD_STRIP : pinned;
-  const strip = base.includes(tab) ? base : [...base, tab];
+  // The strip, after a coordinator's own tabs: the pinned tabs, then the open one if it isn't pinned, so you always see where you are.
+  const strip = pinned.includes(tab) ? pinned : [...pinned, tab];
   // The tab whose panel shows: none of these while a coordinator's own tab is open.
   const shownTab: Tab | null = coordTab ? null : tab;
   const waiting = coord?.view ? needsCount(coord.view) : 0;
@@ -337,7 +334,7 @@ export function ReviewPanel(props: Props) {
               </button>
             ))}
             {strip.map((id) => (
-              <button key={id} id={tabId(id)} data-tab={id} role="tab" tabIndex={shownTab === id ? 0 : -1} aria-selected={shownTab === id} className={tabClass(shownTab === id, away.has(id))} title={base.includes(id) ? TAB_TITLE[id] : "Not pinned: shown here until you open another tab"} onClick={() => setTab(id)}>
+              <button key={id} id={tabId(id)} data-tab={id} role="tab" tabIndex={shownTab === id ? 0 : -1} aria-selected={shownTab === id} className={tabClass(shownTab === id, away.has(id))} title={pinned.includes(id) ? TAB_TITLE[id] : "Not pinned: shown here until you open another tab"} onClick={() => setTab(id)}>
                 <TabLabel text={TABS.find((t) => t.id === id)!.label} />
                 {badges[id] && <span className={`tab-count${badges[id].failed ? " failed" : ""}`}>{badges[id].text}</span>}
               </button>

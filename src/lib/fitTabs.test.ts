@@ -23,6 +23,13 @@ describe("which tabs don't fit", () => {
     expect(fitTabs(widths, 3, 120, 2)).toEqual([0, 1, 2]);
   });
 
+  it("keeps a tab that was brought in when one beside it is picked, and gives its place to the next one brought in", () => {
+    expect(fitTabs(widths, 0, 300, 2, 3)).toEqual([2]);
+    expect(fitTabs(widths, 2, 300, 2, 3)).toEqual([3]);
+    // Room for them all again: it changes nothing.
+    expect(fitTabs(widths, 0, 400, 2, 3)).toEqual([]);
+  });
+
   it("hides nothing before the window has laid it out", () => {
     expect(fitTabs([0, 0, 0], 0, 300, 2)).toEqual([]);
     expect(fitTabs(widths, 0, 0, 2)).toEqual([]);
