@@ -403,7 +403,7 @@ impl Store {
             UiEvent::AssistantText { block_id, .. } => streaming.remove(&(slot.to_string(), block_id.clone())),
             _ => None,
         };
-        let sent = |e: &Value| e["kind"] == "user_text" || e["kind"] == "shell_started";
+        let sent = |e: &Value| e["kind"] == "user_text" || e["kind"] == "shell_started" || e["kind"] == "agent_message";
         match began.and_then(|from| c.events.iter().skip(from).position(sent).map(|i| from + i)) {
             Some(at) => {
                 c.events.insert(at, encode(event));
@@ -436,6 +436,7 @@ mod tests {
         let order = || store.events_of_slot("s1").unwrap().into_iter().filter_map(|e| match e {
             UiEvent::UserText { text, .. } => Some(text),
             UiEvent::AssistantText { block_id, .. } => Some(block_id),
+            UiEvent::AgentMessage { text, .. } => Some(text),
             _ => None,
         }).collect::<Vec<_>>();
         see(user("one"));
@@ -454,6 +455,11 @@ mod tests {
         see(UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() });
         see(whole("b3"));
         assert_eq!(order(), ["one", "b1", "two", "three", "four", "b2", "five", "b3"]);
+        // A thread hears from its coordinator while it writes too.
+        see(piece("b4"));
+        see(UiEvent::AgentMessage { from: "main agent".into(), text: "six".into() });
+        see(whole("b4"));
+        assert_eq!(order()[8..], ["b4", "six"]);
     }
 
     #[test]
