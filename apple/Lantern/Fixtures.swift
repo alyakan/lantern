@@ -22,9 +22,10 @@
             // `-at thread`: a thread of chat "b", on top of it (`-at threads`: "b" with its Threads line).
             if requested == .chat, at == "thread" { return "t1" }
             // `-at thread-story`: thread "Chat rows" of chat "b", with its story header (`thread-merge`: "Home screen", its Ready to merge
-            // sheet open; `thread-merged`: the same after the merge, offering to tidy up).
-            if requested == .chat, at == "thread-story" { return "t2" }
-            if requested == .chat, at == "thread-merge" || at == "thread-merged" || at == "thread-merge-failed" { return "t3" }
+            // sheet open; `thread-merged`: the same after the merge, offering to tidy up). `thread-merge-pictures` gives the sheet five
+            // pictures, the last of which never loads; `thread-story-one` gives the header a single picture.
+            if requested == .chat, at == "thread-story" || at == "thread-story-one" { return "t2" }
+            if requested == .chat, at == "thread-merge" || at == "thread-merged" || at == "thread-merge-failed" || at == "thread-merge-pictures" { return "t3" }
             // `-at photos`: a quiet chat with two photos attached in its box.
             if requested == .chat, at == "photos" { return "a" }
             // `-at paste`: a chat with a long paste and a code block held above its box, and a long message of yours in it.
@@ -75,9 +76,12 @@
                                                   summary: "Builds the home screen with the Saffron & Ink rows, and tests the grouping.", tests: own,
                                                   token: "a1b2c3d4e5f60718", uncommitted: 0,
                                                   verdict: "Reviewed: nothing serious. One small fix was made.") : nil
+            var images = [RemoteThreadImage(id: "0a", name: "home.png"), RemoteThreadImage(id: "0b", name: "rows.png"), RemoteThreadImage(id: "0c", name: "small.png")]
+            if at == "thread-story-one" { images = [images[0]] }
+            if at == "thread-merge-pictures" { images += [RemoteThreadImage(id: "0d", name: "a-very-long-picture-name-of-the-settings-screen-on-the-smallest-phone.png"), RemoteThreadImage(id: "0x", name: "gone.png")] }
             return RemoteThreadStory(added: ready ? 223 : 96, base: "main", branch: ready ? "lantern/home-screen" : "lantern/chat-rows", filesChanged: ready ? 3 : 2,
                                      goal: ready ? "Build the home screen" : "Rebuild the chat rows in the Saffron & Ink style",
-                                     images: [RemoteThreadImage(id: "0a", name: "home.png"), RemoteThreadImage(id: "0b", name: "rows.png"), RemoteThreadImage(id: "0c", name: "small.png")],
+                                     images: images,
                                      merge: merge, model: "claude-sonnet-5-5", name: ready ? "Home screen" : "Chat rows", removed: ready ? 15 : 9, slot: slot,
                                      startedMs: now - 38 * 60000, steps: steps,
                                      tests: [RemoteThreadTests(failed: 0, framework: "swift", passed: 312), RemoteThreadTests(failed: ready ? 0 : 1, framework: "xcodebuild", passed: ready ? 18 : 17)],
@@ -86,7 +90,7 @@
 
         /// A made-up picture a thread made: a coloured card with a few bars, as a screenshot is.
         static func sampleImage(_ id: String) -> UIImage {
-            let colors: [String: UIColor] = ["0a": .systemOrange, "0b": .systemTeal, "0c": .systemIndigo]
+            let colors: [String: UIColor] = ["0a": .systemOrange, "0b": .systemTeal, "0c": .systemIndigo, "0d": .systemPink]
             return UIGraphicsImageRenderer(size: CGSize(width: 390, height: 844)).image { ctx in
                 (colors[id] ?? .systemGray).setFill()
                 ctx.fill(CGRect(x: 0, y: 0, width: 390, height: 844))
