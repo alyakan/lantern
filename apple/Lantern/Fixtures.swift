@@ -736,6 +736,15 @@
                     RemoteThreadSuggestion(id: "s1", name: "Fix the flaky test", why: "Longer wait, or run it serially"),
                     RemoteThreadSuggestion(id: "s2", name: "Fixture for offline drafts", why: "Once Drafts offline lands"),
                 ].prefix(pressing && Fixture.at != "coordinatorpress-two" ? 1 : 2)) }
+                // `-at coordinatorlong` (`…long-open` opens the first after a moment; `coordinatorpress-long` presses it;
+                // `coordinator-suggested-long` in the sheet): three, two of them with more to read than two lines hold.
+                if Fixture.at?.contains("long") == true {
+                    coordinator.suggestions = [
+                        RemoteThreadSuggestion(id: "s1", name: "Quieter notifications while a build runs", why: "Every finished step buzzes the phone. Group them into one note per run, keep the ones that need an answer on their own, and add a switch in Settings for anyone who would rather hear about each step as it happens."),
+                        RemoteThreadSuggestion(id: "s2", name: "Check the export on slow networks", why: "Nobody has tried it on one."),
+                        RemoteThreadSuggestion(id: "s3", name: "A reading order for the first-run screens so a screen reader follows pictures and words together", why: "The pictures are announced after all of the words, so it is hard to tell which one a sentence is about. Put each picture next to its own words and say what it shows."),
+                    ]
+                }
             }
             // `-fixture chat -at paused`: coordinator "b" paused after its 30 automatic turns, with its bar over the box.
             // `-fixture chat -at paused-inbox`: chat "d" paused, Continue on its row in the inbox sheet that opens.

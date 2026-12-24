@@ -39,3 +39,18 @@ public func dockLimit(visibleHeight visible: Double) -> Double? {
     guard visible > 0 else { return nil }
     return max(visible - 96, visible / 2)
 }
+
+/// The tallest the suggested rows may be, from how far down the window their card ends (what is under it, the box and the
+/// keyboard, has had its room): that, less the bar, the card's heading and a strip of chat. In a small room they still get some
+/// of it; past the limit they scroll.
+public func suggestionRowsLimit(cardBottom bottom: Double) -> Double? {
+    guard bottom > 0 else { return nil }
+    return max(bottom - 260, min(120, bottom * 0.45))
+}
+
+/// A measured length snapped to half points, fit to set state from: a view's edge can jitter in its last bits, and each
+/// jitter would otherwise lay it out again, forever. Half points are where a 2x screen's pixels are, and no 3x pixel is near the
+/// line between two of them.
+public func steadyPoints(_ points: Double) -> Double {
+    (points * 2).rounded() / 2
+}

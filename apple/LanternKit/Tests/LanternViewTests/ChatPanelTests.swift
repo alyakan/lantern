@@ -68,4 +68,29 @@ struct ChatPanelTests {
             last = limit
         }
     }
+
+    /// An edge that jitters in its last bits must read as the same, or each jitter lays the card out again, forever.
+    @Test func aMeasuredEdgeReadsTheSameThroughAJitter() {
+        // Edges as they fall on a 2x screen's pixels and on a 3x one's.
+        for edge in [523.5, 667.0, 493.0 + 2.0 / 3, 240.0 + 1.0 / 3] {
+            #expect(steadyPoints(edge + 1e-9) == steadyPoints(edge - 1e-9), "\(edge)")
+            #expect(abs(steadyPoints(edge) - edge) <= 0.25, "\(edge)")
+        }
+    }
+
+    @Test func theSuggestedRowsLeaveTheBarAndSomeChatAboveThem() {
+        #expect(suggestionRowsLimit(cardBottom: 0) == nil)
+        // A tall phone: what is above the card's bottom, less the bar, the card's own heading and a strip of chat.
+        #expect(suggestionRowsLimit(cardBottom: 690) == 430)
+        // The keyboard up on a small phone: a whole row still shows (about 105 points), and never all of the room.
+        #expect(suggestionRowsLimit(cardBottom: 260) == 117)
+        #expect(suggestionRowsLimit(cardBottom: 300) == 120)
+        var last = 0.0
+        for bottom in stride(from: 1.0, through: 1400, by: 1) {
+            let limit = suggestionRowsLimit(cardBottom: bottom)!
+            #expect(limit > 0 && limit < bottom, "\(bottom)")
+            #expect(limit >= last, "\(bottom)")
+            last = limit
+        }
+    }
 }

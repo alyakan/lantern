@@ -10,6 +10,8 @@ public struct SuggestionShelf: Equatable, Sendable {
         public var suggestion: SuggestedThread
         public var phase: Phase = .resting
         public var choice: Choice?
+        /// Its whole name and reason are shown (a tap on a cut one).
+        public var open = false
         public var id: String { suggestion.id }
     }
 
@@ -29,6 +31,12 @@ public struct SuggestionShelf: Equatable, Sendable {
     public init(_ list: [SuggestedThread] = []) {
         rows = list.map { Row(suggestion: $0) }
         onList = Set(list.map(\.id))
+    }
+
+    /// Opens a row, or closes it.
+    public mutating func toggle(_ id: String) {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[i].open.toggle()
     }
 
     /// The Mac's list changed.
