@@ -171,6 +171,7 @@ describe("a thread open beside its chat", () => {
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await waitFor(() => expect(side()).toBeNull());
     expect(sent("respond_permission")).toEqual([]);
+    expect(sent("interrupt")).toEqual([]);
     // Nor with the keys on the page, the pane having them.
     const again = await openThread();
     await waitFor(() => expect(document.activeElement).toBe(card(again)));

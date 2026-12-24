@@ -4472,6 +4472,8 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 .from-lead-line:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .from-lead-chev, .thread-pane-chev { flex: none; width: 0.4em; height: 0.4em; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
 .from-lead-line[aria-expanded="true"] .from-lead-chev { transform: rotate(45deg); }
+/* Not pinned over its turn as a message is: opened, a pinned brief covers what follows it. */
+.turn-head:has(.from-lead) { position: static; }
 .from-lead-text:not([hidden]) { align-self: stretch; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: calc(13px * var(--font-scale)); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .pane-plan { flex: none; align-self: stretch; margin: 6px 0; padding: 10px 14px; border-radius: var(--radius-card); background: var(--bg-subtle); }
 .pane-plan ol { margin: 0; padding: 0; list-style: none; }
