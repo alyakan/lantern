@@ -9,11 +9,11 @@ import { useShortcut } from "../lib/shortcuts";
 import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
 import { waitsForTurnEnd } from "../lib/midTurn";
-import { insertPaths, isPicturePath, onFileDrop, type DropPoint, type DroppedFile, type LateDrop, lateNote } from "../lib/drop";
+import { insertPaths, isPicturePath, notAdded, onFileDrop, type DropPoint, type DroppedFile, type LateDrop, lateNote } from "../lib/drop";
 import { blobOf } from "../lib/sentPictures";
 import { api } from "../api";
 import { PictureViewer } from "./PictureViewer";
-import { disown, unpictured, withTokens, IMAGES_MAX, TOO_MANY, imagesIn, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
+import { disown, unpictured, withTokens, IMAGES_MAX, imagesIn, nextImage, picturesIn, shrinkImage, type PastedImage } from "../lib/images";
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
 import { describeCommands, replaceTrigger, sections as menuSections, triggerAt, type MenuCommand } from "../lib/complete";
 import { CompletionMenu, type McpIssue } from "./CompletionMenu";
@@ -140,6 +140,9 @@ interface Props {
   accounts?: { list: Account[]; chosen: string; onChoose: (id: string) => void; /** The chat has been going: moving it restarts it on the same conversation. */ started?: boolean; /** Its threads, which go with it. */ threads?: number; /** They are on their way to the account chosen last. */ moving?: boolean };
 }
 
+/** Said of a drop on a box that can't be typed in (the chat isn't running). */
+const NO_FILES = "Files can’t be added to this chat right now.";
+
 export function MessageInput({ todos = [], status, waiting = false, idlePlaceholder, sendAndNext, onSend, onStop, onCancelStart, onRun, permissions, workflow, flavour = null, onPermissionsChange, onWorkflowChange, holdsAgents, model, branch, hero, folder, onOpenFolder, sessions, folders, models, usage, queue, commands: allCommands = [], skillIndex: allSkills, findFiles, mcpIssues: allIssues, onOpenSettings, draft, effort: allEffort, preset: allPreset, update, history, provider, providers, accounts, pendingSwitch, above, holds = false }: Props) {
   const caps = capabilitiesOf(provider);
   const agent = agentName(provider);
@@ -254,7 +257,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     countAdding(-taken.length);
     const unreadable = [...also.unreadable, ...taken.filter((_, i) => !ready[i]).map((f) => f.name)];
     const over = also.over || found.length > taken.length;
-    const said = [unreadable.length > 0 ? `Couldn’t read ${unreadable.join(" and ")}.` : "", over ? TOO_MANY : ""].filter(Boolean).join(" ");
+    const said = notAdded(unreadable, over);
     const shrunk = ready.filter((image): image is PastedImage => !!image);
     // The box went meanwhile (another chat, or this one drawn again): it writes nothing, and its own chat takes them.
     if (!mounted.current) return draft?.add?.({ paths: also.paths, pictures: shrunk, ...(said ? { note: said } : {}) });
@@ -526,7 +529,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     );
   };
   dropInto.current = (paths) => {
-    if (!canType) return;
+    if (!canType) return setNote(NO_FILES);
     setNote(null);
     // Pictures go in as pictures; any other file as its path.
     if (terminal || caps.supports_images === false || !paths.some(isPicturePath)) return insert.current(paths);
@@ -549,6 +552,9 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
         },
       );
   };
+  useEffect(() => {
+    if (canType) setNote((now) => (now === NO_FILES ? null : now));
+  }, [canType]);
   // With two boxes on screen, a drop is for the pane it lands on (else the one with the keys), and only that box asks the
   // Mac for the pictures.
   useEffect(() => {

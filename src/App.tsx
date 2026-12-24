@@ -120,7 +120,7 @@ import { storyKeyOf } from "./lib/story";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
 import { batchOf, disown, highestImage, IMAGES_MAX, imagesIn, nextImage, picturesIn, renumbered, withTokens, type PastedImage } from "./lib/images";
-import { insertPaths, type LateDrop, lateNote } from "./lib/drop";
+import { type DropPoint, insertPaths, isPicturePath, type LateDrop, lateNote, onFileDrop, readDrop } from "./lib/drop";
 import { fetchSent, keepSent } from "./lib/sentPictures";
 import type { Resent, SentWith } from "./components/ChatStream";
 import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
@@ -157,7 +157,7 @@ import { ProjectSetupDialog } from "./components/ProjectSetupDialog";
 import { RunPanel } from "./components/RunPanel";
 import { SetupNotice } from "./components/SetupNotice";
 import { GoneThreadPane, ThreadPane, type PaneActions } from "./components/ThreadPane";
-import { focusPane, keyPane, keysToMain, type Pane } from "./lib/pane";
+import { focusPane, keyPane, keysToMain, paneAt, type Pane } from "./lib/pane";
 import "./styles.css";
 
 /** How many `name` steps have finished, subagents' included. */
@@ -1760,6 +1760,37 @@ export default function App() {
   // As this render has it: what calls it was made by an earlier one.
   const addLateNow = useRef(addLate);
   addLateNow.current = addLate;
+
+  // A drop no box on screen takes (a request stands where the box is, or the side panel is over the whole chat with no
+  // thread in it) goes into that chat's message all the same, and is said to: never nowhere.
+  const strayDrop = async (paths: string[], at?: DropPoint) => {
+    const pane = at ? paneAt(at.x, at.y) : keyPane();
+    const theirs = pane === "side" ? latestShown.current : latestChats.current.active;
+    // A box takes what lands on its own pane (see MessageInput).
+    if (theirs && boxes.current[theirs]) return;
+    const slot = theirs ?? latestChats.current.active;
+    const s = latestChats.current.slots[slot];
+    if (!s) return;
+    const say = (body: string) => setHud({ key: Date.now(), kind: "warning", body });
+    if (!s.folder) return say("Open a folder before adding files.");
+    const takesPictures = capabilitiesOf(s.provider).supports_images !== false;
+    // Counted as on their way, so a box that comes back meanwhile doesn't send without them.
+    const coming = takesPictures ? Math.min(paths.filter(isPicturePath).length, IMAGES_MAX) : 0;
+    addingBy.current[slot] = (addingBy.current[slot] ?? 0) + coming;
+    const late = await readDrop(paths, takesPictures, api.takeDroppedPictures);
+    addingBy.current[slot] -= coming;
+    const box = boxes.current[slot];
+    if (box) box(late);
+    else addLateNow.current(slot, late);
+    if (late.paths.length + late.pictures.length === 0) return say(late.note ?? "Those files couldn’t be added.");
+    const name = theirs ? nameOnScreen(slot) : null;
+    const asked = s.items.some((it) => it.type === "permission" && docksInPlaceOfBox(it));
+    const where = asked ? "It’s in the message box once you’ve answered." : theirs ? "It’s in the message box." : "It’s in the chat behind the panel.";
+    say(`Added to your message${name ? ` for ${name}` : ""}. ${where}`);
+  };
+  const strayNow = useRef(strayDrop);
+  strayNow.current = strayDrop;
+  useEffect(() => onFileDrop({ over: () => {}, drop: (paths, at) => void strayNow.current(paths, at) }), []);
 
   // Its unsent text back in the box, and the pictures that text names with it.
   const restoreDraft = (slot: string, c: SavedChat) => {

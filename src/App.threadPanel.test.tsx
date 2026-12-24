@@ -713,6 +713,43 @@ describe("pictures with a thread open beside its chat", () => {
     expect(sent("respond_permission")).toEqual([]);
   });
 
+  const dropFile = (x: number, path: string) => act(async () => void (await (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("tauri://drag-drop", { paths: [path], position: { x, y: 10 } })));
+
+  it.each([
+    ["the chat", 100, () => main(), () => side()!, "c0ffee"],
+    ["its thread", 900, () => side()!, () => main(), "9b7e01"],
+  ])("keeps what is dropped on %s while a request stands where its box is, and says so", async (_, x, pane, other, chat) => {
+    const { sent, drop, emit, slotOf } = await opened();
+    fireEvent.focus(window);
+    await emit(slotOf(chat), request("perm-1", "npm run lint"));
+    await within(pane()).findByRole("button", { name: "Allow" });
+    await seen();
+    await drop(x, "waiting.png");
+    expect(await screen.findByText(/It’s in the message box once you’ve answered/)).toBeTruthy();
+    // Escape while that is said puts it away, and is no answer to the request.
+    fireEvent.pointerDown(pane());
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
+    await dropFile(x, "/Users/r/notes.txt");
+    fireEvent.click(within(pane()).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(box(pane())).not.toBeNull());
+    expect([held(pane()), held(other())]).toEqual([1, 0]);
+    expect(box(pane()).value).toContain("/Users/r/notes.txt");
+    expect(box(other()).value).toBe("");
+  });
+
+  it("keeps what is dropped on the panel at full width for the chat it hides, and says so", async () => {
+    const { drop } = await opened();
+    fireEvent.focus(window);
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(side()).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Full width" }));
+    await drop(900, "behind.png");
+    expect(await screen.findByText("Added to your message. It’s in the chat behind the panel.")).toBeTruthy();
+    expect(held(main())).toBe(1);
+  });
+
   it("puts a picture pasted into a pane in that pane's box", async () => {
     await opened();
     const file = new File(["x"], "pasted.png", { type: "image/png" });
