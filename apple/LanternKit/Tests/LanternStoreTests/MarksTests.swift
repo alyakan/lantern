@@ -83,6 +83,45 @@ struct PinTests {
 }
 
 @MainActor
+@Suite("Chats whose highlights page was opened")
+struct HighlightChatsTests {
+    @Test func noneUntilItsPageIsOpenedAndThenItStays() {
+        let secrets = MemorySecrets()
+        let chats = HighlightChats(store: secrets)
+        #expect(!chats.has("a"))
+        chats.open("a")
+        chats.open("a")
+        chats.open("b")
+        #expect(chats.all == ["a", "b"])
+        #expect(secrets.values["lantern.highlight-chats"] == #"["a","b"]"#)
+        #expect(HighlightChats(store: secrets).has("a"))
+    }
+
+    @Test func keepsTheNewestSixtyAndIgnoresWhatCantBeRead() {
+        let secrets = MemorySecrets()
+        try? secrets.set(#"["a",3]"#, for: "lantern.highlight-chats")
+        let chats = HighlightChats(store: secrets)
+        #expect(chats.all == ["a"])
+        for i in 0 ..< 60 { chats.open("c\(i)") }
+        #expect(!chats.has("a") && chats.has("c0") && chats.has("c59"))
+    }
+
+    @Test func aChatThatIsGoneIsDroppedAndUnpairingForgetsAll() {
+        let secrets = MemorySecrets()
+        let chats = HighlightChats(store: secrets)
+        chats.open("a")
+        chats.open("b")
+        chats.settle([])
+        #expect(chats.has("a"))
+        chats.settle(["b", "c"])
+        #expect(!chats.has("a") && chats.has("b"))
+        chats.forget()
+        #expect(!chats.has("b"))
+        #expect(secrets.values["lantern.highlight-chats"] == nil)
+    }
+}
+
+@MainActor
 @Suite("Home's grouping")
 struct GroupingTests {
     @Test func isRecentUnlessProjectWasChosenAndIsKeptWhereTheReactNativeAppKeptIt() async {

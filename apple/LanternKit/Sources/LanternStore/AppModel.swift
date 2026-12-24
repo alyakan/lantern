@@ -10,6 +10,8 @@ public final class AppModel {
     public let sync: Sync
     public let seen: SeenMarks
     public let pins: Pins
+    /// `highlightChats.open(slot)` when a chat's highlights page opens.
+    public let highlightChats: HighlightChats
     public let home: HomePrefs
     public let newChat: NewChatPrefs
     /// Words typed and not sent (and photos attached), by chat slot or a start's id: kept when a chat is left or the app closes,
@@ -39,6 +41,7 @@ public final class AppModel {
         sync = Sync(outbox: outbox, pictures: photoFolder.map { FilePhotoStore(folder: $0) } ?? NoPhotos())
         seen = SeenMarks(store: secrets)
         pins = Pins(store: secrets)
+        highlightChats = HighlightChats(store: secrets)
         home = HomePrefs(store: secrets)
         drafts = Drafts(store: secrets)
         newChat = NewChatPrefs(store: secrets)
@@ -53,6 +56,11 @@ public final class AppModel {
         connection.onHeartbeat = { [weak self] in self?.sync.onHeartbeat($0) }
         connection.onState = { [weak self] in self?.state = $0 }
         sync.onChange = { [weak self] in self?.settleMarks() }
+        sync.highlighted = highlightChats.all
+        highlightChats.changed = { [weak self] in
+            guard let self else { return }
+            self.sync.highlighted = self.highlightChats.all
+        }
         // What was written offline and hadn't gone when the app last closed waits again: first, since nothing is sent or kept until then.
         Task { await self.sync.restoreHeld() }
         Task {
@@ -72,6 +80,7 @@ public final class AppModel {
         settledFor = key
         seen.settle(chats.map { ($0.slot, $0.activeAt) })
         pins.settle(chats.map(\.slot))
+        highlightChats.settle(chats.map(\.slot))
     }
 
     /// Connects to the paired Mac (or says there is none).
@@ -122,6 +131,7 @@ public final class AppModel {
         await connection.forget()
         await sync.forgetKept()
         pins.forget()
+        highlightChats.forget()
         drafts.forget()
         seen.forget()
         state = .unpaired

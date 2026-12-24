@@ -536,6 +536,7 @@ public final class Sync {
         fetches = [:]
         lastEpoch = nil
         session = nil
+        highlighted = []
         followed = []
         screens = [:]
         paged = []
@@ -598,6 +599,7 @@ public final class Sync {
     private func subscribe(_ slot: String) {
         apply(.loadStarted(slot: slot))
         flush()
+        tellHighlights(slot)
         // A chat whose pages stopped coming part way (the link dropped between them) starts over: its first page already gave
         // the chat's latest number, and asking from there would skip the pages that never came.
         let view = state.views[slot]
@@ -1870,6 +1872,21 @@ public final class Sync {
 
     public func rename(_ slot: String, _ title: String) async throws {
         _ = try await ask(.rename(.init(slot: slot, title: title)))
+    }
+
+    // MARK: Highlights
+
+    /// The chats whose highlights page this phone has opened. The Mac is told, so that Claude writes their cards.
+    public var highlighted: Set<String> = [] {
+        didSet { for slot in highlighted.subtracting(oldValue) { tellHighlights(slot) } }
+    }
+
+    /// Tells the Mac that `slot` wants cards: when its page is first opened, and each time the chat is followed after that, for
+    /// the Mac forgets when it starts again. Never a Mac that doesn't list "highlights" (an older one ends the connection at a
+    /// request it doesn't know): that one is asked once it has them.
+    private func tellHighlights(_ slot: String) {
+        guard has("highlights"), highlighted.contains(slot) else { return }
+        Task { _ = try? await self.ask(.setHighlights(.init(on: true, slot: slot)), as: JSONValue.self) }
     }
 
     // MARK: Coordinators

@@ -62,11 +62,14 @@ public struct AssistantItem: Equatable, Hashable, Sendable, Codable {
     public var id: String
     public var text: String
     public var streaming: Bool
+    /// The card Claude wrote for it, in a chat shown as highlights: the front of the reply, whose words `text` has.
+    public var highlights: Highlights?
 
-    public init(id: String, text: String, streaming: Bool) {
+    public init(id: String, text: String, streaming: Bool, highlights: Highlights? = nil) {
         self.id = id
         self.text = text
         self.streaming = streaming
+        self.highlights = highlights
     }
 }
 

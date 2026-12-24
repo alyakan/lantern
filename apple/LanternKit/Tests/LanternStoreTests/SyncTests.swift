@@ -27,6 +27,35 @@ struct SyncTests {
         #expect(prompt(r.items().first)?.state == .withdrawn)
     }
 
+    @Test func asksTheMacForHighlightsWhenAPageIsOpenedAndAgainEachTimeTheChatIsFollowed() async {
+        let r = Rig()
+        let first = FakeSession(epoch: 7, features: ["highlights"])
+        r.sync.onSession(first)
+        r.sync.highlighted = ["a"]
+        await settle()
+        #expect(first.ops("set_highlights") == [.setHighlights(.init(on: true, slot: "a"))])
+        r.sync.follow("a")
+        r.sync.follow("b")
+        await settle()
+        // Again when followed, for the Mac may have started again; nothing about a chat whose page was never opened.
+        #expect(first.ops("set_highlights") == Array(repeating: .setHighlights(.init(on: true, slot: "a")), count: 2))
+    }
+
+    /// An older Mac ends the connection at a request it doesn't know; updated, it is asked then.
+    @Test func asksNothingOfAMacWithoutHighlightsUntilItHasThem() async {
+        let r = Rig()
+        let older = FakeSession(epoch: 7)
+        r.sync.onSession(older)
+        r.sync.highlighted = ["a"]
+        r.sync.follow("a")
+        await settle()
+        #expect(older.ops("set_highlights").isEmpty)
+        let updated = FakeSession(epoch: 8, features: ["highlights"])
+        r.sync.onSession(updated)
+        await settle()
+        #expect(updated.ops("set_highlights") == [.setHighlights(.init(on: true, slot: "a"))])
+    }
+
     @Test func appliesStreamedPiecesOnceAFrameNotOneRedrawEach() {
         let r = Rig()
         let before = r.sync.revision

@@ -179,7 +179,22 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     case let .assistantText(e):
         atWork(&v)
         v.thinking = false
-        v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false)))
+        v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false))) { old in
+            // The card that came ahead of the whole text stays with it. (A finished reply under an id used again is another one.)
+            let had: Highlights? = if case let .assistant(a) = old, a.streaming || a.text == e.text { a.highlights } else { nil }
+            return .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false, highlights: had))
+        }
+    case let .highlights(e):
+        // With a reply's first words, and ahead of its whole text: it may be the first of the reply to come.
+        if !items.contains(where: { $0.kind == .assistant && $0.id == e.blockId }) {
+            atWork(&v)
+            v.thinking = false
+        }
+        v.items = upsert(v.items, .assistant(AssistantItem(id: e.blockId, text: "", streaming: true, highlights: e.card))) { old in
+            guard case var .assistant(a) = old else { return old }
+            a.highlights = e.card
+            return .assistant(a)
+        }
     case let .toolStarted(e):
         atWork(&v)
         v.items = upsert(items, .step(StepItem(id: e.toolUseId, name: e.name, summary: e.summary))) { old in
