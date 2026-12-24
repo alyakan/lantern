@@ -494,17 +494,45 @@ struct FootGlideTests {
         #expect(glide.remaining(after: FootGlide.duration * 0.9) < 5)
     }
 
-    @Test func aFingerLeftMidwayLeavesTheWayBack() {
-        var foot = FootState()
-        foot.jumped()
-        foot.glideInterrupted(remaining: 500)
-        #expect(!foot.pinned)
+    /// Whether each frame of a finger takes the glide, the finger having been down (or not) when it set off.
+    private func takes(downAtStart: Bool, _ frames: [(down: Bool, dragging: Bool)]) -> [Bool] {
+        var finger = GlideFinger(down: downAtStart)
+        return frames.map { finger.takes(down: $0.down, dragging: $0.dragging) }
     }
 
-    @Test func aFingerAtTheVeryEndOfTheGlideStaysPinned() {
+    /// The reader waiting at the foot with a finger resting there, when a new row comes: the chat still goes to it.
+    @Test func aFingerRestingSinceBeforeTheGlideDoesNotStopIt() {
+        #expect(takes(downAtStart: true, [(true, false), (true, false), (true, true)]) == [false, false, true])
+    }
+
+    @Test func aFingerThatComesDownOrDragsDuringTheGlideTakesIt() {
+        #expect(takes(downAtStart: false, [(false, false), (true, false)]) == [false, true])
+        // Lifted and put back is a finger coming down, too.
+        #expect(takes(downAtStart: true, [(false, false), (true, false)]) == [false, true])
+    }
+
+    /// Caught midway and never dragged, the reader has not left: no button, and the chat goes to the foot once the finger lifts.
+    @Test func takingTheGlideAloneIsNotLeavingTheFoot() {
         var foot = FootState()
         foot.jumped()
-        foot.glideInterrupted(remaining: Foot.slack - 10)
+        foot.scrolled(to: .init(maxY: 1500, end: 2400), byChat: true)
+        var growth = GrowthFollow()
+        _ = growth.grew(pinned: foot.pinned, fingerMoving: true)
         #expect(foot.pinned)
+        let follows = growth.rested(pinned: foot.pinned)
+        #expect(follows)
+    }
+
+    /// Dragged away after taking it, the reader has left and is left there.
+    @Test func draggingAwayAfterTakingTheGlideLeavesTheFoot() {
+        var foot = FootState()
+        foot.jumped()
+        foot.scrolled(to: .init(maxY: 1500, end: 2400), byChat: true)
+        var growth = GrowthFollow()
+        _ = growth.grew(pinned: foot.pinned, fingerMoving: true)
+        foot.scrolled(to: .init(maxY: 1400, end: 2400))
+        #expect(!foot.pinned)
+        let follows = growth.rested(pinned: foot.pinned)
+        #expect(!follows)
     }
 }
