@@ -62,6 +62,10 @@
                 sync.flush()
             }
             func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s * Motion.slow)) }
+            // `motion-long…`: the jump button in a chat of hundreds of rows (MotionLong.swift).
+            if Fixture.at?.hasPrefix("motion-long") == true {
+                return await longChat(base.settled(), sync: sync, slot: slot, status: status, scrollUp: scrollUp, tapPill: tapPill)
+            }
             status(.idle)
             // Slowed down for a look, the old card takes longer to leave; wait for it so the send is alone on the screen.
             await pause(1.4)

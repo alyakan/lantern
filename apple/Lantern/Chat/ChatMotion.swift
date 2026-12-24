@@ -326,13 +326,11 @@ private extension UIScrollView {
     }
 }
 
-/// Calls `frame` on every display frame with how far into the glide it is, until it says stop. A frame that comes late counts as
-/// no more than two: a stall then slows the glide for a moment rather than skipping it to its end.
+/// Calls `frame` on every display frame with how far into the glide it is (see GlideClock), until it says stop.
 @MainActor
 private final class FootGlideDriver: NSObject {
     private var link: CADisplayLink?
-    private var last: CFTimeInterval?
-    private var elapsed = 0.0
+    private var clock = GlideClock()
     private let frame: (Double) -> Bool
 
     init(frame: @escaping (Double) -> Bool) {
@@ -348,9 +346,7 @@ private final class FootGlideDriver: NSObject {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        elapsed += min(link.targetTimestamp - (last ?? link.timestamp), 1.0 / 30)
-        last = link.targetTimestamp
-        if !frame(elapsed) { stop() }
+        if !frame(clock.tick(now: link.timestamp, next: link.targetTimestamp)) { stop() }
     }
 }
 
@@ -370,7 +366,16 @@ final class FootTracker {
     @ObservationIgnored var offsetY: CGFloat = 0
     /// The chat is carrying itself to the foot (the growth that comes meanwhile is part of the way there).
     var gliding: Bool { glide != nil }
-    @ObservationIgnored private var glide: FootGlideDriver?
+    @ObservationIgnored private var glide: FootGlideDriver? {
+        didSet {
+            guard glide == nil else { return }
+            drawing?.releaseDraws()
+            drawing = nil
+        }
+    }
+
+    /// Where drawing is held for the tap's glide, until it ends.
+    @ObservationIgnored private var drawing: LanternStore.Sync?
     /// The transcript's own scroll view.
     @ObservationIgnored weak var scroll: UIScrollView?
     /// Growth that came while a finger was moving, to follow when the chat rests.
@@ -415,10 +420,14 @@ final class FootTracker {
 
     /// The reader tapped the jump button: pinned at once (as an own send is), then the chat glides to the foot and keeps following what
     /// grows, so it lands on the real foot of a reply that is still streaming, not on the end it had when they tapped.
-    func jumped(_ position: Binding<ScrollPosition>, reduce: Bool) {
+    func jumped(_ position: Binding<ScrollPosition>, reduce: Bool, holding sync: LanternStore.Sync) {
         state.jumped()
         mirror()
         glideToFoot(position, reduce: reduce)
+        // Redrawing a long chat takes far longer than a frame: what arrives during the glide is drawn when it ends.
+        guard gliding else { return }
+        sync.holdDraws(most: .seconds(GlideClock.longest * 2 * Motion.slow))
+        drawing = sync
     }
 
     /// Carries the chat to the foot, drawing every frame itself: an animated scroll gives no sign of when it is over (SwiftUI

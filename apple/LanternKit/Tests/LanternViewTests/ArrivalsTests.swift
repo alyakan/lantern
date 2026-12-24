@@ -450,6 +450,21 @@ struct FlightWatchTests {
 
 @Suite("The glide to the foot")
 struct FootGlideTests {
+    @Test func aStallSlowsItRatherThanSkippingIt() {
+        var clock = GlideClock()
+        let first = clock.tick(now: 100, next: 100.016)
+        let afterStall = clock.tick(now: 100.3, next: 100.316)
+        #expect(afterStall - first <= 1.0 / 30 + 0.0001)
+    }
+
+    /// A phone drawing three frames a second (a heavy chat while a reply streams) must not crawl there.
+    @Test func onASlowScreenItStillLandsWithinASecond() {
+        var clock = GlideClock()
+        var now = 100.0
+        while clock.tick(now: now, next: now + 0.35) < FootGlide.duration, now < 110 { now += 0.35 }
+        #expect(now + 0.35 - 100 <= 1.1)
+    }
+
     @Test func aShortWayIsGlidedWhole() {
         let glide = FootGlide(distance: 600, screen: 800)
         #expect(glide.remaining(after: 0) == 600)

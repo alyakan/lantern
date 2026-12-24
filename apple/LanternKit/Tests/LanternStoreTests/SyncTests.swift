@@ -1506,3 +1506,71 @@ struct ShipRequestTests {
         #expect(s.asked.filter { $0.op.hasPrefix("ship") }.isEmpty)
     }
 }
+
+@MainActor
+@Suite("Drawing held while the chat glides")
+struct HeldDrawTests {
+    final class Due { var draws: [@MainActor () -> Void] = [] }
+
+    private func word(_ text: String, seq: Int) -> SyncAction {
+        .pushed(.event(.init(event: .textDelta(.init(blockId: "b", text: text)), seq: seq, slot: "a")))
+    }
+
+    private func held(most: Duration = .seconds(60)) -> (Sync, Due) {
+        let due = Due()
+        let sync = Sync(schedule: { due.draws.append($0) })
+        sync.holdDraws(most: most)
+        return (sync, due)
+    }
+
+    private func run(_ due: Due) {
+        let draws = due.draws
+        due.draws = []
+        draws.forEach { $0() }
+    }
+
+    @Test func whatComesWhileHeldIsGatheredAndDrawnAtTheRelease() {
+        let (sync, due) = held()
+        sync.apply(word("Hello ", seq: 1))
+        run(due)
+        sync.apply(word("there", seq: 2))
+        run(due)
+        #expect(sync.state.views["a"] == nil)
+        sync.releaseDraws()
+        #expect(sync.state.views["a"]?.seq == 2)
+    }
+
+    @Test func afterTheReleaseItDrawsAsEver() {
+        let (sync, due) = held()
+        sync.releaseDraws()
+        sync.apply(word("Hello", seq: 1))
+        run(due)
+        #expect(sync.state.views["a"]?.seq == 1)
+    }
+
+    /// A request reads the state it has just changed: asked outright, it is drawn.
+    @Test func aDrawAskedForOutrightStillHappens() {
+        let (sync, _) = held()
+        sync.apply(word("Hello", seq: 1))
+        sync.flush()
+        #expect(sync.state.views["a"]?.seq == 1)
+    }
+
+    @Test func aHoldNobodyReleasesEndsByItself() async {
+        let (sync, due) = held(most: .milliseconds(20))
+        sync.apply(word("Hello", seq: 1))
+        run(due)
+        for _ in 0 ..< 200 where sync.state.views["a"] == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(sync.state.views["a"]?.seq == 1)
+    }
+
+    @Test func aLaterHoldIsNotEndedByTheEarlierOnesLimit() async {
+        let (sync, due) = held(most: .milliseconds(20))
+        sync.releaseDraws()
+        sync.holdDraws(most: .seconds(60))
+        sync.apply(word("Hello", seq: 1))
+        run(due)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(sync.state.views["a"] == nil)
+    }
+}

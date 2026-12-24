@@ -472,7 +472,7 @@ struct ChatScreen: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
         .jumpToLatest(foot) {
             // Pins the reader at once and glides, so it lands on the real foot of a reply still streaming and keeps following it.
-            foot.jumped($position, reduce: reduce)
+            foot.jumped($position, reduce: reduce, holding: model.sync)
         }
         .task(id: view?.items.count) {
             // Pages that stop coming are drawn after a while (PageHold.stallMs): look again then.
@@ -725,7 +725,7 @@ struct ChatScreen: View {
 
     /// The motion demo (`-at motion-jump`) taps the "New message" pill, as the button's own action does.
     private func demoTapPill() {
-        foot.jumped($position, reduce: Motion.reduced(reduceMotion))
+        foot.jumped($position, reduce: Motion.reduced(reduceMotion), holding: model.sync)
     }
 
     /// The motion demo scrolls to the top as a reader who left the foot would.

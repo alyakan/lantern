@@ -260,6 +260,9 @@ public final class Sync {
 
     @ObservationIgnored private var queue: [SyncAction] = []
     @ObservationIgnored private var scheduled = false
+    /// Whether drawing is held (holdDraws), and which hold it is, so one hold's time limit can't end a later one.
+    @ObservationIgnored private var drawsHeld = false
+    @ObservationIgnored private var drawHolds = 0
     @ObservationIgnored private var waitingRequest = 0
     @ObservationIgnored private var session: (any MacSession)?
     @ObservationIgnored private var followed: [String] = []
@@ -348,7 +351,32 @@ public final class Sync {
         queue.append(action)
         if scheduled { return }
         scheduled = true
-        schedule { [weak self] in self?.flush() }
+        schedule { [weak self] in self?.drawDue() }
+    }
+
+    private func drawDue() {
+        if !drawsHeld { flush() }
+    }
+
+    /// While the chat glides to its foot nothing the Mac pushes is drawn: redrawing a long chat takes far longer than a frame,
+    /// and a reply streaming in would leave the glide a few frames of its way. What comes is gathered, and drawn at the release,
+    /// or after `most` should no release come. (What is asked for outright, by flush, is still drawn.)
+    public func holdDraws(most: Duration) {
+        drawsHeld = true
+        drawHolds += 1
+        let hold = drawHolds
+        Task { [weak self] in
+            try? await Task.sleep(for: most)
+            guard let self, hold == drawHolds else { return }
+            releaseDraws()
+        }
+    }
+
+    public func releaseDraws() {
+        guard drawsHeld else { return }
+        drawsHeld = false
+        drawHolds += 1
+        flush()
     }
 
     /// Applies what is queued now (tests call it instead of waiting for a frame).
