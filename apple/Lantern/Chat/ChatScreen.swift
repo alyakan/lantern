@@ -330,7 +330,12 @@ struct ChatScreen: View {
                 .frame(maxWidth: .infinity)
                 // A docked card has the whole width and the row to itself: the threads button waits until it is answered (the card has
                 // its own way to open the thread).
-                ThreadsButton(slot: slot, openThread: openThread, state: docked == nil && threadAsk == nil ? threadsButton : nil, hasOthers: !others.isEmpty, bottom: 8)
+                // Beside the box, its circle stands on the words' line, as the box's own buttons do.
+                ThreadsButton(slot: slot, openThread: openThread, state: docked == nil && threadAsk == nil ? threadsButton : nil, hasOthers: !others.isEmpty, bottom: 0)
+                    .modifier(OnWordsLine(terminal: isTerminal(draft, canRun: canRun), on: docked == nil && threadAsk == nil && chat?.status != .asleep && threadsButton != nil))
+                    .padding(.bottom, 8)
+                    // (A command's line sits elsewhere: the circle glides there with the box's own buttons.)
+                    .animation(.smooth(duration: 0.25), value: isTerminal(draft, canRun: canRun))
             }
             .animation(.smooth(duration: 0.3), value: threadsButton != nil)
         }
