@@ -410,7 +410,10 @@ export default function App() {
   const [pageRange, setPageRange] = useState<{ from: number; to: number } | null>(null);
   // A file mentioned in Claude's text: in Changes if this chat changed it, otherwise the Files preview at the line.
   const [openRequest, setOpenRequest] = useState<{ path: string; line: number | null; key: number } | null>(null);
+  // A thread's own files, in the Files tab in place of the chat's, from a link in the thread beside it.
+  const [threadFiles, setThreadFiles] = useState<{ lead: string; slot: string; path: string; line: number | null; key: number } | null>(null);
   const openMention = (path: string, line: number | null) => {
+    setThreadFiles(null);
     setReviewCollapsed(false);
     setOpenRequest({ path, line, key: Date.now() });
   };
@@ -418,6 +421,7 @@ export default function App() {
   // ⌘P and ⌘⇧F: the Files tab's search, for file names or text, with the right pane shown.
   const [searchKey, setSearchKey] = useState<{ mode: "files" | "text"; key: number } | null>(null);
   const openSearch = (mode: "files" | "text") => {
+    setThreadFiles(null);
     setReviewCollapsed(false);
     setSearchKey({ mode, key: Date.now() });
   };
@@ -1373,6 +1377,9 @@ export default function App() {
   // An asleep chat is woken as soon as it is on screen, however it got there (the sidebar, a notification, Restore all…).
   useEffect(() => wakeChat(active), [active, state.status]);
   const shownStatus = paneShown ? chats.slots[paneShown]?.status : undefined;
+  useEffect(() => {
+    if (paneShown) setThreadFiles(null);
+  }, [paneShown]);
   useEffect(() => {
     if (paneShown) wakeChat(paneShown);
   }, [paneShown, shownStatus]);
@@ -2747,8 +2754,12 @@ export default function App() {
     send: (slot, text, draft) => sendIn(slot, text, draft),
     click: (slot, text) => clickIn(slot, text),
     stop: (slot) => stopIn(slot, true),
-    // A thread's files are its own folder's, which the panel beside the lead doesn't show: its chat opens in full on them.
-    openFile: (slot, path) => doing.openFile(slot, path),
+    // A thread's files are its own folder's: the Files tab shows that one, with the way back to the thread.
+    openFile: (slot, path, line) => {
+      if (!chats.slots[slot]?.folder) return;
+      setReviewCollapsed(false);
+      setThreadFiles({ lead: active, slot, path, line, key: Date.now() });
+    },
     openTestRun: (slot, id) => doing.openTestRun(slot, id),
     openThread: (slot) => openThread(slot),
     stopShell: (slot, id) => void api.stopShell(slot, id).catch(() => {}),
@@ -2925,12 +2936,12 @@ export default function App() {
     for (const slot of [...slots].reverse()) api.closeSession(slot).catch(() => {});
   };
   const sleepSweep = () => {
-    const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active || slot === paneShown, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
+    const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active || slot === paneShown || slot === threadFiles?.slot, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
     const routine = (slot: string) => slot in routineSlots.current;
     // An agent of a team that goes on stands for itself, with its own clock; a team that is all at rest stands for itself, by its Lead.
     const resting = teamsAtRest(chats, routine);
     const inRestingTeam = (slot: string) => resting.includes(chats.agents[slot]?.parent ?? "");
-    const agents = agentsAtRest(chats, routine).filter((slot) => !inRestingTeam(slot) && slot !== paneShown);
+    const agents = agentsAtRest(chats, routine).filter((slot) => !inRestingTeam(slot) && slot !== paneShown && slot !== threadFiles?.slot);
     const eligible = new Set([...alone, ...resting, ...agents]);
     const { clock, due } = sweep(idleClock.current, eligible, Date.now(), sleepAfter * 60_000);
     idleClock.current = clock;
@@ -3053,7 +3064,8 @@ export default function App() {
     leadSlot,
     (leadView?.groups ?? []).filter((g) => g.key !== "resolved").flatMap((g) => g.rows.map((r) => r.slot)),
     active,
-    openThread,
+    (slot) => (slot === active ? document.querySelector<HTMLTextAreaElement>("[data-pane=main] .composer-box textarea")?.focus() : openThread(slot)),
+    paneShown,
   );
   const showThreads = () => {
     if (reviewCollapsed) setReviewCollapsed(false);
@@ -3127,7 +3139,7 @@ export default function App() {
   // The Done page's "Review the changes": the side panel on Changes, showing everything this chat changed.
   const [changesAsked, setChangesAsked] = useState(0);
   // Ship it: the dialog that sends Claude one message to commit, push and open a pull request.
-  const [shipping, setShipping] = useState(false);
+  const [shipping, setShipping] = useState<string | null>(null);
   const handoff = stepsView && state.folder
     ? {
         slot: active,
@@ -3141,7 +3153,7 @@ export default function App() {
           setChangesAsked((n) => n + 1);
         },
         onStartNew: () => startFresh(state.folder!),
-        onShip: () => setShipping(true),
+        onShip: () => setShipping(active),
       }
     : undefined;
   const [shownPage, setShownPage] = useState<{ slot: string; page: string } | null>(null);
@@ -3187,16 +3199,21 @@ export default function App() {
   // page. Listed as they are when the palette opens.
   const [palette, setPalette] = useState<PaletteEntry[] | null>(null);
   const paletteEntries = (): PaletteEntry[] => {
-    const ready = !!state.folder && !isBusy(state);
+    // What is for a chat is for the pane that has the keys now, and stays for it (nothing, if that one has gone by then).
+    const target = keyPane() === "side" && paneShown && chats.slots[paneShown] ? paneShown : active;
+    const chat = chats.slots[target] ?? state;
+    const of = target === active ? "" : ` · ${chats.agents[target]?.name}`;
+    const onIt = (run: () => void) => () => void (latestChats.current.slots[target] && run());
+    const ready = !!chat.folder && !isBusy(chat);
     const permissions = (["ask", "auto"] as const)
-      .filter((p) => ready && p !== permissionsOf(state) && (p !== "auto" || caps.supports_auto_mode))
-      .map((p): PaletteEntry => ({ id: `permissions:${p}`, title: `Permissions: ${PERMISSIONS_LABEL[p]}`, group: "Permissions", shortcut: null, run: () => changePermissions(p) }));
+      .filter((p) => ready && p !== permissionsOf(chat) && (p !== "auto" || capsOf(target).supports_auto_mode))
+      .map((p): PaletteEntry => ({ id: `permissions:${p}`, title: `Permissions: ${PERMISSIONS_LABEL[p]}`, group: `Permissions${of}`, shortcut: null, run: onIt(() => changePermissions(p, target)) }));
     const workflows = (["chat", "steps"] as const)
-      .filter((w) => ready && w !== workflowOf(state))
-      .map((w): PaletteEntry => ({ id: `workflow:${w}`, title: `Workflow: ${WORKFLOW_LABEL[w]}${w === "steps" ? "…" : ""}`, group: "Workflow", shortcut: null, run: () => changeWorkflow(w) }));
+      .filter((w) => ready && w !== workflowOf(chat))
+      .map((w): PaletteEntry => ({ id: `workflow:${w}`, title: `Workflow: ${WORKFLOW_LABEL[w]}${w === "steps" ? "…" : ""}`, group: `Workflow${of}`, shortcut: null, run: onIt(() => changeWorkflow(w, target)) }));
     const presetes = presets
-      .filter((h) => ready && caps.supports_advisor && h.id !== presetOf(active).id)
-      .map((h): PaletteEntry => ({ id: `preset:${h.id}`, title: `Models: ${h.name}`, group: "Models", shortcut: null, run: () => switchPreset(h) }));
+      .filter((h) => ready && capsOf(target).supports_advisor && h.id !== presetOf(target).id)
+      .map((h): PaletteEntry => ({ id: `preset:${h.id}`, title: `Models: ${h.name}`, group: `Models${of}`, shortcut: null, run: onIt(() => switchPreset(h, target)) }));
     const tabs = (["general", "appearance", "preset", "endpoints", "mcp", "skills", "permissions", "prs", "integrations", "updates"] as SettingsTab[])
       .filter((t) => (t !== "preset" || (!!state.folder && caps.supports_advisor)) && (t !== "skills" || caps.supports_skills))
       .map((t): PaletteEntry => ({ id: `settings:${t}`, title: `Settings: ${TAB_LABEL[t]}`, group: "Settings", shortcut: null, run: () => setSettingsAt(t) }));
@@ -3230,10 +3247,14 @@ export default function App() {
       clickIn(pending.slot, pending.text);
     }
   }, [chats.slots]);
-  useAction("work-build", () => pickFlavour("build"), workReady);
-  useAction("work-review-pr", () => setPrPicker(true), workReady);
-  useAction("work-debug", () => pickFlavour("debug"), workReady);
-  useAction("work-design", () => pickFlavour("architecture"), workReady);
+  // With a thread beside the chat, a command for a chat goes to the pane that has the keys (lib/pane.ts). The ways to start
+  // work are the chat's alone, as in a thread on its own.
+  const inMain = () => keyPane() === "main";
+  const inSide = () => keyPane() === "side";
+  useAction("work-build", () => pickFlavour("build"), workReady, undefined, inMain);
+  useAction("work-review-pr", () => setPrPicker(true), workReady, undefined, inMain);
+  useAction("work-debug", () => pickFlavour("debug"), workReady, undefined, inMain);
+  useAction("work-design", () => pickFlavour("architecture"), workReady, undefined, inMain);
   // Pressed again while open, it closes.
   useAction("command-palette", () => setPalette((open) => (open ? null : paletteEntries())));
   // ⌘/ and Help ▸ Keyboard Shortcuts: the sheet of shortcuts, toggled the same way.
@@ -3274,7 +3295,10 @@ export default function App() {
   }, []);
   const bringHere = () => setBringing({ destination: state.folder, from: null });
   useAction("relocate-folder", bringHere, true);
-  useAction("ship-it", () => setShipping(true), !!state.folder && (state.status === "idle" || state.status === "running"));
+  const canShip = (s: State | undefined) => !!s?.folder && (s.status === "idle" || s.status === "running");
+  useAction("ship-it", () => setShipping(active), canShip(state), undefined, inMain);
+  useAction("ship-it", () => setShipping(paneShown), canShip(paneShown ? chats.slots[paneShown] : undefined), undefined, inSide);
+  const shipped = shipping ? chats.slots[shipping] : undefined;
   const relocateMenu = {
     moved: moved.filter((m) => !dismissedMoves.includes(m.old)),
     onRelocate: (from: MovedFolder | null) => (from ? setBringing({ destination: from.suggested, from: from.old }) : bringHere()),
@@ -3858,6 +3882,22 @@ export default function App() {
       )}
     </div>
   );
+  const theirs = threadFiles && threadFiles.lead === active && threadFiles.slot === paneThread ? chats.slots[threadFiles.slot] : undefined;
+  const panelThreadFiles = threadFiles && theirs?.folder
+    ? {
+        slot: threadFiles.slot,
+        name: chats.agents[threadFiles.slot].name,
+        folder: theirs.folder,
+        refreshKey: theirs.claudeEdits,
+        reveal: { path: threadFiles.path, line: threadFiles.line, key: threadFiles.key },
+        onSaved: () => syncChanges(threadFiles.slot),
+        onBack: () => {
+          setThreadFiles(null);
+          paneFocus.current = true;
+          showThreads();
+        },
+      }
+    : null;
   const paneState = paneThread ? chats.slots[paneThread] : null;
   const paneNode = paneThread && paneState ? (
     <ThreadPane
@@ -4071,7 +4111,7 @@ export default function App() {
                 chatBusy={state.status === "running"}
                 pulls={{ onAct: pullAct, names: ticketNames }}
                 prChecks={state.folder ? { view: prChecks.views[activeWork!], busy: isBusy(state), onSend: () => prChecks.sendFailure(activeWork!, active), onStop: () => prChecks.stop(activeWork!) } : undefined}
-                onShip={state.folder ? () => setShipping(true) : undefined}
+                onShip={state.folder ? () => setShipping(active) : undefined}
                 changesKey={peek?.key ?? (changesAsked || undefined)}
                 scope={scope}
                 onScope={setChangeScope}
@@ -4086,6 +4126,7 @@ export default function App() {
                 testRuns={state.testRuns}
                 searchKey={searchKey}
                 openRequest={openRequest}
+                threadFiles={panelThreadFiles}
                 focusRun={focusRun}
                 selected={state.selectedFile}
                 follow={state.follow}
@@ -4234,8 +4275,8 @@ export default function App() {
             onClose={() => setPrDialog(null)}
           />
         )}
-        {shipping && state.folder && (
-          <ShipDialog folder={state.folder} title={chatTitle(state, titles)} files={state.changedFiles} running={state.status === "running"} onSend={(text) => clickIn(active, text)} onClose={() => setShipping(false)} />
+        {shipping && shipped?.folder && (
+          <ShipDialog key={shipping} folder={shipped.folder} title={chats.agents[shipping]?.name ?? chatTitle(shipped, titles)} files={shipped.changedFiles} running={shipped.status === "running"} onSend={(text) => clickIn(shipping, text)} onClose={() => setShipping(null)} />
         )}
         {shortcutsOpen && <ShortcutSheet available={availableActions().map((a) => a.id)} onClose={() => setShortcutsOpen(false)} />}
         {whatsNew && <WhatsNew version={whatsNew.version} notes={whatsNew.notes} onClose={() => setWhatsNew(null)} />}

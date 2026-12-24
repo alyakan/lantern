@@ -4490,3 +4490,11 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 .thread-about { position: absolute; top: 41px; left: 8px; right: 8px; z-index: 6; max-height: min(70%, 520px); overflow-y: auto; overscroll-behavior: contain; border-radius: var(--radius-card); box-shadow: var(--glass-shadow); }
 .thread-about .story { margin: 0; background: var(--pane); }
 .thread-about-wait { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); color: var(--muted-text); }
+/* A thread's files in the Files tab, from the thread beside the chat: whose they are, and the way back. */
+.files-own { display: contents; }
+.files-own[hidden] { display: none; }
+.thread-files-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.thread-files-back { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 9px 3px 7px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread-files-back:hover { background: var(--bg-hover); color: var(--text); }
+.thread-files-back:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.thread-files-whose { margin-left: auto; flex: none; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); }

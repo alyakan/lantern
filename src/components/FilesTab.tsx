@@ -162,10 +162,12 @@ export function FilesTab({ folder, ready, changed, refreshKey, onOpenChange, rev
 
   // A new folder starts from a collapsed tree. Leaving the open file for it asks about its unsaved edits; a new chat
   // keeps them (editStash), as switching chats always has.
-  const chat = useRef(slot);
+  const was = useRef({ folder, slot });
   useEffect(() => {
-    const sameChat = chat.current === slot;
-    chat.current = slot;
+    // Not when it is first drawn: a file asked for with it (a link in a thread beside the chat) stays open.
+    if (was.current.folder === folder && was.current.slot === slot) return;
+    const sameChat = was.current.slot === slot;
+    was.current = { folder, slot };
     setChildren({});
     setExpanded(new Set());
     setError(null);

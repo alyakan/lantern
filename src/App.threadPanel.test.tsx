@@ -8,8 +8,8 @@ import { ALLOW_ARRIVE_MS } from "./components/PermissionCard";
 // the other.
 vi.setConfig({ testTimeout: 60_000 });
 configure({ asyncUtilTimeout: 20_000 });
-vi.mock("./monaco", () => ({ LIGHT_THEME: "lantern-light", DARK_THEME: "lantern-dark" }));
-vi.mock("@monaco-editor/react", () => ({ default: () => null, DiffEditor: () => null, loader: { config: () => {} } }));
+vi.mock("./monaco", () => ({ LIGHT_THEME: "lantern-light", DARK_THEME: "lantern-dark", addProjectLibs: () => () => {} }));
+vi.mock("@monaco-editor/react", () => ({ default: () => null, Editor: () => null, DiffEditor: () => null, loader: { config: () => {} } }));
 vi.mock("./components/FullDiff", () => ({ default: () => null }));
 
 const FOLDER = "/Users/you/projects/acme-api";
@@ -239,5 +239,82 @@ describe("a thread open beside its chat", () => {
     fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
     await waitFor(() => expect(side()).toBeNull());
     expect(document.activeElement).toBe(within(main()).getByRole("button", { name: /^Login form, .*Open thread$/ }));
+  });
+});
+
+describe("commands and files with a thread open beside its chat", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    clearMocks();
+    localStorage.clear();
+    localStorage.setItem("settings.lastFolder", JSON.stringify(FOLDER));
+    localStorage.setItem("session.openChats", JSON.stringify(saved));
+  });
+
+  it("gives the palette's commands for a chat to the pane that has the keys", async () => {
+    const { sent, slotOf, emit } = await launch();
+    const pane = await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const lead = slotOf("c0ffee");
+    const own = slotOf("9b7e01");
+    const { availableActions, runAction } = await import("./lib/actions");
+    const offered = () => availableActions().map((a) => a.id);
+    type(pane, "keep going");
+    await within(side()!).findByRole("button", { name: /^Stop/ });
+    type(main(), "and you");
+    await within(main()).findByRole("button", { name: /^Stop/ });
+
+    act(() => box(main()).focus());
+    expect(offered()).toContain("stop");
+    // Stop, chosen while the thread's box had the focus, stops the thread: also from the palette, which takes the focus.
+    act(() => box(side()!).focus());
+    const stopIt = availableActions().find((a) => a.id === "stop")!;
+    act(() => (document.activeElement as HTMLElement).blur());
+    act(() => stopIt.run());
+    expect(sent("interrupt").map((a) => a.slot)).toEqual([own]);
+
+    // The thread's box gone before it is picked: nothing stands in for it.
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    act(() => box(side()!).focus());
+    const gone = availableActions().find((a) => a.id === "stop")!;
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    act(() => gone.run());
+    expect(sent("interrupt").map((a) => a.slot)).toEqual([own]);
+    expect(sent("interrupt").map((a) => a.slot)).not.toContain(lead);
+
+    // The ways to start work are the chat's own: not offered from a thread's pane.
+    await openThread();
+    await emit(own, { kind: "turn_done", is_error: false, result: null, cost_usd: 0, duration_ms: 1000, auth_hint: false, denied: 0, context_window: 200_000 });
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    act(() => box(side()!).focus());
+    expect(offered().filter((id) => id.startsWith("work-"))).toEqual([]);
+    act(() => void runAction("command-palette"));
+    await screen.findByRole("option", { name: /Permissions: (Ask|Auto)/ });
+    expect(screen.getByRole("option", { name: /Permissions: (Ask|Auto)/ }).textContent).toContain("Login form");
+  });
+
+  it("opens a file from the thread's pane in the Files tab, from the thread's own folder, with the way back", async () => {
+    const { sent, slotOf } = await launch();
+    const pane = await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const own = slotOf("9b7e01");
+    const lead = slotOf("c0ffee");
+    fireEvent.change(box(pane), { target: { value: "half for the thread" } });
+    // An edit in its own history: its name is a link to the file.
+    fireEvent.click(await within(side()!).findByRole("button", { name: /1 file changed/ }));
+    fireEvent.click(await within(side()!).findByRole("button", { name: /^src\/client\/retry\.ts/ }));
+    const path = expect.stringMatching(/src\/client\/retry\.ts$/);
+
+    const back = await screen.findByRole("button", { name: "Back to Login form" });
+    await waitFor(() => expect(sent("read_file").map((a) => [a.slot, a.path])).toEqual([[own, path]]));
+    expect(sent("read_file").map((a) => a.slot)).not.toContain(lead);
+    // Never the thread in full: the chat column is still the coordinator's.
+    expect(box(main()).placeholder).toMatch(/coordinator/i);
+
+    fireEvent.click(back);
+    await waitFor(() => expect(side()).not.toBeNull());
+    expect(screen.queryByRole("button", { name: "Back to Login form" })).toBeNull();
+    expect(box(side()!).value).toBe("half for the thread");
+    await waitFor(() => expect(document.activeElement).toBe(box(side()!)));
   });
 });

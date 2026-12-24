@@ -21,6 +21,7 @@ import { Counts } from "./EditLine";
 import { RevertIcon, DocIcon, FolderIcon } from "./icons";
 import { moveFocus, useMenuKeys } from "./useMenuKeys";
 import { FilesTab } from "./FilesTab";
+import { SlotContext } from "../lib/slot";
 import { TabEmpty } from "./TabEmpty";
 import { ArchitectureTab } from "./ArchitectureTab";
 import type { ArchitectureMap } from "../lib/architecture";
@@ -97,6 +98,8 @@ interface Props {
   testRuns?: TestRunItem[];
   /** Open a file: in Changes if it's one of `files`, otherwise the Files preview (at a line); `key` changes each time. */
   openRequest?: { path: string; line: number | null; key: number } | null;
+  /** A thread's files in the Files tab, from a link in the thread beside the chat, with the way back to it. */
+  threadFiles?: { slot: string; name: string; folder: string; refreshKey: number; reveal: { path: string; line: number | null; key: number }; onBack: () => void; onSaved: () => void } | null;
   /** Open the Files tab's search, for names or text; `key` changes for every request. */
   searchKey?: { mode: "files" | "text"; key: number } | null;
   /** A file was saved from the editor in the Files tab: the chat's changes should be looked at again. */
@@ -212,6 +215,8 @@ export function ReviewPanel(props: Props) {
   useEffect(() => setShownRun(null), [latest]);
   const latestRun = runs[runs.length - 1]?.run;
   useRequest("search", props.searchKey?.key, () => setTab("files"));
+  useRequest("thread-file", props.threadFiles?.reveal.key, () => setTab("files"));
+  const theirs = props.threadFiles;
   useRequest("map", props.architecture?.openKey, () => {
     setTab("plan");
     setPlanView("map");
@@ -450,19 +455,36 @@ export function ReviewPanel(props: Props) {
       )}
       {/* Kept mounted while hidden so the tree keeps its expanded folders across tab switches. */}
       <div className="tab-body" role="tabpanel" aria-labelledby={tabId("files")} hidden={shownTab !== "files"}>
-        <FilesTab
-          folder={props.folder}
-          ready={props.ready}
-          changed={props.files}
-          refreshKey={props.refreshKey}
-          reveal={reveal}
-          focusSearch={props.searchKey ?? null}
-          onSaved={props.onSaved}
-          onOpenChange={(path) => {
-            props.onSelect(path);
-            setTab("changes");
-          }}
-        />
+        {theirs && (
+          <SlotContext.Provider value={theirs.slot}>
+            <div className="thread-files-bar">
+              <button type="button" className="thread-files-back" onClick={theirs.onBack}>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M6.5 1.5 3 5l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                Back to {theirs.name}
+              </button>
+              <span className="thread-files-whose">Its files</span>
+            </div>
+            <FilesTab key={theirs.slot} folder={theirs.folder} ready changed={[]} refreshKey={theirs.refreshKey} reveal={theirs.reveal} onSaved={theirs.onSaved} onOpenChange={() => {}} />
+          </SlotContext.Provider>
+        )}
+        {/* The chat's own tree stays as it was left, hidden while a thread's is shown. */}
+        <div className="files-own" hidden={!!theirs}>
+          <FilesTab
+            folder={props.folder}
+            ready={props.ready}
+            changed={props.files}
+            refreshKey={props.refreshKey}
+            reveal={reveal}
+            focusSearch={props.searchKey ?? null}
+            onSaved={props.onSaved}
+            onOpenChange={(path) => {
+              props.onSelect(path);
+              setTab("changes");
+            }}
+          />
+        </div>
       </div>
     </aside>
   );

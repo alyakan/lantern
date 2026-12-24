@@ -35,7 +35,7 @@ export type PaneActions = {
   send: (slot: string, text: string, draft?: string) => void;
   click: (slot: string, text: string) => void;
   stop: (slot: string) => void;
-  openFile: (slot: string, path: string) => void;
+  openFile: (slot: string, path: string, line: number | null) => void;
   openTestRun: (slot: string, id: string) => void;
   openThread: (slot: string) => void;
   stopShell: (slot: string, id: string) => void;
@@ -91,7 +91,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
   const handlers = useMemo(
     () => ({
       onDecide: (id: string, allow: boolean, note?: string, answered?: Record<string, unknown>, remember?: NewRule) => actions.decide(slot, id, allow, note, answered, remember),
-      onOpenFile: (path: string) => actions.openFile(slot, path),
+      onOpenFile: (path: string) => actions.openFile(slot, path, null),
       onOpenTestRun: (id: string) => actions.openTestRun(slot, id),
       onStopShell: (id: string) => actions.stopShell(slot, id),
       onShellInput: (id: string, text: string) => actions.shellInput(slot, id, text),
@@ -200,7 +200,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
               <>
                 <DockedPrompt.Provider value={docked?.id ?? null}>
                   <ArchitecturePane.Provider value={null}>
-                    <FileLinksProvider slot={slot} folder={state.folder} epoch={state.seq} onOpen={(path) => actions.openFile(slot, path)}>
+                    <FileLinksProvider slot={slot} folder={state.folder} epoch={state.seq} onOpen={(path, line) => actions.openFile(slot, path, line)}>
                       <Chat
                         state={state}
                         {...handlers}

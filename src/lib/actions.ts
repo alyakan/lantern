@@ -122,7 +122,10 @@ let lastRun = { id: "", at: 0 };
 
 /** Runs an action if an owner has it enabled. True when it's enabled (so the key it came from is used up). */
 export function runAction(id: string): boolean {
-  const handler = ownerOf(id);
+  return runBy(id, ownerOf(id));
+}
+
+function runBy(id: string, handler: Handler | undefined): boolean {
   if (!handler?.enabled()) return false;
   const now = Date.now();
   if (lastRun.id === id && now - lastRun.at < SAME_RUN_MS) return true;
@@ -185,7 +188,10 @@ export function availableActions(): PaletteEntry[] {
   return ACTIONS.flatMap((def) => {
     const handler = ownerOf(def.id);
     if (!handler?.enabled()) return [];
-    return [{ id: def.id, title: sentenceCase(handler.title() ?? def.title), group: def.group, shortcut: shortcutLabel(def), run: () => runAction(def.id) }];
+    // It runs the owner it was offered for, or nothing: with two chats on screen, one that has gone since isn't stood in
+    // for by the other's (Stop Claude must not stop the chat beside).
+    const run = () => void (owners.get(def.id)?.includes(handler) && runBy(def.id, handler));
+    return [{ id: def.id, title: sentenceCase(handler.title() ?? def.title), group: def.group, shortcut: shortcutLabel(def), run }];
   });
 }
 
