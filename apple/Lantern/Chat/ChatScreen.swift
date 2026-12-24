@@ -464,9 +464,8 @@ struct ChatScreen: View {
                 .background { BarBackdrop() }
                 .measuring(foot)
         }
-        // The room the chat has, measured outside the inset (so the dock's own height never shrinks it): a docked card may take
-        // all of it but a strip of the chat.
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+        // The room the chat has, measured outside the inset: a docked card may take all of it but a strip of the chat.
+        .measuringRoom { visibleHeight = $0 }
         .jumpToLatest(foot) {
             // Pins the reader at once and glides, so it lands on the real foot of a reply still streaming and keeps following it.
             foot.jumped($position, reduce: reduce, holding: model.sync)
