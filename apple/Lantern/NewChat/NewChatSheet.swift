@@ -69,7 +69,7 @@ struct NewChatSheet: View {
                     TextField(placeholder, text: $text, axis: .vertical)
                         .font(.lantern(.title))
                         .foregroundStyle(theme.ink)
-                        .lineLimit((textSize.isAccessibilitySize ? 2 : 4) ... 40)
+                        .lineLimit((onItsSide ? 1 : textSize.isAccessibilitySize ? 2 : 4) ... 40)
                         .focused($focused)
                         .accessibilityLabel("What to start with")
                 }
@@ -102,6 +102,17 @@ struct NewChatSheet: View {
             text = draft.text
             picks.permissions = model.newChat.permissions
             focused = true
+        }
+        .onChange(of: verticalSize) {
+            // Turned with the keyboard up, iOS tells SwiftUI a place for it from the other way round, and the buttons stay stuck
+            // over the words. Put away and brought back, it is told the right one.
+            guard focused else { return }
+            focused = false
+            Task {
+                // Once the turn is over: before that it is measured wrong again, and the words scroll away.
+                try? await Task.sleep(for: .milliseconds(450))
+                focused = true
+            }
         }
         .onChange(of: choosing) { _, now in
             // An iPad's popover closed: back to the words (the sheet says so itself, once it has gone).
