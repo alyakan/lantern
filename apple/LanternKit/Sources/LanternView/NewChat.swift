@@ -67,8 +67,8 @@ public struct NewChatPicks: Equatable, Sendable {
     public var effort: String?
     public var preset: String?
     public var account: String?
-    /// What was chosen under each agent left for another, to come back to.
-    private var left: [String: Left] = [:]
+    /// What was chosen under each agent left for another, to come back to (nil: your usual agent).
+    private var left: [String?: Left] = [:]
 
     private struct Left: Equatable, Sendable {
         var model: String?
@@ -81,10 +81,10 @@ public struct NewChatPicks: Equatable, Sendable {
     /// Where it runs: another agent's models are its own, so what was chosen for one is put by and never sent to another. Ask or
     /// Auto stays chosen (an agent with no Auto is sent Ask), for going back.
     public func choosingProvider(_ id: String?, controls: Controls?) -> NewChatPicks {
-        if id != nil, id == provider { return self }
+        if id == provider { return self }
         var next = self
-        if let provider { next.left[provider] = Left(model: model, effort: effort, preset: preset) }
-        let back = id.flatMap { left[$0] }
+        next.left[provider] = Left(model: model, effort: effort, preset: preset)
+        let back = left[id]
         next.provider = id
         next.model = back?.model
         next.effort = back?.effort

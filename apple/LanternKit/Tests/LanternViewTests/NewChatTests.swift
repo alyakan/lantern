@@ -376,6 +376,24 @@ struct NewChatAgentWordsTests {
         #expect(start(back, silent).choice.provider == nil)
     }
 
+    @Test func aPresetUnderYourUsualAgentIsKeptAsUnderANamedOne() {
+        var silent = mixed()
+        silent.runs = nil
+        let max = choose(.preset("max"), on: silent)
+        func ticked(_ picks: NewChatPicks) -> [String] { panel(picks, silent).presets.filter(\.selected).map(\.title) }
+        #expect(ticked(max) == ["Max"])
+        // The ticked row, tapped again.
+        let again = choose(.agent(nil), from: max, on: silent)
+        #expect(ticked(again) == ["Max"])
+        #expect(start(again, silent).choice.preset == "max")
+        // To another agent, which gets none of it, and back.
+        let codex = choose(.agent("codex"), from: max, on: silent)
+        #expect(start(codex, silent).choice.preset == nil)
+        let back = choose(.agent(nil), from: codex, on: silent)
+        #expect(ticked(back) == ["Max"])
+        #expect(start(back, silent).choice == StartChoice(permissions: .ask, preset: "max"))
+    }
+
     @Test func anOlderMacWithOnlyClaudeAndNoModels() {
         let old = Controls(allowAuto: true, presets: [RemotePreset(id: "max", name: "Max", summary: "Opus advisor")])
         let p = panel(NewChatPicks(), old, rayak, ["controls"])

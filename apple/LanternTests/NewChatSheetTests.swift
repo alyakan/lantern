@@ -89,4 +89,67 @@ struct NewChatSheetTests {
         #expect(button("GPT-5", in: window) == nil && button("Done", in: window) == nil)
         #expect(typing(in: window)?.text == Self.words)
     }
+
+    // MARK: The place for the choices changes while they are open
+
+    /// On its side a phone has no room for them in the keyboard's place, so they are a sheet there.
+    private func turn(_ window: UIWindow, onItsSide: Bool) async throws {
+        window.traitOverrides.verticalSizeClass = onItsSide ? .compact : .regular
+        try await settle()
+        try await settle()
+    }
+
+    @Test func turningThePhoneKeepsTheChoicesOpen() async throws {
+        try AccessibilityForTests.on()
+        defer { AccessibilityForTests.restore() }
+        let window = try await shown()
+        defer { window.isHidden = true }
+        try press("Runs on: Claude · Opus 5.5", in: window)
+        try await settle()
+        try await turn(window, onItsSide: true)
+        #expect(button("Sonnet 5.5", in: window) != nil, "closed by turning on its side")
+        try await turn(window, onItsSide: false)
+        #expect(button("Sonnet 5.5", in: window) != nil, "closed by turning upright")
+        try press("Done", in: window)
+        try await settle()
+        #expect(button("Sonnet 5.5", in: window) == nil)
+        #expect(typing(in: window)?.text == Self.words)
+        // Closed, they open where they belong again: in the keyboard's place on a phone, which puts the keyboard away.
+        try press("Runs on: Claude · Opus 5.5", in: window)
+        try await settle()
+        #expect(button("Sonnet 5.5", in: window) != nil)
+        if UIDevice.current.userInterfaceIdiom == .phone { #expect(typing(in: window) == nil) }
+    }
+
+    @Test func choicesOpenedOnItsSideStayOpenTurnedUpright() async throws {
+        try AccessibilityForTests.on()
+        defer { AccessibilityForTests.restore() }
+        let window = try await shown()
+        defer { window.isHidden = true }
+        try await turn(window, onItsSide: true)
+        try press("Runs on: Claude · Opus 5.5", in: window)
+        try await settle()
+        #expect(button("Sonnet 5.5", in: window) != nil)
+        try await turn(window, onItsSide: false)
+        #expect(button("Sonnet 5.5", in: window) != nil, "closed by turning upright")
+        // And finishing there still gives the words back.
+        try press("Done", in: window)
+        try await settle()
+        #expect(button("Done", in: window) == nil)
+        #expect(typing(in: window)?.text == Self.words)
+    }
+
+    @Test func doneInTheSheetGivesBackTheWordsAndTheKeyboard() async throws {
+        try AccessibilityForTests.on()
+        defer { AccessibilityForTests.restore() }
+        let window = try await shown()
+        defer { window.isHidden = true }
+        try await turn(window, onItsSide: true)
+        try press("Runs on: Claude · Opus 5.5", in: window)
+        try await settle()
+        try press("Done", in: window)
+        try await settle()
+        #expect(button("Done", in: window) == nil)
+        #expect(typing(in: window)?.text == Self.words)
+    }
 }

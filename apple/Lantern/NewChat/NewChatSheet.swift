@@ -42,6 +42,9 @@ struct NewChatSheet: View {
     @AccessibilityFocusState private var readingChoices: Bool
     /// What it runs on is being chosen.
     @State private var choosing = false
+    /// The choices are up as a sheet. They stay one until closed, whatever the phone is turned to: moving them would put the
+    /// sheet away, and putting it away is how they are closed.
+    @State private var inSheet = false
     /// The sheet's height with the keyboard's room, which the choices take about half of.
     @State private var height: CGFloat = 700
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -53,7 +56,7 @@ struct NewChatSheet: View {
     private enum Place { case tray, popover, sheet }
 
     private var place: Place {
-        if textSize.isAccessibilitySize || verticalSize == .compact { return .sheet }
+        if inSheet || textSize.isAccessibilitySize || verticalSize == .compact { return .sheet }
         return UIDevice.current.userInterfaceIdiom == .pad ? .popover : .tray
     }
 
@@ -102,8 +105,8 @@ struct NewChatSheet: View {
             .safeAreaBar(edge: .bottom, spacing: 0) { tools(start) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.bottom } action: { height = $0 }
-        .sheet(isPresented: open(in: .sheet), onDismiss: { focused = true }) {
-            choicesSheet.themed()
+        .sheet(isPresented: open(in: .sheet), onDismiss: { (inSheet, focused) = (false, true) }) {
+            choicesSheet.themed().onAppear { inSheet = true }
         }
         .task(id: asks) { await load() }
         .onAppear {
