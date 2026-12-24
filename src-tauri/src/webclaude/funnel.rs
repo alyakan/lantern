@@ -4,7 +4,7 @@
 //! something of theirs) is left alone.
 
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const FUNNEL_PORT: u16 = 443;
@@ -24,6 +24,8 @@ pub struct Node {
     pub dns_name: String,
     pub funnel_allowed: bool,
     pub running: bool,
+    /// Tailscale's servers see this Mac (one that doesn't say counts as seen).
+    pub online: bool,
 }
 
 pub fn parse_status(v: &Value) -> Option<Node> {
@@ -34,7 +36,7 @@ pub fn parse_status(v: &Value) -> Option<Node> {
     }
     let caps: Vec<&str> = me["Capabilities"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let in_map = me["CapMap"].as_object().is_some_and(|m| m.contains_key("funnel"));
-    Some(Node { dns_name, funnel_allowed: caps.contains(&"funnel") || in_map, running: v["BackendState"] == "Running" })
+    Some(Node { dns_name, funnel_allowed: caps.contains(&"funnel") || in_map, running: v["BackendState"] == "Running", online: me["Online"].as_bool().unwrap_or(true) })
 }
 
 /// What port 443 of `funnel status --json` serves now.
@@ -58,31 +60,85 @@ pub fn parse_funnel(v: &Value, dns_name: &str, local: &str) -> Port443 {
         return Port443::Ours { public: v["AllowFunnel"][&key].as_bool().unwrap_or(false) };
     }
     let what = handlers.and_then(|h| h.values().next()).map(|r| r.to_string()).unwrap_or_else(|| "something".into());
-    Port443::Taken(what)
+    Port443::Taken(cut(&what))
 }
 
 /// The address Tailscale says to open, from what it printed (turning Funnel on for the tailnet).
 pub fn url_in(text: &str) -> Option<String> {
-    text.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com/")).map(|w| w.trim_end_matches(['.', ',', ')']).to_string())
+    text.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com/") && w.len() <= WORDS_MAX).map(|w| w.trim_end_matches(['.', ',', ')']).to_string())
+}
+
+/// What a run of the `tailscale` command said. Its JSON is on stdout alone: stderr may carry a warning beside it.
+struct Said {
+    ok: bool,
+    out: String,
+    err: String,
+}
+
+impl Said {
+    fn all(&self) -> String {
+        format!("{}{}", self.out, self.err).trim().to_string()
+    }
+
+    /// For the user, in an error.
+    fn words(&self) -> String {
+        cut(&self.all())
+    }
+}
+
+/// The most of what Tailscale printed that goes into an error: Settings and the inbox show it whole.
+const WORDS_MAX: usize = 300;
+
+fn cut(text: &str) -> String {
+    match text.char_indices().nth(WORDS_MAX) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
+/// Whether claude.ai can reach the connector.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reach {
+    /// At this public base address (https://<name>).
+    Open(String),
+    /// Port 443 is free, or on the tailnet only, and it wasn't to be put back.
+    Gone,
+}
+
+/// Why it couldn't be opened or closed. `started`: the command that does it was started, so Tailscale may have done it all the same.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fail {
+    pub why: String,
+    pub started: bool,
+}
+
+impl From<String> for Fail {
+    fn from(why: String) -> Self {
+        Self { why, started: false }
+    }
 }
 
 /// Runs the `tailscale` command. Tailscale.app's binary is both the app and the command, and it acts as the command
 /// only when TERM is set: an app opened from the Dock or Finder has none, and then it tries to open its own window
 /// ("The Tailscale GUI failed to start") and prints no status. So TERM is always given, as `dumb` (no colours either).
-async fn run(cli: &PathBuf, args: &[&str], secs: u64) -> Result<(bool, String), String> {
+async fn run(cli: &Path, args: &[&str], secs: u64) -> Result<Said, String> {
     let mut cmd = tokio::process::Command::new(cli);
     cmd.args(args).env("TERM", "dumb").kill_on_drop(true).stdin(std::process::Stdio::null());
     match tokio::time::timeout(Duration::from_secs(secs), cmd.output()).await {
-        Ok(Ok(out)) => Ok((out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))),
+        Ok(Ok(out)) => Ok(Said { ok: out.status.success(), out: String::from_utf8_lossy(&out.stdout).into_owned(), err: String::from_utf8_lossy(&out.stderr).into_owned() }),
         Ok(Err(e)) => Err(format!("Couldn't run tailscale: {e}")),
         Err(_) => Err("timeout".into()),
     }
 }
 
-pub async fn node() -> Result<Node, String> {
-    let cli = cli().ok_or("Tailscale isn't installed. Install it from tailscale.com and sign in, then try again.")?;
-    let (ok, out) = run(&cli, &["status", "--json", "--peers=false"], 10).await?;
-    let v: Value = serde_json::from_str(&out).map_err(|_| if ok { "Tailscale's status couldn't be read.".to_string() } else { format!("Tailscale says: {}", out.trim()) })?;
+/// `run`'s timeout in words: a Tailscale still starting (Lantern opened at login) doesn't answer at all.
+fn no_answer(e: String) -> String {
+    if e == "timeout" { "Tailscale didn't answer. It may still be starting.".into() } else { e }
+}
+
+async fn node(cli: &Path) -> Result<Node, String> {
+    let said = run(cli, &["status", "--json", "--peers=false"], 10).await.map_err(no_answer)?;
+    let v: Value = serde_json::from_str(&said.out).map_err(|_| if said.ok { "Tailscale's status couldn't be read.".to_string() } else { format!("Tailscale says: {}", said.words()) })?;
     let node = parse_status(&v).ok_or("Tailscale isn't signed in on this Mac.")?;
     if !node.running {
         return Err("Tailscale is off. Turn it on, then try again.".into());
@@ -90,51 +146,70 @@ pub async fn node() -> Result<Node, String> {
     Ok(node)
 }
 
-async fn port_443(cli: &PathBuf, node: &Node, local: &str) -> Result<Port443, String> {
-    let (_, out) = run(cli, &["funnel", "status", "--json"], 10).await?;
-    let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
-    Ok(parse_funnel(&v, &node.dns_name, local))
+async fn port_443(cli: &Path, node: &Node, local: &str) -> Result<Port443, String> {
+    let said = run(cli, &["funnel", "status", "--json"], 10).await.map_err(no_answer)?;
+    if !said.ok {
+        return Err(format!("Tailscale couldn't say what it serves on port 443: {}", said.words()));
+    }
+    // Nothing served is `{}`. Anything it can't be read as isn't "free": opening over it could replace what the user serves.
+    match serde_json::from_str::<Value>(&said.out) {
+        Ok(v) if v.is_object() || v.is_null() => Ok(parse_funnel(&v, &node.dns_name, local)),
+        _ => Err("What Tailscale serves on port 443 couldn't be read.".into()),
+    }
 }
 
-/// Puts the connector on the internet. Returns its public base address (https://<name>).
-pub async fn open(local_port: u16) -> Result<String, String> {
-    let cli = cli().ok_or("Tailscale isn't installed. Install it from tailscale.com and sign in, then try again.")?;
-    let node = node().await?;
+/// Whether the connector is on the internet. One that isn't is put there when `put_back`, else it is `Gone`.
+pub async fn open(local_port: u16, put_back: bool) -> Result<Reach, Fail> {
+    open_with(cli().as_deref(), local_port, put_back).await
+}
+
+async fn open_with(cli: Option<&Path>, local_port: u16, put_back: bool) -> Result<Reach, Fail> {
+    let cli = cli.ok_or_else(|| "Tailscale isn't installed. Install it from tailscale.com and sign in, then try again.".to_string())?;
+    let node = node(cli).await?;
+    if !node.online {
+        return Err("Tailscale isn't connected. Check this Mac's internet connection.".to_string().into());
+    }
     let local = format!("http://127.0.0.1:{local_port}");
     let base = format!("https://{}", node.dns_name);
-    match port_443(&cli, &node, &local).await? {
-        Port443::Ours { public: true } => return Ok(base),
-        Port443::Taken(what) => return Err(format!("Tailscale already serves {what} on port 443 of this Mac. Lantern won't replace it: turn that off (tailscale funnel --https=443 off) and try again.")),
+    match port_443(cli, &node, &local).await? {
+        Port443::Ours { public: true } => return Ok(Reach::Open(base)),
+        Port443::Taken(what) => return Err(format!("Tailscale already serves {what} on port 443 of this Mac. Lantern won't replace it: turn that off (tailscale funnel --https=443 off) and try again.").into()),
+        _ if !put_back => return Ok(Reach::Gone),
         _ => {}
     }
     if !node.funnel_allowed {
-        return Err("Funnel isn't allowed for this Mac in your tailnet. Turn it on in the Tailscale admin console (Access controls → Funnel), then try again.".into());
+        return Err("Funnel isn't allowed for this Mac in your tailnet. Turn it on in the Tailscale admin console (Access controls → Funnel), then try again.".to_string().into());
     }
     let port = format!("--https={FUNNEL_PORT}");
-    match run(&cli, &["funnel", "--bg", &port, &local], 20).await {
-        Ok((true, _)) => Ok(base),
-        Ok((false, out)) => Err(match url_in(&out) {
+    let why = match run(cli, &["funnel", "--bg", &port, &local], 20).await {
+        Ok(said) if said.ok => return Ok(Reach::Open(base)),
+        Ok(said) => match url_in(&said.all()) {
             Some(url) => format!("Tailscale needs Funnel turned on for your tailnet first: open {url}, then try again."),
-            None => format!("Tailscale couldn't start Funnel: {}", out.trim()),
-        }),
-        Err(e) if e == "timeout" => Err("Tailscale didn't answer in time. It may be waiting for Funnel to be turned on for your tailnet: run `tailscale funnel 443` in Terminal to see what it asks.".into()),
-        Err(e) => Err(e),
-    }
+            None => format!("Tailscale couldn't start Funnel: {}", said.words()),
+        },
+        Err(e) if e == "timeout" => "Tailscale didn't answer in time. It may be waiting for Funnel to be turned on for your tailnet: run `tailscale funnel 443` in Terminal to see what it asks.".into(),
+        Err(e) => e,
+    };
+    Err(Fail { why, started: true })
 }
 
-/// Takes the connector off the internet, if port 443 is still the connector's.
-pub async fn close(local_port: u16) -> Result<(), String> {
-    let Some(cli) = cli() else { return Ok(()) };
-    let node = node().await?;
+/// Takes the connector off port 443, if the port is still the connector's. Whether it was on the internet.
+pub async fn close(local_port: u16) -> Result<bool, Fail> {
+    close_with(cli().as_deref(), local_port).await
+}
+
+async fn close_with(cli: Option<&Path>, local_port: u16) -> Result<bool, Fail> {
+    // Not "nothing to close": while Tailscale.app is updated its command is away, and its Funnel comes back with it.
+    let cli = cli.ok_or_else(|| "Lantern can't find Tailscale on this Mac.".to_string())?;
+    let node = node(cli).await?;
     let local = format!("http://127.0.0.1:{local_port}");
-    if matches!(port_443(&cli, &node, &local).await?, Port443::Ours { .. }) {
-        let port = format!("--https={FUNNEL_PORT}");
-        let (ok, out) = run(&cli, &["funnel", &port, "off"], 15).await?;
-        if !ok {
-            return Err(format!("Tailscale couldn't stop Funnel: {}", out.trim()));
-        }
+    let Port443::Ours { public } = port_443(cli, &node, &local).await? else { return Ok(false) };
+    let port = format!("--https={FUNNEL_PORT}");
+    match run(cli, &["funnel", &port, "off"], 15).await {
+        Ok(said) if said.ok => Ok(public),
+        Ok(said) => Err(Fail { why: format!("Tailscale couldn't stop Funnel: {}", said.words()), started: public }),
+        Err(e) => Err(Fail { why: no_answer(e), started: public }),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -145,9 +220,11 @@ mod tests {
     #[test]
     fn the_status_gives_the_name_without_its_dot_and_whether_funnel_is_allowed() {
         let v = json!({"BackendState": "Running", "Self": {"DNSName": "mac.tail0.ts.net.", "Capabilities": ["funnel", "https"]}});
-        assert_eq!(parse_status(&v), Some(Node { dns_name: "mac.tail0.ts.net".into(), funnel_allowed: true, running: true }));
+        assert_eq!(parse_status(&v), Some(Node { dns_name: "mac.tail0.ts.net".into(), funnel_allowed: true, running: true, online: true }));
         let off = json!({"BackendState": "Stopped", "Self": {"DNSName": "mac.tail0.ts.net.", "CapMap": {"https": null}}});
-        assert_eq!(parse_status(&off), Some(Node { dns_name: "mac.tail0.ts.net".into(), funnel_allowed: false, running: false }));
+        assert_eq!(parse_status(&off), Some(Node { dns_name: "mac.tail0.ts.net".into(), funnel_allowed: false, running: false, online: true }));
+        let offline = json!({"BackendState": "Running", "Self": {"DNSName": "mac.tail0.ts.net.", "Online": false}});
+        assert!(!parse_status(&offline).unwrap().online);
         assert_eq!(parse_status(&json!({"Self": {"DNSName": ""}})), None);
     }
 
@@ -175,9 +252,108 @@ mod tests {
         let cli = dir.path().join("tailscale");
         std::fs::write(&cli, "#!/bin/sh\nprintf 'TERM=%s' \"$TERM\"\n").unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let (ok, out) = run(&cli, &["status"], 10).await.unwrap();
-        assert!(ok);
-        assert_eq!(out, "TERM=dumb");
+        let said = run(&cli, &["status"], 10).await.unwrap();
+        assert!(said.ok);
+        assert_eq!(said.out, "TERM=dumb");
+    }
+
+    /// A `tailscale` that is a script: signed in and online, its `funnel status --json` runs `serving`, and what it is told to
+    /// change is written down.
+    struct Script {
+        dir: tempfile::TempDir,
+    }
+    impl Script {
+        fn new(serving: &str) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let node = r#"{"BackendState":"Running","Self":{"DNSName":"mac.ts.net.","Online":true,"CapMap":{"funnel":null}}}"#;
+            let body = format!("#!/bin/sh\ncase \"$*\" in\n'status --json --peers=false') echo 'Warning: another version' >&2; echo '{node}';;\n'funnel status --json') {serving};;\n*) echo \"$*\" >> '{}/changes';;\nesac\n", dir.path().display());
+            let s = Self { dir };
+            std::fs::write(s.cli(), body).unwrap();
+            std::fs::set_permissions(s.cli(), std::fs::Permissions::from_mode(0o755)).unwrap();
+            s
+        }
+        fn cli(&self) -> PathBuf {
+            self.dir.path().join("tailscale")
+        }
+        fn changes(&self) -> String {
+            std::fs::read_to_string(self.dir.path().join("changes")).unwrap_or_default()
+        }
+    }
+
+    /// `tailscale funnel status --json` prints its config as JSON and exits 0, `{}` when nothing is served. Anything else says
+    /// nothing of port 443, and `funnel --bg` over it could replace what the user serves there.
+    #[tokio::test]
+    async fn a_funnel_status_that_cant_be_read_is_an_error_and_nothing_is_changed() {
+        for serving in ["echo 'getting serve config: refused' >&2; exit 1", "echo '{}'; exit 1", "echo 'not json'", "true", "echo '[]'"] {
+            let t = Script::new(serving);
+            assert!(open_with(Some(&t.cli()), 47124, true).await.is_err(), "{serving}");
+            assert!(close_with(Some(&t.cli()), 47124).await.is_err(), "{serving}");
+            assert_eq!(t.changes(), "", "{serving}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mac_that_serves_nothing_reads_as_free_and_is_opened_only_when_asked() {
+        for serving in ["echo '{}'", "echo null", "echo 'Warning: another version' >&2; echo '{}'"] {
+            let t = Script::new(serving);
+            assert_eq!(open_with(Some(&t.cli()), 47124, false).await, Ok(Reach::Gone), "{serving}");
+            assert_eq!(t.changes(), "");
+            assert_eq!(open_with(Some(&t.cli()), 47124, true).await, Ok(Reach::Open("https://mac.ts.net".into())), "{serving}");
+            assert_eq!(t.changes().trim(), "funnel --bg --https=443 http://127.0.0.1:47124");
+            assert_eq!(close_with(Some(&t.cli()), 47124).await, Ok(false));
+        }
+    }
+
+    /// What Tailscale prints goes into Settings and the inbox: a long output is cut there, on a whole character.
+    #[tokio::test]
+    async fn a_long_output_is_cut_in_the_error_and_its_link_is_still_found() {
+        // Three bytes a character, so a cut by bytes would land inside one.
+        let long = "\u{20ac}".repeat(5_000);
+        let t = Script::new(&format!("echo '{long}' >&2; exit 1"));
+        for why in [open_with(Some(&t.cli()), 47124, true).await.unwrap_err().why, close_with(Some(&t.cli()), 47124).await.unwrap_err().why] {
+            assert!(why.chars().count() < 500, "{}", why.chars().count());
+            assert!(why.ends_with("\u{20ac}\u{2026}"), "{why}");
+        }
+        // What the user serves there is Tailscale's output too.
+        let theirs = json!({"Web": {"mac.ts.net:443": {"Handlers": {"/": {"Text": long}}}}});
+        let Port443::Taken(what) = parse_funnel(&theirs, "mac.ts.net", "http://127.0.0.1:47124") else { panic!() };
+        assert!(what.chars().count() < 500, "{}", what.chars().count());
+        // The link to open is looked for in all of it.
+        let said = Said { ok: false, out: long, err: " https://login.tailscale.com/f/funnel?node=x".into() };
+        assert_eq!(url_in(&said.all()).as_deref(), Some("https://login.tailscale.com/f/funnel?node=x"));
+        // One too long to be a real one is none: cut, it wouldn't open.
+        assert_eq!(url_in(&format!("https://login.tailscale.com/{}", "x".repeat(5_000))), None);
+        let short = Said { ok: false, out: String::new(), err: "refused\n".into() };
+        assert_eq!(short.words(), "refused");
+    }
+
+    /// Tailscale.app is away for a moment while it is updated, and the Funnel's config outlives that.
+    #[tokio::test]
+    async fn with_no_tailscale_command_a_close_isnt_done_and_an_open_never_started() {
+        assert!(!close_with(None, 47124).await.unwrap_err().started);
+        assert!(!open_with(None, 47124, true).await.unwrap_err().started, "a Mac with no Tailscale has nothing to close after it");
+    }
+
+    #[tokio::test]
+    async fn an_open_funnel_is_found_and_taken_down_and_a_tailnet_only_one_is_gone() {
+        let web = r#""Web":{"mac.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47124"}}}}"#;
+        let t = Script::new(&format!(r#"echo '{{{web},"AllowFunnel":{{"mac.ts.net:443":true}}}}'"#));
+        assert_eq!(open_with(Some(&t.cli()), 47124, false).await, Ok(Reach::Open("https://mac.ts.net".into())));
+        assert_eq!(t.changes(), "");
+        assert_eq!(close_with(Some(&t.cli()), 47124).await, Ok(true));
+        assert_eq!(t.changes().trim(), "funnel --https=443 off");
+        let t = Script::new(&format!("echo '{{{web}}}'"));
+        assert_eq!(open_with(Some(&t.cli()), 47124, false).await, Ok(Reach::Gone));
+        assert_eq!(t.changes(), "");
+        assert_eq!(close_with(Some(&t.cli()), 47124).await, Ok(false), "taken off, and it wasn't on the internet");
+        assert_eq!(t.changes().trim(), "funnel --https=443 off");
+    }
+
+    #[test]
+    fn a_tailscale_that_doesnt_answer_is_said_in_words() {
+        assert_eq!(no_answer("timeout".into()), "Tailscale didn't answer. It may still be starting.");
+        assert_eq!(no_answer("Couldn't run tailscale: x".into()), "Couldn't run tailscale: x");
     }
 
     #[test]

@@ -115,6 +115,24 @@ struct SuggestionShelfTests {
         #expect(shelf.problem == nil)
     }
 
+    @Test func keepsAnOpenedRowOpenThroughARefreshUntilItIsTappedAgain() {
+        var shelf = SuggestionShelf([a, b])
+        shelf.toggle("s2")
+        shelf.listed([a, SuggestedThread(id: "s2", name: "s2", why: "Reworded"), c])
+        #expect(shelf.rows.map(\.open) == [false, true, false])
+        shelf.toggle("s2")
+        #expect(shelf.rows.map(\.open) == [false, false, false])
+    }
+
+    @Test func forgetsThatARowWasOpenOnceTheRowHasGone() {
+        var shelf = SuggestionShelf([a, b])
+        shelf.toggle("s1")
+        shelf.listed([b])
+        // The Mac restarted and counts from 1 again: this s1 is another suggestion, and it starts closed.
+        shelf.listed([b, a])
+        #expect(shelf.rows.map(\.open) == [false, false])
+    }
+
     @Test func addsWhatArrivesAtTheEnd() {
         var shelf = SuggestionShelf()
         shelf.listed([a])

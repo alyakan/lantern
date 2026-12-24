@@ -15,6 +15,10 @@ struct SuggestedCard: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceSetting
     @State private var own: SuggestionShelf?
+    /// How far down the window the card ends: what it may take of the room above that.
+    @State private var bottom: CGFloat = 0
+    /// The rows reach past their limit and aren't at the end: their foot fades to say so.
+    @State private var below = false
     @AccessibilityFocusState private var focus: String?
 
     /// Past this many the rest wait: starting or dismissing one brings the next up.
@@ -47,6 +51,8 @@ struct SuggestedCard: View {
             }
         }
         .clipped()
+        // Steadied, or at some text sizes this never settles (see `steadyPoints`).
+        .onGeometryChange(for: CGFloat.self) { CGFloat(steadyPoints($0.frame(in: .global).maxY)) } action: { bottom = $0 }
         // Every change to the list is made in an animation from here, so the chat around the card moves with it. What the card
         // opens with is just there.
         .onChange(of: listed, initial: true) { old, now in
@@ -58,6 +64,10 @@ struct SuggestedCard: View {
         #if DEBUG
             // A fixture that presses for us (a simulator can't), so the move can be filmed.
             .task {
+                if Fixture.requested != nil, Fixture.at?.hasSuffix("long-open") == true, !inSheet {
+                    try? await Task.sleep(for: .seconds(1))
+                    withAnimation(motion) { kept.wrappedValue?.toggle("s1") }
+                }
                 // Only under `-fixture`: on a real Mac a press would start a real thread.
                 let at = Fixture.requested == nil ? "" : Fixture.at ?? ""
                 guard at.hasPrefix("coordinatorpress") ? !inSheet : at == "coordinator-suggested-press" && inSheet, at != "coordinatorpress-arrive" else { return }
@@ -79,8 +89,8 @@ struct SuggestedCard: View {
             ForEach(rows) { r in
                 row(r, of: rows)
                     .padding(.leading, 14)
-                    .padding(.trailing, 8)
-                    .padding(.vertical, 4)
+                    .padding(.trailing, 14)
+                    .padding(.vertical, 12)
                     .background(theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .transition(Self.rowFade)
             }
@@ -98,17 +108,31 @@ struct SuggestedCard: View {
                 .tracking(0.5)
                 .textCase(.uppercase)
                 .foregroundStyle(theme.accentInk)
-            // Clipped, so a row on its way out is never drawn over the heading that comes down on it.
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(list) { r in
-                    // The line above a row is its own, so it leaves with it.
+            // Long reasons, many open rows or large type: the rows scroll inside the card, which never takes the whole chat.
+            CappedHeight(limit: suggestionRowsLimit(cardBottom: Double(bottom)).map { CGFloat($0) }) {
+                ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        if r.id != list.first?.id { Rectangle().fill(theme.line).frame(height: 0.5) }
-                        row(r, of: rows)
+                        ForEach(list) { r in
+                            // The line above a row is its own, so it leaves with it.
+                            VStack(alignment: .leading, spacing: 10) {
+                                if r.id != list.first?.id { Rectangle().fill(theme.line).frame(height: 0.5) }
+                                row(r, of: rows)
+                            }
+                            .transition(Self.rowFade)
+                        }
                     }
-                    .transition(Self.rowFade)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height - $0.visibleRect.maxY > 1 } action: { below = $1 }
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, below ? .clear : .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 20)
+                    }
                 }
             }
+            // Clipped, so a row on its way out is never drawn over the heading that comes down on it.
             .clipped()
             if rows.count > list.count {
                 Text("\(rows.count - list.count) more waiting")
@@ -149,32 +173,26 @@ struct SuggestedCard: View {
         let s = r.suggestion
         let busy = rows.contains { $0.phase == .pressed }
         let starting = r.choice == .start
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(s.name)
-                    .font(.lantern(.callout).weight(.semibold))
-                    .foregroundStyle(theme.ink)
-                    .lineLimit(2)
-                if !s.why.isEmpty {
-                    Text(s.why)
-                        .font(.lantern(.footnote))
-                        .foregroundStyle(theme.ink2)
-                        .lineLimit(2)
-                }
+        return SuggestionRow(name: s.name, why: s.why, whole: inSheet, open: r.open, toggle: {
+            withAnimation(motion) { kept.wrappedValue?.toggle(s.id) }
+        }) {
+            Button { act(s.id, .dismiss) } label: {
+                Text("Dismiss")
+                    .font(.lantern(.footnote).weight(.semibold))
+                    .foregroundStyle(theme.muted)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
-            Button("Dismiss") { act(s.id, .dismiss) }
-                .font(.lantern(.footnote).weight(.semibold))
-                .foregroundStyle(theme.muted)
-                .frame(minHeight: 44)
+            .buttonStyle(.plain)
+            .opacity(starting ? 0 : 1)
+            // The pressed row answers at full strength; the others wait for the Mac.
+            .disabled(busy && r.phase == .resting)
+            .allowsHitTesting(r.phase == .resting)
+            Button { act(s.id, .start) } label: { startLabel(r).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
-                .opacity(starting ? 0 : 1)
-            Button { act(s.id, .start) } label: { startLabel(r) }
-                .buttonStyle(.plain)
+                .disabled(busy && r.phase == .resting)
+                .allowsHitTesting(r.phase == .resting)
         }
-        // The pressed row answers at full strength; the others wait for the Mac.
-        .disabled(busy && r.phase == .resting)
-        .allowsHitTesting(r.phase == .resting)
         .opacity(r.choice == .dismiss ? 0.45 : 1)
         .animation(.smooth(duration: 0.2), value: r.phase)
         .accessibilityElement(children: .combine)
@@ -247,5 +265,106 @@ struct SuggestedCard: View {
         case .start: _ = try await model.sync.startSuggested(slot, id)
         case .dismiss: try await model.sync.dismissSuggested(slot, id)
         }
+    }
+}
+
+/// A suggested thread: its name and what it is for, the full width of the card, and its two answers on a line under them.
+/// At rest each of the two is cut at two lines; a cut one says so, and a tap on the words shows all of it.
+private struct SuggestionRow<Answers: View>: View {
+    let name: String
+    let why: String
+    /// There is room: nothing is cut and nothing opens (the Threads sheet).
+    let whole: Bool
+    let open: Bool
+    let toggle: () -> Void
+    @ViewBuilder let answers: Answers
+    @Environment(\.theme) private var theme
+    @State private var short: CGFloat = 0
+    @State private var full: CGFloat = 0
+
+    private var cut: Bool { !whole && full > short + 0.5 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            words(lines: whole || open ? nil : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Both ways of showing them, unseen, at this width: whether two lines of each is all there is to read.
+                .background(alignment: .topLeading) {
+                    if !whole {
+                        ZStack(alignment: .topLeading) {
+                            words(lines: 2).fixedSize(horizontal: false, vertical: true)
+                                .onGeometryChange(for: CGFloat.self) { CGFloat(steadyPoints($0.size.height)) } action: { short = $0 }
+                            words(lines: nil).fixedSize(horizontal: false, vertical: true)
+                                .onGeometryChange(for: CGFloat.self) { CGFloat(steadyPoints($0.size.height)) } action: { full = $0 }
+                        }
+                        .hidden()
+                        .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { if cut { toggle() } }
+            // Side by side; at sizes where they don't fit, one under the other.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    more
+                    Spacer(minLength: 4)
+                    answers
+                }
+                VStack(alignment: .trailing, spacing: 4) {
+                    more.frame(maxWidth: .infinity, alignment: .leading)
+                    answers
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            // The answers are 44 points to touch around 34 of capsule: the foot of the row gives the spare back.
+            .padding(.bottom, -5)
+        }
+    }
+
+    private func words(lines: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(name)
+                .font(.lantern(.callout).weight(.semibold))
+                .foregroundStyle(theme.ink)
+                .lineLimit(lines)
+            if !why.isEmpty {
+                Text(why)
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.ink2)
+                    .lineLimit(lines)
+            }
+        }
+    }
+
+    @ViewBuilder private var more: some View {
+        if cut {
+            Button(action: toggle) {
+                HStack(spacing: 4) {
+                    Text(open ? "Less" : "More")
+                    Image(systemName: "chevron.down")
+                        .imageScale(.small)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .font(.lantern(.footnote).weight(.semibold))
+                .foregroundStyle(theme.accentInk)
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// As tall as what is in it, up to a limit; past that the scroll view in it scrolls.
+private struct CappedHeight: Layout {
+    let limit: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let whole = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: whole.width, height: min(whole.height, limit ?? .infinity))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

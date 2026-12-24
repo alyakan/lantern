@@ -59,7 +59,7 @@ export function AllowButton({ title, onAllow }: { title: string; onAllow: () => 
 export function Inbox({ items, onGo, onDecide, onContinue, paused = null, onResume, onDismissPause, web }: InboxProps) {
   const [open, setOpen] = useState(false);
   const { box, button, list, id } = usePopover(open, () => setOpen(false), false);
-  const webCards = web?.cards.length ?? 0;
+  const webCards = (web?.cards.length ?? 0) + (web?.down ? 1 : 0);
   const waiting = items.filter((it) => it.needsYou).length + (paused ? 1 : 0) + webCards;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {

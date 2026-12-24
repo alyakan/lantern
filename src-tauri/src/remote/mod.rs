@@ -426,7 +426,7 @@ fn offered_hosts(ifaces: &[(String, std::net::Ipv4Addr)]) -> Vec<String> {
 }
 
 /// The Mac's IPv4 addresses that aren't loopback, with their interface.
-fn interface_addresses() -> Vec<(String, std::net::Ipv4Addr)> {
+pub(crate) fn interface_addresses() -> Vec<(String, std::net::Ipv4Addr)> {
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
