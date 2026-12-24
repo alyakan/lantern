@@ -61,6 +61,8 @@ struct DecisionDock: View {
             card.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // While replying, Send and Back stay in sight under the field: the keyboard can leave the card less room than it needs.
+        .keepingFootInView(replying && noteFocused && sent == nil, content: cardHeight, limit: limit)
         // Its shadow may spill out of the scroll view, but only while nothing scrolls (clipped, it is what keeps a long card inside).
         .scrollClipDisabled(cardHeight <= (limit ?? .infinity))
         .frame(height: cardHeight > 0 ? min(cardHeight, limit ?? .infinity) : nil)
