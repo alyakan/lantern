@@ -4080,13 +4080,24 @@ button.permission-quiet { color: var(--text-2); }
 .tp-empty-title { color: var(--text); font-weight: 600; font-size: calc(14px * var(--font-scale)); }
 
 /* In a lead's chat: a card for each thread it starts, and a thread's report when it finishes a turn (Claude's projects). */
-.started-threads { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; }
-.started-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border: 0.5px solid var(--line); border-radius: var(--radius-card); background: var(--field); }
-.started-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--working); }
-.started-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.started-name { font-size: calc(14px * var(--font-scale)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.started-where { font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.started-where code { font: calc(12px * var(--font-scale)) var(--mono); }
+/* A thread the chat started: one line under the reply, no box. */
+.thread-lines { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.thread-line { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 24px; margin-left: -6px; padding: 2px 8px 2px 6px; border: none; border-radius: var(--radius-chip); background: none; color: var(--text-2); font-size: calc(13px * var(--font-scale)); text-align: left; }
+button.thread-line:hover { background: var(--bg-hover); color: var(--text); }
+button.thread-line:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.thread-line.gone { color: var(--muted-text); }
+.thread-line-joint { flex: none; margin-top: -4px; color: var(--faint); }
+.thread-line .thread-line-dot { width: 7px; height: 7px; animation: none; }
+.thread-line-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.thread-line-word { flex: none; color: var(--muted-text); }
+.thread-line.asks .thread-line-word, .thread-line.needs .thread-line-word, .thread-line.ready .thread-line-word { color: var(--accent-ink); font-weight: 600; }
+.thread-line.failed .thread-line-word { color: var(--del); }
+.thread-line-dots { flex: none; display: inline-flex; gap: 3px; }
+.thread-line-dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: thread-line-dot 1.5s ease-in-out infinite; }
+.thread-line-dots i:nth-child(2) { animation-delay: 0.2s; }
+.thread-line-dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes thread-line-dot { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .thread-line-dots i { animation: none; opacity: 0.6; } }
 .report-card { display: flex; flex-direction: column; gap: 10px; margin: 4px 0; padding: 16px 18px; border: 0.5px solid var(--line); border-radius: var(--radius-float); background: var(--field); }
 .report-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .report-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--add); }

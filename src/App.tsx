@@ -339,7 +339,7 @@ export default function App() {
   // Every chat's state, for what reads one chat alone (a thread's merge card, the Threads line), so it redraws for that chat only.
   const [chatStore] = useState(createChatStore);
   chatStore.assign(chats.slots);
-  useLayoutEffect(() => chatStore.notify(), [chats.slots, chatStore]);
+  useLayoutEffect(() => chatStore.notify(), [chats.slots, chats.agents, chatStore]);
   const reopened = useRef(false);
   // This launch follows a restart to update, which asked for the chats back: they are restored by themselves, not offered.
   // The window's own restart marks it in storage; a restart that bypassed the window (a swap script) leaves a file, read once here.

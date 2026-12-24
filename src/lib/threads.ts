@@ -1,5 +1,5 @@
 import type { Chats } from "../sessions";
-import type { ChatItem, MergeProposal, ToolItem } from "../store";
+import type { ChatItem, MergeProposal, State, ToolItem } from "../store";
 import { stepLabel } from "./activity";
 import { gist } from "./gist";
 import { outsideHooks } from "./hookItems";
@@ -95,6 +95,21 @@ const groupOf = (status: NodeStatus, readyToMerge: boolean, resolved: boolean): 
   if (readyToMerge) return "ready";
   return status === "working" || status === "starting" ? "working" : "idle";
 };
+
+/** A thread's state in a word, for its line in the chat that started it. */
+export type LineState = "working" | "starting" | "asks" | "needs" | "ready" | "failed" | "parked" | "stopped" | "done";
+export const LINE_WORDS: Record<LineState, string> = { working: "Working", starting: "Starting", asks: "Asks you something", needs: "Needs you", ready: "Ready to merge", failed: "Stopped on an error", parked: "Waiting on a background job", stopped: "Stopped", done: "Done" };
+
+/** `ready`: its chat's proposal to merge its branch is open. In the order the list sorts by: what needs you first. */
+export function lineState(s: State, ready: boolean): LineState {
+  const status = nodeStatus(s);
+  if (status === "waiting") return asksOf(s.items)?.kind === "question" ? "asks" : "needs";
+  if (ready) return "ready";
+  if (status === "working" || status === "starting") return status;
+  if (status === "failed") return "failed";
+  if (status === "ended") return "stopped";
+  return s.threadParked && s.backgroundTasks.length > 0 ? "parked" : "done";
+}
 
 /** Whether chat `slot` has threads open: a chat that can start them (any chat on Claude Code) but hasn't is a plain chat. */
 export const hasThreads = (chats: Chats, slot: string): boolean => Object.entries(chats.agents).some(([thread, a]) => a.parent === slot && !!chats.slots[thread]);

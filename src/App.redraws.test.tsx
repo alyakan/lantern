@@ -94,7 +94,8 @@ const WORDS = 40;
 
 describe("two live chats, one of them streaming", () => {
   beforeEach(() => {
-    vi.resetModules();
+    // Not vi.resetModules(): a mocked component keeps the modules it was first made with, and would talk to the first
+    // test's app.
     clearMocks();
     localStorage.clear();
     drawn.clear();
@@ -141,5 +142,46 @@ describe("two live chats, one of them streaming", () => {
     expect(leadStreams[`chat@${own}`] ?? 0).toBe(0);
     expect(leadStreams[`stream@${own}`] ?? 0).toBe(0);
     expect(leadStreams["box@side"] ?? 0).toBe(0);
+  });
+
+  it("says a thread's state on its line under the reply, drawing the chat around it for none of it", async () => {
+    const { slotOf, emit } = await launch();
+    const say = async (slot: string, event: Args) => {
+      await emit(slot, event);
+      await act(() => new Promise((r) => setTimeout(r, 60)));
+    };
+    const show = async () => screen.queryByRole("button", { name: "Open Login form" });
+    if (!(await show())) fireEvent.click(await screen.findByRole("button", { name: /Show them in the side pane/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Login form" }));
+    await waitFor(() => expect(side() && box(side()!)?.disabled === false).toBe(true));
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const lead = slotOf("c0ffee");
+    const own = slotOf("9b7e01");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the threads" }));
+
+    // The chat starts it: a line under what it said, and no card or fold for the call.
+    await say(lead, { kind: "tool_started", parent: null, tool_use_id: "st1", name: "mcp__lantern__start_thread", summary: "Login form" });
+    await say(lead, { kind: "tool_finished", parent: null, tool_use_id: "st1", is_error: false, output: `Started thread w1 ("Login form"). It runs on its own; you'll get a note when it finishes a turn.` });
+    await say(lead, { kind: "turn_done", is_error: false, result: "ok", cost_usd: null, duration_ms: 100, auth_hint: false, denied: 0, context_window: null });
+    const line = () => main().querySelector<HTMLElement>(".thread-line")!;
+    await waitFor(() => expect(line()).not.toBeNull());
+    expect(main().textContent).not.toMatch(/Started thread|start thread/i);
+    drawn.clear();
+
+    await say(own, { kind: "text_delta", parent: null, block_id: "t1", text: "On it. " });
+    expect(line()).toHaveAccessibleName("Login form, working. Open thread");
+    expect(line().querySelector(".thread-line-dots")).not.toBeNull();
+    await say(own, { kind: "permission_requested", request_id: "q1", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which?", header: "Which", multiSelect: false, options: [{ label: "a", description: "" }] }] } });
+    expect(line()).toHaveAccessibleName("Login form, asks you something. Open thread");
+    expect(line().querySelector(".thread-line-dots")).toBeNull();
+    await say(own, { kind: "permission_resolved", request_id: "q1", allow: true, by: "user" });
+    await say(own, { kind: "turn_done", is_error: false, result: "ok", cost_usd: null, duration_ms: 100, auth_hint: false, denied: 0, context_window: null });
+    expect(line()).toHaveAccessibleName("Login form, done. Open thread");
+    expect(drawn.get(`stream@${lead}`) ?? 0).toBe(0);
+
+    // The whole line opens it beside the chat.
+    fireEvent.click(line());
+    await waitFor(() => expect(side()).not.toBeNull());
+    expect(box(main())).not.toBeNull();
   });
 });

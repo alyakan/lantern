@@ -12,6 +12,7 @@ import { messageTime } from "../lib/time";
 import { ActivityGroup } from "./ActivityGroup";
 import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
+import { StartedLine } from "./StartedLine";
 import { TurnNote } from "./TurnNote";
 import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
 import { askedAbout, isDeckAnswers } from "../lib/deck";
@@ -40,24 +41,6 @@ function NoteLine({ text }: { text: string }) {
         </button>
       )}
     </>
-  );
-}
-
-/** A thread the chat started: its name, where it works, and Open. */
-function StartedCard({ name, branch, shared, slot, onOpen }: { name: string; branch: string | null; shared: boolean; slot: string | null; onOpen?: (slot: string) => void }) {
-  return (
-    <div className="started-card">
-      <span className="started-dot" aria-hidden />
-      <span className="started-text">
-        <span className="started-name">Started thread · {name}</span>
-        <span className="started-where">{branch ? <code>{branch}</code> : shared ? "Reads in this folder" : "In its own worktree"}</span>
-      </span>
-      {slot && onOpen && (
-        <button type="button" className="tp-quiet" onClick={() => onOpen(slot)}>
-          Open
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -340,15 +323,21 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
     case "hook":
       return <HookCard row={row} render={(r) => <RowView key={r.id} row={r} folder={folder} latest={false} {...handlers} />} />;
     case "activity": {
-      // Each thread the turn started is a card under its work, with the way to it.
-      const started = row.steps.flatMap((s) => (s.name.endsWith("start_thread") && s.status === "done" ? [{ id: s.id, thread: startedThread(s.output, s.summary) }] : [])).filter((s) => s.thread);
+      // Each thread the turn started is a line under the reply, and the way to it.
+      const startedBy = (step: (typeof row.steps)[number]) => (step.name.endsWith("start_thread") && step.status === "done" ? startedThread(step.output, step.summary) : null);
+      const started = row.steps.flatMap((s) => {
+        const thread = startedBy(s);
+        return thread ? [{ id: s.id, thread }] : [];
+      });
+      // Work that was only starting them is told by their lines.
+      const onlyStarting = started.length > 0 && row.entries.every((e) => e.type === "tool" && startedBy(e));
       return (
         <>
-          <ActivityGroup steps={row.steps} entries={row.entries} live={row.live} verb={verb} folder={folder} {...handlers} />
+          {!onlyStarting && <ActivityGroup steps={row.steps} entries={row.entries} live={row.live} verb={verb} folder={folder} {...handlers} />}
           {started.length > 0 && (
-            <div className="started-threads">
+            <div className="thread-lines">
               {started.map(({ id, thread }) => (
-                <StartedCard key={id} name={thread!.name} branch={thread!.branch} shared={thread!.shared} slot={handlers.threadNamed?.(thread!.name) ?? null} onOpen={handlers.onOpenThread} />
+                <StartedLine key={id} name={thread.name} where={thread.branch ?? (thread.shared ? "reads in this folder" : "in its own worktree")} find={handlers.threadNamed} onOpen={handlers.onOpenThread} />
               ))}
             </div>
           )}
