@@ -1,0 +1,114 @@
+import Foundation
+
+/// The pictures of a message this phone sent, kept on it so they can go back on the message when the Mac tells of it again without
+/// them (it says only how many there were): after the chat was started over or let go, or the app closed.
+public struct SentPhotos: Codable, Equatable, Sendable {
+    public var clientId: String
+    /// The chat it went to, as this run of Lantern's names it (`epoch`): a slot means nothing to another run.
+    public var slot: String
+    public var epoch: Int?
+    /// The chat's conversation (RemoteChat's `session`), the name that lasts.
+    public var session: String?
+    public var text: String
+    /// When it was sent, by this phone's clock.
+    public var sentAt: Int
+    /// When the Mac says it was sent, by its own clock (nil until it has told of the message).
+    public var at: Int?
+    /// What the chat's saved history dates it, once it was found there.
+    public var toldAt: Int?
+    /// When the Mac took it, by this phone's clock (nil: not yet).
+    public var tookAt: Int?
+    /// The names of its pictures' files, one for each.
+    public var files: [String]
+
+    public init(clientId: String, slot: String, epoch: Int? = nil, session: String? = nil, text: String, sentAt: Int, at: Int? = nil, toldAt: Int? = nil, tookAt: Int? = nil, files: [String]) {
+        self.clientId = clientId
+        self.slot = slot
+        self.epoch = epoch
+        self.session = session
+        self.text = text
+        self.sentAt = sentAt
+        self.at = at
+        self.toldAt = toldAt
+        self.tookAt = tookAt
+        self.files = files
+    }
+}
+
+/// How far the Mac's date for a message may be from the one its history gives it (one clock wrote both), as the Mac's own app
+/// reckons it, in milliseconds.
+private let datedBefore = 1_000
+private let datedWithin = 120_000
+/// The same when the history loaded doesn't reach back past the send: the message itself may be among the turns not loaded, so only
+/// one dated right away is taken for it.
+private let datedAtOnce = 10_000
+/// How far this phone's clock is let be from the Mac's.
+private let clocksApart = 60_000
+
+private func words(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+/// Puts kept pictures back on the messages of one chat (`view`, at `slot`), and writes down in `records` what was learned of them.
+/// `uri` says where a kept file is now. A message takes pictures only when nothing else could be meant: showing how many there were
+/// is better than showing another message's picture.
+public func putBackPhotos(_ records: inout [SentPhotos], in view: inout ChatView, slot: String, epoch: Int?, session: String?, uri: (String) -> String) {
+    /// The conversation is the name that lasts; without it, the slot, in the run that named it.
+    func ours(_ r: SentPhotos) -> Bool {
+        if let mine = r.session, let session { return mine == session }
+        return r.slot == slot && r.epoch == epoch
+    }
+    func put(_ record: SentPhotos, on index: Int) {
+        guard case var .user(u) = view.items[index], u.thumbs.isEmpty, u.images == record.files.count else { return }
+        u.thumbs = record.files.map(uri)
+        view.items[index] = .user(u)
+    }
+    // The conversation of a chat that wasn't listed yet when the message was sent (a new one).
+    if let session {
+        for i in records.indices where records[i].session == nil && records[i].slot == slot && records[i].epoch == epoch { records[i].session = session }
+    }
+    // A message still under the id it was sent with: there is no doubt whose it is.
+    var here: Set<String> = []
+    for i in view.items.indices {
+        guard case let .user(u) = view.items[i], u.id.hasPrefix("local-") else { continue }
+        let clientId = String(u.id.dropFirst("local-".count))
+        guard let r = records.firstIndex(where: { $0.clientId == clientId }) else { continue }
+        here.insert(clientId)
+        // The Mac told of it: where it is, and when it says it was sent.
+        if u.sentBy != nil {
+            records[r].slot = slot
+            records[r].epoch = epoch
+            if let session { records[r].session = session }
+            if let at = u.at { records[r].at = at }
+        }
+        put(records[r], on: i)
+    }
+    // The others are found by what the history says of them, once all of it that is coming has come.
+    guard !view.resetting else { return }
+    let earliest = view.items.compactMap { if case let .user(u) = $0 { u.at } else { nil } }.min()
+    func could(_ u: UserItem, be r: SentPhotos) -> Bool {
+        guard ours(r), u.images == r.files.count, words(u.text) == words(r.text), let dated = u.at else { return false }
+        if let told = r.toldAt { return dated == told }
+        // Never told of by the Mac: it can't be placed, but it still is what a message dated around when it went may be.
+        guard let at = r.at else { return dated >= r.sentAt - clocksApart && dated <= (r.tookAt ?? r.sentAt) + datedWithin + clocksApart }
+        let reachesBack = view.hidden == 0 || (earliest.map { $0 < at - datedBefore } ?? false)
+        return dated >= at - datedBefore && dated <= at + (reachesBack ? datedWithin : datedAtOnce)
+    }
+    // Those the history tells of: no sender, and no id of this phone's.
+    let told = view.items.indices.filter { i in
+        guard case let .user(u) = view.items[i] else { return false }
+        return !u.id.hasPrefix("local-") && u.sentBy == nil && u.images > 0
+    }
+    let open = records.indices.filter { !here.contains(records[$0].clientId) }
+    for i in told {
+        guard case let .user(u) = view.items[i] else { continue }
+        let fitting = open.filter { could(u, be: records[$0]) }
+        guard fitting.count == 1, let r = fitting.first, records[r].toldAt != nil || records[r].at != nil else { continue }
+        // And no other message that record could be.
+        let others = told.filter { other in
+            guard case let .user(o) = view.items[other] else { return false }
+            return could(o, be: records[r])
+        }
+        guard others == [i] else { continue }
+        records[r].toldAt = u.at
+        put(records[r], on: i)
+    }
+}

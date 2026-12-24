@@ -21,7 +21,7 @@ struct LanternApp: App {
         _model = State(initialValue: AppModel(
             transport: WebSocketTransport(), store: KeychainMacStore(), discovery: BonjourDiscovery(),
             deviceName: UIDevice.current.name, appVersion: version, outboxFile: FileOutbox.appURL,
-            outboxLocked: { !UIApplication.shared.isProtectedDataAvailable }
+            outboxLocked: { !UIApplication.shared.isProtectedDataAvailable }, photoFolder: FilePhotoStore.appURL
         ))
     }
 

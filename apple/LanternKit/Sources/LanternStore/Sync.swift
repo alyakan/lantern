@@ -258,6 +258,7 @@ public final class Sync {
     @ObservationIgnored private let now: () -> Int
     @ObservationIgnored private let newId: () -> String
     @ObservationIgnored private let store: any OutboxStore
+    @ObservationIgnored private let photoStore: any PhotoStore
     @ObservationIgnored private let settleWaitFor: Duration
     @ObservationIgnored private let retryAfterFor: Duration
 
@@ -281,6 +282,11 @@ public final class Sync {
     @ObservationIgnored private var suggested: (at: Int, value: Suggestions)?
     /// The photos of messages that didn't go, by their id, so Try again sends them too (kept while the app runs).
     @ObservationIgnored private var photos: [String: [PickedImage]] = [:]
+    /// The messages this phone sent with pictures (see SentPhotos), whether what is kept of them has been read, and the line its
+    /// writes and reads go in, one after another.
+    @ObservationIgnored private var sentPhotos: [SentPhotos] = []
+    @ObservationIgnored private var photosRead = false
+    @ObservationIgnored private var photoWork: Task<Void, Never>?
     /// Every message sent that the Mac hasn't said it took, in the order they were written, kept on this phone (see `Held`).
     @ObservationIgnored private var outbox: [Held] = []
     /// The outbox's messages being sent now (or about to be, by a start): the rest wait for the Mac.
@@ -330,6 +336,7 @@ public final class Sync {
         now: @escaping () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
         newId: (() -> String)? = nil,
         outbox: any OutboxStore = NoOutbox(),
+        pictures: any PhotoStore = NoPhotos(),
         settleWait: Duration = Sync.settleWait,
         retryAfter: Duration = Sync.retryAfter
     ) {
@@ -345,7 +352,9 @@ public final class Sync {
             return "m-\(String(Int(Date().timeIntervalSince1970 * 1000), radix: 36))-\(String(ids, radix: 36))"
         }
         store = outbox
+        photoStore = pictures
     }
+
 
     // MARK: State
 
@@ -388,7 +397,8 @@ public final class Sync {
         guard !queue.isEmpty else { return }
         let actions = queue
         queue = []
-        let next = actions.reduce(state) { reduce($0, $1) }
+        var next = actions.reduce(state) { reduce($0, $1) }
+        placePhotos(&next)
         // Only a real change is written: SwiftUI redraws what reads `state` on every write.
         if next != state {
             state = next
@@ -488,6 +498,8 @@ public final class Sync {
         claimed = []
         waits = [:]
         photos = [:]
+        sentPhotos = []
+        photosRead = false
         lastEpoch = nil
         session = nil
         followed = []
@@ -509,6 +521,9 @@ public final class Sync {
         // waited for.
         if restored.isOpen { _ = await lastKeep?.value }
         store.forget()
+        // After whatever was being written of them.
+        onPhotos { await self.photoStore.forget() }
+        await picturesKept()
         // Nothing is left to read back: what is kept from now on is the next Mac's.
         restoring = true
         readProblem = nil
@@ -873,6 +888,7 @@ public final class Sync {
 
     /// Starts reading back what was kept, when it couldn't be before (locked) and isn't being now.
     private func retryRestore() {
+        readPhotos()
         guard !restored.isOpen, !restoring else { return }
         restoring = true
         reading = Task {
@@ -1038,7 +1054,10 @@ public final class Sync {
             apply(.sendFailed(slot: slot, clientId: clientId, error: Self.tooMany))
             return
         }
-        if !images.isEmpty { photos[clientId] = images }
+        if !images.isEmpty {
+            photos[clientId] = images
+            keepPhotos(clientId, slot: slot, text: text, images: images)
+        }
         if let wait { waits[clientId] = wait }
         if session == nil || !restored.isOpen || sendingHeld || outbox.contains(where: { $0.clientId != clientId && !claimed.contains($0.clientId) }) {
             apply(.held(slot: slot, clientId: clientId, text: text, at: at))
@@ -1056,6 +1075,7 @@ public final class Sync {
     public func sendNotSent(_ clientId: String, to slot: String) async {
         guard let held = unpark(clientId) else { return }
         let images = photos.removeValue(forKey: clientId) ?? []
+        dropPhotos(clientId)
         await send(slot, held.text, images: images)
     }
 
@@ -1068,6 +1088,7 @@ public final class Sync {
     public func dismissNotSent(_ clientId: String) {
         guard unpark(clientId) != nil else { return }
         photos[clientId] = nil
+        dropPhotos(clientId)
     }
 
     /// Sends again a message that didn't go, in its own place and under its own id.
@@ -1108,6 +1129,7 @@ public final class Sync {
             let request = Request.send(.init(clientId: clientId, images: images.isEmpty ? nil : images.map(\.remote), slot: slot, text: text))
             _ = try await ask(request, within: wait ?? (images.isEmpty ? nil : Session.uploadWait))
             photos[clientId] = nil
+            tookPhotos(clientId)
             drop(clientId)
             // It went, or the Mac had it already (told of it, or from before a restart): it stops showing as going.
             apply(.sent(slot: slot, clientId: clientId, since: since))
@@ -1237,6 +1259,109 @@ public final class Sync {
         return value
     }
 
+    // MARK: Pictures sent
+
+    /// Once what was asked of the kept pictures is done.
+    public func picturesKept() async {
+        await photoWork?.value
+    }
+
+    private func onPhotos(_ work: @escaping @MainActor () async -> Void) {
+        let before = photoWork
+        photoWork = Task {
+            await before?.value
+            await work()
+        }
+    }
+
+    private func readPhotos() {
+        guard !photosRead else { return }
+        let era = era
+        onPhotos {
+            guard !self.photosRead, let kept = await self.photoStore.load(), era == self.era else { return }
+            self.photosRead = true
+            // What was sent meanwhile stays as it is.
+            self.sentPhotos = kept.filter { k in !self.sentPhotos.contains { $0.clientId == k.clientId } } + self.sentPhotos
+            var next = self.state
+            self.placePhotos(&next, all: true)
+            if next != self.state {
+                self.state = next
+                self.revision += 1
+                self.onChange?()
+            }
+        }
+    }
+
+    /// Keeps a copy of a message’s pictures, to put back on it when the Mac tells of it again (it keeps none for the phone).
+    private func keepPhotos(_ clientId: String, slot: String, text: String, images: [PickedImage]) {
+        let pictures = images.compactMap { Data(base64Encoded: $0.data) }
+        guard pictures.count == images.count else { return }
+        let record = SentPhotos(clientId: clientId, slot: slot, epoch: state.epoch, session: state.chats.first { $0.slot == slot }?.session,
+                                text: text, sentAt: now(), files: pictures.map { _ in "\(UUID().uuidString).jpg" })
+        sentPhotos.removeAll { $0.clientId == clientId }
+        sentPhotos.append(record)
+        let era = era
+        onPhotos {
+            guard era == self.era else { return }
+            let gone = await self.photoStore.keep(record, pictures: pictures)
+            guard era == self.era else { return }
+            // Those that went to make room; or this one, which couldn’t be kept.
+            let lost = Set(gone ?? [clientId])
+            let records = self.sentPhotos.filter { lost.contains($0.clientId) }
+            self.sentPhotos.removeAll { lost.contains($0.clientId) }
+            self.takeOff(records)
+        }
+    }
+
+    /// Pictures whose files are gone come off their messages, which say how many there were again (not blank squares).
+    private func takeOff(_ records: [SentPhotos]) {
+        let gone = Set(records.flatMap(\.files).map(photoStore.uri))
+        guard !gone.isEmpty else { return }
+        var next = state
+        for (slot, view) in next.views {
+            var shown = view
+            shown.items = view.items.map { item in
+                guard case var .user(u) = item, u.thumbs.contains(where: gone.contains) else { return item }
+                u.thumbs = []
+                return .user(u)
+            }
+            shown.photos = view.photos?.filter { !$0.value.contains(where: gone.contains) }
+            if shown != view { next.views[slot] = shown }
+        }
+        if next != state {
+            state = next
+            revision += 1
+            onChange?()
+        }
+    }
+
+    /// The Mac took a message: what could be it, should the Mac never tell of it, is dated no later than around now.
+    private func tookPhotos(_ clientId: String) {
+        guard let i = sentPhotos.firstIndex(where: { $0.clientId == clientId }) else { return }
+        sentPhotos[i].tookAt = now()
+        let record = sentPhotos[i]
+        onPhotos { await self.photoStore.learn([record]) }
+    }
+
+    private func dropPhotos(_ clientId: String) {
+        sentPhotos.removeAll { $0.clientId == clientId }
+        onPhotos { await self.photoStore.drop(clientId) }
+    }
+
+    /// Puts kept pictures back on the messages of the chats that changed (all of them, when the list of chats did).
+    private func placePhotos(_ next: inout SyncState, all: Bool = false) {
+        guard !sentPhotos.isEmpty else { return }
+        let before = sentPhotos
+        let listed = all || next.chats != state.chats
+        for (slot, view) in next.views where listed || view != state.views[slot] {
+            var shown = view
+            putBackPhotos(&sentPhotos, in: &shown, slot: slot, epoch: next.epoch, session: next.chats.first { $0.slot == slot }?.session, uri: photoStore.uri)
+            if shown != view { next.views[slot] = shown }
+        }
+        let learned = sentPhotos.filter { !before.contains($0) }
+        if !learned.isEmpty { onPhotos { await self.photoStore.learn(learned) } }
+    }
+
     // MARK: New chats
 
     /// Starts a chat in a project with a first message. It is kept here (see ChatStart): it shows at once, starting, and stays until
@@ -1247,6 +1372,8 @@ public final class Sync {
         let at = now()
         let kept = KeptStart(id: id, project: project, projectName: projectName, at: at, text: text, choice: choice, images: images, clientId: newId())
         starting[id] = kept
+        // Its chat has no name yet: it is learned when the Mac tells of the message.
+        if !images.isEmpty { keepPhotos(kept.clientId, slot: "", text: text, images: images) }
         apply(.startAdded(ChatStart(id: id, project: project, projectName: projectName, text: text, thumbs: images.map(\.uri), at: at)))
         keep()
         Task { await self.makeStart(kept) }
@@ -1315,6 +1442,7 @@ public final class Sync {
 
     /// A start let go (Edit message, or Discard): what it had is the caller's.
     public func dropStart(_ id: String) {
+        if let kept = starting[id], kept.slot == nil { dropPhotos(kept.clientId) }
         starting[id] = nil
         apply(.startGone(id: id))
         keep()
