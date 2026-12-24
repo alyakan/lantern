@@ -138,26 +138,6 @@ struct DockedQuestionTests {
         #expect(shown.seen.contains(shown.field), "\(shown.field) in \(shown.seen)")
     }
 
-    /// Presses the card's button with this label, as VoiceOver would. Accessibility has to be on (`AccessibilityForTests`).
-    private func press(_ label: String, in window: UIWindow, at place: SourceLocation = #_sourceLocation) throws {
-        var others: [String] = []
-        func find(_ node: NSObject) -> NSObject? {
-            if node.accessibilityTraits.contains(.button), let name = node.accessibilityLabel {
-                if name == label { return node }
-                others.append(name)
-            }
-            var inside: [Any] = node.accessibilityElements ?? []
-            if inside.isEmpty, let view = node as? UIView { inside = view.subviews }
-            for case let child as NSObject in inside {
-                if let found = find(child) { return found }
-            }
-            return nil
-        }
-        let state = AccessibilityForTests.isOn ? "on" : "off"
-        let button = try #require(find(window), "No button “\(label)” to press. Buttons found: \(others). Accessibility is \(state).", sourceLocation: place)
-        try #require(button.accessibilityActivate(), "The button “\(label)” was found but didn't take the press.", sourceLocation: place)
-    }
-
     /// The reply's field is made anew after Back, and after the card is folded away and back: what is typed then goes after
     /// the words that were kept.
     @Test(arguments: [["Back", "Reply instead"], ["Make the decision small", "Show the decision again"]])
@@ -174,9 +154,14 @@ struct DockedQuestionTests {
         .environment(Fixture.chat.model(appVersion: "1")))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        func field() async throws -> UITextView {
-            try await Task.sleep(for: .milliseconds(900))
-            return try #require(all(UITextView.self, in: window).filter(\.isEditable).first)
+        // The one before it can still be fading out on a slow machine, its cursor where it was left.
+        func field(after old: UITextView? = nil) async throws -> UITextView {
+            for _ in 0 ..< 10 {
+                try await Task.sleep(for: .milliseconds(900))
+                let now = all(UITextView.self, in: window).filter(\.isEditable)
+                if now.count == 1, now[0] !== old { return now[0] }
+            }
+            return try #require(nil, "no new field came")
         }
         try await Task.sleep(for: .milliseconds(600))
         try press("Reply instead", in: window)
@@ -190,7 +175,7 @@ struct DockedQuestionTests {
             try press(label, in: window)
             try await Task.sleep(for: .milliseconds(900))
         }
-        let again = try await field()
+        let again = try await field(after: first)
         #expect(again.becomeFirstResponder())
         try await Task.sleep(for: .milliseconds(600))
         again.insertText(" now")
@@ -251,37 +236,5 @@ struct DockedQuestionTests {
 
     private func all<T: UIView>(_: T.Type, in view: UIView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(T.self, in: $0) }
-    }
-}
-
-/// SwiftUI builds its accessibility tree, which is how a test presses its buttons, only while accessibility is on. A simulator
-/// that a UI tool has been used on keeps it on; a new one (CI's) has never had it. So the tests switch it on themselves, with
-/// the switch in libAccessibility (private, and only ever in the test bundle), and put it back as it was.
-@MainActor
-private enum AccessibilityForTests {
-    private typealias Read = @convention(c) () -> Int32
-    private typealias Write = @convention(c) (Int32) -> Void
-    private static let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
-    private static let read = dlsym(library, "_AXSAutomationEnabled").map { unsafeBitCast($0, to: Read.self) }
-    private static let write = dlsym(library, "_AXSSetAutomationEnabled").map { unsafeBitCast($0, to: Write.self) }
-    /// The tests that want it now: they can overlap, and the first one's "as it was" is the only true one.
-    private static var users = 0
-    private static var before: Int32 = 0
-
-    static var isOn: Bool { (read?() ?? 0) != 0 }
-
-    static func on() throws {
-        let read = try #require(read, "libAccessibility has no _AXSAutomationEnabled")
-        let write = try #require(write, "libAccessibility has no _AXSSetAutomationEnabled")
-        if users == 0 {
-            before = read()
-            write(1)
-        }
-        users += 1
-    }
-
-    static func restore() {
-        users -= 1
-        if users == 0 { write?(before) }
     }
 }
