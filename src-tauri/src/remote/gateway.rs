@@ -5384,7 +5384,8 @@ pub(crate) mod tests {
         let died = || UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() };
 
         // Each: its events, what every path shows, and the words of a reply that never came whole (the saved chat has none).
-        let scenarios: Vec<(&str, Vec<UiEvent>, &[&str], &[&str])> = vec![
+        type Scenario = (&'static str, Vec<UiEvent>, &'static [&'static str], &'static [&'static str]);
+        let scenarios: Vec<Scenario> = vec![
             ("one message mid-reply", vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "llo"), whole("m:0", "Hello"), end()], &["one", "Hello", "two", "·"], &[]),
             (
                 "two messages mid-reply",
