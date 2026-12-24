@@ -4498,3 +4498,6 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 .thread-files-back:hover { background: var(--bg-hover); color: var(--text); }
 .thread-files-back:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 .thread-files-whose { margin-left: auto; flex: none; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); }
+/* Why a thread beside its chat is over, on a line where its box is. */
+.thread-pane-over { flex: none; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 14px; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); }
+.thread-pane .banner { border-radius: var(--radius); margin: 0 12px 4px; }

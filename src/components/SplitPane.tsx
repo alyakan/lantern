@@ -7,6 +7,8 @@ import { clampRatio } from "../lib/layout";
 const MIN_LEFT = 384;
 // The side pane: room for a few of its tabs beside the ⋯ menu (the rest go into it) and for a diff.
 const MIN_RIGHT = 420;
+/** The narrowest split with room for the chat and the panel; under it a thread opens in full, not beside. */
+export const BOTH_PANES = MIN_LEFT + MIN_RIGHT;
 const DURATION = 220; // keep in sync with .split-side.animating in styles.css
 
 interface Props {

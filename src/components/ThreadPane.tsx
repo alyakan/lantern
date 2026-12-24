@@ -132,6 +132,9 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
     ...(row ? [group === "resolved" ? { key: "reopen", label: "Reopen", run: () => onResolve(false) } : { key: "resolve", label: "Resolve", run: () => onResolve(true) }] : []),
   ];
 
+  // What ended it, said where its box is.
+  const over = proposal?.status === "merged" ? "Its branch is merged." : state.leadStopped ? "The coordinator stopped this thread." : state.status === "ended" && !state.banner ? "This thread has stopped." : null;
+
   // Escape in the thread's empty box goes back to the list. It never stops the work.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLTextAreaElement;
@@ -214,6 +217,16 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
                     </FileLinksProvider>
                   </ArchitecturePane.Provider>
                 </DockedPrompt.Provider>
+                {over && (
+                  <div className="thread-pane-over" role="status">
+                    <span>{over}</span>
+                    {proposal?.status === "merged" && (
+                      <button type="button" className="ghost" onClick={() => setMerging(true)}>
+                        Tidy up…
+                      </button>
+                    )}
+                  </div>
+                )}
                 {extras}
                 {docked ? (
                   <div className="composer question-dock-wrap">
@@ -229,6 +242,34 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
         </PaneContext.Provider>
       </SlotContext.Provider>
       {merging && proposal && <ReadyToMergeHost proposal={proposal} onClose={() => setMerging(false)} />}
+    </div>
+  );
+}
+
+/** In place of a thread that was closed or removed while it was open. */
+export function GoneThreadPane({ name, onBack }: { name: string; onBack: () => void }) {
+  const back = useRef<HTMLButtonElement>(null);
+  // Its box had the focus and went with it: the way back takes it, but never from something being typed in.
+  useEffect(() => {
+    if (document.activeElement === document.body || !document.activeElement) back.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div className="thread-pane">
+      <div className="thread-pane-head">
+        <button type="button" className="thread-pane-back" aria-label="Back to the threads" title="Back to the threads" onClick={onBack}>
+          <svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M6.5 1.5 3 5l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        <h2 className="thread-pane-name">{name}</h2>
+        <span className="thread-pane-state">Closed</span>
+      </div>
+      <div className="thread-pane-cards" role="status">
+        <p>This thread was closed.</p>
+        <button type="button" className="ghost" ref={back} onClick={onBack}>
+          Back to the threads
+        </button>
+      </div>
     </div>
   );
 }

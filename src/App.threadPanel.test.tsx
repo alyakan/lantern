@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { SavedChat } from "./lib/restore";
 import { ALLOW_ARRIVE_MS } from "./components/PermissionCard";
@@ -49,7 +49,7 @@ async function launch() {
   const sent = (cmd: string) => calls.filter(([c]) => c === cmd).map(([, a]) => a);
   const slotOf = (sessionId: string) => sent("open_session").find((a) => a.sessionId === sessionId)?.slot as string;
   await waitFor(() => expect(slotOf("c0ffee")).toBeTruthy());
-  await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
+  await screen.findAllByText("Should the backoff have jitter so clients don't retry in lockstep?");
   const emit = (slot: string, event: Args) => act(async () => void (await (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("ui-event", { slot, event })));
   return { sent, slotOf, emit };
 }
@@ -330,5 +330,64 @@ describe("commands and files with a thread open beside its chat", () => {
     expect(screen.queryByRole("button", { name: "Back to Login form" })).toBeNull();
     expect(box(side()!).value).toBe("half for the thread");
     await waitFor(() => expect(document.activeElement).toBe(box(side()!)));
+  });
+});
+
+describe("the edges of a thread open beside its chat", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    clearMocks();
+    localStorage.clear();
+    localStorage.setItem("settings.lastFolder", JSON.stringify(FOLDER));
+    localStorage.setItem("session.openChats", JSON.stringify(saved));
+  });
+
+  it("comes back open after a restart, without taking the keys", async () => {
+    const first = await launch();
+    await openThread();
+    await waitFor(() => expect(first.slotOf("9b7e01")).toBeTruthy());
+    await waitFor(() => expect(localStorage.getItem("ui.threadBesideBySession")).toBe(JSON.stringify({ c0ffee: "9b7e01" })));
+    cleanup();
+    // What the unmount let go of is let go of before the mock goes.
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    vi.resetModules();
+    clearMocks();
+    await launch();
+    await waitFor(() => expect(side()).not.toBeNull());
+    expect(within(side()!).getByRole("button", { name: "Login form" })).toBeInTheDocument();
+    expect(side()!.contains(document.activeElement)).toBe(false);
+    // Put away by the user, it stays away.
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(localStorage.getItem("ui.threadBesideBySession")).toBe("{}"));
+  });
+
+  it("says in place why a thread is over, and that one closed under it was closed", async () => {
+    const { slotOf, emit } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const own = slotOf("9b7e01");
+    await emit(own, { kind: "agent_stopped", reason: null });
+    expect(await within(side()!).findByText("The coordinator stopped this thread.")).toBeInTheDocument();
+
+    // Closed from the sidebar while it is open beside the chat.
+    fireEvent.click(screen.getByRole("button", { name: "Show the threads of Coordinator" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close Login form" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard work and close" }));
+    expect(await screen.findByText("This thread was closed.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Login form" })).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Back to the threads" })[0]);
+    await waitFor(() => expect(screen.queryByText("This thread was closed.")).toBeNull());
+  });
+
+  it("opens a thread in full when the split has no room for both", async () => {
+    await launch();
+    const open = await screen.findByRole("button", { name: "Open Login form" }).catch(async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /Show them in the side pane/ }));
+      return screen.findByRole("button", { name: "Open Login form" });
+    });
+    Object.defineProperty(document.querySelector(".split")!, "clientWidth", { configurable: true, value: 700 });
+    fireEvent.click(open);
+    await waitFor(() => expect(box(main()).placeholder).not.toMatch(/coordinator/i));
+    expect(side()).toBeNull();
   });
 });

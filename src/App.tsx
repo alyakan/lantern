@@ -132,7 +132,7 @@ import { SetupScreen } from "./components/SetupScreen";
 import { Welcome } from "./components/Welcome";
 import { RestoreCard } from "./components/RestoreCard";
 import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, loadSaved, markRestoreAfterUpdate, restoreAfterUpdatePending, restorable, save, savedChatOf, savedReadOnly, screenFirst, startsNow, sessionModesToSave, toCurrentFolders, withOffered, withoutGone, type SavedChat } from "./lib/restore";
-import { SplitPane } from "./components/SplitPane";
+import { BOTH_PANES, SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
 import { ThreadHeader } from "./components/ThreadHeader";
@@ -151,7 +151,7 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ProjectSetupDialog } from "./components/ProjectSetupDialog";
 import { RunPanel } from "./components/RunPanel";
 import { SetupNotice } from "./components/SetupNotice";
-import { ThreadPane, type PaneActions } from "./components/ThreadPane";
+import { GoneThreadPane, ThreadPane, type PaneActions } from "./components/ThreadPane";
 import { keyPane, keysToMain, type Pane } from "./lib/pane";
 import "./styles.css";
 
@@ -331,6 +331,36 @@ export default function App() {
   const [openThreadBy, setOpenThreadBy] = useState<Record<string, string | null>>({});
   const opened = openThreadBy[active];
   const paneThread = opened && chats.slots[opened] && chats.agents[opened]?.parent === active ? opened : null;
+  // Closed or removed while it was open: the panel says so under its name, rather than going back to the list by itself.
+  const goneThread = opened && !chats.slots[opened] ? opened : null;
+  const paneNames = useRef<Record<string, string>>({});
+  if (paneThread) paneNames.current[paneThread] = chats.agents[paneThread].name;
+  // The thread open beside each chat, by their conversations' ids, so a restart brings it back (never the focus with it).
+  const [besideSessions, setBesideSessions] = usePersistentState<Record<string, string>>("ui.threadBesideBySession", {});
+  const toRestore = useRef(besideSessions);
+  useEffect(() => {
+    let next = besideSessions;
+    for (const [lead, thread] of Object.entries(openThreadBy)) {
+      const from = chats.slots[lead]?.sessionId;
+      const to = thread ? chats.slots[thread]?.sessionId : null;
+      // Not known yet (it is still waking): what is saved stands.
+      if (!from || (thread && chats.slots[thread] && !to) || (next[from] ?? null) === (to ?? null)) continue;
+      next = { ...next };
+      if (to) next[from] = to;
+      else delete next[from];
+    }
+    if (next !== besideSessions) setBesideSessions(next);
+  }, [openThreadBy, chats.slots]);
+  useEffect(() => {
+    if (!Object.keys(toRestore.current).length) return;
+    for (const [lead, s] of Object.entries(chats.slots)) {
+      const wanted = s.sessionId ? toRestore.current[s.sessionId] : undefined;
+      const thread = wanted && Object.keys(chats.agents).find((t) => chats.agents[t].parent === lead && chats.slots[t]?.sessionId === wanted);
+      if (!thread) continue;
+      delete toRestore.current[s.sessionId!];
+      setOpenThreadBy((all) => (all[lead] === undefined ? { ...all, [lead]: thread } : all));
+    }
+  }, [chats.slots, chats.agents]);
   // The one actually drawn (the panel open, on its Threads tab): that one is read, kept awake, and not asked about twice.
   const [paneShown, setPaneShown] = useState<string | null>(null);
   const [paneWide, setPaneWide] = useState(false);
@@ -3041,7 +3071,8 @@ export default function App() {
   // working in cards, whose decks need the window) is switched to, as from the sidebar.
   const openThread = (slot: string, from?: "line" | "row") => {
     const s = chats.slots[slot];
-    if (!s || chats.agents[slot]?.parent !== active || (s.mode === "steps" && s.items.length > 0)) return switchTo(slot);
+    const room = document.querySelector<HTMLElement>(".split")?.clientWidth;
+    if (!s || chats.agents[slot]?.parent !== active || (s.mode === "steps" && s.items.length > 0) || (!!room && room < BOTH_PANES)) return switchTo(slot);
     if (from) openedFrom.current[slot] = from;
     if (slot === paneShown) document.querySelector<HTMLTextAreaElement>("[data-pane=side] .composer-box textarea")?.focus();
     else {
@@ -3900,7 +3931,17 @@ export default function App() {
       }
     : null;
   const paneState = paneThread ? chats.slots[paneThread] : null;
-  const paneNode = paneThread && paneState ? (
+  const paneNode = goneThread ? (
+    <GoneThreadPane
+      key={goneThread}
+      name={paneNames.current[goneThread] ?? "Thread"}
+      onBack={() => {
+        returnTo.current = goneThread;
+        setPaneMotion("pop");
+        setOpenThreadBy((all) => ({ ...all, [active]: null }));
+      }}
+    />
+  ) : paneThread && paneState ? (
     <ThreadPane
       key={paneThread}
       slot={paneThread}
@@ -3912,8 +3953,9 @@ export default function App() {
       actions={paneActions}
       composer={composerFor(paneThread)}
       extras={
-        (paneState.setup || paneState.run || (paneState.autoPaused && paneState.status === "idle")) && (
+        (paneState.banner || paneState.setup || paneState.run || (paneState.autoPaused && paneState.status === "idle")) && (
           <div className="chat-extras">
+            {paneState.banner && <BannerView banner={paneState.banner} onRestart={() => (relaunch.current[paneThread] ? relaunch.current[paneThread]() : restart(paneThread, paneState.mode))} onDismiss={() => to(paneThread)({ type: "dismiss_banner" })} />}
             {paneState.autoPaused && paneState.status === "idle" && <AutoPausedBar waiting={paneState.wakes.length} onContinue={() => continueTurns(paneThread)} />}
             {paneState.setup && <SetupNotice card={paneState.setup} onAnswer={(answer) => doing.answerSetup(paneThread, answer)} onClose={() => void closeFull(paneThread)} />}
             {paneState.run && <RunPanel key={paneState.run.id} run={paneState.run} onStop={() => doing.stopRun(paneThread)} onRestart={() => doing.run(paneThread)} onClose={() => doing.closeRun(paneThread)} />}
@@ -3940,15 +3982,15 @@ export default function App() {
   // Back on the list: the keys go to where the thread was opened from, its line in the chat or its row.
   useLayoutEffect(() => {
     const slot = returnTo.current;
-    if (!slot || paneThread) return;
+    if (!slot || paneThread || goneThread) return;
     returnTo.current = null;
     const line = () => document.querySelector<HTMLElement>(`[data-pane=main] .thread-line[data-thread="${slot}"]`);
     const row = () => document.querySelector<HTMLElement>(`.tp-row-open[data-thread="${slot}"]`);
     const back = (openedFrom.current[slot] === "line" ? (line() ?? row()) : (row() ?? line())) ?? document.querySelector<HTMLElement>("[data-pane=main] .composer textarea");
     back?.focus();
-  }, [paneThread]);
+  }, [paneThread, goneThread]);
   // The Threads tab: always a coordinator's, and any chat's once one of its threads was opened beside it.
-  const threadsHere = coordinator || (active in openThreadBy && !!threads && !threadParent);
+  const threadsHere = coordinator || (active in openThreadBy && (!!threads || !!goneThread) && !threadParent);
   /** Continue for a chat paused after its cap of automatic turns: the Mac counts again and says so, and its waiting notes go. */
   const continueTurns = (slot: string) => void api.continueAutoTurns(slot).catch((e) => to(slot)({ type: "failed", text: errText(e) }));
   // "Close agent" on a full-size card whose setup failed: nothing to lose closes at once, else the user is asked.
