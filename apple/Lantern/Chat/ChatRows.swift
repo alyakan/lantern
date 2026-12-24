@@ -116,6 +116,8 @@ struct UserBubble: View {
     let retry: (String) -> Void
     /// Room was made for pictures. Should they all turn out gone while it is on screen it stays, so nothing moves.
     @State private var madeRoom = false
+    /// The photo pressed, and the rest of the message's, in the viewer.
+    @State private var viewing: SentPhotosRequest?
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
     /// A long message being read in full, once its bubble is tapped.
@@ -135,12 +137,24 @@ struct UserBubble: View {
             // Its photos, above the words: a tile each, there before the pictures are.
             if let room {
                 PhotoGrid(side: room.count == 1 ? 180 : 96) {
-                    ForEach(room.indices, id: \.self) { PhotoSquare(tile: room[$0]) }
+                    // Only a photo that is here is a button.
+                    ForEach(room.indices, id: \.self) { at in
+                        if let pressed = SentPhotosRequest(room, at: at) {
+                            Button { viewing = pressed } label: {
+                                PhotoSquare(tile: room[at]).contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Photo \(at + 1) of \(room.count)")
+                        } else {
+                            PhotoSquare(tile: room[at]).accessibilityHidden(true)
+                        }
+                    }
                 }
                 .onAppear { madeRoom = true }
                 .opacity(item.sending || item.held ? 0.6 : 1)
-                .accessibilityElement(children: .ignore)
+                .accessibilityElement(children: room.contains { if case .picture = $0 { true } else { false } } ? .contain : .ignore)
                 .accessibilityLabel(spoken(room))
+                .sheet(item: $viewing) { SentPhotosSheet(request: $0).themed() }
                 .padding(.leading, 48)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -316,6 +330,48 @@ private struct PhotoGrid: Layout {
             let y = bounds.minY + CGFloat(row) * (tile + spacing)
             view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: tile, height: tile))
         }
+    }
+}
+
+/// The photos of a sent message that are here, and which of them to open on.
+private struct SentPhotosRequest: Identifiable {
+    /// Each with its place in the message, from 1.
+    var photos: [(place: Int, uri: String)]
+    var start: Int
+    var id: String { photos[start].uri }
+
+    /// Nil when the tile at `at` has no photo to open.
+    init?(_ room: [PhotoTile], at: Int) {
+        photos = room.enumerated().compactMap { i, tile in if case let .picture(uri) = tile { (i + 1, uri) } else { nil } }
+        guard let start = photos.firstIndex(where: { $0.place == at + 1 }) else { return nil }
+        self.start = start
+    }
+}
+
+/// A sent message's photos full size, in the viewer a thread's pictures open in: the one pressed, and a swipe to the others.
+private struct SentPhotosSheet: View {
+    let request: SentPhotosRequest
+    @State private var loader: PictureLoader
+
+    init(request: SentPhotosRequest) {
+        self.request = request
+        _loader = State(initialValue: PictureLoader(count: request.photos.count))
+    }
+
+    var body: some View {
+        PictureViewer(items: request.photos.enumerated().map { PictureItem(id: $0.offset, label: "Photo \($0.element.place)") }, loader: loader, start: request.start)
+            .task {
+                loader.fetch = { index in
+                    guard let url = URL(string: request.photos[index].uri), let image = await Self.read(url) else { throw CocoaError(.fileReadUnknown) }
+                    return image
+                }
+                await loader.loadAll()
+            }
+    }
+
+    /// The copy this phone keeps, or the one just sent.
+    @concurrent private static func read(_ url: URL) async -> UIImage? {
+        (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
     }
 }
 

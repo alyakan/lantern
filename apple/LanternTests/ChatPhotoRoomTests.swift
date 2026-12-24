@@ -67,6 +67,48 @@ struct ChatPhotoRoomTests {
         }
     }
 
+    /// One photo of three is gone: the two that are here open the viewer, on the one pressed, and it goes through those two.
+    @Test func opensOnTheOnePressedAmongTheMessagesPhotos() async throws {
+        try AccessibilityForTests.on()
+        defer { AccessibilityForTests.restore() }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let model = Fixture.chat.model(appVersion: "1")
+        model.sync.pretend(features: ["messagepictures"])
+        var you = UserItem(id: "u", text: "these", at: nil, sentBy: nil)
+        (you.images, you.record) = (3, "0b1c2d3e-0000-4000-8000-000000000001")
+        you.thumbs = try [UIColor.systemTeal, .systemOrange].map { try #require(Fixture.samplePhoto($0)).uri }
+        (you.places, you.gone) = ([1, 2], [0])
+        var view = ChatView()
+        view.loaded = true
+        view.items = [.user(you)]
+        model.sync.pretend(view, for: "b")
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ChatScreen(slot: "b").environment(model))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1200))
+
+        let chat = elements(in: window)
+        #expect(chat.contains { $0.accessibilityLabel == "3 photos, 1 missing" }, "\(chat.compactMap(\.accessibilityLabel))")
+        let buttons = chat.filter { $0.accessibilityTraits.contains(.button) && $0.accessibilityLabel?.hasPrefix("Photo") == true }
+        #expect(buttons.compactMap(\.accessibilityLabel) == ["Photo 2 of 3", "Photo 3 of 3"])
+
+        try #require(buttons.last?.accessibilityActivate() == true, "the photo takes the press")
+        try await Task.sleep(for: .milliseconds(1500))
+        let viewer = try #require(window.rootViewController?.presentedViewController, "the viewer is up")
+        let shown = elements(in: viewer.view).compactMap(\.accessibilityLabel)
+        // The second of the two that are here, which is the message's third.
+        #expect(shown.contains("Picture 2 of 2") && shown.contains("Photo 3"), "\(shown)")
+        viewer.dismiss(animated: false)
+    }
+
+    /// Everything VoiceOver could land on or go through, in order.
+    private func elements(in node: NSObject) -> [NSObject] {
+        var inside: [Any] = node.accessibilityElements ?? []
+        if inside.isEmpty, let view = node as? UIView { inside = view.subviews }
+        return (node.accessibilityLabel == nil ? [] : [node]) + inside.flatMap { ($0 as? NSObject).map(elements) ?? [] }
+    }
+
     /// Drawn without anyone saying what goes in the tiles (a chat still starting): the pictures it has are still drawn.
     @Test func isThereForAMessageThatOnlyHasItsPictures() throws {
         let photo = try #require(Fixture.samplePhoto(.systemTeal)).uri
