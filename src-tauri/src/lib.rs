@@ -8653,8 +8653,6 @@ mod tests {
 
     /// A chat asleep, or restored and not opened, has no Slot: what a phone asks of it is there when it gets one, so the first
     /// message after a wake carries the note.
-    /// A chat asleep, or restored and not opened, has no Slot: what a phone asks of it is there when it gets one, so the first
-    /// message after a wake carries the note.
     #[tokio::test]
     async fn a_wish_for_a_chat_with_no_claude_reaches_its_first_message() {
         let dir = tempfile::tempdir().unwrap();
