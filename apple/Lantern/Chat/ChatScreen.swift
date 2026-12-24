@@ -11,6 +11,8 @@ struct ChatScreen: View {
     var switchTo: (String) -> Void = { _ in }
     /// Opens one of this chat's threads on top of it.
     var openThread: (String) -> Void = { _ in }
+    /// Opens New chat in a project (nil: there is no way to it from where this chat is shown).
+    var startNew: ((String?) -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -551,7 +553,7 @@ struct ChatScreen: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
-                if widthClass == .regular { panel = .changes(focus: nil) } else { changes = ChangesRequest() }
+                openChanges()
             } label: {
                 Image(systemName: "plus.forwardslash.minus")
             }
@@ -606,6 +608,8 @@ struct ChatScreen: View {
         a.deck = { if widthClass == .regular { panel = .deck(id: $0.id) } else { deck = DeckRequest(id: $0.id) } }
         a.decide = { decide = DecideRequest(slot: slot, requestId: $0) }
         a.files = { diff = DiffRequest(files: $0) }
+        a.changes = { openChanges() }
+        if let startNew { a.newChat = { startNew(model.sync.state.chats.first { $0.slot == slot }?.project) } }
         a.retry = { id in Task { await model.sync.retry(slot, itemId: id) } }
         a.shell.stop = { id in Task { do { try await model.sync.shellStop(slot, id: id) } catch { problem = error.localizedDescription } } }
         a.shell.input = { id, text in Task { do { try await model.sync.shellInput(slot, id: id, text) } catch { problem = error.localizedDescription } } }
@@ -617,6 +621,11 @@ struct ChatScreen: View {
             a.retryTurn = { Task { await model.sync.send(slot, u.text) } }
         }
         return a
+    }
+
+    /// This chat's Changes: beside it on an iPad, else in a sheet.
+    private func openChanges() {
+        if widthClass == .regular { panel = .changes(focus: nil) } else { changes = ChangesRequest() }
     }
 
     /// The deck with this id as the chat has it now: its marks once sent, and answers to questions about its cards.

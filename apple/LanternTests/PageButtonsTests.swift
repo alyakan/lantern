@@ -47,3 +47,30 @@ struct PageButtonsTests {
         }
     }
 }
+
+/// The end of a build offers what the phone can do by itself. Each button does it, and one with nowhere to go isn't there.
+@MainActor
+@Suite("A finished build's buttons")
+struct PageGoTests {
+    private let done = readPage("# Done — The chats list")!.actions
+    private let step = readPage("# Step 1 of 2 — The rows")!.actions
+
+    @Test func openTheChangesAndNewChat() {
+        var opened: [String] = []
+        var chat = ChatActions()
+        chat.send = { opened.append($0) }
+        chat.changes = { opened.append("changes") }
+        chat.newChat = { opened.append("new chat") }
+        for action in chat.offered(done) { chat.press(action) }
+        #expect(opened == ["changes", "new chat"])
+    }
+
+    @Test func leaveOutWhatThereIsNoWayTo() {
+        var chat = ChatActions()
+        chat.changes = {}
+        #expect(chat.offered(done).map(\.label) == ["Review the changes"])
+        #expect(ChatActions().offered(done).isEmpty)
+        // A reply needs no way anywhere.
+        #expect(ChatActions().offered(step) == step)
+    }
+}
