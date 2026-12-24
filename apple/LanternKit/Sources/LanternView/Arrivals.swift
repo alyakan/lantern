@@ -282,11 +282,18 @@ public struct GlideClock: Sendable {
     }
 }
 
-public extension FootState {
-    /// A finger took the chat over during a glide, this far short of the foot: further than the slack, the reader is not at the
-    /// foot, and the way back is offered again.
-    mutating func glideInterrupted(remaining: Double) {
-        if !Foot.pinned(distance: remaining) { readerLeft() }
+/// Whether a finger on the chat takes a running glide over. A finger that comes down during it does, as touching a moving list
+/// stops it, and so does one that drags. One already resting there when the glide set off (the reader waiting at the foot) does
+/// not: the new row still comes into view. Taking the glide over is not leaving the foot: only dragging away is (FootState).
+public struct GlideFinger: Sendable {
+    private var resting: Bool
+
+    public init(down: Bool) { resting = down }
+
+    public mutating func takes(down: Bool, dragging: Bool) -> Bool {
+        if dragging { return true }
+        if !down { resting = false }
+        return down && !resting
     }
 }
 

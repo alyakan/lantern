@@ -176,6 +176,69 @@ private func toggle(_ kind: ListKind, _ before: String) -> (String, ListAnnounce
     }
 }
 
+/// Return taken by the box's text view, in the same step as the key: the text and the cursor it asks for, from the field's own
+/// text and selection.
+@Suite struct ListReturnKey {
+    private func press(_ before: String) -> String? {
+        let b = split(before)
+        return listReturn(text: b.text, selection: fieldRange(from: b.from, to: b.to, in: b.text)).map { marked($0.text, $0.from, $0.to) }
+    }
+
+    @Test func onAListLineItIsTheBoxs() {
+        #expect(press("• a|") == "• a\n• |")
+        #expect(press("1. a|") == "1. a\n2. |")
+        #expect(press("• 🎉👨‍👩‍👧 “two” 👍🏽|") == "• 🎉👨‍👩‍👧 “two” 👍🏽\n• |")
+        #expect(press("• a[bc]d") == "• a\n• |d")
+        #expect(press("• a\n• |") == "• a\n|")
+        #expect(press("1. a\n2. |\nafter") == "1. a\n|\nafter")
+    }
+
+    @Test func elsewhereTheKeyKeepsItsOwnMeaning() {
+        for before in ["|", "plain|", "|• a", "5. five|", "!- a|", "/x\n- a|", "```\n• a|"] {
+            #expect(press(before) == nil, "\(before)")
+        }
+    }
+
+    @Test func aSelectionThatIsNotInTheTextIsNotMeasured() {
+        #expect(listReturn(text: "• a", selection: NSRange(location: 9, length: 0)) == nil)
+        #expect(listReturn(text: "• a", selection: NSRange(location: NSNotFound, length: 0)) == nil)
+    }
+}
+
+/// What goes to the Mac: the words in the box, and the pastes held above it.
+@Suite struct ListSendingHeld {
+    @Test func aHeldPasteGoesAsItWasPasted() {
+        // Its empty last item is part of what was pasted.
+        #expect(outgoingMessage(text: "see", held: ["• a\n• "], command: false) == "• a\n•\n\nsee")
+        #expect(outgoingMessage(text: "", held: ["1. a\n2. "], command: false) == "1. a\n2.")
+        // A card cut from the box keeps none of the box's own marker spaces.
+        #expect(outgoingMessage(text: "", held: [box("• a\n• b")], command: false) == "- a\n- b")
+    }
+
+    @Test func theBoxsOwnEmptyItemStillDoesNotGo() {
+        #expect(outgoingMessage(text: box("• a\n• "), held: [], command: false) == "- a")
+        #expect(outgoingMessage(text: box("• a\n• "), held: ["x"], command: false) == "x\n\n- a")
+        // A command takes no held paste with it.
+        #expect(outgoingMessage(text: "!ls", held: ["x"], command: true) == "!ls")
+    }
+}
+
+/// The "+" menu's two lists, asked for with whatever the field holds at that moment.
+@Suite struct ListMenu {
+    @Test func aKeyboardStillComposingIsLeftAlone() {
+        // Japanese or Chinese letters not yet made into words: rewriting the text now would break them.
+        #expect(listMenuEdit(text: "にほn", selection: NSRange(location: 3, length: 0), kind: .bullet, composing: true) == nil)
+        #expect(listMenuEdit(text: "a", selection: nil, kind: .number, composing: true) == nil)
+    }
+
+    @Test func itTakesTheSelectedLineAndWithNoCursorTheLastOne() {
+        #expect(listMenuEdit(text: "a\nb", selection: NSRange(location: 1, length: 0), kind: .bullet, composing: false)?.text == box("• a\nb"))
+        #expect(listMenuEdit(text: "a\nb", selection: nil, kind: .bullet, composing: false)?.text == box("a\n• b"))
+        // A cursor left from a longer text is no place in this one.
+        #expect(listMenuEdit(text: "a\nb", selection: NSRange(location: 9, length: 0), kind: .bullet, composing: false)?.text == box("a\n• b"))
+    }
+}
+
 @Suite struct ListBackspacing {
     @Test func afterAMarkerRemovesTheMarkerNotTheLine() {
         #expect(backspace("a\n• |milk") == ("a\n|milk", .ended))

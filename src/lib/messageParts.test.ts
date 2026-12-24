@@ -109,4 +109,12 @@ describe("the lists in your own bubble", () => {
     expect(bubbleLines("3. c\n   - sub\n4. d")).toHaveLength(3);
     for (const text of ["2024. was a year", "3. a\n7. b", "5. a\n\n9. b"]) expect(bubbleLines(text), text).toBeNull();
   });
+
+  // A pasted log can be one numbered run of this length: copying the run for each of its lines takes seconds.
+  it("reads a very long numbered list without slowing down", { timeout: 60_000 }, () => {
+    const text = Array.from({ length: 60_000 }, () => "1. x").join("\n");
+    const began = performance.now();
+    expect(bubbleLines(text)).toHaveLength(60_000);
+    expect(performance.now() - began).toBeLessThan(2_000);
+  });
 });

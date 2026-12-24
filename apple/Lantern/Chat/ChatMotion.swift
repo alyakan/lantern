@@ -441,6 +441,7 @@ final class FootTracker {
             return
         }
         var plan: FootGlide?
+        var finger = GlideFinger(down: touched)
         glide = FootGlideDriver { [weak self] elapsed in
             guard let self else { return false }
             guard let scroll else {
@@ -450,9 +451,9 @@ final class FootTracker {
             let seconds = elapsed / Motion.slow
             let way = plan ?? FootGlide(distance: scroll.footOffset - scroll.contentOffset.y, screen: scroll.bounds.height)
             plan = way
-            if touched {
-                state.glideInterrupted(remaining: scroll.footOffset - scroll.contentOffset.y)
-                mirror()
+            if finger.takes(down: touched, dragging: phase == .interacting) {
+                // Not the reader leaving (only a drag away is): if it never drags, the chat goes to the foot once it rests.
+                _ = growth.grew(pinned: pinned, fingerMoving: true)
             } else if seconds < FootGlide.duration {
                 scroll.contentOffset.y = scroll.footOffset - way.remaining(after: seconds)
                 return true

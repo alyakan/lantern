@@ -301,6 +301,14 @@ public func listTyping(old: String, new: String, caret: Int?) -> ListEdit? {
     return ListEdit(text: text, from: at, to: at, announce: announce)
 }
 
+/// The "+" menu's choice on what the message box holds: the selection's lines, or the last one where there is no cursor
+/// (a box never tapped). Nil while a keyboard is still composing, as typing and Return leave the text alone then too.
+public func listMenuEdit(text: String, selection: NSRange?, kind: ListKind, composing: Bool) -> ListEdit? {
+    guard !composing else { return nil }
+    let at = selection.flatMap { characterRange($0, in: text) } ?? (text.count, text.count)
+    return listToggle(text: text, from: at.0, to: at.1, kind: kind)
+}
+
 /// The "+" menu's Bulleted list and Numbered list, on every line the selection touches. The same choice on lines that all
 /// have it takes the markers off; the other one switches them.
 public func listToggle(text: String, from: Int, to: Int, kind: ListKind) -> ListEdit {
@@ -360,12 +368,30 @@ public func sentList(_ text: String) -> String {
         }
         end -= 1
     }
+    return joined(ownMarkers(Array(lines.prefix(dropped ? end : lines.count)), command: command, code: code))
+}
+
+/// The lines with every marker the box wrote as markdown's: "- " for a bullet (not in code, or a command), a plain space.
+private func ownMarkers(_ lines: [[Character]], command: Bool, code: [Bool]) -> [[Character]] {
+    var lines = lines
     for i in lines.indices {
         guard let marker = markerOf(lines[i]), marker.space == markerSpace else { continue }
         if marker.sign == "•", !command, !code[i] { lines[i][marker.indent] = "-" }
         lines[i][marker.length - 1] = " "
     }
-    return joined(Array(lines.prefix(dropped ? end : lines.count)))
+    return lines
+}
+
+/// What goes to the Mac: the box's words as `sentList` has them, and the pastes held above it as they were pasted (a card
+/// cut from the box keeps none of the box's own markers, and nothing else of it changes, an empty last item included).
+public func outgoingMessage(text: String, held: [String], command: Bool) -> String {
+    let words = sentList(text)
+    if command || held.isEmpty { return words }
+    let pasted = held.map { card in
+        let lines = linesOf(Array(card))
+        return joined(ownMarkers(lines, command: isCommand(card), code: codeLines(lines)))
+    }
+    return messageWith(held: pasted, text: words)
 }
 
 /// Whether the box wrote this marker: it has the box's space, or it goes on a pasted "• " list.
@@ -438,6 +464,16 @@ public enum BoxChange: Equatable, Sendable {
     case held(pasted: String, rest: String)
     case list(ListEdit)
     case nothing
+}
+
+/// Return, asked of the box before the field acts on the key: what a list line makes of it (the selection replaced by the
+/// next item, or an empty item ending its list), from the field's own text and selection. Nil: the key keeps its own meaning.
+public func listReturn(text: String, selection: NSRange) -> ListEdit? {
+    guard let at = characterRange(selection, in: text) else { return nil }
+    var next = text
+    let from = next.index(next.startIndex, offsetBy: at.from), to = next.index(next.startIndex, offsetBy: at.to)
+    next.replaceSubrange(from ..< to, with: "\n")
+    return listTyping(old: text, new: next, caret: at.from + 1)
 }
 
 /// What a change to the box becomes. `ours`: the change is what a list rule, a held paste or sending itself just wrote, so
