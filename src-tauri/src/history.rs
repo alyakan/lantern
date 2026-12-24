@@ -1410,6 +1410,12 @@ mod tests {
         assert_eq!(typed(&format!("{on}\n\nwhy?")), Some("why?".into()));
         assert_eq!(typed(&format!("{off}\n\n[Lantern note: moved]\n\nwhy?")), Some("why?".into()));
         assert_eq!(crate::remote::hub::without_notes(&format!("{on}\n\nwhy?")), "why?");
+        // Everything Lantern can put in front of one message, in the order it does: cleared build output, Highlights, settings.
+        let cleared = "[Lantern note: while this thread was asleep, Lantern cleared build output.]";
+        let switched = crate::args::settings_note(crate::args::Mode::Steps, false, &crate::args::HelperConfig { exe: "/x".into(), socket: "/s".into(), role: crate::args::Role::Normal, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false });
+        let all = format!("{cleared}\n\n{on}\n\n{switched}\n\nwhy?");
+        assert_eq!(typed(&all), Some("why?".into()));
+        assert_eq!(crate::remote::hub::without_notes(&all), "why?");
         // The moved note and a revert note can both come first.
         assert_eq!(typed("[Lantern note: this project moved from /a to /b.]\n\n[Lantern note: since your last message.]\n- /p/a.ts: put back.\n\nwhy?"), Some("why?".into()));
         // A Workflow switch's note repeats the whole prompt, blank lines and all: the title is still what was typed.

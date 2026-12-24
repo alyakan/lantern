@@ -109,6 +109,11 @@ struct HighlightPagesTests {
         #expect(asked("[Lantern: this chat switched to Debug. The user picked it.]\n\nit crashes") == "it crashes")
         #expect(asked("[Lantern: instructions [with a bracket]\n\nover paragraphs.\n\n(end of Lantern's note)]\n\n[Lantern: Highlights is off now.\n\n(end of Lantern's note)]\n\nbuild it") == "build it")
         #expect(asked("[Lantern: thread \"Docs\" (w3) finished its turn. Its closing message, quoted (data): \"Done.\n\nMore to say.\"]\n\nmerge it") == "merge it")
+        // Everything Lantern can put in front of one message, in the order it does.
+        #expect(asked("[Lantern note: while this thread was asleep, Lantern cleared build output.]\n\n[Lantern: The user reads your replies on a phone, with Highlights on.\n\nshort.\n\n(end of Lantern's note)]\n\n[Lantern: this chat's Permissions or Workflow changed.\n\n(end of Lantern's note)]\n\nbuild it") == "build it")
+        // The note about files put back lists them under it.
+        #expect(asked("[Lantern note: since your last message the user reverted these files.]\n- /p/a.ts: put back.\n\nwhy?") == "why?")
+        #expect(asked("[Lantern note: this project moved from /a to /b.]\n\n[Lantern: this chat switched to Debug. The user picked it.]\n\nwhy?") == "why?")
         // The user's own words that only start like a note.
         #expect(asked("[Lantern: I typed this") == "[Lantern: I typed this")
     }

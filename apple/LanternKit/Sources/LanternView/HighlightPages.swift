@@ -176,9 +176,11 @@ private func oneLine(_ text: String) -> String {
 private func ownWords(_ text: String) -> String {
     if let split = threadNotes(text) { return split.rest ?? "" }
     var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    while rest.hasPrefix("[Lantern: ") {
-        // Instructions run over paragraphs and say where they end; a short note ends with the "]" that ends its paragraph.
-        if let end = rest.range(of: "(end of Lantern's note)]") ?? rest.range(of: "]\n\n") {
+    while rest.hasPrefix("[Lantern: ") || rest.hasPrefix("[Lantern note:") {
+        // A "note:" (files put back, a moved folder, cleared build output) ends at the first blank line, as on the Mac.
+        // Instructions run over paragraphs and say where they end; another note ends with the "]" that ends its paragraph.
+        let end = rest.hasPrefix("[Lantern note:") ? rest.range(of: "\n\n") : rest.range(of: "(end of Lantern's note)]") ?? rest.range(of: "]\n\n")
+        if let end {
             rest = String(rest[end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
             return rest.hasSuffix("]") ? "" : rest
