@@ -29,7 +29,7 @@ private let toolVerbs: [String: String] = [
 ]
 
 /// What a tool is said to do when all that is known is its name: its verb, else "Using a tool". Never what it was given.
-private func toolVerb(named name: String) -> String {
+func toolVerb(named name: String) -> String {
     if let verb = toolVerbs[name] { return verb }
     return "Using a tool"
 }
