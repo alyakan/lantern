@@ -5,7 +5,8 @@ import type { UiEvent } from "../types";
  * panel. Idle threads that reported in long markdown, one asleep with no turns, one working, one waiting on a question, one
  * ready to merge, two resolved, two suggestions and 37 changed files. `&panel=edge` adds a failed thread, a very long name
  * a merge that hit conflicts
- * and enough more to make over twelve. `&panel=one` has one thread alone, `&panel=empty` none.
+ * and enough more to make over twelve. `&panel=one` has one thread alone, `&panel=empty` none. `&panel=long` is a list as it
+ * is after weeks of work and a restart: two at work, the rest finished and asleep, some with nothing loaded.
  */
 
 type Send = (slot: string) => (event: UiEvent) => Promise<unknown>;
@@ -68,9 +69,22 @@ const EDGE: Thread[] = [
   { id: "w14", name: "Changelog", minutes: 200, state: "stuck" },
 ];
 
+const LONG: Thread[] = [
+  { id: "w1", name: "Checkout stays signed in", minutes: 6, state: "working" },
+  { id: "w2", name: "Photos in messages", minutes: 21, state: "working" },
+  { id: "w3", name: "New order on the phone", minutes: 95, state: "idle", said: "The new order screen fits on one page and remembers the last shop. 33 tests pass." },
+  { id: "w4", name: "Highlights in long answers", minutes: 140, state: "idle", said: "Switching takes 0.3 seconds now. I haven't tried it on a real phone yet." },
+  { id: "w5", name: "Side panel on the Mac", minutes: 26 * 60, state: "asleep-empty" },
+  { id: "w6", name: "Partner app link", minutes: 27 * 60, state: "asleep-empty" },
+  { id: "w7", name: "Projects clean up when done", minutes: 28 * 60, state: "asleep-empty" },
+  { id: "w8", name: "Tablet layout: one column in portrait", minutes: 4 * 24 * 60, state: "asleep-empty" },
+  { id: "w9", name: "Tablet layout: the picker", minutes: 5 * 24 * 60, state: "asleep-empty" },
+  { id: "w10", name: "Crash on launch", minutes: 6 * 24 * 60, state: "resolved", said: "Fixed: the app no longer crashes when the saved window size is zero." },
+];
+
 export async function seedPanelScene(main: string, send: Send, folder: string, scene: string): Promise<void> {
   if (scene === "empty") return;
-  const threads = scene === "edge" ? [...BASE, ...EDGE] : scene === "one" ? BASE.slice(0, 1) : BASE;
+  const threads = scene === "edge" ? [...BASE, ...EDGE] : scene === "one" ? BASE.slice(0, 1) : scene === "long" ? LONG : BASE;
   const to = send(main);
   const merged: string[] = [];
   for (const t of threads) {

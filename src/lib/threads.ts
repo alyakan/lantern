@@ -48,6 +48,8 @@ export interface ThreadRow {
   resolved: boolean;
   /** When it was last asked something (its current turn began), for its age on a card ("6m"); null when not known. */
   since: number | null;
+  /** When it last did something (its newest step, else when it was asked), which puts the newest finished thread first; null when not known. */
+  active?: number | null;
   /** Waiting: what it asks ("Should the form remember the email?", "Asks to run npm test"); null otherwise. */
   asks: string | null;
   /** Waiting: whether the ask is a question for the user or a tool's approval; null when it asks nothing. */
@@ -149,10 +151,11 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       pill: pillText({ status, ready, parked, label, asks, progress }),
       label,
       line: ((status === "working" || status === "starting") && plainStep(progress?.current)) || summaryLine(s, 160, { toolLine: toolVerb, wordsOk: isPlainLine }),
-      said: latestWords(s.items),
+      said: latestWords(s.items) || (s.asleepSaved?.last?.said ?? ""),
       branch: meta.branch,
       resolved,
       since: lastAsked(s.items),
+      active: lastActive(s.items) ?? s.asleepSaved?.last?.at ?? null,
       asks,
       askKind: ask?.kind ?? null,
       step: status === "working" || status === "starting" ? stepOf(s.items, progress?.current ?? null) : null,
@@ -178,6 +181,18 @@ export const restKey = (chats: Chats, lead: string): string =>
 
 /** Each message is read once, however often the list is made again. */
 const gists = new WeakMap<ChatItem, string>();
+
+/** What a thread last said and when it last did something, kept with its saved chat: after a restart it sleeps with no messages loaded. */
+export interface LastWords {
+  said: string;
+  at: number | null;
+}
+
+export function lastWords(items: ChatItem[]): LastWords | null {
+  const said = latestWords(items);
+  const at = lastActive(items);
+  return said || at !== null ? { said, at } : null;
+}
 
 function latestWords(items: ChatItem[]): string {
   const top = outsideHooks(items);
@@ -217,6 +232,18 @@ function lastAsked(items: ChatItem[]): number | null {
   return null;
 }
 
+/** When the chat last did something: its newest step's end since it was last asked, else when it was asked. */
+function lastActive(items: ChatItem[]): number | null {
+  let newest: number | null = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    const at = it.type === "user" ? it.at : it.type === "tool" ? it.endedAt : undefined;
+    if (at !== undefined) newest = Math.max(newest ?? at, at);
+    if (it.type === "user") break;
+  }
+  return newest;
+}
+
 /** What a waiting thread asks: its question's words, or the tool it wants to use. */
 function asksOf(items: ChatItem[]): { text: string; kind: "question" | "approval" } | null {
   const item = items.find((it): it is PermissionItem => it.type === "permission" && it.decision === null);
@@ -244,6 +271,29 @@ function stepOf(items: ChatItem[], current: string | null): { text: string; coun
   const now = tools.length ? tools[tools.length - 1] : null;
   const text = plainStepText(current, now);
   return text ? { text, count: tools.length } : null;
+}
+
+/** What the Threads list draws large: threads that need a look or are at work. The rest are finished, one quiet line each. */
+export const isLive = (row: ThreadRow, group: ThreadGroupKey) =>
+  group !== "resolved" && (group !== "idle" || row.dot === "parked" || hasProblem(row));
+
+/** It stopped, couldn't be moved to its coordinator's account, or its worktree couldn't be put back: it waits for the user to look. */
+export const hasProblem = (r: ThreadRow) => r.status === "failed" || !!r.account?.failed || !!r.space?.aside;
+
+/** The threads not resolved that `is` says yes to. */
+const countOf = (view: ThreadsView, is: (row: ThreadRow, group: ThreadGroupKey) => boolean) =>
+  view.groups.reduce((n, g) => n + (g.key === "resolved" ? 0 : g.rows.filter((r) => is(r, g.key)).length), 0);
+
+/** How many threads wait on the user: a question or a prompt, a merge, a problem. */
+export const needsCount = (view: ThreadsView) => countOf(view, (r, group) => group === "waiting" || group === "ready" || hasProblem(r));
+
+/** The list's headline: how many need the person, then how many are at work, quieter. */
+export function threadsHeadline(view: ThreadsView): { first: string; rest: string } {
+  const needs = needsCount(view);
+  const working = countOf(view, (r, group) => !hasProblem(r) && (group === "working" || (group === "idle" && r.dot === "parked")));
+  const work = working ? `${working} working` : "";
+  if (!needs) return { first: work || "All quiet", rest: "" };
+  return { first: `${needs} ${needs === 1 ? "needs" : "need"} you`, rest: work };
 }
 
 /** "3 threads · 1 needs you · 1 ready to merge · 1 working": the line over a chat's message box. */
