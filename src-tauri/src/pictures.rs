@@ -186,7 +186,11 @@ pub fn own(all: Vec<Option<RemoteImage>>, count: usize, index: usize) -> Option<
 /// Picture `index` of the message `record`, which had `count`, for a phone. Ok(None): the Mac will never have that picture.
 /// Err: it may still (a turn runs, or waits to, so the message may yet be written down). `said`: the chat's events as saved,
 /// read only for a message no transcript has under its own id. `settled`: nothing runs or waits to run in the chat.
+/// `record` is checked here to be a message id.
 pub fn for_phone(files: &[PathBuf], said: impl FnOnce() -> Vec<UiEvent>, settled: bool, record: &str, count: usize, index: usize) -> Result<Option<RemoteImage>, String> {
+    if !is_id(record) {
+        return Err("Not a message id.".into());
+    }
     if let Some(all) = find(files, record)? {
         return Ok(own(all, count, index));
     }
@@ -196,7 +200,8 @@ pub fn for_phone(files: &[PathBuf], said: impl FnOnce() -> Vec<UiEvent>, settled
     }
     let said = said();
     let at = said.iter().position(|e| matches!(e, UiEvent::UserText { record: Some(r), .. } if r == record)).ok_or_else(not_yet)?;
-    if !said[at..].iter().any(ends_a_turn) {
+    // A transcript that is there and won't open may hold it.
+    if !said[at..].iter().any(ends_a_turn) || files.iter().any(|f| f.is_file() && std::fs::File::open(f).is_err()) {
         return Err(not_yet());
     }
     Ok(joined(&said, at, |id| find(files, id).ok().flatten()).and_then(|theirs| theirs.into_iter().nth(index).flatten()))
@@ -216,9 +221,7 @@ fn joined(said: &[UiEvent], at: usize, find: impl Fn(&str) -> Option<Vec<Option<
     for (i, event) in said.iter().enumerate().skip(start).take_while(|(_, e)| !ends_a_turn(e)) {
         let UiEvent::UserText { images, record, .. } = event else { continue };
         let images = *images as usize;
-        if images == 0 {
-            continue;
-        }
+        // Words only are looked up too: a record under them holds pictures when earlier messages were joined into it.
         match record.as_deref().and_then(&find) {
             // Written on its own: what was joined starts after it.
             Some(_) if i < at => (ahead, unwritten) = (0, 0),
@@ -228,6 +231,10 @@ fn joined(said: &[UiEvent], at: usize, find: impl Fn(&str) -> Option<Vec<Option<
                 return proven.then(|| all[ahead..ahead + mine].to_vec());
             }
             None => {
+                // Words only, with no record of pictures: nothing to count.
+                if images == 0 {
+                    continue;
+                }
                 // One with no id can't be told from one written down.
                 record.as_ref()?;
                 if i < at {
@@ -516,6 +523,33 @@ mod tests {
         assert_eq!(gets(&file, &[sent(FIRST, 2), turn_done(), sent(SECOND, 1), turn_done()], true, FIRST, 2), none(2));
         // Nothing was joined at all: it was dropped (a Stop).
         assert_eq!(gets(&file, &[sent(FIRST, 2), turn_done()], true, FIRST, 2), none(2));
+    }
+
+    #[test]
+    fn a_photo_joined_into_a_later_message_of_words_only_is_found_there() {
+        // A photo, then a quick line of text: the record is under the text and holds the photo.
+        let (_dir, file) = joined(SECOND, &[1]);
+        assert_eq!(gets(&file, &[sent(FIRST, 1), sent(SECOND, 0), turn_done(), turn_done()], true, FIRST, 1), Ok(pngs(&[1])));
+        // Words between two photos change nothing.
+        let (_dir, file) = joined(THIRD, &[1, 3]);
+        assert_eq!(gets(&file, &[sent(FIRST, 1), sent(SECOND, 0), sent(THIRD, 1), turn_done()], true, FIRST, 1), Ok(pngs(&[1])));
+    }
+
+    #[test]
+    fn only_a_message_id_is_looked_for() {
+        let (_dir, file) = joined(SECOND, &[1]);
+        assert!(gets(&file, &[sent("../x", 1), turn_done()], true, "../x", 1).is_err());
+    }
+
+    /// Gone is said for good, so not while a transcript that is there won't open.
+    #[test]
+    fn a_transcript_that_wont_open_is_asked_about_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, file) = joined(SECOND, &[1, 3]);
+        let (_other, shut) = joined(FIRST, &[2]);
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let said = [sent(FIRST, 2), turn_done()];
+        assert!(for_phone(&[file, shut], || said.to_vec(), true, FIRST, 2, 0).is_err());
     }
 
     #[test]
