@@ -123,6 +123,23 @@ describe("the open sidebar's projects", () => {
     expect(regions()).toEqual(["network-monitor", "lantern"]);
   });
 
+  it.each([
+    ["answers", 0],
+    ["fails", 1],
+  ])("ignores a read of the recent folders that %s after it's gone", (_, outcome) => {
+    let late: [(recent: []) => void, (why: unknown) => void] | undefined;
+    // (A thenable, so the answer lands exactly when the test says.)
+    const { unmount } = setup({ loadRecent: () => ({ then: (ok: (recent: []) => void, no: (why: unknown) => void) => (late = [ok, no]) }) as unknown as Promise<[]> });
+    unmount();
+    // As once the test environment has been torn down: setting state then reads `window`, and throws.
+    vi.stubGlobal("window", undefined);
+    try {
+      expect(() => late![outcome]([])).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("has one group for each project with something open, and none for the other recent folders", async () => {
     setup({ open: { [LANTERN]: lanternOpen, [IOS]: iosOpen } });
     await waitFor(() => expect(regions()).toEqual(["lantern", "lumiform-ios"]));

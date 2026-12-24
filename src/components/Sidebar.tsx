@@ -1011,7 +1011,15 @@ export function Sidebar(props: Props) {
 
   const openKey = Object.keys(open).sort().join("\n");
   useEffect(() => {
-    loadRecent().then(setRecent, () => setRecent([]));
+    // An answer that comes once the pane is gone, or a newer read has been asked for, is nobody's.
+    let stale = false;
+    loadRecent().then(
+      (list) => stale || setRecent(list),
+      () => stale || setRecent([]),
+    );
+    return () => {
+      stale = true;
+    };
   }, [openKey]);
 
   const groups = useMemo(() => compactGroups(open, recent, order), [open, recent, order]);
