@@ -964,6 +964,16 @@
                 ? .prompt(PromptItem(id: "q1", toolName: approvalTool, input: .object(["action": .string("Push feat/native-ios and open a pull request"), "details": .string("12 commits: the native app's shell, chat and deciding.")]), state: .open, by: nil))
                 : .prompt(PromptItem(id: "q1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
         ]
+        // `-at two-asks`: a question asked before the approval that docks, so it waits in the chat with its options on it.
+        if Fixture.requested == .chat, Fixture.at == "two-asks" {
+            v.items.insert(.prompt(PromptItem(id: "q0", toolName: "AskUserQuestion", input: .object(["questions": .array([.object([
+                "question": .string("How should the rows be grouped?"), "header": .string("Rows"), "multiSelect": .bool(false),
+                "options": .array([
+                    .object(["label": .string("By project"), "description": .string("One section for each folder.")]),
+                    .object(["label": .string("By time"), "description": .string("Newest first.")]),
+                ]),
+            ])])]), state: .open, by: nil)), at: v.items.count - 1)
+        }
         // `-at thread-ask`: nothing of its own open, so its thread's question docks where the box is.
         // `-at paused`: nothing open either, so the paused bar shows over the box.
         if Fixture.at == "thread-ask" || Fixture.at == "paused" || Fixture.at?.hasPrefix("line-") == true || Fixture.at?.hasPrefix("threads-five") == true || Fixture.at?.hasPrefix("motion") == true {
