@@ -135,11 +135,16 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
   // What ended it, said where its box is.
   const over = proposal?.status === "merged" ? "Its branch is merged." : state.leadStopped ? "The coordinator stopped this thread." : state.status === "ended" && !state.banner ? "This thread has stopped." : null;
 
-  // Escape in the thread's empty box goes back to the list. It never stops the work.
+  // Escape goes back to the list, from the thread's empty box or from the request standing where the box is. In here it
+  // never stops the work, and never answers a request.
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLTextAreaElement;
     // With its story open, Escape is the story's.
-    if (about || e.key !== "Escape" || e.defaultPrevented || t.tagName !== "TEXTAREA" || !t.closest(".composer-box") || t.value !== "") return;
+    if (about || e.key !== "Escape" || e.defaultPrevented) return;
+    const emptyBox = t.tagName === "TEXTAREA" && !!t.closest(".composer-box") && t.value === "";
+    // Not from a field, nor with something open over the card: that Escape is theirs.
+    const request = !!t.closest(".question-dock-wrap") && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"], .always-menu');
+    if (!emptyBox && !request) return;
     e.preventDefault();
     onBack();
   };

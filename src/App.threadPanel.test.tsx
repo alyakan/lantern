@@ -166,6 +166,19 @@ describe("a thread open beside its chat", () => {
     expect(document.documentElement.dataset.keys).toBe("side");
     fireEvent.keyDown(document.activeElement!, { key: "Enter" });
     expect(sent("respond_permission")).toEqual([]);
+    // Escape here goes back, as it does from the empty box: opening a thread to look never denies what it asks.
+    expect(within(pane).getByRole("button", { name: "Deny" }).title).toBe("Deny");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(side()).toBeNull());
+    expect(sent("respond_permission")).toEqual([]);
+    // Nor with the keys on the page, the pane having them.
+    const again = await openThread();
+    await waitFor(() => expect(document.activeElement).toBe(card(again)));
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.pointerDown(side()!);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
+    act(() => card(side()!).focus());
 
     // ⌃⌘0 goes to the chat, whose box has a request in its place too.
     fireEvent.keyDown(document.activeElement!, { key: "0", code: "Digit0", metaKey: true, ctrlKey: true });

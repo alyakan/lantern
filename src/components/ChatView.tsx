@@ -244,10 +244,11 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   const [rawShown, setRawShown] = useState(false);
   const folded = foldRaw && !rawShown && state.items.length > RAW_FOLD_AFTER && !hasPendingPrompt(state.items);
   const pending = front && hasPendingPrompt(state.items) ? state.items.filter((it) => it.type === "permission" && it.decision === null) : [];
-  denyNow.current = pending.length === 1 ? () => handlers.onDecide(pending[0].id, false) : null;
-  const mine = useInKeyPane();
-  // A thread beside its chat has its checklist in the conversation and says how long the turn has run.
+  // A thread beside its chat has its checklist in the conversation and says how long the turn has run. Escape there only
+  // goes back to the list (ThreadPane), and never denies.
   const beside = useContext(PaneContext) === "side";
+  denyNow.current = !beside && pending.length === 1 ? () => handlers.onDecide(pending[0].id, false) : null;
+  const mine = useInKeyPane();
   const turnAt = beside ? lastOf(state.items, (it) => it.type === "user" && !it.midTurn) : undefined;
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {

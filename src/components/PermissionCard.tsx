@@ -11,7 +11,7 @@ import { KNOBS_TOOL, VARIATIONS_TOOL } from "../lib/shape";
 import { VariationsCard } from "./VariationsCard";
 import { KnobsCard } from "./KnobsCard";
 import { useRequestCopy } from "./CardCopy";
-import { useInKeyPane } from "../lib/pane";
+import { PaneContext, useInKeyPane } from "../lib/pane";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 
@@ -136,8 +136,10 @@ function alwaysLabel(choices: ReturnType<typeof ruleChoices>) {
 // Any other tool: Allow or Deny, Always allow… for a rule that covers this kind of call from now on, and Reply instead, which
 // denies with your words as the reason, so Claude reads what to do instead.
 //
-// `docked`: shown where the message box is. ⌘⏎ allows and Escape denies (ChatView). Nothing takes the focus: the card replaces
-// the message box, so a plain Enter typed there, by someone who didn't see it come in, must never run the command.
+// `docked`: shown where the message box is. ⌘⏎ allows and Escape denies (ChatView), except that in a thread beside its chat
+// Escape only goes back to the list. No button takes the focus: the card replaces the message box, so a plain Enter typed
+// there, by someone who didn't see it come in, must never run the command. (A thread opened while it asks hands the keys
+// to the card itself, not to a button: focusPane.)
 function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; onDecide: Decide; docked?: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
   // Escape or a press elsewhere closes Always allow… (and that Escape doesn't also deny the card).
@@ -145,6 +147,7 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
   useDismiss(menuOpen, menu, () => setMenuOpen(false));
   const dockedHere = useContext(DockedPrompt);
   const mine = useInKeyPane();
+  const beside = useContext(PaneContext) === "side";
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState("");
   const pending = item.decision === null;
@@ -279,8 +282,8 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
           <button className="permission-quiet permission-plain" onClick={() => setReplying(true)}>
             Reply instead
           </button>
-          <button className="permission-quiet" title="Deny (Esc)" onClick={() => onDecide(item.id, false)}>
-            Deny{docked && <kbd aria-hidden="true">esc</kbd>}
+          <button className="permission-quiet" title={beside ? "Deny" : "Deny (Esc)"} onClick={() => onDecide(item.id, false)}>
+            Deny{docked && !beside && <kbd aria-hidden="true">esc</kbd>}
           </button>
         </div>
       )}

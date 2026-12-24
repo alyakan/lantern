@@ -33,7 +33,8 @@ if (typeof window !== "undefined") {
  * its buttons, so a plain Enter allows nothing.
  */
 export function focusPane(pane: Pane) {
-  const at = document.querySelector<HTMLElement>(`[data-pane=${pane}]`);
+  // By the panes' own classes too: a diagram in a message can name a data-pane of its own.
+  const at = document.querySelector<HTMLElement>(pane === "side" ? ".thread-pane[data-pane=side]" : ".chat-pane[data-pane=main]");
   const box = at?.querySelector<HTMLElement>(".composer-box textarea");
   const card = box ? null : at?.querySelector<HTMLElement>(".question-dock-wrap > .permission");
   if (card) card.tabIndex = -1;
