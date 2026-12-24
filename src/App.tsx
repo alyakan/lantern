@@ -139,7 +139,6 @@ import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
 import { hasThreads, parentOf, parkedToSeed, threadsOf } from "./lib/threads";
-import { useThreadAnswering } from "./lib/useThreadAnswering";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowKey, windowOf, withEndpointWindows } from "./lib/contextShare";
@@ -150,6 +149,8 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ProjectSetupDialog } from "./components/ProjectSetupDialog";
 import { RunPanel } from "./components/RunPanel";
 import { SetupNotice } from "./components/SetupNotice";
+import { ThreadPane, type PaneActions } from "./components/ThreadPane";
+import type { Pane } from "./lib/pane";
 import "./styles.css";
 
 /** How many `name` steps have finished, subagents' included. */
@@ -314,6 +315,15 @@ export default function App() {
   };
   const active = chats.active;
   const state = chats.slots[active];
+  // A thread open in the side panel, beside the chat that started it: which one, per chat (null: back on the list). Only a
+  // thread of the chat on screen, so one chat is never on both sides.
+  const [openThreadBy, setOpenThreadBy] = useState<Record<string, string | null>>({});
+  const opened = openThreadBy[active];
+  const paneThread = opened && chats.slots[opened] && chats.agents[opened]?.parent === active ? opened : null;
+  // The one actually drawn (the panel open, on its Threads tab): that one is read, kept awake, and not asked about twice.
+  const [paneShown, setPaneShown] = useState<string | null>(null);
+  const [paneWide, setPaneWide] = useState(false);
+  const paneFocus = useRef(false);
   // Every project's chats, as a paired phone's Desk feed and Your work see them (lib/desks.ts); the Mac has no Desk of its own.
   const desks = NO_DESKS;
   // Every chat's state, for what reads one chat alone (a thread's merge card, the Threads line), so it redraws for that chat only.
@@ -351,6 +361,11 @@ export default function App() {
   const [collapsedDefault, setCollapsedDefault] = usePersistentState("review.collapsed", false);
   const [collapsedBy, setCollapsedBy] = usePersistentState<Record<string, boolean>>("review.collapsedByFolder", {});
   const reviewCollapsed = (state.folder ? collapsedBy[state.folder] : undefined) ?? collapsedDefault;
+  // The panel over the whole window, the chat behind it (not while it is put away).
+  const wide = paneWide && !reviewCollapsed && !!state.folder;
+  useEffect(() => {
+    if (reviewCollapsed) setPaneWide(false);
+  }, [reviewCollapsed]);
   const setReviewCollapsed = (collapsed: boolean) => {
     if (state.folder) setCollapsedBy({ ...collapsedBy, [state.folder]: collapsed });
     else setCollapsedDefault(collapsed);
@@ -1331,6 +1346,10 @@ export default function App() {
   };
   // An asleep chat is woken as soon as it is on screen, however it got there (the sidebar, a notification, Restore all…).
   useEffect(() => wakeChat(active), [active, state.status]);
+  const shownStatus = paneShown ? chats.slots[paneShown]?.status : undefined;
+  useEffect(() => {
+    if (paneShown) wakeChat(paneShown);
+  }, [paneShown, shownStatus]);
   // Threads asked to wake while their Lead was still starting: woken once it is up.
   const wakesWaiting = useRef(new Set<string>());
   useEffect(() => {
@@ -1543,11 +1562,13 @@ export default function App() {
   const [composerEpoch, setComposerEpoch] = useState(0);
   // After Edit (or a restore) the box has the text: focus it, so the user can go on typing.
   useEffect(() => {
-    if (composerEpoch > 0) document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+    if (composerEpoch > 0) document.querySelector<HTMLTextAreaElement>(`[data-pane=${editedIn.current}] .composer textarea`)?.focus();
   }, [composerEpoch]);
+  const editedIn = useRef<Pane>("main");
   // Edit: the message goes back in the box to send as a new one, in front of anything typed. Nothing is sent or removed.
-  const editInBox = (draft: string) => {
-    drafts.current[active] = prependDraft(drafts.current[active] ?? "", draft);
+  const editInBox = (draft: string, slot = active) => {
+    editedIn.current = slot === active ? "main" : "side";
+    drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", draft);
     setComposerEpoch((e) => e + 1);
   };
 
@@ -1733,7 +1754,11 @@ export default function App() {
       live = false;
     };
   }, [active, state.folder, state.commands]);
-  const skillIndex = skillIndexBy[active] ?? NO_SKILLS;
+  const shownCommands = paneShown ? chats.slots[paneShown]?.commands : undefined;
+  useEffect(() => {
+    if (!paneShown || !shownCommands?.length) return;
+    api.skillIndex(paneShown).then((index) => setSkillIndexBy((all) => ({ ...all, [paneShown]: index })), () => {});
+  }, [paneShown, shownCommands]);
   const skillNames = (slot: string) => new Set(describeCommands(chats.slots[slot]?.commands ?? [], skillIndexBy[slot] ?? NO_SKILLS).filter((c) => c.kind === "skill").map((c) => c.name));
 
   // MCP servers that need something, for the "/" menu: checked when a chat is ready and after its turns (not more
@@ -2224,21 +2249,22 @@ export default function App() {
   };
   const presetOn = presetOf(active).id !== DEFAULT_HARNESS;
   // A thread's model or effort changes on that thread alone, on any preset. What it ran on: its own, or the model it was started on.
-  const onThread = (patch: Partial<{ model: string | null; effort: string | null }>) => {
-    const now = settingsFor(active);
-    const started = ownPrefs.current[active] ? undefined : chats.agents[active]?.model;
-    setThreadOwn(active, { model: started ?? now.model, effort: now.effort, ...patch });
+  const onThread = (slot: string, patch: Partial<{ model: string | null; effort: string | null }>) => {
+    const now = settingsFor(slot);
+    const started = ownPrefs.current[slot] ? undefined : chats.agents[slot]?.model;
+    setThreadOwn(slot, { model: started ?? now.model, effort: now.effort, ...patch });
   };
 
   // Effort is a launch flag, so the chat's claude restarts on the same session to pick it up (like the mode).
   // The effort and model are each provider's own: Claude's are the app-wide ones, another provider's are kept beside them.
-  const changeEffort = (next: string | null) => {
-    const thread = isThread(active);
+  // `slot` is the chat on screen, or a thread open beside it (only a thread is ever the second one).
+  const changeEffort = (next: string | null, slot = active) => {
+    const thread = isThread(slot);
     if (presetOn && !thread) return customize({ effort: next });
-    unlessBackground(active, () => {
+    unlessBackground(slot, () => {
       if (thread) {
-        onThread({ effort: next });
-        if (state.folder) restart(active, state.mode, next);
+        onThread(slot, { effort: next });
+        if (chats.slots[slot]?.folder) restart(slot, chats.slots[slot].mode, next);
         return;
       }
       const own = ownPrefs.current[active];
@@ -2253,10 +2279,10 @@ export default function App() {
 
   // For every open chat on the same provider: applies in-band from each one's next message (or, for a provider whose model
   // is fixed while it runs, from its next start), and to new chats and restarts. Chats on a preset keep the preset's model.
-  const chooseModel = (next: string | null) => {
-    if (isThread(active)) {
-      onThread({ model: next });
-      api.setModel(active, next).catch((e) => dispatch({ type: "failed", text: errText(e) }));
+  const chooseModel = (next: string | null, slot = active) => {
+    if (isThread(slot)) {
+      onThread(slot, { model: next });
+      api.setModel(slot, next).catch((e) => to(slot)({ type: "failed", text: errText(e) }));
       return;
     }
     if (presetOn) return customize({ model: next });
@@ -2301,7 +2327,7 @@ export default function App() {
 
   // From the title bar's failure count: bring the latest failed step's activity into view, opened.
   const showFailure = () => {
-    const marks = document.querySelectorAll(".chat .activity .failed");
+    const marks = document.querySelectorAll(".chat-pane .chat .activity .failed");
     const block = marks[marks.length - 1]?.closest(".activity");
     if (!block) return;
     const line = block.querySelector<HTMLButtonElement>(".activity-line");
@@ -2676,6 +2702,29 @@ export default function App() {
   doingRef.current = doing;
   // "Tidy up an agent after its merge: Automatically" closes a merged agent that has nothing left to lose.
   useAutoTidy(chats.slots, { closeCheck: doing.closeCheck, closeWorker: doing.closeWorker });
+  // What a thread open beside the chat asks for: the same as the chat on screen does, each for the chat it names.
+  const paneActions = useSteady<PaneActions>({
+    decide: (slot, id, allow, note, answered, remember) => decideIn(slot, id, allow, note, answered, remember),
+    send: (slot, text, draft) => sendIn(slot, text, draft),
+    click: (slot, text) => clickIn(slot, text),
+    stop: (slot) => stopIn(slot, true),
+    // A thread's files are its own folder's, which the panel beside the lead doesn't show: its chat opens in full on them.
+    openFile: (slot, path) => doing.openFile(slot, path),
+    openTestRun: (slot, id) => doing.openTestRun(slot, id),
+    openThread: (slot) => openThread(slot),
+    stopShell: (slot, id) => void api.stopShell(slot, id).catch(() => {}),
+    shellInput: (slot, id, text) => void api.shellInput(slot, id, text).catch((e) => to(slot)({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
+    edit: (slot, draft) => editInBox(draft, slot),
+    loadEarlier: (slot) => loadEarlier(slot),
+    restored: (slot, since, result, summary, files) => {
+      to(slot)({ type: "restore_done", id: result.id, since, summary, files });
+      syncChanges(slot);
+    },
+    restoreUndone: (slot, id, text) => {
+      to(slot)({ type: "restore_undone", id, text });
+      syncChanges(slot);
+    },
+  });
   const nodeActions = useMemo<NodeActions>(
     () => ({
       send: (slot, text) => doingRef.current.send(slot, text),
@@ -2837,12 +2886,12 @@ export default function App() {
     for (const slot of [...slots].reverse()) api.closeSession(slot).catch(() => {});
   };
   const sleepSweep = () => {
-    const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
+    const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active || slot === paneShown, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
     const routine = (slot: string) => slot in routineSlots.current;
     // An agent of a team that goes on stands for itself, with its own clock; a team that is all at rest stands for itself, by its Lead.
     const resting = teamsAtRest(chats, routine);
     const inRestingTeam = (slot: string) => resting.includes(chats.agents[slot]?.parent ?? "");
-    const agents = agentsAtRest(chats, routine).filter((slot) => !inRestingTeam(slot));
+    const agents = agentsAtRest(chats, routine).filter((slot) => !inRestingTeam(slot) && slot !== paneShown);
     const eligible = new Set([...alone, ...resting, ...agents]);
     const { clock, due } = sweep(idleClock.current, eligible, Date.now(), sleepAfter * 60_000);
     idleClock.current = clock;
@@ -2888,6 +2937,11 @@ export default function App() {
     setUnreadBy((u) => markRead(u, active, chats.slots[active]));
   }, [active, activeSession]);
   useEffect(() => {
+    if (paneShown) setUnreadBy((u) => markRead(u, paneShown, chats.slots[paneShown]));
+  }, [paneShown, shownStatus]);
+  // At full width the panel covers the chat, which is then not on screen.
+  const onScreen = (slot: string) => (slot === chats.active && !wide) || slot === paneShown;
+  useEffect(() => {
     for (const [slot, s] of Object.entries(chats.slots)) {
       const a = attentionFor(s.items, s.folder, describeInput, agentName(s.provider));
       const key = a && `${s.sessionId}:${a.key}`;
@@ -2895,11 +2949,11 @@ export default function App() {
       announced.current[slot] = key;
       // Settings can have this kind of event off, or paused: then neither a notification nor a toast.
       const wanted = shouldNotify(notifyPrefs, a.kind);
-      if (wanted && (!windowFocused() || slot !== chats.active)) notify(a.title, a.body, a.kind);
+      if (wanted && (!windowFocused() || !onScreen(slot))) notify(a.title, a.body, a.kind);
       // A chat finished that isn't on screen: unread until it is opened.
-      if (slot !== chats.active && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
+      if (!onScreen(slot) && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
       // Another chat finished or needs an answer: say so in the window too, and let the toast take you there.
-      if (slot !== chats.active) {
+      if (!onScreen(slot)) {
         const project = s.folder && s.folder !== state.folder ? basename(s.folder) : null;
         if (wanted) setHud({ key: Date.now(), kind: a.kind, body: a.body, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project } });
       }
@@ -2932,6 +2986,18 @@ export default function App() {
   // What a thread's header reads again for: its status, its checklist, a test run and its merge proposal, not every line it writes.
   const threadProposal = threadParent ? chats.slots[threadParent.slot]?.proposals.find((p) => p.worker === active) : undefined;
   const storyKey = `${state.status}|${state.todos.map((t) => t.status[0]).join("")}|${state.testRuns.length}|${state.changedFiles.length}|${threadProposal?.status ?? ""}:${threadProposal?.commits ?? 0}`;
+  const [threadsKey, setThreadsKey] = useState(0);
+  // Clicking a thread of the chat on screen opens it beside the chat. Anything else (a thread's own lead or sibling, or one
+  // working in cards, whose decks need the window) is switched to, as from the sidebar.
+  const openThread = (slot: string) => {
+    const s = chats.slots[slot];
+    if (!s || chats.agents[slot]?.parent !== active || (s.mode === "steps" && s.items.length > 0)) return switchTo(slot);
+    if (slot === paneShown) document.querySelector<HTMLTextAreaElement>("[data-pane=side] .composer-box textarea")?.focus();
+    else paneFocus.current = true;
+    setOpenThreadBy((all) => ({ ...all, [active]: slot }));
+    setThreadsKey(Date.now());
+    if (reviewCollapsed) setReviewCollapsed(false);
+  };
   const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
   const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
   useAction("new-thread", () => setNewThreadFor(active), canThread);
@@ -2944,16 +3010,14 @@ export default function App() {
     leadSlot,
     (leadView?.groups ?? []).filter((g) => g.key !== "resolved").flatMap((g) => g.rows.map((r) => r.slot)),
     active,
-    switchTo,
+    openThread,
   );
-  const [threadsKey, setThreadsKey] = useState(0);
   const showThreads = () => {
     if (reviewCollapsed) setReviewCollapsed(false);
     setThreadsKey(Date.now());
   };
 
   const lastTurn = [...state.items].reverse().find((it) => it.type === "turn");
-  const lastTurnMs = lastTurn?.type === "turn" ? lastTurn.durationMs : null;
   // Recorded when a turn ends: the window it reported belongs to the model that ran it. (The next turn's init
   // changes the model before a new window arrives, so recording on every change could file it under the wrong one.)
   useEffect(() => {
@@ -2961,8 +3025,6 @@ export default function App() {
     const key = windowKey(state.provider?.id, state.model);
     if (windows[key] !== state.contextWindow) setWindows({ ...windows, [key]: state.contextWindow });
   }, [lastTurn?.id]);
-  // What the window is, or null when nothing says: the meter then shows the tokens, not a percent against a guess.
-  const contextWindow = windowOf(state, windows);
   // What the chat (and Step-by-step pages) can do: answer prompts, open files, show test runs. Steady (lib/steady.ts), so
   // while a reply streams the rows that haven't changed aren't drawn again.
   const steadyHandlers = useSteady({
@@ -2970,7 +3032,7 @@ export default function App() {
     onOpenFile: openFile,
     // A thread's card in the chat (started, or its report) opens the thread, while it is still open.
     threadNamed: (name: string) => Object.entries(chats.agents).find(([slot, a]) => a.parent === active && a.name === name && !!chats.slots[slot])?.[0] ?? null,
-    onOpenThread: (slot: string) => switchTo(slot),
+    onOpenThread: (slot: string) => openThread(slot),
     onStopShell: (id: string) => api.stopShell(active, id).catch(() => {}),
     // A reply that couldn't be typed says so in the command's block (the command most likely just ended).
     onShellInput: (id: string, text: string) => api.shellInput(active, id, text).catch((e) => dispatch({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
@@ -3390,9 +3452,9 @@ export default function App() {
     onFailed: (folder, slot, snap) => {
       const body = `${basename(folder)}: pull request #${snap.pr.number}`;
       const wanted = shouldNotify(notifyPrefs, "failed");
-      if (wanted && (!windowFocused() || slot !== chats.active)) notify(`Checks failed on ${snap.pr.branch}`, body, "failed");
+      if (wanted && (!windowFocused() || !onScreen(slot))) notify(`Checks failed on ${snap.pr.branch}`, body, "failed");
       const s = chats.slots[slot];
-      if (wanted && s && slot !== chats.active) setHud({ key: Date.now(), kind: "failed", body: `Checks failed on ${snap.pr.branch}`, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project: basename(folder) } });
+      if (wanted && s && !onScreen(slot)) setHud({ key: Date.now(), kind: "failed", body: `Checks failed on ${snap.pr.branch}`, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project: basename(folder) } });
     },
   });
   // Settings → Pull requests lists every project: the open ones and the recents (read when Settings opens).
@@ -3639,89 +3701,95 @@ export default function App() {
   // Claude's question or ask to use a tool, still unanswered, in the chat shown: it waits where the message box is (the first,
   // when there are several).
   const docked = state.items.find((it): it is Extract<ChatItem, { type: "permission" }> => it.type === "permission" && docksInPlaceOfBox(it)) ?? null;
-  // Else one of its threads' questions, docked there too and answered for the thread (the same card waits in the thread).
-  // Only once the user pressed Answer on its card over the box: until then the card says who asks and what.
   // The checklist sits on the threads line's row, when the chat has that line (it has threads and isn't one).
   const planInBar = !!threads && !threadParent;
-  const { threadAsk, answer } = useThreadAnswering(chats, active, !!docked);
   const todoChatList: Record<string, TodoChat> = Object.fromEntries(Object.entries(chats.slots).map(([slot, s]) => [slot, { title: chats.agents[slot]?.name ?? chatTitle(s, titles), working: isBusy(s) }]));
-  const composer = (
+  // The message box of the chat on screen, and of a thread open beside it (`side`): the same box, each for its own chat.
+  const composerFor = (slot: string) => {
+    const side = slot !== active;
+    const s = chats.slots[slot];
+    const provider = providerIdOf(s.provider);
+    const chosen = chatFlavourState(s);
+    const lastTurn = [...s.items].reverse().find((it) => it.type === "turn");
+    return (
     <MessageInput
-      key={`input-${active}-${composerEpoch}`}
-      todos={planInBar ? [] : state.todos}
-      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={answer} todos={planInBar ? state.todos : undefined} />}
-      status={state.status}
-      waiting={state.status === "running" && hasPendingPrompt(state.items)}
-      provider={state.provider}
+      key={`input-${slot}-${composerEpoch}`}
+      todos={!side && planInBar ? [] : s.todos}
+      above={side ? undefined : <ThreadsBar openSlot={paneShown} slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={openThread} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={openThread} todos={planInBar ? state.todos : undefined} />}
+      status={s.status}
+      waiting={s.status === "running" && hasPendingPrompt(s.items)}
+      provider={s.provider}
       // A coordinator can change provider with its threads open (they stay on theirs), and a thread on its own.
-      providers={providers.multi && state.folder ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
-      accounts={accounts.length > 0 && activeProvider === CLAUDE && state.folder && !followsLead(chats, active) ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
+      providers={!side && providers.multi && state.folder ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
+      accounts={!side && accounts.length > 0 && activeProvider === CLAUDE && state.folder && !followsLead(chats, active) ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
       onSend={(text, draft, images) => {
         if (!images && addTodoFromBox(text)) return;
         // Starting something new instead: the chats from last time aren't offered any more.
-        if (hero) setOffer([]);
-        sendIn(active, text, draft, false, undefined, images);
+        if (hero && !side) setOffer([]);
+        sendIn(slot, text, draft, false, undefined, images);
       }}
-      onStop={stop}
-      holds={holdsMessages(active)}
-      onCancelStart={() => cancelStart(active)}
+      onStop={() => stopIn(slot, true)}
+      holds={holdsMessages(slot)}
+      onCancelStart={() => cancelStart(slot)}
       onRun={(command) => {
-        if (hero) setOffer([]);
-        runShell(active, command);
+        if (hero && !side) setOffer([]);
+        runShell(slot, command);
       }}
-      permissions={state.folder ? permissionsOf(state) : undefined}
-      workflow={state.folder ? workflowOf(state) : undefined}
-      flavour={flavour}
-      onPermissionsChange={(p) => changePermissions(p)}
-      onWorkflowChange={(w) => changeWorkflow(w)}
-      holdsAgents={holdsAgents(active)}
-      model={state.model}
-      idlePlaceholder={onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : coordinator ? "Tell the coordinator what you need…" : undefined}
-      sendAndNext={stepsView && !onDeck ? (text) => sendIn(active, andNext(text)) : undefined}
-      hero={hero}
-      folder={state.folder}
+      permissions={s.folder ? permissionsOf(s) : undefined}
+      workflow={s.folder ? workflowOf(s) : undefined}
+      flavour={chosen.flavour}
+      onPermissionsChange={(p) => changePermissions(p, slot)}
+      onWorkflowChange={(w) => changeWorkflow(w, slot)}
+      holdsAgents={holdsAgents(slot)}
+      model={s.model}
+      idlePlaceholder={side ? "Reply in thread" : onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : coordinator ? "Tell the coordinator what you need…" : undefined}
+      sendAndNext={!side && stepsView && !onDeck ? (text) => sendIn(active, andNext(text)) : undefined}
+      hero={!side && hero}
+      folder={s.folder}
       onOpenFolder={openFolder}
       sessions={{ load: loadSessions, exclude: openChatIds, onOpen: (id) => openSession(id) }}
       folders={{ load: loadRecentFolders, onPick: (path) => startFresh(path), relocate: relocateMenu }}
       models={{
-        chosen: settingsFor(active).model,
-        onChoose: chooseModel,
+        chosen: settingsFor(slot).model,
+        onChoose: (next) => chooseModel(next, slot),
         // The defaults and versions seen are Claude's; another provider's chat lists its own models.
-        defaultModel: activeProvider === CLAUDE ? defaultModel : null,
-        ids: activeProvider === CLAUDE ? modelIds : undefined,
+        defaultModel: provider === CLAUDE ? defaultModel : null,
+        ids: provider === CLAUDE ? modelIds : undefined,
         // Another provider's, until its session lists them: the names its CLI takes (Claude's built-in list would be wrong for it).
         // An endpoint's is always its own list from Settings: its session, being Claude Code, reports Claude's, which it hasn't.
-        options: isGateway(activeProvider) ? modelOptionsFor(listingOf(activeProvider)?.models ?? [], providerName(activeProvider), true) : activeProvider === CLAUDE || state.models.length > 0 ? state.models : modelOptionsFor(listingOf(activeProvider)?.models ?? [], providerName(activeProvider)),
+        options: isGateway(provider) ? modelOptionsFor(listingOf(provider)?.models ?? [], providerName(provider), true) : provider === CLAUDE || s.models.length > 0 ? s.models : modelOptionsFor(listingOf(provider)?.models ?? [], providerName(provider)),
       }}
-      effort={{ chosen: settingsFor(active).effort, onChoose: changeEffort }}
-      preset={state.folder ? { presets, chosen: presetOf(active).id, onChoose: (id) => switchPreset(findPreset(presets, id)), onEdit: () => setSettingsAt("preset") } : undefined}
-      usage={{ used: state.contextUsed, window: contextWindow, lastTurnMs, session: { cost: state.sessionCost, tokens: state.sessionTokens }, actions: state.folder && !stepsMode ? { onCompact: () => void api.conversationAction(active, "compact").catch((e) => dispatch({ type: "failed", text: errText(e) })), onClear: () => clearChat(active), ...(holdsAgents(active) ? {} : { onFresh: () => continueFresh(active) }) } : undefined }}
-      queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }), clicks: state.clicks, resend: state.resend, heldUntil: queueWaitsFor(active), sendClick: (text) => clickIn(active, text) }}
+      effort={{ chosen: settingsFor(slot).effort, onChoose: (next) => changeEffort(next, slot) }}
+      preset={s.folder ? { presets, chosen: presetOf(slot).id, onChoose: (id) => switchPreset(findPreset(presets, id), slot), onEdit: () => setSettingsAt("preset") } : undefined}
+      usage={{ used: s.contextUsed, window: windowOf(s, windows), lastTurnMs: lastTurn?.type === "turn" ? lastTurn.durationMs : null, session: { cost: s.sessionCost, tokens: s.sessionTokens }, actions: s.folder && s.mode !== "steps" ? { onCompact: () => void api.conversationAction(slot, "compact").catch((e) => to(slot)({ type: "failed", text: errText(e) })), onClear: () => clearChat(slot), ...(holdsAgents(slot) ? {} : { onFresh: () => continueFresh(slot) }) } : undefined }}
+      queue={{ items: s.queued, set: (items) => to(slot)({ type: "queue_set", items }), clicks: s.clicks, resend: s.resend, heldUntil: queueWaitsFor(slot), sendClick: (text) => clickIn(slot, text) }}
       pendingSwitch={
-        switches[active] && switches[active].phase === "waiting"
-          ? { text: describeChange(switches[active].change, presetLabel), when: switches[active].when, onNow: () => queueSwitch(active, {}, "now"), onCancel: () => putSwitch(active, null) }
+        switches[slot] && switches[slot].phase === "waiting"
+          ? { text: describeChange(switches[slot].change, presetLabel), when: switches[slot].when, onNow: () => queueSwitch(slot, {}, "now"), onCancel: () => putSwitch(slot, null) }
           : null
       }
-      history={state.folder ? { entries: promptsBy[state.folder] ?? [], remember: (entry) => setPromptsBy({ ...promptsBy, [state.folder!]: withPrompt(promptsBy[state.folder!] ?? [], entry) }) } : undefined}
-      commands={state.commands}
-      skillIndex={skillIndex}
-      findFiles={state.folder ? (query) => api.findFiles(active, query) : undefined}
-      mcpIssues={mcpIssues[active]}
+      history={s.folder ? { entries: promptsBy[s.folder] ?? [], remember: (entry) => setPromptsBy({ ...promptsBy, [s.folder!]: withPrompt(promptsBy[s.folder!] ?? [], entry) }) } : undefined}
+      commands={s.commands}
+      skillIndex={skillIndexBy[slot] ?? NO_SKILLS}
+      findFiles={s.folder ? (query) => api.findFiles(slot, query) : undefined}
+      mcpIssues={mcpIssues[slot]}
       onOpenSettings={() => setSettingsAt("mcp")}
       draft={{
-        initial: drafts.current[active] ?? "",
+        initial: drafts.current[slot] ?? "",
         save: (text) => {
-          drafts.current[active] = text;
+          drafts.current[slot] = text;
           saveOpen();
         },
-        images: draftImages.current[active],
+        images: draftImages.current[slot],
         saveImages: (images) => {
-          draftImages.current[active] = images;
+          draftImages.current[slot] = images;
         },
       }}
-      update={updateOffer}
+      update={side ? undefined : updateOffer}
     />
-  );
+    );
+  };
+  const composer = composerFor(active);
 
   // The project's Run command in the title bar.
   const topRun = state.folder && !state.setup && state.status !== "starting" ? runCommandOf(setupBy, projectFolderOf(active)) : null;
@@ -3745,6 +3813,39 @@ export default function App() {
       )}
     </div>
   );
+  const paneState = paneThread ? chats.slots[paneThread] : null;
+  const paneNode = paneThread && paneState ? (
+    <ThreadPane
+      key={paneThread}
+      slot={paneThread}
+      state={paneState}
+      view={threads}
+      name={chats.agents[paneThread].name}
+      proposal={state.proposals.find((p) => p.worker === paneThread)}
+      actions={paneActions}
+      composer={composerFor(paneThread)}
+      extras={
+        (paneState.setup || paneState.run || (paneState.autoPaused && paneState.status === "idle")) && (
+          <div className="chat-extras">
+            {paneState.autoPaused && paneState.status === "idle" && <AutoPausedBar waiting={paneState.wakes.length} onContinue={() => continueTurns(paneThread)} />}
+            {paneState.setup && <SetupNotice card={paneState.setup} onAnswer={(answer) => doing.answerSetup(paneThread, answer)} onClose={() => void closeFull(paneThread)} />}
+            {paneState.run && <RunPanel key={paneState.run.id} run={paneState.run} onStop={() => doing.stopRun(paneThread)} onRestart={() => doing.run(paneThread)} onClose={() => doing.closeRun(paneThread)} />}
+          </div>
+        )
+      }
+      onBack={() => setOpenThreadBy((all) => ({ ...all, [active]: null }))}
+      onOpenFull={() => switchTo(paneThread)}
+      onResolve={(resolved) => dispatchChats({ type: "set_resolved", slot: paneThread, resolved })}
+      onShown={setPaneShown}
+      takeFocus={() => {
+        const wanted = paneFocus.current;
+        paneFocus.current = false;
+        return wanted;
+      }}
+    />
+  ) : undefined;
+  // The Threads tab: always a coordinator's, and any chat's once one of its threads was opened beside it.
+  const threadsHere = coordinator || (active in openThreadBy && !!threads && !threadParent);
   /** Continue for a chat paused after its cap of automatic turns: the Mac counts again and says so, and its waiting notes go. */
   const continueTurns = (slot: string) => void api.continueAutoTurns(slot).catch((e) => to(slot)({ type: "failed", text: errText(e) }));
   // "Close agent" on a full-size card whose setup failed: nothing to lose closes at once, else the user is asked.
@@ -3818,11 +3919,12 @@ export default function App() {
         <SplitPane
           ratio={splitRatio}
           collapsed={reviewCollapsed || !state.folder}
+          wide={wide}
           scope={state.folder ?? ""}
           onRatio={setSplitRatio}
           left={
             (
-            <section className="chat-pane">
+            <section className="chat-pane" data-pane="main">
               {state.folder && state.notesApplied && <NotesApplied text={state.notesApplied} />}
               {!state.folder ? (
                 // Until a folder is open: open one, or pick a recent project. No box, no side panel.
@@ -3882,16 +3984,6 @@ export default function App() {
                     // once it is answered.
                     <div className="composer question-dock-wrap">
                       <PermissionCard key={docked.id} docked item={docked} onDecide={decide} />
-                    </div>
-                  ) : threadAsk ? (
-                    <div className="composer question-dock-wrap">
-                      <PermissionCard
-                        key={`${threadAsk.slot}:${threadAsk.item.id}`}
-                        docked
-                        item={threadAsk.item}
-                        from={{ name: threadAsk.name, onOpen: () => switchTo(threadAsk.slot) }}
-                        onDecide={(id, allow, note, answered, remember) => decideIn(threadAsk.slot, id, allow, note, answered, remember)}
-                      />
                     </div>
                   ) : (
                     composer
@@ -3956,10 +4048,11 @@ export default function App() {
                 }
                 findings={reviewSteps && pageFindings?.slot === active ? pageFindings.findings : null}
                 coordinator={
-                  coordinator
-                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], docked: threadAsk?.slot ?? null, onOpen: switchTo, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: docked ? undefined : answer, openKey: threadsKey || undefined }
+                  threadsHere
+                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], onOpen: openThread, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: openThread, openKey: threadsKey || undefined, thread: paneNode, lite: !coordinator }
                     : undefined
                 }
+                wide={{ on: wide, toggle: () => setPaneWide((on) => !on) }}
                 revert={{
                   slot: active,
                   blocked: state.status === "running" ? "Wait for Claude to finish before reverting." : null,

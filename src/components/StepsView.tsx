@@ -27,6 +27,7 @@ import { phasesFor, phasesOf } from "../lib/phases";
 import { DeckButtons, DeckView, deckSendLabel, type CardAsk } from "./DeckView";
 import { askedAbout, askText, deckAnswers, isDeckAnswers, isFinding, marksFromAnswers, parseDeck, recallMarks, rememberMarks, type BuildPace, type Deck, type DeckCard, type Mark, type Marks } from "../lib/deck";
 import { DoneHandoff, type Handoff } from "./DoneHandoff";
+import { useInKeyPane } from "../lib/pane";
 
 /** What "Update the step with this" sends. */
 export const UPDATE_STEP = "Update the step with this: write the whole step again under its heading, in the same format as before, with what we just discussed worked in and everything else kept.";
@@ -283,12 +284,14 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
   const dealt = !running && !!decks[last] && sentOf[last] === null;
   useEffect(() => {
     const el = document.activeElement;
-    if (dealt && el instanceof HTMLTextAreaElement && !el.value.trim() && !el.closest(".deck")) el.blur();
+    // (Not the box of a thread open beside this chat.)
+    if (dealt && el instanceof HTMLTextAreaElement && !el.value.trim() && !el.closest(".deck") && !el.closest("[data-pane=side]")) el.blur();
   }, [dealt, last]);
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  const mine = useInKeyPane();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(document.activeElement) || document.activeElement?.closest(".monaco-editor")) return;
+      if (!mine() || e.metaKey || e.ctrlKey || e.altKey || isTyping(document.activeElement) || document.activeElement?.closest(".monaco-editor")) return;
       // A dialog or menu that's open takes the arrows for itself.
       if (document.querySelector("dialog[open], .menu, [role='dialog'], [role='menu']")) return;
       keys.current(e);

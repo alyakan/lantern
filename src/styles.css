@@ -4416,3 +4416,22 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 .canvas-menu.card-menu { position: fixed; z-index: 50; width: 180px; }
 .canvas-menu.card-menu button { padding: 5px 10px; }
 .canvas-menu.card-menu .menu-label { font-weight: 400; }
+
+/* A thread open in the side panel, beside the chat that started it: one quiet line over a whole chat with its own box. */
+.thread-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.thread-pane-head { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px 0 8px; border-bottom: 1px solid var(--line); }
+.thread-pane-back { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: none; border-radius: var(--radius-inner); background: none; color: var(--text-2); }
+.thread-pane-back:hover { background: var(--bg-hover); color: var(--text); }
+.thread-pane-back:focus-visible, .thread-pane-more:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.thread-pane-name { margin: 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: calc(13px * var(--font-scale)); font-weight: 600; }
+.thread-pane-state { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); }
+.thread-pane-more { margin-left: auto; flex: none; }
+.thread-pane .chat { padding-left: 14px; padding-right: 14px; }
+.thread-pane .composer { padding: 6px 12px 10px; }
+.thread-pane-cards { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; color: var(--text-2); }
+.pane-head-end { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+/* The panel over the whole window. The chat stays laid out behind it, so it comes back where it was. */
+.split.wide { position: relative; }
+.split.wide > .split-side { position: absolute; top: 0; right: 0; bottom: 0; left: var(--edge); }
+.split.wide > .split-left { visibility: hidden; }
+.split.wide .split-handle { display: none; }

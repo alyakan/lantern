@@ -41,7 +41,7 @@ const show = (props: Props = {}, a = actions()) => {
   const onResolve = vi.fn();
   const ui = (p: Props) => (
     <NodeActionsContext.Provider value={a}>
-      <ThreadsTab lead="lead" view={view} docked={null} onOpen={onOpen} onResolve={onResolve} {...p} />
+      <ThreadsTab lead="lead" view={view} onOpen={onOpen} onResolve={onResolve} {...p} />
     </NodeActionsContext.Provider>
   );
   const r = render(ui(props));
@@ -115,12 +115,6 @@ describe("a coordinator's Threads tab", () => {
     const third = show();
     fireEvent.click(within(card("Login form")).getByRole("button", { name: "Answer" }));
     expect(third.onOpen).toHaveBeenCalledWith("w1");
-  });
-
-  it("says a docked question is in the box instead of offering to answer it", () => {
-    show({ docked: "w1" });
-    expect(card("Login form")).toHaveTextContent("Its question is in your box");
-    expect(shown("Login form")).toEqual([]);
   });
 
   it("keeps each row's other actions in its menu", () => {

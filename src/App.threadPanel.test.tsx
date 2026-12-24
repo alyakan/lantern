@@ -1,0 +1,176 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { clearMocks } from "@tauri-apps/api/mocks";
+import type { SavedChat } from "./lib/restore";
+import { ALLOW_ARRIVE_MS } from "./components/PermissionCard";
+
+// A thread open in the side panel beside its chat: two live chats, and nothing typed, stopped or answered in one may reach
+// the other.
+vi.setConfig({ testTimeout: 60_000 });
+configure({ asyncUtilTimeout: 20_000 });
+vi.mock("./monaco", () => ({ LIGHT_THEME: "lantern-light", DARK_THEME: "lantern-dark" }));
+vi.mock("@monaco-editor/react", () => ({ default: () => null, DiffEditor: () => null, loader: { config: () => {} } }));
+vi.mock("./components/FullDiff", () => ({ default: () => null }));
+
+const FOLDER = "/Users/you/projects/acme-api";
+const thread = (sessionId: string, title: string): SavedChat => ({
+  sessionId,
+  folder: FOLDER,
+  title,
+  draft: "",
+  active: false,
+  orchestra: { role: "worker", name: title, parentSession: "c0ffee", branch: null, base: null, isolation: "shared", adopted: true },
+});
+const saved: SavedChat[] = [
+  { sessionId: "c0ffee", folder: FOLDER, title: "Coordinator", draft: "", active: true, orchestra: { role: "main", coordinator: true } },
+  thread("9b7e01", "Login form"),
+  thread("5d2f44", "API docs"),
+];
+
+type Args = Record<string, any>;
+
+async function launch() {
+  const { installMockBackend } = await import("./dev/mockBackend");
+  installMockBackend({});
+  const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Args, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+  const calls: [string, Args][] = [];
+  const answer = internals.invoke;
+  internals.invoke = async (cmd, args = {}, options) => {
+    calls.push([cmd, args]);
+    // (Not the mock's: the reply it plays would go on into the next test.)
+    if (cmd === "send_message") return 1;
+    if (cmd === "respond_permission" || cmd === "interrupt") return undefined;
+    return answer(cmd, args, options);
+  };
+  const { default: App } = await import("./App");
+  render(<App />);
+  await screen.findByText(/(chats were|chat was) open when Lantern closed/);
+  fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
+  const sent = (cmd: string) => calls.filter(([c]) => c === cmd).map(([, a]) => a);
+  const slotOf = (sessionId: string) => sent("open_session").find((a) => a.sessionId === sessionId)?.slot as string;
+  await waitFor(() => expect(slotOf("c0ffee")).toBeTruthy());
+  await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
+  const emit = (slot: string, event: Args) => act(async () => void (await (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("ui-event", { slot, event })));
+  return { sent, slotOf, emit };
+}
+
+const side = () => document.querySelector<HTMLElement>('[data-pane="side"]');
+const main = () => document.querySelector<HTMLElement>('[data-pane="main"]')!;
+const box = (pane: HTMLElement) => pane.querySelector<HTMLTextAreaElement>(".composer-box textarea")!;
+const type = (pane: HTMLElement, text: string) => {
+  fireEvent.change(box(pane), { target: { value: text } });
+  fireEvent.keyDown(box(pane), { key: "Enter" });
+};
+const request = (id: string, command: string) => ({ kind: "permission_requested", request_id: id, tool_name: "Bash", input: { command } });
+const asks = () => within(main()).queryByRole("region", { name: "A thread needs you" });
+
+async function openThread(name = "Login form") {
+  const row = async () => screen.queryByRole("button", { name: `Open ${name}` });
+  if (!(await row())) fireEvent.click(await screen.findByRole("button", { name: /Show them in the side pane/ }));
+  fireEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
+  await waitFor(() => expect(side()).not.toBeNull());
+  // Its box, or a request waiting where the box is.
+  await waitFor(() => expect(box(side()!)?.disabled === false || !!side()!.querySelector(".question-dock-wrap")).toBe(true));
+  return side()!;
+}
+
+describe("a thread open beside its chat", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    clearMocks();
+    localStorage.clear();
+    localStorage.setItem("settings.lastFolder", JSON.stringify(FOLDER));
+    localStorage.setItem("session.openChats", JSON.stringify(saved));
+  });
+
+  it("has a box of its own, and what is typed goes only to the chat it was typed in", async () => {
+    const { sent, slotOf } = await launch();
+    const pane = await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const lead = slotOf("c0ffee");
+    const own = slotOf("9b7e01");
+    // The chat that started it stays where it was, its box with it.
+    expect(box(main()).placeholder).toMatch(/coordinator/i);
+    expect(box(pane).placeholder).toBe("Reply in thread");
+    fireEvent.change(box(main()), { target: { value: "half for the coordinator" } });
+    type(pane, "for the thread");
+    await waitFor(() => expect(sent("send_message").map((a) => [a.slot, a.text])).toEqual([[own, "for the thread"]]));
+    expect(box(main()).value).toBe("half for the coordinator");
+    type(main(), "for the coordinator");
+    await waitFor(() => expect(sent("send_message").map((a) => [a.slot, a.text])).toEqual([[own, "for the thread"], [lead, "for the coordinator"]]));
+
+    // Both work now: each stop button, and ⌘. from each box, stops its own chat only.
+    fireEvent.click(await within(side()!).findByRole("button", { name: /^Stop/ }));
+    expect(sent("interrupt").map((a) => a.slot)).toEqual([own]);
+    act(() => box(main()).focus());
+    fireEvent.keyDown(box(main()), { key: ".", metaKey: true });
+    expect(sent("interrupt").map((a) => a.slot)).toEqual([own, lead]);
+  });
+
+  it("answers each docked request for its own chat, by button and by ⌘⏎, and asks a thread's only once", async () => {
+    const { sent, slotOf, emit } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const lead = slotOf("c0ffee");
+    const own = slotOf("9b7e01");
+    await emit(own, request("perm-thread", "npm test -- login"));
+    await emit(lead, request("perm-lead", "npm run lint"));
+    // Each waits where its own box was, and the thread's is not asked a second time over the chat's.
+    await waitFor(() => expect(within(side()!).getByRole("button", { name: "Allow" })).toBeInTheDocument());
+    expect(within(main()).getByRole("button", { name: "Allow" })).toBeInTheDocument();
+    expect(within(main()).queryByText(/npm test -- login/)).toBeNull();
+    expect(asks()).toBeNull();
+
+    await act(() => new Promise((r) => setTimeout(r, ALLOW_ARRIVE_MS + 50)));
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    fireEvent.pointerDown(side()!);
+    fireEvent.keyDown(document.body, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(sent("respond_permission").map((a) => [a.slot, a.requestId, a.allow])).toEqual([[own, "perm-thread", true]]));
+    expect(within(main()).getByRole("button", { name: "Allow" })).toBeInTheDocument();
+
+    await emit(own, request("perm-thread-2", "npm test -- signup"));
+    await within(side()!).findByRole("button", { name: "Allow" });
+    fireEvent.click(within(main()).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(sent("respond_permission").map((a) => [a.slot, a.requestId])).toEqual([[own, "perm-thread"], [lead, "perm-lead"]]));
+    expect(within(side()!).getByRole("button", { name: "Allow" })).toBeInTheDocument();
+
+    // Back on the list, the thread asks over the chat's box as before; so does it with the panel put away.
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    expect(side()).toBeNull();
+    expect(asks()).not.toBeNull();
+    await openThread();
+    expect(asks()).toBeNull();
+    const { runAction } = await import("./lib/actions");
+    act(() => void runAction("toggle-changes"));
+    await waitFor(() => expect(side()).toBeNull());
+    await waitFor(() => expect(asks()).not.toBeNull());
+  });
+
+  it("goes back to the list on Escape in its empty box, without stopping or denying anything", async () => {
+    const { sent, slotOf, emit } = await launch();
+    const pane = await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    type(pane, "keep going");
+    await emit(slotOf("c0ffee"), request("perm-lead", "npm run lint"));
+    await within(main()).findByRole("button", { name: "Allow" });
+    fireEvent.change(box(side()!), { target: { value: "half" } });
+    fireEvent.keyDown(box(side()!), { key: "Escape" });
+    expect(side()).not.toBeNull();
+    fireEvent.change(box(side()!), { target: { value: "" } });
+    act(() => box(side()!).focus());
+    fireEvent.keyDown(box(side()!), { key: "Escape" });
+    expect(side()).toBeNull();
+    expect(sent("interrupt")).toEqual([]);
+    expect(sent("respond_permission")).toEqual([]);
+  });
+
+  it("is never on both sides: switching to the thread itself leaves only the chat", async () => {
+    const { slotOf } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    fireEvent.click(within(side()!).getByRole("button", { name: "More about Login form" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in full" }));
+    await waitFor(() => expect(side()).toBeNull());
+    expect(box(main()).placeholder).not.toMatch(/coordinator/i);
+  });
+});

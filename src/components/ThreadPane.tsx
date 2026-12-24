@@ -1,0 +1,194 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { RestoreResult } from "../api";
+import { ArchitecturePane } from "../lib/architecturePane";
+import { FileLinksProvider } from "../lib/fileLinks";
+import { PaneContext } from "../lib/pane";
+import { steers } from "../lib/midTurn";
+import { providerIdOf } from "../lib/provider";
+import { SlotContext } from "../lib/slot";
+import type { ThreadsView } from "../lib/threads";
+import type { ChatItem, MergeProposal, State } from "../store";
+import type { NewRule } from "../types";
+import { AgentMenu, type AgentMenuItem } from "./AgentMenu";
+import { ChatView } from "./ChatView";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { docksInPlaceOfBox, PermissionCard } from "./PermissionCard";
+import { DockedPrompt } from "./QuestionCard";
+import { ReadyToMergeHost } from "./ThreadHeader";
+import { threadState } from "./ThreadsPane";
+
+/**
+ * What a thread open in the side panel asks the app to do. Every one names the chat it is for first, so nothing typed or
+ * answered in the panel can reach the chat beside it.
+ */
+export type PaneActions = {
+  decide: (slot: string, id: string, allow: boolean, note?: string, answered?: Record<string, unknown>, remember?: NewRule) => void;
+  send: (slot: string, text: string, draft?: string) => void;
+  click: (slot: string, text: string) => void;
+  stop: (slot: string) => void;
+  openFile: (slot: string, path: string) => void;
+  openTestRun: (slot: string, id: string) => void;
+  openThread: (slot: string) => void;
+  stopShell: (slot: string, id: string) => void;
+  shellInput: (slot: string, id: string, text: string) => void;
+  edit: (slot: string, draft: string) => void;
+  loadEarlier: (slot: string) => Promise<void>;
+  restored: (slot: string, since: string, result: RestoreResult, summary: string, files: { path: string; trashed: boolean }[]) => void;
+  restoreUndone: (slot: string, id: number, text: string) => void;
+};
+
+interface Props {
+  slot: string;
+  state: State;
+  /** The lead's threads, for this one's name and state. */
+  view: ThreadsView | null;
+  name: string;
+  /** The lead's proposal to merge this thread's branch, when there is one. */
+  proposal?: MergeProposal;
+  actions: PaneActions;
+  /** The thread's own message box. */
+  composer: ReactNode;
+  /** Its setup card, run panel and the like, above the box. */
+  extras?: ReactNode;
+  onBack: () => void;
+  onOpenFull: () => void;
+  onResolve: (resolved: boolean) => void;
+  /** Said while it is drawn (and taken back when it isn't): what is on screen is read, awake and not asked about twice. */
+  onShown: (slot: string | null) => void;
+  /** True once, when the user just opened it: the cursor goes into its box. */
+  takeFocus: () => boolean;
+}
+
+/** A thread open in the side panel, in place of the list of threads: a whole chat with a box of its own, beside its lead's. */
+export function ThreadPane({ slot, state, view, name, proposal, actions, composer, extras, onBack, onOpenFull, onResolve, onShown, takeFocus }: Props) {
+  const root = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [merging, setMerging] = useState(false);
+  useEffect(() => {
+    onShown(slot);
+    return () => onShown(null);
+  }, [slot]);
+  useEffect(() => {
+    if (takeFocus()) root.current?.querySelector<HTMLElement>(".composer-box textarea")?.focus({ preventScroll: true });
+  }, [slot]);
+
+  const handlers = useMemo(
+    () => ({
+      onDecide: (id: string, allow: boolean, note?: string, answered?: Record<string, unknown>, remember?: NewRule) => actions.decide(slot, id, allow, note, answered, remember),
+      onOpenFile: (path: string) => actions.openFile(slot, path),
+      onOpenTestRun: (id: string) => actions.openTestRun(slot, id),
+      onStopShell: (id: string) => actions.stopShell(slot, id),
+      onShellInput: (id: string, text: string) => actions.shellInput(slot, id, text),
+      onOpenThread: (to: string) => actions.openThread(to),
+      // A thread starts none of its own.
+      threadNamed: () => null,
+    }),
+    [slot, actions],
+  );
+  const runs = state.testRuns;
+  const testRunFor = useCallback((id: string) => runs.find((r) => r.id === id), [runs]);
+  const resend = useMemo(
+    () => ({
+      onEdit: (draft: string) => actions.edit(slot, draft),
+      onResend: (p: { text: string; draft?: string; click?: boolean }) => (p.click ? actions.click(slot, p.text) : actions.send(slot, p.text, p.draft)),
+    }),
+    [slot, actions],
+  );
+  const notRead = state.status === "running" && !state.stopRequested && steers(providerIdOf(state.provider)) ? state.items.filter((it) => it.type === "user" && !it.auto && state.unheard.includes(it.id)).map((it) => it.id).pop() : undefined;
+  const restore = state.folder
+    ? {
+        onRestored: (since: string, result: RestoreResult, summary: string, files: { path: string; trashed: boolean }[]) => actions.restored(slot, since, result, summary, files),
+        onUndone: (id: number, text: string) => actions.restoreUndone(slot, id, text),
+      }
+    : undefined;
+
+  const docked = state.items.find((it): it is Extract<ChatItem, { type: "permission" }> => it.type === "permission" && docksInPlaceOfBox(it)) ?? null;
+  // Cards decks need the whole window (see App's StepsView).
+  const asCards = state.mode === "steps" && state.items.length > 0;
+  const { row, group, word, mark } = threadState(view, slot, state);
+  const items: AgentMenuItem[] = [
+    { key: "full", label: "Open in full", run: onOpenFull },
+    ...(proposal && proposal.status !== "declined" ? [{ key: "merge", label: proposal.status === "merged" ? "Merged: tidy up…" : "Ready to merge…", run: () => setMerging(true) }] : []),
+    ...(row ? [group === "resolved" ? { key: "reopen", label: "Reopen", run: () => onResolve(false) } : { key: "resolve", label: "Resolve", run: () => onResolve(true) }] : []),
+  ];
+
+  // Escape in the thread's empty box goes back to the list. It never stops the work.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLTextAreaElement;
+    if (e.key !== "Escape" || e.defaultPrevented || t.tagName !== "TEXTAREA" || !t.closest(".composer-box") || t.value !== "") return;
+    e.preventDefault();
+    onBack();
+  };
+
+  return (
+    <div className="thread-pane" data-pane="side" ref={root} onKeyDown={onKeyDown}>
+      <div className="thread-pane-head">
+        <button type="button" className="thread-pane-back" aria-label="Back to the threads" title="Back to the threads (Esc in the empty box)" onClick={onBack}>
+          <svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M6.5 1.5 3 5l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+        <h2 className="thread-pane-name">{name}</h2>
+        <span className="thread-pane-state">
+          {mark}
+          {word}
+        </span>
+        <button
+          type="button"
+          className="pane-more thread-pane-more"
+          aria-label={`More about ${name}`}
+          aria-haspopup="menu"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.right - 180, y: r.bottom + 4 });
+          }}
+        >
+          ⋯
+        </button>
+        {menu && <AgentMenu name={name} className="tp-menu" fit x={menu.x} y={menu.y} items={items.map((it) => ({ ...it, run: () => (setMenu(null), it.run()) }))} onDismiss={() => setMenu(null)} />}
+      </div>
+      <SlotContext.Provider value={slot}>
+        <PaneContext.Provider value="side">
+          <ErrorBoundary name="thread">
+            {asCards ? (
+              <div className="thread-pane-cards">
+                <p>This thread is working in cards, which need the whole window.</p>
+                <button type="button" className="ghost" onClick={onOpenFull}>
+                  Open in full
+                </button>
+              </div>
+            ) : (
+              <>
+                <DockedPrompt.Provider value={docked?.id ?? null}>
+                  <ArchitecturePane.Provider value={null}>
+                    <FileLinksProvider slot={slot} folder={state.folder} epoch={state.seq} onOpen={(path) => actions.openFile(slot, path)}>
+                      <ChatView
+                        state={state}
+                        {...handlers}
+                        testRunFor={testRunFor}
+                        resend={state.status === "idle" ? resend : undefined}
+                        restore={restore}
+                        stopFor={notRead ? { id: notRead, onStop: () => actions.stop(slot) } : undefined}
+                        loadEarlier={() => actions.loadEarlier(slot)}
+                        onSendDeck={(text) => actions.send(slot, text)}
+                      />
+                    </FileLinksProvider>
+                  </ArchitecturePane.Provider>
+                </DockedPrompt.Provider>
+                {extras}
+                {docked ? (
+                  <div className="composer question-dock-wrap">
+                    <PermissionCard key={docked.id} docked item={docked} onDecide={handlers.onDecide} />
+                  </div>
+                ) : (
+                  composer
+                )}
+              </>
+            )}
+          </ErrorBoundary>
+        </PaneContext.Provider>
+      </SlotContext.Provider>
+      {merging && proposal && <ReadyToMergeHost proposal={proposal} onClose={() => setMerging(false)} />}
+    </div>
+  );
+}

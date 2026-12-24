@@ -79,7 +79,7 @@ describe("ReviewPanel's header", () => {
       // A coordinator's Threads tab has the chat's thread settings, which act through these.
       render(
         <NodeActionsContext.Provider value={{} as NodeActions}>
-          <ReviewPanel {...base} {...props} coordinator={{ lead: "lead", view: null, suggestions: [], docked: null, onOpen: () => {}, onResolve: () => {} }} />
+          <ReviewPanel {...base} {...props} coordinator={{ lead: "lead", view: null, suggestions: [], onOpen: () => {}, onResolve: () => {} }} />
         </NodeActionsContext.Provider>,
       );
       const away = () => [...screen.getByRole("tablist").querySelectorAll(".overflowed")].map((t) => t.textContent);

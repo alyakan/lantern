@@ -37,6 +37,8 @@ interface Props {
   onShowPane?: () => void;
   /** A card's Answer: docks the thread's question where the box is. */
   onAnswer?: (slot: string) => void;
+  /** The thread open in the panel beside the chat: what it asks is asked there, not a second time here. */
+  openSlot?: string | null;
   /** The chat's checklist: it sits on the line's row, so the box has it only when there is no line. */
   todos?: AgentTodo[];
 }
@@ -47,7 +49,7 @@ interface Props {
  * threads, in the side pane on a coordinator and upward over the box elsewhere. A thread has the way back to the chat that
  * started it instead. With nothing to say, nothing sits there.
  */
-export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onRetryAccount, onShowPane, onAnswer, todos = [] }: Props) {
+export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onRetryAccount, onShowPane, onAnswer, openSlot, todos = [] }: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [resolvedOpen, setResolvedOpen] = useState(false);
@@ -62,7 +64,7 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
   const answer = onAnswer ?? (() => {});
   // A merge still to answer is a card; one answered (merged, "not yet") stays a quiet line with its own button.
   const settled = proposals.filter((p) => p.status !== "open");
-  const cards = askCardsOf(view, proposals.filter((p) => p.status === "open"));
+  const cards = askCardsOf(view, proposals.filter((p) => p.status === "open")).filter((c) => c.slot !== openSlot || c.kind === "merge");
 
   if (parent) {
     const own = proposals.filter((p) => p.status === "open").map((p) => mergeAskOf(p));

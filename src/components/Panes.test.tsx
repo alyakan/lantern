@@ -7,10 +7,11 @@ import { initialState, type ChatItem, type State } from "../store";
 import { ChatView } from "./ChatView";
 import { MessageInput } from "./MessageInput";
 import { ALLOW_ARRIVE_MS, PermissionCard } from "./PermissionCard";
+import { StepsView } from "./StepsView";
 
 // Two live chats in one window: the chat column and a thread open in the side panel. Whatever the window hears (a chord, a
 // digit, Escape, ⌘., a dropped file) is for one of them only: the one with the keyboard.
-vi.mock("../api", () => ({ api: {} }));
+vi.mock("../api", () => ({ api: { userName: () => Promise.resolve("Ada Lovelace"), changeSummary: () => Promise.resolve([]) } }));
 vi.mock("../lib/drop", async (actual) => ({ ...(await actual<typeof import("../lib/drop")>()), onFileDrop: vi.fn(() => () => {}) }));
 
 const bash = (id: string) => ({ type: "permission" as const, id, toolName: "Bash", input: { command: "npm test" }, decision: null });
@@ -163,5 +164,27 @@ describe("files dropped with two boxes", () => {
     expect(areas().map((a) => a.value)).toEqual(["/Users/r/plan.pdf ", "/Users/r/plan.pdf "]);
     // @ts-expect-error jsdom has none of its own.
     delete document.elementFromPoint;
+  });
+});
+
+describe("a deck of cards in the chat beside an open thread", () => {
+  const deck = "# Plan deck — Reconnect\n## Card 1 — Socket keeps its pairing\nReopening a socket reuses the pairing.\n### Why\nA fresh pairing would mean scanning the code again.";
+  const state: State = { ...initialState, status: "idle", folder: "/p", mode: "steps", items: [{ type: "user", id: "u1", text: "Reconnect", turn: 0 }, { type: "assistant", id: "a1", text: deck }, { type: "turn", id: "t1", isError: false, stopped: false, result: null, durationMs: 1, denied: 0 }] as ChatItem[] };
+  const view = <StepsView state={state} onDecide={() => {}} onOpenFile={() => {}} onNext={() => {}} onSend={() => {}} flavour="build" onPickFlavour={() => {}} onPage={() => {}} />;
+
+  it("leaves its keys alone, and the thread's box its focus, while the thread has the keyboard", () => {
+    const { container, rerender } = render(<Two main={null} side={box()} />);
+    const side = areas()[0];
+    act(() => side.focus());
+    rerender(<Two main={view} side={box()} />);
+    // Dealing the deck takes the keys from the chat's own empty box, not from the thread's.
+    expect(document.activeElement).toBe(side);
+    blur();
+    fireEvent.pointerDown(document.querySelector('[data-pane="side"]')!);
+    fireEvent.keyDown(document.body, { key: " " });
+    expect(container.textContent).not.toContain("A fresh pairing would mean scanning the code again.");
+    fireEvent.pointerDown(document.querySelector('[data-pane="main"]')!);
+    fireEvent.keyDown(document.body, { key: " " });
+    expect(container.textContent).toContain("A fresh pairing would mean scanning the code again.");
   });
 });

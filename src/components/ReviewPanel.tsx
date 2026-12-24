@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { BranchReview, ChangeScope, CommitInfo } from "../api";
 import { relativeTime } from "../lib/time";
 import { useAction } from "../lib/actions";
@@ -134,10 +134,12 @@ interface Props {
   findings?: PageFindings | null;
   /**
    * On a project's coordinator: the pane opens on its Threads (grouped as Claude's projects group them) and Suggested tabs,
-   * with Changes and Pull requests after them. `docked`: the thread whose question waits in the coordinator's box; `openKey`
+   * with Changes and Pull requests after them. `openKey`
    * changes to bring Threads up (the threads line over the box was clicked).
    */
-  coordinator?: { lead: string; view: ThreadsView | null; suggestions: ThreadSuggestion[]; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void; openKey?: number };
+  coordinator?: { lead: string; view: ThreadsView | null; suggestions: ThreadSuggestion[]; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void; openKey?: number; /** The thread open in place of the list. */ thread?: ReactNode; /** A chat that isn't a coordinator: it keeps its own tabs and has no Suggested one. */ lite?: boolean };
+  /** The panel over the whole window, and the button that puts it there. */
+  wide?: { on: boolean; toggle: () => void };
   selected: string | null;
   follow: boolean;
   refreshKey: number;
@@ -251,7 +253,7 @@ export function ReviewPanel(props: Props) {
   const revertOff = scopeRevert === "unknown" ? "This step's changes aren't known: the chat was reopened after it." : (rv?.blocked ?? null);
   const fileRevert = rv && scopeRevert !== null ? { off: revertOff, onFile: (file: ChangedFile) => scopeRevert !== "unknown" && setReverting({ title: `Revert ${basename(relativeTo(file.path, props.folder))}?`, files: [file], request: scopeRevert }) } : undefined;
   // The strip: the pinned tabs, then the open one if it isn't pinned, so you always see where you are.
-  const base = coord ? COORD_STRIP : pinned;
+  const base = coord && !coord.lite ? COORD_STRIP : pinned;
   const strip = base.includes(tab) ? base : [...base, tab];
   // The tab whose panel shows: none of these while a coordinator's own tab is open.
   const shownTab: Tab | null = coordTab ? null : tab;
@@ -262,7 +264,7 @@ export function ReviewPanel(props: Props) {
   const coordTabs = coord
     ? [
         { id: "threads" as const, label: "Threads", count: waiting, title: "This project's threads, by what they need" },
-        { id: "suggested" as const, label: "Suggested", count: coord.suggestions.length, title: "Threads the coordinator suggests: nothing runs until you start one" },
+        ...(coord.lite ? [] : [{ id: "suggested" as const, label: "Suggested", count: coord.suggestions.length, title: "Threads the coordinator suggests: nothing runs until you start one" }]),
       ]
     : [];
   // ⌘1 to ⌘9 open the strip's tabs in order, each named for its tab in the palette, and the panel with them when it is put
@@ -313,15 +315,24 @@ export function ReviewPanel(props: Props) {
               </button>
             ))}
           </div>
-          <PaneTabsMenu
-            pinned={pinned}
-            onPinned={setPinned}
-            current={tab}
-            badges={badges}
-            onOpen={setTab}
-            away={away}
-            extra={coordTabs.filter((t) => away.has(t.id)).map((t) => ({ id: t.id, label: t.label, badge: t.count > 0 ? `${t.count}` : null, onOpen: () => setCoordTab(t.id) }))}
-          />
+          <span className="pane-head-end">
+            {props.wide && (
+              <button type="button" className="pane-more pane-wide" aria-label={props.wide.on ? "Show the chat again" : "Full width"} aria-pressed={props.wide.on} title={props.wide.on ? "Show the chat again" : "Full width"} onClick={props.wide.toggle}>
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d={props.wide.on ? "M10.5 1.5 7 5m0-3v3h3M1.5 10.5 5 7m-3 0h3v3" : "M7.5 1.5h3v3m0-3L7 5M4.5 10.5h-3v-3m0 3L5 7"} fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
+            <PaneTabsMenu
+              pinned={pinned}
+              onPinned={setPinned}
+              current={tab}
+              badges={badges}
+              onOpen={setTab}
+              away={away}
+              extra={coordTabs.filter((t) => away.has(t.id)).map((t) => ({ id: t.id, label: t.label, badge: t.count > 0 ? `${t.count}` : null, onOpen: () => setCoordTab(t.id) }))}
+            />
+          </span>
         </div>
         {shownTab === "changes" && (props.onScope || props.worktrees || props.worktree || ((props.onShip || (allRevert && rv)) && count > 0)) && (
           <div className="pane-toolbar" role="group" aria-label="Changes controls">
@@ -375,7 +386,7 @@ export function ReviewPanel(props: Props) {
       )}
       {coord && coordTab === "threads" && (
         <div className="tab-body" role="tabpanel" aria-labelledby="review-threads-tab">
-          <ThreadsTab lead={coord.lead} view={coord.view} docked={coord.docked} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} onAnswer={coord.onAnswer} />
+          {coord.thread ?? <ThreadsTab lead={coord.lead} view={coord.view} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} onAnswer={coord.onAnswer} />}
         </div>
       )}
       {coord && coordTab === "suggested" && (

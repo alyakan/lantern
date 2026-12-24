@@ -437,8 +437,9 @@ describe("restoring a chat with threads at launch", () => {
     fireEvent.click(await threadsLine());
     expect(await screen.findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Login form/ }));
-    await screen.findByRole("button", { name: /^Back to (?!the previous chat)/ });
-    expect(await screen.findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
+    // The thread opens beside the chat, with a chip of its own.
+    const pane = await waitFor(() => document.querySelector<HTMLElement>('[data-pane="side"]') ?? Promise.reject(new Error("no pane")));
+    expect(await within(pane).findByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
     // Still saved under both sessions for the next restart.
     expect(JSON.parse(localStorage.getItem("settings.modeBySession") ?? "{}")).toMatchObject({ bbbb22: "auto", aaaa11: "auto" });
   });

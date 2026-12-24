@@ -13,6 +13,8 @@ interface Props {
   right: ReactNode;
   ratio: number;
   collapsed: boolean;
+  /** The side pane over the whole window; the left one stays laid out behind it, so it comes back where it was. */
+  wide?: boolean;
   /** What the pane belongs to (a project): when this changes along with `collapsed`, the pane is shown or hidden at once, not slid. */
   scope?: string;
   onRatio: (ratio: number) => void;
@@ -25,7 +27,7 @@ const nextFrame = (fn: () => void) => requestAnimationFrame(() => requestAnimati
 
 // Collapsing slides the review pane out: its outer wrapper animates its width while the pane inside keeps
 // its size, so the diff is clipped rather than squeezed and re-laid-out on every frame.
-export function SplitPane({ left, right, ratio, collapsed, scope, onRatio }: Props) {
+export function SplitPane({ left, right, ratio, collapsed, wide = false, scope, onRatio }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const side = useRef<HTMLDivElement>(null);
   const leftPane = useRef<HTMLDivElement>(null);
@@ -120,7 +122,7 @@ export function SplitPane({ left, right, ratio, collapsed, scope, onRatio }: Pro
   };
 
   return (
-    <div ref={root} className={`split${dragging ? " dragging" : ""}`}>
+    <div ref={root} className={`split${dragging ? " dragging" : ""}${wide && phase === "open" ? " wide" : ""}`}>
       <div ref={leftPane} className={`split-left${phase === "open" ? "" : " fill"}`} style={phase === "open" ? { flexBasis: `${ratio * 100}%` } : undefined}>
         {left}
       </div>

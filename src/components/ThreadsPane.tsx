@@ -35,7 +35,7 @@ interface RowProps {
  * button (Answer, Merge) where the age would be, and the rest is in the row's menu. The chat's two thread settings sit
  * at the foot.
  */
-export function ThreadsTab({ lead, view, docked, onOpen, onResolve, onRetryAccount, onAnswer }: { lead: string; view: ThreadsView | null; docked: string | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void }) {
+export function ThreadsTab({ lead, view, onOpen, onResolve, onRetryAccount, onAnswer }: { lead: string; view: ThreadsView | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void }) {
   const [resolvedOpen, setResolvedOpen] = useState(false);
   // Where each row was last drawn, to tell which one has changed group.
   const places = useRef(new Map<string, { group: ThreadGroupKey; moved: boolean }>());
@@ -82,7 +82,7 @@ export function ThreadsTab({ lead, view, docked, onOpen, onResolve, onRetryAccou
           onResolve,
           onRetryAccount,
         };
-        return key === "ready" && r.proposal ? <ReadyRow key={r.slot} {...props} proposal={r.proposal} /> : <ThreadListRow key={r.slot} {...props} docked={docked === r.slot} onAnswer={onAnswer} />;
+        return key === "ready" && r.proposal ? <ReadyRow key={r.slot} {...props} proposal={r.proposal} /> : <ThreadListRow key={r.slot} {...props} onAnswer={onAnswer} />;
       })}
     </ul>
   );
@@ -121,10 +121,9 @@ export function ThreadsTab({ lead, view, docked, onOpen, onResolve, onRetryAccou
 }
 
 /** A row's one line under its name, and whether it is lit (waiting in your box) or red (it failed). */
-function lineOf(row: ThreadRow, group: ThreadGroupKey, docked: boolean): { text: string; tone?: "lit" | "bad" } {
+function lineOf(row: ThreadRow, group: ThreadGroupKey): { text: string; tone?: "lit" | "bad" } {
   const said = row.said ?? "";
   if (group === "waiting") {
-    if (docked) return { text: "Its question is in your box", tone: "lit" };
     return { text: plainWords(row.asks ?? "") || (row.askKind === "question" ? "Has a question for you" : "Needs you") };
   }
   if (group === "working") {
@@ -145,17 +144,17 @@ function glyphOf(row: ThreadRow, group: ThreadGroupKey) {
 }
 
 /** A thread waiting, working, idle or resolved. */
-function ThreadListRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetryAccount, docked, onAnswer }: RowProps & { docked: boolean; onAnswer?: (slot: string) => void }) {
+function ThreadListRow({ row, group, now, moved, onSettled, onOpen, onResolve, onRetryAccount, onAnswer }: RowProps & { onAnswer?: (slot: string) => void }) {
   const open = () => onOpen(row.slot);
   // Which account a thread is on takes the line of a row with nothing else to say; any state keeps it, the account under it.
   const accountIsLine = !!row.account && (group === "idle" || group === "resolved") && row.status !== "failed" && row.dot !== "parked";
-  const line = accountIsLine ? null : lineOf(row, group, docked);
+  const line = accountIsLine ? null : lineOf(row, group);
   const menu: AgentMenuItem[] = [{ key: "open", label: "Open", run: open }];
   if (group === "idle") menu.push({ key: "resolve", label: "Resolve", title: `Done with it: fold it away under Resolved. ${RESOLVED_LINE}`, run: () => onResolve(row.slot, true) });
   if (group === "resolved") menu.push({ key: "reopen", label: "Reopen", run: () => onResolve(row.slot, false) });
   // A question is answered in this chat's box; anything else it asks is answered in its own chat.
   const answer = () => (row.askKind === "question" && onAnswer ? onAnswer(row.slot) : open());
-  const asks = group === "waiting" && !docked;
+  const asks = group === "waiting";
   return (
     <Row
       name={row.name}
@@ -178,6 +177,28 @@ function ThreadListRow({ row, group, now, moved, onSettled, onOpen, onResolve, o
       onSettled={onSettled}
     />
   );
+}
+
+/**
+ * One thread's row and state, for the header of the thread open in the panel: its mark as the list draws it, and a word for
+ * where it is. A thread the list no longer has says what its chat says.
+ */
+export function threadState(view: ThreadsView | null, slot: string, own: { status: string }) {
+  for (const g of view?.groups ?? []) {
+    const row = g.rows.find((r) => r.slot === slot);
+    if (!row) continue;
+    const word =
+      g.key === "waiting" ? (row.askKind === "question" ? "Asks you something" : "Needs you")
+      : g.key === "ready" ? "Ready to merge"
+      : g.key === "resolved" ? "Resolved"
+      : g.key === "working" ? (row.status === "starting" ? "Starting" : "Working")
+      : row.status === "failed" ? "Stopped on an error"
+      : row.dot === "parked" ? "Waiting on a background job"
+      : row.status === "ended" ? "Stopped"
+      : "Idle";
+    return { row, group: g.key, word, mark: glyphOf(row, g.key) };
+  }
+  return { row: null, group: null, word: own.status === "ended" ? "Stopped" : "", mark: null };
 }
 
 /** A branch waiting on the user's merge: what it adds, and Merge (the same test checks as the merge card). */
