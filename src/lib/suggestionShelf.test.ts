@@ -60,7 +60,7 @@ describe("the rows of the suggested threads", () => {
   it("puts a refused row back where it was, though the Mac lists it first again", () => {
     let shelf = press(shelfOf([a, b, c]), "s2", "start");
     shelf = listed(shelf, [a, c]);
-    shelf = refused(shelf, "s2");
+    shelf = refused(shelf, "s2", "No room");
     shelf = listed(shelf, [b, a, c]);
     expect(seen(shelf)).toEqual(["s1:resting", "s2:resting", "s3:resting"]);
     expect(shelf.rows[1].choice).toBeNull();
@@ -75,7 +75,7 @@ describe("the rows of the suggested threads", () => {
   });
 
   it("lets a refused row go after a while when the list never has it again", () => {
-    const shelf = refused(listed(press(shelfOf([a]), "s1", "start"), []), "s1");
+    const shelf = refused(listed(press(shelfOf([a]), "s1", "start"), []), "s1", "No room");
     expect(seen(shelf)).toEqual(["s1:resting"]);
     expect(seen(lapse(shelf, "s1", []))).toEqual(["s1:leaving"]);
     expect(seen(lapse(shelf, "s1", [a]))).toEqual(["s1:resting"]);
@@ -85,5 +85,14 @@ describe("the rows of the suggested threads", () => {
     const shelf = remove(listed(listed(shelfOf([]), [a]), []), "s1");
     expect(shelf.rows).toEqual([]);
     expect(shelf.cardArrived).toBe(false);
+  });
+
+  it("keeps a refusal only while its row is there, and only until the next press", () => {
+    const shelf = refused(press(shelfOf([a, b]), "s1", "start"), "s1", "No room");
+    expect(shelf.refusal?.why).toBe("No room");
+    expect(listed(shelf, [a, b]).refusal?.why).toBe("No room");
+    // Answered somewhere else: the reason goes with the row, though the row is still folding away.
+    expect(listed(shelf, [b]).refusal).toBeNull();
+    expect(press(shelf, "s2", "dismiss").refusal).toBeNull();
   });
 });

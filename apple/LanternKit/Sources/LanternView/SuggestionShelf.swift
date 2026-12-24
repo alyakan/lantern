@@ -13,19 +13,30 @@ public struct SuggestionShelf: Equatable, Sendable {
         public var id: String { suggestion.id }
     }
 
-    public private(set) var rows: [Row]
+    public private(set) var rows: [Row] {
+        didSet {
+            if let refusedID, !rows.contains(where: { $0.id == refusedID }) { (problem, self.refusedID) = (nil, nil) }
+        }
+    }
+    /// What the Mac said to the last Start or Dismiss it refused. It goes with that row, or at the next press.
+    public private(set) var problem: String?
+    private var refusedID: String?
+    /// The ids of the Mac's list as it last was.
+    private var onList: Set<String>
     /// Answered here: not drawn again while the list still carries them.
     private var gone: Set<String> = []
 
     public init(_ list: [SuggestedThread] = []) {
         rows = list.map { Row(suggestion: $0) }
+        onList = Set(list.map(\.id))
     }
 
     /// The Mac's list changed.
     public mutating func listed(_ list: [SuggestedThread]) {
         let now = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // An id the list has dropped is forgotten: the Mac numbers from 1 again when it restarts.
-        gone.formIntersection(now.keys)
+        onList = Set(now.keys)
+        gone.formIntersection(onList)
         rows = rows.compactMap { row in
             var row = row
             if let s = now[row.id] {
@@ -44,19 +55,22 @@ public struct SuggestionShelf: Equatable, Sendable {
         guard !rows.contains(where: { $0.phase == .pressed }), let i = index(id, .resting) else { return false }
         rows[i].phase = .pressed
         rows[i].choice = choice
+        (problem, refusedID) = (nil, nil)
         return true
     }
 
     /// The Mac said yes: a start shows its tick, a dismissal just goes.
     public mutating func answered(_ id: String) {
         guard let i = index(id, .pressed) else { return }
-        gone.insert(id)
+        // Only while the list still has it: one it has already dropped may come back as another suggestion's id.
+        if onList.contains(id) { gone.insert(id) }
         if rows[i].choice == .start { rows[i].phase = .started } else { rows.remove(at: i) }
     }
 
     /// The Mac said no: the row is as it was.
-    public mutating func refused(_ id: String) {
+    public mutating func refused(_ id: String, _ why: String? = nil) {
         guard let i = index(id, .pressed) else { return }
+        (problem, refusedID) = (why, id)
         rows[i].phase = .resting
         rows[i].choice = nil
     }

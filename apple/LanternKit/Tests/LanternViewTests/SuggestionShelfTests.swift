@@ -74,6 +74,47 @@ struct SuggestionShelfTests {
         #expect(seen(shelf) == [])
     }
 
+    @Test func showsANewSuggestionUnderAnIdAnsweredAfterTheListDroppedIt() {
+        var shelf = SuggestionShelf([a, b])
+        _ = shelf.press("s1", .start)
+        shelf.listed([b])
+        shelf.answered("s1")
+        shelf.finish("s1")
+        // The Mac restarted and counts from 1 again: this s1 is another suggestion.
+        shelf.listed([b, a])
+        #expect(seen(shelf) == ["s2:resting", "s1:resting"])
+    }
+
+    @Test func keepsARefusalOnlyWhileItsRowIsThere() {
+        var shelf = SuggestionShelf([a, b])
+        _ = shelf.press("s1", .start)
+        shelf.refused("s1", "No room")
+        #expect(shelf.problem == "No room")
+        shelf.listed([a, b])
+        #expect(shelf.problem == "No room")
+        // Answered somewhere else: the reason goes with the row.
+        shelf.listed([b])
+        #expect(shelf.problem == nil)
+    }
+
+    @Test func dropsARefusalWhoseRowLapses() {
+        var shelf = SuggestionShelf([a])
+        _ = shelf.press("s1", .start)
+        shelf.listed([])
+        shelf.refused("s1", "No room")
+        shelf.lapse("s1", [])
+        shelf.listed([b])
+        #expect(shelf.problem == nil)
+    }
+
+    @Test func clearsARefusalAtTheNextPress() {
+        var shelf = SuggestionShelf([a, b])
+        _ = shelf.press("s1", .start)
+        shelf.refused("s1", "No room")
+        _ = shelf.press("s2", .dismiss)
+        #expect(shelf.problem == nil)
+    }
+
     @Test func addsWhatArrivesAtTheEnd() {
         var shelf = SuggestionShelf()
         shelf.listed([a])

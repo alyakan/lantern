@@ -159,6 +159,37 @@ describe("a start the Mac refuses", () => {
   });
 });
 
+describe("an old refusal, once its row has gone", () => {
+  /** Flaky test refused, then dropped from the Mac's list: its row folds away. */
+  async function refusedAndDropped() {
+    const mac = reply();
+    vi.mocked(api.startSuggested).mockReturnValue(mac.promise);
+    const bar = mount([flaky]);
+    fireEvent.click(startOf("Flaky test"));
+    await mac.no("No room for another thread.");
+    bar.move((c) => suggest(c, []));
+    await wait(4000);
+    return bar;
+  }
+
+  it("is not shown on the next suggestion", async () => {
+    const bar = await refusedAndDropped();
+    await wait(400);
+    expect(card()).toBeNull();
+    bar.move((c) => suggest(c, [docs]));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(card()).not.toHaveTextContent("No room for another thread.");
+  });
+
+  it("is not shown on one that arrives while the refused row is still folding", async () => {
+    const bar = await refusedAndDropped();
+    bar.move((c) => suggest(c, [docs]));
+    await wait(400);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(card()).not.toHaveTextContent("No room for another thread.");
+  });
+});
+
 describe("what comes in, and where the keyboard goes", () => {
   it("does not animate what the chat was opened with, only what arrives", () => {
     const bar = mount([flaky]);

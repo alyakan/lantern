@@ -348,6 +348,19 @@ describe("a coordinator's Suggested tab", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("No room for another thread.");
   });
 
+  it("does not show an old refusal on the next suggestion", async () => {
+    vi.mocked(api.startSuggested).mockRejectedValueOnce("No room for another thread.");
+    const { rerender } = render(<SuggestedTab lead="lead" suggestions={[suggestion]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await screen.findByRole("alert");
+    // Answered somewhere else: the row folds away.
+    rerender(<SuggestedTab lead="lead" suggestions={[]} />);
+    expect(await screen.findByText("Nothing suggested", {}, { timeout: 2000 })).toBeInTheDocument();
+    rerender(<SuggestedTab lead="lead" suggestions={[{ id: "s2", name: "Docs sweep", why: "Three links are dead.", brief: "" }]} />);
+    expect(screen.getByText("Docs sweep")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says when there is nothing suggested", () => {
     render(<SuggestedTab lead="lead" suggestions={[]} />);
     expect(screen.getByText("Nothing suggested")).toBeInTheDocument();

@@ -15,7 +15,6 @@ struct SuggestedCard: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceSetting
     @State private var own: SuggestionShelf?
-    @State private var problem: String?
     @AccessibilityFocusState private var focus: String?
 
     /// Past this many the rest wait: starting or dismissing one brings the next up.
@@ -131,7 +130,7 @@ struct SuggestedCard: View {
     }
 
     @ViewBuilder private var refusal: some View {
-        if let problem {
+        if let problem = kept.wrappedValue?.problem {
             Label(problem, systemImage: "exclamationmark.triangle.fill")
                 .font(.lantern(.footnote))
                 .foregroundStyle(theme.del)
@@ -214,8 +213,7 @@ struct SuggestedCard: View {
         var next = kept.wrappedValue ?? SuggestionShelf(suggestionsOf(model.sync.state.chats, lead: slot))
         guard next.press(id, choice) else { return }
         // The last refusal's line closes rather than blinking out.
-        withAnimation(motion) { problem = nil }
-        kept.wrappedValue = next
+        withAnimation(motion) { kept.wrappedValue = next }
         Task {
             do {
                 try await ask(id, choice)
@@ -227,10 +225,7 @@ struct SuggestedCard: View {
                 handOnFocus(from: id, leaving: true)
                 withAnimation(motion) { kept.wrappedValue?.finish(id) }
             } catch {
-                withAnimation(motion) {
-                    kept.wrappedValue?.refused(id)
-                    problem = error.localizedDescription
-                }
+                withAnimation(motion) { kept.wrappedValue?.refused(id, error.localizedDescription) }
                 // A refused one the Mac never lists again was answered there.
                 try? await Task.sleep(for: .seconds(4))
                 withAnimation(motion) { kept.wrappedValue?.lapse(id, suggestionsOf(model.sync.state.chats, lead: slot)) }

@@ -16,10 +16,10 @@ const LAPSE_MS = 4000;
  * Dismiss go through `act`. `root` goes on an element round the rows that outlives them, to keep the keyboard among them.
  */
 export function useSuggestionShelf(lead: string, suggestions: ThreadSuggestion[]) {
-  const [state, setState] = useState<{ lead: string; shelf: Shelf; problem: string | null }>(() => ({ lead, shelf: shelfOf(suggestions), problem: null }));
+  const [state, setState] = useState<{ lead: string; shelf: Shelf }>(() => ({ lead, shelf: shelfOf(suggestions) }));
   // Another chat's: what it has is just there, with nothing leaving or arriving.
   const stale = state.lead !== lead;
-  if (stale) setState({ lead, shelf: shelfOf(suggestions), problem: null });
+  if (stale) setState({ lead, shelf: shelfOf(suggestions) });
   const shelf = stale ? shelfOf(suggestions) : state.shelf;
 
   const source = useRef(suggestions);
@@ -28,7 +28,7 @@ export function useSuggestionShelf(lead: string, suggestions: ThreadSuggestion[]
   const timers = useRef(new Map<string, number>());
   const root = useRef<HTMLElement | null>(null);
 
-  const update = useCallback((of: string, to: (s: Shelf) => Shelf, problem?: string | null) => setState((st) => (st.lead === of ? { lead: of, shelf: to(st.shelf), problem: problem === undefined ? st.problem : problem } : st)), []);
+  const update = useCallback((of: string, to: (s: Shelf) => Shelf) => setState((st) => (st.lead === of ? { lead: of, shelf: to(st.shelf) } : st)), []);
 
   // Before the frame is drawn, so no frame shows the list the rows haven't heard of.
   const key = suggestions.map((s) => `${s.id}\u0000${s.name}\u0000${s.why}`).join("\u0001");
@@ -72,7 +72,7 @@ export function useSuggestionShelf(lead: string, suggestions: ThreadSuggestion[]
   const act = (id: string, choice: Choice) => {
     if (asking.current || shelf.rows.find((r) => r.suggestion.id === id)?.phase !== "resting") return;
     asking.current = true;
-    update(lead, (s) => press(s, id, choice), null);
+    update(lead, (s) => press(s, id, choice));
     const run = choice === "start" ? api.startSuggested(lead, id) : api.dismissSuggested(lead, id);
     run.then(
       () => {
@@ -82,7 +82,8 @@ export function useSuggestionShelf(lead: string, suggestions: ThreadSuggestion[]
       },
       (e) => {
         asking.current = false;
-        update(lead, (s) => refused(s, id), typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.");
+        const why = typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.";
+        update(lead, (s) => refused(s, id, why));
         timers.current.set(`${lead}:${id}:lapse`, window.setTimeout(() => update(lead, (s) => lapse(s, id, source.current)), LAPSE_MS));
       },
     );
@@ -91,7 +92,7 @@ export function useSuggestionShelf(lead: string, suggestions: ThreadSuggestion[]
   return {
     rows: shelf.rows,
     cardArrived: shelf.cardArrived,
-    problem: stale ? null : state.problem,
+    problem: shelf.refusal?.why ?? null,
     busy: shelf.rows.some((r) => r.phase === "pressed"),
     act,
     root: useCallback((el: HTMLElement | null) => void (root.current = el), []),
