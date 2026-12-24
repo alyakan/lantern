@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { CONTINUE_TEXT } from "./lib/pendingSwitch";
 
@@ -10,6 +10,9 @@ configure({ asyncUtilTimeout: 20_000 });
 
 // The editor isn't needed here, and doesn't load in jsdom.
 vi.mock("./monaco", () => ({ LIGHT_THEME: "lantern-light", DARK_THEME: "lantern-dark" }));
+// jsdom can't draw, so a pasted picture is "shrunk" to this one.
+const SHOT = { media_type: "image/png", data: "iVBORw0KGgo=" };
+vi.mock("./lib/images", async (actual) => ({ ...(await actual<typeof import("./lib/images")>()), shrinkImage: async () => ({ media_type: "image/png", data: "iVBORw0KGgo=" }) }));
 vi.mock("@monaco-editor/react", () => ({ default: () => null, DiffEditor: () => null, loader: { config: () => {} } }));
 
 const FOLDER = "/Users/you/projects/acme-api";
@@ -44,6 +47,16 @@ function type(text: string) {
   fireEvent.keyDown(box(), { key: "Enter" });
 }
 
+/** `text` typed, a screenshot pasted after it, and sent. */
+async function typeWithPicture(text: string) {
+  fireEvent.change(box(), { target: { value: `${text} ` } });
+  const file = new File(["png"], "image.png", { type: "image/png" });
+  await act(async () => {
+    fireEvent.paste(box(), { clipboardData: { files: [file], getData: () => "" } });
+  });
+  fireEvent.keyDown(box(), { key: "Enter" });
+}
+
 /** A turn that works until it is stopped. */
 async function startWorking(calls: Call[]) {
   await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
@@ -70,6 +83,256 @@ beforeEach(() => {
 });
 
 describe("sending from the Mac while Claude works", () => {
+  it("draws a sent picture under an id the Mac sends it with, without reading it back", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    await typeWithPicture("what is this");
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(1));
+    const record = (of(calls, "send_message")[0][1] as { record?: string }).record;
+    expect(record).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(within(chat()).getByRole("button", { name: "Open picture 1 of 1" })).toBeTruthy();
+    expect(of(calls, "message_pictures")).toHaveLength(0);
+  });
+
+  it("keeps a dropped picture in its own chat when the user moves on before it's read", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    let give!: (files: unknown[]) => void;
+    internals.invoke = (cmd, args, options) => (cmd === "take_dropped_pictures" ? new Promise((resolve) => (give = resolve)) : answer(cmd, args, options));
+    type("first chat");
+    await waitFor(() => expect(sent(calls)).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
+    await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 });
+    fireEvent.change(box(), { target: { value: "about this" } });
+    const drop = (window as unknown as { mockDropFiles: (files: unknown[]) => Promise<void> }).mockDropFiles;
+    await act(async () => void (await drop([{ path: "/Users/you/a.png", name: "a.png" }])));
+    await waitFor(() => expect(give).toBeTypeOf("function"));
+    fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+    await waitFor(() => expect(box()).toHaveValue(""));
+    // Back again before it's read, and typing on: the late picture mustn't undo that.
+    const first = () => fireEvent.click(screen.getByRole("button", { name: /^Retry transient fetch errors/ }));
+    first();
+    await waitFor(() => expect(box()).toHaveValue("about this"));
+    fireEvent.change(box(), { target: { value: "about this, and the rest" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(sent(calls)).toHaveLength(1);
+    await act(async () => give([{ path: "/Users/you/a.png", name: "a.png", kind: "picture", media_type: "image/png", data: "iVBORw0KGgo=" }]));
+    expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
+    expect(box()).toHaveValue("about this, and the rest");
+    // A new chat gets none of it.
+    fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+    await waitFor(() => expect(box()).toHaveValue(""));
+    expect(screen.queryByRole("button", { name: "Open picture 1" })).toBeNull();
+  });
+
+  it("gives a dropped picture read while another chat is open to the chat it was dropped on", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    let give!: (files: unknown[]) => void;
+    internals.invoke = (cmd, args, options) => (cmd === "take_dropped_pictures" ? new Promise((resolve) => (give = resolve)) : answer(cmd, args, options));
+    type("first chat");
+    await waitFor(() => expect(sent(calls)).toHaveLength(1));
+    fireEvent.change(box(), { target: { value: "about this" } });
+    const drop = (window as unknown as { mockDropFiles: (files: unknown[]) => Promise<void> }).mockDropFiles;
+    await act(async () => void (await drop([{ path: "/Users/you/a.png", name: "a.png" }])));
+    await waitFor(() => expect(give).toBeTypeOf("function"));
+    fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+    await waitFor(() => expect(box()).toHaveValue(""));
+    await act(async () => give([{ path: "/Users/you/a.png", name: "a.png", kind: "picture", media_type: "image/png", data: "iVBORw0KGgo=" }]));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByRole("button", { name: "Open picture 1" })).toBeNull();
+    expect(box()).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+    expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
+    expect(box()).toHaveValue("about this");
+  });
+
+  /** Holds the Mac's look at the next drop until `give`; `drop` drops a file on the window. */
+  function heldDrop() {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    let resolve: ((files: unknown[]) => void) | undefined;
+    internals.invoke = (cmd, args, options) => (cmd === "take_dropped_pictures" ? new Promise((done) => (resolve = done)) : answer(cmd, args, options));
+    const drop = async (name: string) => {
+      await act(async () => void (await (window as unknown as { mockDropFiles: (files: unknown[]) => Promise<void> }).mockDropFiles([{ path: `/Users/you/${name}`, name }])));
+      await waitFor(() => expect(resolve).toBeTypeOf("function"));
+    };
+    const give = (files: object[]) => act(async () => resolve!(files));
+    return { drop, give };
+  }
+  const newChat = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "New chat in acme-api" }));
+    await waitFor(() => expect(box()).toHaveValue(""));
+  };
+  const previousChat = () => fireEvent.click(screen.getByRole("button", { name: "Back to the previous chat" }));
+
+  it("says in its own chat what a drop couldn't add, when it's read after the user moved on", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    type("first chat");
+    await waitFor(() => expect(sent(calls)).toHaveLength(1));
+    const { drop, give } = heldDrop();
+    await drop("broken.png");
+    await newChat();
+    await give([{ path: "/Users/you/broken.png", name: "broken.png", kind: "unreadable" }]);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByText("Couldn’t read broken.png.")).toBeNull();
+    previousChat();
+    expect(await screen.findByText("Couldn’t read broken.png.")).toBeTruthy();
+    // Said once: it doesn't come back after the next keystroke and another switch.
+    fireEvent.change(box(), { target: { value: "a" } });
+    await newChat();
+    previousChat();
+    await waitFor(() => expect(box()).toHaveValue("a"));
+    expect(screen.queryByText("Couldn’t read broken.png.")).toBeNull();
+  });
+
+  it("keeps an empty chat that is still reading a drop, so the picture isn't lost when the user moves on", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    type("first chat");
+    await waitFor(() => expect(sent(calls)).toHaveLength(1));
+    await newChat();
+    const { drop, give } = heldDrop();
+    await drop("a.png");
+    fireEvent.click(screen.getByRole("button", { name: /^first chat, / }));
+    await within(chat()).findByText("first chat");
+    await give([{ path: "/Users/you/a.png", name: "a.png", kind: "picture", media_type: "image/png", data: "iVBORw0KGgo=" }]);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    previousChat();
+    expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
+  });
+
+  it("says when a late drop had more pictures than the message still had room for", async () => {
+    const { give: read } = await slowRegenerate();
+    const { drop, give } = heldDrop();
+    await drop("a.png");
+    // A picture comes back to the box behind the drop's back: Edit, with the message's one.
+    fireEvent.click(within(chat()).getByRole("button", { name: "Edit" }));
+    await read();
+    await waitFor(() => expect((box() as HTMLTextAreaElement).value).toContain("what is this"));
+    await newChat();
+    await give(["a", "b", "c", "d"].map((n) => ({ path: `/Users/you/${n}.png`, name: `${n}.png`, kind: "picture", media_type: "image/png", data: "iVBORw0KGgo=" })));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    previousChat();
+    expect(await screen.findByText("A message carries 4 pictures at most. The first 4 were added.")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Open picture \d+$/ })).toHaveLength(4);
+  });
+
+  it("sends a picture message's pictures again on Regenerate, under a new id", async () => {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    await typeWithPicture("what is this");
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(1));
+    // The mock's first turn asks before it edits.
+    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
+    fireEvent.click(await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 }));
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(2));
+    const [first, second] = of(calls, "send_message").map((c) => c[1] as { images?: unknown[]; record?: string; text: string });
+    expect(second.images).toEqual(first.images);
+    expect(second.text).toMatch(/what is this \[Image #\d+\]/);
+    expect(second.record).toBeTruthy();
+    expect(second.record).not.toBe(first.record);
+  });
+
+  /** A picture message answered and idle again, its pictures let go by the window: reading them back waits for `give`. */
+  async function slowRegenerate() {
+    const calls = await launch();
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+    await typeWithPicture("what is this");
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
+    const regenerate = await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 });
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    let resolve!: (pictures: unknown[]) => void;
+    internals.invoke = (cmd, args, options) => (cmd === "message_pictures" ? new Promise((done) => (resolve = done)) : answer(cmd, args, options));
+    (await import("./lib/sentPictures")).forgetSent();
+    const give = (pictures: unknown[] = [{ media_type: "image/png", data: "iVBORw0KGgo=" }]) => act(async () => resolve(pictures));
+    return { calls, regenerate, give };
+  }
+
+  it("sends once however often Regenerate is clicked while the pictures are being read", async () => {
+    const { calls, regenerate, give } = await slowRegenerate();
+    fireEvent.click(regenerate);
+    fireEvent.click(regenerate);
+    await give();
+    await waitFor(() => expect(of(calls, "send_message")).toHaveLength(2));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(of(calls, "send_message")).toHaveLength(2);
+  });
+
+  it("puts a message back in the box once however often Edit is clicked while its pictures are being read", async () => {
+    const { give } = await slowRegenerate();
+    const edit = within(chat()).getByRole("button", { name: "Edit" });
+    fireEvent.click(edit);
+    fireEvent.click(edit);
+    await give();
+    await waitFor(() => expect((box() as HTMLTextAreaElement).value).toContain("what is this"));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect((box() as HTMLTextAreaElement).value.match(/what is this/g)).toHaveLength(1);
+  });
+
+  it("doesn't send a Regenerate without a picture that can't be read back, and says so", async () => {
+    const { calls, regenerate } = await slowRegenerate();
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    internals.invoke = (cmd, args, options) => (cmd === "message_pictures" ? Promise.resolve([null]) : answer(cmd, args, options));
+    fireEvent.click(regenerate);
+    expect(await screen.findByText("Not sent again: its picture can't be read back.")).toBeTruthy();
+    expect(of(calls, "send_message")).toHaveLength(1);
+  });
+
+  it("puts the words back on Edit and says which pictures were left out", async () => {
+    const { give } = await slowRegenerate();
+    fireEvent.click(within(chat()).getByRole("button", { name: "Edit" }));
+    await give([null]);
+    await waitFor(() => expect((box() as HTMLTextAreaElement).value).toContain("what is this"));
+    expect(screen.getByText("Its picture couldn't be read back, so it was left out.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open picture 1" })).toBeNull();
+  });
+
+  it("doesn't send a Regenerate into a turn that started while its pictures were being read, and says so", async () => {
+    const { calls, regenerate, give } = await slowRegenerate();
+    fireEvent.click(regenerate);
+    type("keep going until done");
+    await waitFor(() => expect(sent(calls)).toHaveLength(2));
+    await give();
+    expect(await screen.findByText("Not sent again: the chat was busy by the time its pictures were read.")).toBeTruthy();
+    expect(sent(calls)).toEqual([expect.stringContaining("what is this"), "keep going until done"]);
+  });
+
+  /** `/clear`, and its conversation gone from the chat. */
+  async function cleared(calls: Call[]) {
+    type("/clear");
+    await waitFor(() => expect(sent(calls)).toContain("/clear"));
+    await waitFor(() => expect(document.querySelector(".chat")?.textContent ?? "").not.toContain("what is this"));
+    await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
+  }
+
+  it("doesn't send a Regenerate into another conversation when the chat was cleared while its pictures were read", async () => {
+    const { calls, regenerate, give } = await slowRegenerate();
+    fireEvent.click(regenerate);
+    await cleared(calls);
+    await give();
+    expect(await screen.findByText("Not sent again: this chat holds another conversation now.")).toBeTruthy();
+    expect(sent(calls)).toHaveLength(2);
+  });
+
+  it("doesn't put an Edit in another conversation's box when the chat was cleared while its pictures were read", async () => {
+    const { calls, give } = await slowRegenerate();
+    fireEvent.click(within(chat()).getByRole("button", { name: "Edit" }));
+    await cleared(calls);
+    await give();
+    expect(await screen.findByText("Not put back in the box: this chat holds another conversation now.")).toBeTruthy();
+    expect((box() as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByRole("button", { name: "Open picture 1" })).toBeNull();
+  });
+
   it("sends at once, draws it once, and Stop and send on its row has Claude take it up next", async () => {
     const calls = await launch();
     await startWorking(calls);
@@ -362,6 +625,89 @@ describe("sending from the Mac while Claude works", () => {
     await waitFor(() => expect(sends(calls)).toHaveLength(3));
     expect(sent(calls)[2]).toBe("/clear");
     expect(screen.queryByLabelText("Queued messages")).toBeNull();
+  });
+
+  const pictured = (calls: Call[]) => sends(calls).filter((a) => String(a.text).includes("like this"));
+
+  it("sends a picture at once while Claude works", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await typeWithPicture("like this");
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1));
+    expect(pictured(calls)[0].images).toEqual([SHOT]);
+  });
+
+  it("queues a picture with its message while a change of settings waits, and sends both when the turn ends", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await holdForSwitch();
+    await typeWithPicture("like this");
+    await screen.findByLabelText("Queued messages");
+    expect(pictured(calls)).toHaveLength(0);
+    await endTurn();
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1), { timeout: 20_000 });
+    expect(pictured(calls)[0].images).toEqual([SHOT]);
+  });
+
+  it("puts an unread picture message back in the box after a Stop, with its picture", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const calls = await launch();
+    await startWorking(calls);
+    await typeWithPicture("like this");
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1));
+    await fromClaude({ kind: "turn_stopping" });
+    await fromClaude({ kind: "session_ended", code: 143, stderr_tail: "" });
+    await waitFor(() => expect(of(calls, "restart_session")).toHaveLength(1));
+    await waitFor(() => expect(box()).toHaveValue("like this"));
+    expect(screen.getByRole("button", { name: "Open picture 1" })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 500));
+    expect(pictured(calls)).toHaveLength(1);
+    expect(screen.queryByText(/attach the picture again/)).toBeNull();
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(pictured(calls)).toHaveLength(2));
+    expect(pictured(calls)[1].images).toEqual([SHOT]);
+  });
+
+  it("sends an unread picture message again, once, after claude is restarted", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await typeWithPicture("like this");
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1));
+    await fromClaude({ kind: "session_ended", code: 1, stderr_tail: "" });
+    await screen.findByLabelText("Queued messages");
+    fireEvent.click(screen.getByRole("button", { name: "Restart chat" }));
+    await waitFor(() => expect(pictured(calls)).toHaveLength(2));
+    expect(pictured(calls)[1].images).toEqual([SHOT]);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(pictured(calls)).toHaveLength(2);
+  });
+
+  it("sends no waiting picture with words that only name its number", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await typeWithPicture("like this");
+    await waitFor(() => expect(pictured(calls)).toHaveLength(1));
+    type("what was [Image #1] again");
+    await waitFor(() => expect(sends(calls)).toHaveLength(3));
+    expect(sends(calls)[2].images).toBeUndefined();
+    expect(sends(calls)[2].text).toContain("what was (Image #1) again");
+  });
+
+  it("never lends a queued message's picture to another queued after it that only names its number", async () => {
+    const calls = await launch();
+    await startWorking(calls);
+    await holdForSwitch();
+    await typeWithPicture("like this");
+    type("look [Image #1]");
+    const rows = await screen.findByLabelText("Queued messages");
+    await waitFor(() => expect(within(rows).getAllByRole("button", { name: "Stop and send" })).toHaveLength(2));
+    fireEvent.click(within(rows).getAllByRole("button", { name: "Stop and send" })[1]);
+    await endTurn();
+    await waitFor(() => expect(sends(calls).length).toBeGreaterThan(1), { timeout: 20_000 });
+    const last = sends(calls)[sends(calls).length - 1];
+    expect(last.text).toContain("look (Image #1)");
+    expect(last.text).toContain("like this [Image #1]");
+    expect(last.images).toEqual([SHOT]);
   });
 
   // Last: the turn the flush starts runs on in the mock, into whatever test came after.

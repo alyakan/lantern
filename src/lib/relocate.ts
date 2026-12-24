@@ -58,6 +58,8 @@ export const NOT_FOLDER_KEYED = [
   "settings.providerBySession",
   // A thread's own model and effort, by its session.
   "settings.threadPrefsBySession",
+  // The thread open beside each chat, both by their session ids.
+  "ui.threadBesideBySession",
   // The Claude account a session ran on (set only for one that isn't on the default login).
   "settings.accountBySession",
   "settings.providerPrefs",

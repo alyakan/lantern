@@ -73,14 +73,17 @@ function Pre({ node, children, ...rest }: ComponentProps<"pre"> & { node?: HNode
   const className = Array.isArray(cls) ? cls.join(" ") : cls;
   const text = textOf(code);
   const named = languageName(className);
-  const step = !named || named === "text" ? parsePlanStep(text) : null;
+  // Code you sent is shown as the code you typed: no plan card, diagram or map made of it.
+  const typed = useContext(AsTyped);
+  const step = !typed && (!named || named === "text") ? parsePlanStep(text) : null;
   // A block with no language is coloured as what it looks like (a diff, JSON, shell, the message's own language).
   const hint = useContext(LanguageHint);
   const { id, label: lang } = blockLanguage(className, text, hint);
   // A mermaid block is drawn as a diagram once it can be; until then (and if it can't) it's the code.
-  const diagram = useDiagram(named?.toLowerCase() === "mermaid" ? text : "");
-  const map = named?.toLowerCase() === "architecture";
-  const highlighted = useHighlight(step || id === "diff" || map || named?.toLowerCase() === "mermaid" ? "" : text, id);
+  const mermaid = !typed && named?.toLowerCase() === "mermaid";
+  const diagram = useDiagram(mermaid ? text : "");
+  const map = !typed && named?.toLowerCase() === "architecture";
+  const highlighted = useHighlight(step || id === "diff" || map || mermaid ? "" : text, id);
   if (step) return <PlanStepCard step={step} />;
   if (map) return <ArchitectureBlock text={text} />;
   const size = diagram.svg ? svgSize(diagram.svg) : null;
@@ -227,24 +230,28 @@ const LanguageHint = createContext<string | null>(null);
  * points at a server it wants data sent to. Markdown drawn inside markdown (a plan step's fields) follows the text around it.
  */
 const ImagesAllowed = createContext(false);
+/** Whether code blocks are only code, as the person typed them (see UserText). */
+const AsTyped = createContext(false);
 
 /**
  * Claude's markdown: GFM, file links, code block headers, plan step cards and callouts. Pictures aren't loaded unless
  * `images` is set, so a picture shows as its description, whatever text it's in.
  */
-export const Md = memo(function Md({ children, inline = false, images, hint: given }: { children: string; inline?: boolean; images?: boolean; hint?: string | null }) {
+export const Md = memo(function Md({ children, inline = false, images, hint: given, asTyped = false }: { children: string; inline?: boolean; images?: boolean; hint?: string | null; asTyped?: boolean }) {
   const own = useMemo(() => (given === undefined ? languageHint(children) : null), [children, given]);
   const hint = given === undefined ? own : given;
   const inherited = useContext(ImagesAllowed);
   const loadImages = images ?? inherited;
   return (
-    <ImagesAllowed.Provider value={loadImages}>
-      <LanguageHint.Provider value={hint}>
-        <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={loadImages ? (inline ? inlineComponents : components) : inline ? inlineComponentsWithoutImages : componentsWithoutImages}>
-          {children}
-        </Markdown>
-      </LanguageHint.Provider>
-    </ImagesAllowed.Provider>
+    <AsTyped.Provider value={asTyped}>
+      <ImagesAllowed.Provider value={loadImages}>
+        <LanguageHint.Provider value={hint}>
+          <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={loadImages ? (inline ? inlineComponents : components) : inline ? inlineComponentsWithoutImages : componentsWithoutImages}>
+            {children}
+          </Markdown>
+        </LanguageHint.Provider>
+      </ImagesAllowed.Provider>
+    </AsTyped.Provider>
   );
 });
 

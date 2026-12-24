@@ -122,18 +122,11 @@ struct UserBubble: View {
                 .accessibilityLabel(photosLabel(item.thumbs.count))
             }
             if !item.text.isEmpty {
-                HStack {
-                    Spacer(minLength: 48)
-                    if isLong(item.text) {
-                        longBubble
-                    } else {
-                        // Selectable where it is, as a reply is (see SelectableText). Faint while it is being taken; fully there once it was.
-                        let faint = item.sending || item.held
-                        PlainBubble(text: item.text)
-                            .opacity(flying ? 0 : faint ? 0.6 : 1)
-                            .animation(.smooth(duration: 0.3), value: faint)
-                            .flightTarget(flights, row: "u-\(item.id)", flying: flying, dim: faint ? 0.6 : 1)
-                    }
+                let sent = sentMessages(item.text)
+                if sent.plain {
+                    plain(sent.pieces[0])
+                } else {
+                    withCode(sent.pieces)
                 }
             }
             if let failed = item.failed {
@@ -161,24 +154,81 @@ struct UserBubble: View {
         }
         .padding(.top, 8)
         .sheet(item: $reading) { read in
-            PastedSheet(text: read.text).themed()
+            PastedSheet(text: read.text, title: read.title).themed()
         }
     }
 
+    /// Faint while the message is being taken; fully there once it was.
+    private var faint: Bool { item.sending || item.held }
+
+    /// A message of words alone.
+    private func plain(_ piece: SentMessage.Piece) -> some View {
+        HStack {
+            Spacer(minLength: 48)
+            if piece.long {
+                longBubble(item.text, piece)
+            } else {
+                // Selectable where it is, as a reply is (see SelectableText).
+                PlainBubble(text: item.text)
+                    .opacity(flying ? 0 : faint ? 0.6 : 1)
+                    .animation(.smooth(duration: 0.3), value: faint)
+                    .flightTarget(flights, row: "u-\(item.id)", flying: flying, dim: faint ? 0.6 : 1)
+            }
+        }
+    }
+
+    /// A message with code in it: the words in bubbles as ever, each block of code in a card of its own, all on the right.
+    /// It doesn't fly from the box (see ChatScreen.send): it comes in as its row does.
+    private func withCode(_ pieces: [SentMessage.Piece]) -> some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+                switch piece.part {
+                case let .prose(words):
+                    if piece.long {
+                        longBubble(words, piece)
+                    } else {
+                        PlainBubble(text: words, message: item.text)
+                            .opacity(faint ? 0.6 : 1)
+                    }
+                case let .code(code):
+                    codeCard(code, piece)
+                        .opacity(faint ? 0.6 : 1)
+                }
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: faint)
+        .padding(.leading, 48)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// A block of code you sent, drawn as a reply's is, as wide as its code. A long one shows its start and opens whole.
+    private func codeCard(_ code: CodeBlock, _ piece: SentMessage.Piece) -> some View {
+        let preview = piece.preview ?? CodePreview(text: code.text, cut: false)
+        let language = codeLangs.first { !$0.id.isEmpty && $0.id == code.lang }?.label ?? code.lang
+        let name = code.title.map { nameAndDir($0).name }
+        return CodeBlockView(
+            code: code, message: item.text, hug: true, preview: preview.cut ? preview.text : nil, lines: piece.size,
+            showAll: preview.cut ? { reading = PastedRead(text: code.text, title: name ?? (language.isEmpty ? "Code" : language)) } : nil
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(language.isEmpty ? "Code" : "\(language) code"), \(piece.size)")
+    }
+
     /// A message too long for the chat: its first lines in the bubble, a line saying what it is, and a tap that opens all of it.
-    /// A long press copies the whole message, as a short one's selection does.
-    private var longBubble: some View {
+    /// A long press copies the whole message, as a short one's selection does. (With code in it, `words` is the long stretch of
+    /// words, which the tap opens.)
+    private func longBubble(_ words: String, _ piece: SentMessage.Piece) -> some View {
         Button {
-            reading = PastedRead(text: item.text)
+            reading = PastedRead(text: words)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(previewOf(item.text, lines: 5))
+                Text(piece.firstLines)
                     .font(.lantern(.body))
                     .foregroundStyle(theme.ink)
                     .lineLimit(5)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Pasted text · \(sizeOf(item.text))")
+                Text("Pasted text · \(piece.size)")
                     .font(.lantern(.caption))
                     .foregroundStyle(theme.muted)
             }
@@ -192,8 +242,8 @@ struct UserBubble: View {
                 UIPasteboard.general.string = item.text
             }
         }
-        .opacity(item.sending || item.held ? 0.6 : 1)
-        .accessibilityLabel("Long message, \(sizeOf(item.text))")
+        .opacity(faint ? 0.6 : 1)
+        .accessibilityLabel("Long message, \(piece.size)")
         .accessibilityHint("Opens all of it")
     }
 }
@@ -201,13 +251,15 @@ struct UserBubble: View {
 /// A short message's bubble: what a message you sent is, and what flies from the box to become it.
 struct PlainBubble: View {
     let text: String
+    /// What the selection's Copy Message copies, when this is only part of a message (nil: these words).
+    var message: String?
     /// How much of the bubble's colour is there (the flight brings it in as the message leaves the box).
     var fill = 1.0
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        SelectableText(text: ProseStyle(theme: theme, size: size).plain(text), message: text, hug: true)
+        SelectableText(text: ProseStyle(theme: theme, size: size).bubble(text), message: message ?? text, hug: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(theme.raised.opacity(fill), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -413,6 +465,7 @@ private struct PromptCard: View {
     let item: PromptItem
     let answer: (_ requestId: String, _ allow: Bool, _ answers: [(String, String)]?) async -> Bool
     let open: () -> Void
+    @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @State private var sent: Bool?
     /// Answers that didn't go: each brings a fresh swipe back.
@@ -435,24 +488,29 @@ private struct PromptCard: View {
     }
 
     private func open(_ view: PromptView) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let card = cardText(item.toolName, item.input, chatProvider: providerAsking(model.sync.state, item.id))
+        return VStack(alignment: .leading, spacing: 8) {
             Text(view.tag.uppercased())
                 .font(.lantern(.caption).weight(.bold))
                 .tracking(0.6)
                 .foregroundStyle(theme.accentInk)
+            // The words, not the card: what is under them swipes and taps.
             Text(view.title)
                 .font(.lantern(.body).weight(.semibold))
                 .foregroundStyle(theme.ink)
+                .copies([("Copy", view.title), ("Copy Card", card)], margin: 10)
             if let detail = view.detail {
                 Text(detail)
                     .font(view.kind == .allow && approvalOf(item.toolName, item.input) == nil ? .lantern(.mono) : .lantern(.callout))
                     .foregroundStyle(theme.ink2)
                     .lineLimit(4)
+                    .copies([("Copy", detail), ("Copy Card", card)], margin: 10)
             }
             if view.kind == .question, view.questions.count == 1, let q = view.questions.first, !q.multiSelect {
                 VStack(spacing: 8) {
                     ForEach(q.options, id: \.label) { option in
                         choice(option.label, primary: false) { await go(true, [(q.question, option.label)]) }
+                            .copies([("Copy Option", option.description.isEmpty ? option.label : "\(option.label): \(option.description)"), ("Copy Card", card)])
                     }
                 }
                 .padding(.top, 4)
@@ -549,6 +607,7 @@ private struct PromptCard: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .copies([("Copy Card", cardText(item.toolName, item.input, chatProvider: providerAsking(model.sync.state, item.id)))])
     }
 }
 
@@ -573,6 +632,7 @@ private struct DesktopCard: View {
         .padding(12)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
+        .copies([("Copy", item.what)])
     }
 }
 

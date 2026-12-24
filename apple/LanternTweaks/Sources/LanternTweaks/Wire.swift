@@ -66,10 +66,15 @@ enum TweakAuth {
 }
 
 /// What the Mac may ask once it has proved itself: list the knobs, set one to a number, replay, name the tagged view at a spot, and
-/// take a picture of the app's own screen (once, or filmed while the animation replays). Nothing else is understood, and nothing
+/// take a picture of the app's own screen (once, or filmed or recorded while the animation replays). Nothing else is understood, and nothing
 /// here reads a path, runs code or touches anything but the store and the app's own window.
 @MainActor
 enum TweakWire {
+    /// What this package can do with the screen, said in the hello, so a Mac never asks for what an app doesn't have.
+    nonisolated static let can = ["snapshot", "film", "video"]
+    /// The most bytes a recording may be.
+    nonisolated static let videoBytesMax = 1_400_000
+
     private struct Request: Decodable {
         let op: String
         let id: String?
@@ -80,8 +85,11 @@ enum TweakWire {
         let every_ms: Int?
     }
 
-    /// Answers a line, playing and filming an animation for `film` (which takes a moment) and the rest at once.
+    /// Answers a line: `record` and `film` replay the animation and take a moment, the rest answer at once.
     static func answer(to line: Data, store: TweakStore, tags: TagRegistry = .shared) async -> Data {
+        if let request = try? JSONDecoder().decode(Request.self, from: line), request.op == "record" {
+            return await record(store: store)
+        }
         if let request = try? JSONDecoder().decode(Request.self, from: line), request.op == "film" {
             guard let shots = await TweakShot.film(frames: request.frames ?? 10, everyMs: request.every_ms ?? 80, replay: { store.replay() }) else {
                 return failure("The screen can't be photographed right now.")
@@ -89,6 +97,21 @@ enum TweakWire {
             return encode(["ok": true, "frames": shots])
         }
         return reply(to: line, store: store, tags: tags)
+    }
+
+    /// Replays the animation and records the screen as it plays.
+    private static func record(store: TweakStore) async -> Data {
+        #if canImport(UIKit)
+        if TweakRecorder.busy { return failure("The app is recording already.") }
+        guard let clip = await TweakRecorder.record(replay: { store.replay() }) else { return failure("The screen can't be recorded right now.") }
+        guard clip.video.count <= videoBytesMax else { return failure("The recording came out too large.") }
+        return encode([
+            "ok": true, "video": clip.video.base64EncodedString(), "still": clip.still.base64EncodedString(),
+            "width": clip.width, "height": clip.height, "duration_ms": Int((clip.duration * 1000).rounded()), "stats": clip.stats,
+        ])
+        #else
+        return failure("The screen can't be recorded right now.")
+        #endif
     }
 
     static func reply(to line: Data, store: TweakStore, tags: TagRegistry = .shared) -> Data {

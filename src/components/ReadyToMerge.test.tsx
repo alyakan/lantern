@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteThreadStory } from "../../shared/protocol/generated/RemoteThreadStory";
+import { api } from "../api";
 import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
 import type { MergeProposal } from "../store";
 import { ReadyToMerge } from "./ReadyToMerge";
@@ -83,6 +84,30 @@ describe("the Ready to merge sheet", () => {
     await waitFor(() => expect(screen.getByRole("img", { name: "login.png" })).toBeTruthy());
   });
 
+  it("closes only a picture opened over it on Escape, and hands the keyboard back to its thumbnail", async () => {
+    const { onClose } = show(proposal, story());
+    const thumb = await screen.findByRole("button", { name: "Open login.png full size" });
+    fireEvent.click(thumb);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Picture 1 of 1" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Picture 1 of 1" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Ready to merge" })).toBeTruthy();
+    expect(document.activeElement).toBe(thumb);
+  });
+
+  it("keeps an open picture open when a refresh of the story lists none", async () => {
+    const sheet = (s: RemoteThreadStory) => (
+      <NodeActionsContext.Provider value={actions()}>
+        <ReadyToMerge proposal={proposal} story={s} onClose={() => {}} />
+      </NodeActionsContext.Provider>
+    );
+    const view = render(sheet(story()));
+    fireEvent.click(await screen.findByRole("button", { name: "Open login.png full size" }));
+    view.rerender(sheet(story({ images: [] })));
+    expect(screen.getByRole("dialog", { name: "Picture 1 of 1" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Proof" })).toBeNull();
+  });
+
   it("leaves out the tests, the pictures and the reviewer when there are none", () => {
     show(proposal, story({ tests: [], images: [] }));
     expect(screen.queryByRole("region", { name: "Tests" })).toBeNull();
@@ -95,8 +120,20 @@ describe("the Ready to merge sheet", () => {
     expect(screen.getByRole("region", { name: "The reviewer" }).textContent).toContain("one nit about naming");
   });
 
-  it("merges to main through the merge approval", () => {
+  it("formats the summary and the reviewer's prose, and leaves names and paths as they are", () => {
+    const container = document.body;
+    show({ ...proposal, summary: "Adds **retries** to `fetch`.\n\nRenames __init__.py too.", verdict: "Looks *right*." }, story());
+    const summary = container.querySelector(".rtm-summary")!;
+    expect([...summary.querySelectorAll(".agent-p")].map((p) => p.textContent)).toEqual(["Adds retries to fetch.", "Renames __init__.py too."]);
+    expect(summary.querySelector("strong")?.textContent).toBe("retries");
+    expect(container.querySelector(".rtm-verdict em")?.textContent).toBe("right");
+    expect(container.querySelector(".rtm-file .agent-p, .rtm-name .agent-p, .rtm-tests .agent-p")).toBeNull();
+  });
+
+  it("merges to main through the merge approval", async () => {
+    vi.spyOn(api, "mergeTestsInfo").mockResolvedValue({ project: "/repo", detected: null, running: null, last: null });
     const { a } = show(proposal, story());
+    await act(async () => {});
     fireEvent.click(screen.getByRole("button", { name: "Merge to main" }));
     expect(a.approveMerge).toHaveBeenCalledWith("w1");
   });
@@ -187,8 +224,8 @@ describe("a thread's story header", () => {
   it("opens a picture full size and closes it again", async () => {
     render(<ThreadStory slot="w1" parent={parent} onOpenParent={() => {}} story={story()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open login.png full size" }));
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Picture 1 of 1" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

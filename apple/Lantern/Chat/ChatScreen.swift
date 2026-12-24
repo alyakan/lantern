@@ -23,6 +23,8 @@ struct ChatScreen: View {
         @State private var running: RunRequest?
     #endif
     @State private var activity: StepsRow?
+    /// Which screen of this chat this is, so Sync counts it apart from another showing the same chat.
+    @State private var screen = UUID().uuidString
     /// The thread whose question the user pressed Answer on: it docks where the box is until it is answered.
     @State private var answering: String?
     /// The request id of the question that was docked from a card: a later question of the same thread waits for its own Answer.
@@ -206,7 +208,7 @@ struct ChatScreen: View {
                     }
                 }
             #endif
-            model.sync.follow(slot)
+            model.sync.follow(slot, screen: screen)
             // What was typed here (or on its start's page) and not sent is back in the box, with the photos attached
             // and the pastes held above it.
             if draft.isEmpty { draft = model.drafts.load(slot) }
@@ -214,7 +216,7 @@ struct ChatScreen: View {
             if held.isEmpty { held = model.drafts.held(slot) }
             if let chat { model.seen.markSeen(slot, at: chat.activeAt) }
         }
-        .onDisappear { model.sync.unfollow(slot) }
+        .onDisappear { model.sync.unfollow(slot, screen: screen) }
         .onChange(of: draft) { _, now in model.drafts.save(slot, now) }
         .onChange(of: photos) { _, now in model.drafts.setPhotos(slot, now) }
         .onChange(of: held) { _, now in model.drafts.setHeld(slot, now) }
@@ -438,6 +440,7 @@ struct ChatScreen: View {
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 16)
+            .background(ScrollFinder { foot.scroll = $0 })
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
             // A row or two coming or going (or one changing shape) comes in with the arrival spring, the rows around it moving with
@@ -455,13 +458,18 @@ struct ChatScreen: View {
         .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
         .followsFoot($position, tracker: foot, plan: plan)
         .flightWatch(flights, plan: plan, rows: rows)
-        .safeAreaInset(edge: .bottom, spacing: 0) { overTheBox().measuring(foot) }
+        // Never `safeAreaBar` here (see BarBackdrop).
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            overTheBox()
+                .background { BarBackdrop() }
+                .measuring(foot)
+        }
         // The room the chat has, measured outside the inset (so the dock's own height never shrinks it): a docked card may take
         // all of it but a strip of the chat.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
         .jumpToLatest(foot) {
             // Pins the reader at once and glides, so it lands on the real foot of a reply still streaming and keeps following it.
-            foot.jumped($position, reduce: reduce)
+            foot.jumped($position, reduce: reduce, holding: model.sync)
         }
         .task(id: view?.items.count) {
             // Pages that stop coming are drawn after a while (PageHold.stallMs): look again then.
@@ -714,7 +722,7 @@ struct ChatScreen: View {
 
     /// The motion demo (`-at motion-jump`) taps the "New message" pill, as the button's own action does.
     private func demoTapPill() {
-        foot.jumped($position, reduce: Motion.reduced(reduceMotion))
+        foot.jumped($position, reduce: Motion.reduced(reduceMotion), holding: model.sync)
     }
 
     /// The motion demo scrolls to the top as a reader who left the foot would.
@@ -739,10 +747,10 @@ struct ChatScreen: View {
         let images = photos
         guard !text.isEmpty || !images.isEmpty else { return }
         // The message gets its own id so the chat knows which row is it before the row is there: a short plain one flies in
-        // from the box (ChatMotion.swift); the chat goes to the foot when its row arrives.
+        // from the box (ChatMotion.swift); the chat goes to the foot when its row arrives. One with code comes in as its row does.
         let cid = "m-\(String(Int(Date().timeIntervalSince1970 * 1000), radix: 36))-\(UUID().uuidString.prefix(5).lowercased())"
         let reduce = Motion.reduced(reduceMotion)
-        _ = flights.begin(row: "u-local-\(cid)", text: text, flies: images.isEmpty && !isLong(text), reduce: reduce)
+        _ = flights.begin(row: "u-local-\(cid)", text: text, flies: images.isEmpty && !isLongMessage(text) && messageParts(text) == [.prose(text)], reduce: reduce)
         withAnimation(Motion.clearing(reduce: reduce)) {
             draft = ""
             photos = []
@@ -896,7 +904,7 @@ struct AutoPausedBar: View {
             .disabled(going)
         }
         .padding(12)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glassEffect(theme.overChat, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -936,7 +944,7 @@ struct WakeBar: View {
                 .sensoryFeedback(.impact(weight: .light), trigger: since)
             }
             .padding(12)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .glassEffect(theme.overChat, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
         }

@@ -10,6 +10,7 @@ import type { PairView, RemoteView } from "./lib/remoteControl";
 import type { WebCard, WebClaudeView } from "./lib/webClaude";
 import type { ArtifactListing } from "./lib/artifacts";
 import type { PastedImage } from "./lib/images";
+import type { DroppedFile } from "./lib/drop";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
 import type { WindowDesk } from "./lib/desk";
 import type { WindowWork } from "./lib/phoneWork";
@@ -93,8 +94,9 @@ export interface ClaudeLogin {
 export type PermissionPicture = { media_type: string; data: string };
 /** What a knob has in the running app after it was turned (the app clamps to its own range). */
 export type KnobValue = { value: number };
-/** The app a Knobs card holds, as pictures: JPEGs in base64, and when (ms into a replay) each was taken. */
-export type TweakPreview = { frames: { data: string; at_ms: number }[] };
+/** What a Knobs card is shown of its app: JPEGs in base64 (the screen, or pictures of a replay with when, in ms, each was
+ *  taken), or a replay as an H.264 mp4 in base64 with the picture it ends on as the one frame. */
+export type TweakPreview = { frames: { data: string; at_ms: number }[]; video?: { data: string; duration_ms: number; width: number; height: number } };
 
 /** Every chat-specific call names its slot: the chat (and claude process) it's about. */
 export const api = {
@@ -155,7 +157,14 @@ export const api = {
   /** `images`: pictures pasted into the box (see lib/images.ts), sent to Claude with the text. */
   /** `notes`: its threads' notes, an automatic turn, which the Mac refuses once the chat has had its cap of them (lib/autoTurns.ts). */
   /** `byUser`: an `auto` message a person sent with a click; every other `auto` one is an automatic turn (see auto_turns.rs). */
-  sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[], notes?: boolean, byUser?: boolean) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}), ...(notes ? { notes } : {}), ...(byUser ? { byUser } : {}) }),
+  sendMessage: (slot: string, text: string, auto?: boolean, images?: PastedImage[], notes?: boolean, byUser?: boolean, record?: string) => invoke<number>("send_message", { slot, text, ...(auto ? { auto } : {}), ...(images?.length ? { images } : {}), ...(notes ? { notes } : {}), ...(byUser ? { byUser } : {}), ...(record ? { record } : {}) }),
+  /** The pictures of a sent message, read from the chat's transcript (null: one that isn't fit to show). */
+  // Null: the chat's transcript has no such message.
+  messagePictures: (slot: string, record: string) => invoke<(PastedImage | null)[] | null>("message_pictures", { slot, record }),
+  /** The pictures among the files just dropped on the window: the backend reads the drop itself, and no path goes to it. */
+  takeDroppedPictures: () => invoke<DroppedFile[]>("take_dropped_pictures"),
+  /** Asks where to save a picture, and writes it there. Null: the user cancelled. */
+  savePicture: (image: PastedImage) => invoke<string | null>("save_picture", { data: image.data }),
   /** Continue for a chat paused after its cap of automatic turns: it counts again, and its waiting notes go. */
   continueAutoTurns: (slot: string) => invoke<void>("continue_auto_turns", { slot }),
   /**

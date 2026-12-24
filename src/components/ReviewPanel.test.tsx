@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
 import { ReviewPanel, migrateTab } from "./ReviewPanel";
 import { forgetChatTabs } from "../lib/reviewTabs";
 import { api } from "../api";
@@ -38,6 +39,63 @@ describe("ReviewPanel's Ship it", () => {
     expect(screen.queryByRole("button", { name: "Ship it…" })).toBeNull();
     rerender(<ReviewPanel {...base} selected={null} follow files={[]} onShip={() => {}} />);
     expect(screen.queryByRole("button", { name: "Ship it…" })).toBeNull();
+  });
+});
+
+describe("ReviewPanel's header", () => {
+  const tabRow = () => screen.getByRole("tablist").parentElement!;
+  const toolbar = () => screen.queryByRole("group", { name: "Changes controls" });
+  const props = { selected: null, follow: true, onShip: () => {}, onScope: () => {}, scope: "session" as const, revert: controls(), worktrees: { list: [{ path: "/p/.claude/worktrees/spike", name: "spike", branch: null }], current: null, pinned: false, onPick: () => {} } };
+
+  it("keeps the tabs on a line of their own, with Changes' controls on the line under it", () => {
+    localStorage.clear();
+    render(<ReviewPanel {...base} {...props} />);
+    for (const name of [/^Show changes from/, /^Current worktree/, "Ship it…", "Revert all"]) {
+      const control = screen.getByRole("button", { name });
+      expect(tabRow().contains(control)).toBe(false);
+      expect(toolbar()!.contains(control)).toBe(true);
+    }
+  });
+
+  it("shows that line on Changes only, and the tab row is the same on every tab", () => {
+    localStorage.clear();
+    render(<ReviewPanel {...base} {...props} />);
+    const row = () => screen.getAllByRole("tab").map((t) => t.textContent);
+    const before = row();
+    expect(toolbar()).not.toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(toolbar()).toBeNull();
+    expect(row()).toEqual(before);
+    expect(tabRow().querySelectorAll("button:not([role='tab'])")).toHaveLength(1);
+  });
+
+  it("puts tabs that don't fit into the ⋯ menu, whole, and keeps the picked one on show", () => {
+    localStorage.clear();
+    const widths = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "tab" ? 80 : 28;
+    });
+    const room = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(220);
+    try {
+      // A coordinator's Threads tab has the chat's thread settings, which act through these.
+      render(
+        <NodeActionsContext.Provider value={{} as NodeActions}>
+          <ReviewPanel {...base} {...props} coordinator={{ lead: "lead", view: null, suggestions: [], onOpen: () => {}, onResolve: () => {} }} />
+        </NodeActionsContext.Provider>,
+      );
+      const away = () => [...screen.getByRole("tablist").querySelectorAll(".overflowed")].map((t) => t.textContent);
+      // Room for two: the coordinator opens on Threads, and Suggested stays beside it.
+      expect(away()).toEqual(["Changes2", "Pull requests"]);
+      fireEvent.click(screen.getByRole("button", { name: /^More tabs/ }));
+      fireEvent.click(within(screen.getByRole("menu", { name: "Side panel tabs" })).getByRole("menuitem", { name: /^Pull requests/ }));
+      expect(away()).toEqual(["Suggested", "Changes2"]);
+      // One of the coordinator's own tabs that went away is in the menu too.
+      fireEvent.click(screen.getByRole("button", { name: /^More tabs/ }));
+      fireEvent.click(within(screen.getByRole("menu", { name: "Side panel tabs" })).getByRole("menuitem", { name: "Suggested" }));
+      expect(screen.getByRole("tab", { name: "Suggested" })).toHaveAttribute("aria-selected", "true");
+    } finally {
+      widths.mockRestore();
+      room.mockRestore();
+    }
   });
 });
 

@@ -134,6 +134,21 @@ struct SyncTests {
         #expect(s.asked.contains(.unsubscribe(.init(slot: "a"))))
     }
 
+    @Test func aScreenThatSaysItLeftTwiceDoesntTakeAnothersChatWithIt() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7)
+        r.sync.onSession(s)
+        r.sync.follow("a", screen: "under")
+        r.sync.follow("a", screen: "seen")
+        r.sync.unfollow("a", screen: "under")
+        r.sync.unfollow("a", screen: "under")
+        await settle()
+        #expect(!s.asked.contains(.unsubscribe(.init(slot: "a"))))
+        r.sync.unfollow("a", screen: "seen")
+        await settle()
+        #expect(s.asked.contains(.unsubscribe(.init(slot: "a"))))
+    }
+
     @Test func aHeartbeatQuietlyFollowsAgainFromWhereItWasAndAsksWhatWaits() async {
         let r = Rig()
         let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])])
@@ -156,17 +171,79 @@ struct SyncTests {
         #expect(s.asked.count == then)
     }
 
-    /// A chat whose history hasn't come isn't asked for whole again on every beat.
-    @Test func aHeartbeatLeavesAChatThatHasntLoadedAlone() async {
+    /// A chat whose history is still coming isn't asked for whole again on every beat.
+    @Test func aHeartbeatLeavesAChatStillLoadingAlone() async {
         let r = Rig()
         let s = FakeSession(epoch: 7)
+        s.gated = ["subscribe"]
         r.sync.onSession(s)
         r.sync.follow("a")
         await settle()
-        let before = s.asked.filter { $0 == subscribe("a", after: 0, epoch: 7) }.count
         r.sync.onHeartbeat(s)
         await settle()
-        #expect(s.asked.filter { $0 == subscribe("a", after: 0, epoch: 7) }.count == before)
+        #expect(s.ops("subscribe") == [subscribe("a", after: 0, epoch: 7)])
+        s.letGo()
+    }
+
+    /// Lantern restarting lists the chats it restores a moment after the phone is back, so a follow asked before that is
+    /// refused. The chat still shows what it had, and nothing would be pushed about it until it was opened again.
+    @Test func aFollowRefusedAfterTheMacRestartedIsTriedAgainOnTheNextBeat() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7))
+        r.sync.follow("a")
+        await settle()
+        r.sync.onPushed(history(seq: 40, done: true))
+        r.frame()
+        let restarted = FakeSession(epoch: 8, answers: ["list_waiting": .array([])])
+        restarted.failOnce = ["subscribe": LinkError.mac("That chat isn't open on your Mac.")]
+        r.sync.onSession(restarted)
+        await settle()
+        r.frame()
+        #expect(restarted.ops("subscribe").count == 1)
+        r.sync.onHeartbeat(restarted)
+        // Quietly: no "catching up" line comes and goes under a chat for it.
+        #expect(r.sync.catchingUp["a"] == nil)
+        await settle()
+        #expect(restarted.ops("subscribe") == [subscribe("a", after: 0, epoch: 8), subscribe("a", after: 0, epoch: 8)])
+    }
+
+    @Test func aChatThatCouldntLoadKeepsSayingSoUntilABeatGetsIt() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])], fail: ["subscribe": "Your Mac didn't answer in time."])
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        await settle()
+        r.frame()
+        r.sync.onHeartbeat(s)
+        await settle()
+        r.frame()
+        #expect(s.ops("subscribe").count == 2)
+        #expect(r.state.views["a"]?.loadError == "Your Mac didn't answer in time.")
+        s.fail = [:]
+        r.sync.onHeartbeat(s)
+        await settle()
+        r.frame()
+        #expect(s.ops("subscribe").count == 3)
+        #expect(r.state.views["a"]?.loadError == nil)
+    }
+
+    @Test func historyThatStoppedPartWayIsAskedForAgainOnceNoPageHasComeForABeat() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])])
+        r.sync.onSession(s)
+        r.sync.follow("a")
+        await settle()
+        r.sync.onPushed(history(seq: 900, done: false))
+        r.sync.onHeartbeat(s)
+        await settle()
+        #expect(s.ops("subscribe").count == 1, "a page just came: the rest may be on its way")
+        r.sync.onHeartbeat(s)
+        await settle()
+        #expect(s.ops("subscribe") == [subscribe("a", after: 0, epoch: 7), subscribe("a", after: 0, epoch: 7)])
+    }
+
+    private func history(seq: Int, done: Bool) -> ServerMessage {
+        .reset(.init(done: done, events: [.userText(.init(at: 1, sentBy: "desktop", text: "first"))], hidden: 0, page: 0, seq: seq, slot: "a"))
     }
 
     @Test func keepsTheLastFewClosedChatsAndLetsOlderOnesGo() async {
@@ -1350,6 +1427,14 @@ struct KnobSyncTests {
         await #expect(throws: SyncError("Update Lantern on your Mac to see this.")) { try await r.sync.tweakSet("a", requestId: "k1", id: "Card radius", value: 12) }
         await #expect(throws: SyncError("Update Lantern on your Mac to see this.")) { try await r.sync.tweakReplay("a", requestId: "k1") }
         #expect(old.asked.filter { $0.op == "tweak_set" || $0.op == "tweak_replay" }.isEmpty)
+        let looks = FakeSession(epoch: 8, answers: ["tweak_preview": .object(["frames": .array([]), "video": .object(["data": .string("AAAA"), "duration_ms": .number(1200), "width": .number(414), "height": .number(900)])])], features: ["shapeitlive"])
+        r.sync.onSession(looks)
+        await settle()
+        #expect(try await r.sync.tweakPreview("a", requestId: "k1", replay: true).video?.durationMs == 1200)
+        _ = try await r.sync.tweakPreview("a", requestId: "k1", replay: false)
+        // A replay is recorded first and is a few hundred kilobytes: it is given longer than a picture.
+        #expect(zip(looks.asked, looks.waits).filter { $0.0.op == "tweak_preview" }.map(\.1) == [Sync.replayWait, nil])
+        #expect(Session.phoneFeatures.contains("tweakvideo"))
         let s = FakeSession(epoch: 8, answers: ["tweak_set": .object(["value": .number(10)])], features: ["shapeitlive"])
         r.sync.onSession(s)
         await settle()
@@ -1427,5 +1512,73 @@ struct ShipRequestTests {
         await #expect(throws: SyncError("Update Lantern on your Mac to ship from here.")) { try await r.sync.shipStop("/p") }
         await #expect(throws: SyncError("Update Lantern on your Mac to ship from here.")) { try await r.sync.shipLive("/p", token: "ab") }
         #expect(s.asked.filter { $0.op.hasPrefix("ship") }.isEmpty)
+    }
+}
+
+@MainActor
+@Suite("Drawing held while the chat glides")
+struct HeldDrawTests {
+    final class Due { var draws: [@MainActor () -> Void] = [] }
+
+    private func word(_ text: String, seq: Int) -> SyncAction {
+        .pushed(.event(.init(event: .textDelta(.init(blockId: "b", text: text)), seq: seq, slot: "a")))
+    }
+
+    private func held(most: Duration = .seconds(60)) -> (Sync, Due) {
+        let due = Due()
+        let sync = Sync(schedule: { due.draws.append($0) })
+        sync.holdDraws(most: most)
+        return (sync, due)
+    }
+
+    private func run(_ due: Due) {
+        let draws = due.draws
+        due.draws = []
+        draws.forEach { $0() }
+    }
+
+    @Test func whatComesWhileHeldIsGatheredAndDrawnAtTheRelease() {
+        let (sync, due) = held()
+        sync.apply(word("Hello ", seq: 1))
+        run(due)
+        sync.apply(word("there", seq: 2))
+        run(due)
+        #expect(sync.state.views["a"] == nil)
+        sync.releaseDraws()
+        #expect(sync.state.views["a"]?.seq == 2)
+    }
+
+    @Test func afterTheReleaseItDrawsAsEver() {
+        let (sync, due) = held()
+        sync.releaseDraws()
+        sync.apply(word("Hello", seq: 1))
+        run(due)
+        #expect(sync.state.views["a"]?.seq == 1)
+    }
+
+    /// A request reads the state it has just changed: asked outright, it is drawn.
+    @Test func aDrawAskedForOutrightStillHappens() {
+        let (sync, _) = held()
+        sync.apply(word("Hello", seq: 1))
+        sync.flush()
+        #expect(sync.state.views["a"]?.seq == 1)
+    }
+
+    @Test func aHoldNobodyReleasesEndsByItself() async {
+        let (sync, due) = held(most: .milliseconds(20))
+        sync.apply(word("Hello", seq: 1))
+        run(due)
+        for _ in 0 ..< 200 where sync.state.views["a"] == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(sync.state.views["a"]?.seq == 1)
+    }
+
+    @Test func aLaterHoldIsNotEndedByTheEarlierOnesLimit() async {
+        let (sync, due) = held(most: .milliseconds(20))
+        sync.releaseDraws()
+        sync.holdDraws(most: .seconds(60))
+        sync.apply(word("Hello", seq: 1))
+        run(due)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(sync.state.views["a"] == nil)
     }
 }

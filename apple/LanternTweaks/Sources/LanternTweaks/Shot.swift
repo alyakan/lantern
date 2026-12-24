@@ -16,11 +16,18 @@ enum TweakShot {
     /// All the pictures of one film together, in base64: a busy screen gives fewer pictures, not a reply too large to cross.
     static let filmBytesMax = 1_200_000
 
+    #if canImport(UIKit)
+    /// The app's key window, or nil where it has none to draw.
+    static func window() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first
+    }
+    #endif
+
     /// The key window as a JPEG, or nil where there is no window to draw (or no UIKit).
     static func jpeg(side: CGFloat = sideMax) -> Data? {
         #if canImport(UIKit)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first else { return nil }
+        guard let window = window() else { return nil }
         let size = window.bounds.size
         guard size.width > 0, size.height > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()

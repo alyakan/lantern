@@ -1,24 +1,43 @@
 import LanternView
 import SwiftUI
 
-/// What runs, in a dark well: the command in mono with a "$" before it, or other words as they are. Selectable, so it can be copied.
+/// What runs, in a dark well: the command in mono with a "$" beside it, or other words as they are. Whole (`lines` nil), it
+/// is selectable in part; cut short, touch and hold copies all of it. The "$" is drawn beside the words, never copied.
 struct CommandWell: View {
     let text: String
     var command = false
     var lines: Int? = 6
+    /// The whole card as plain text, offered beside Copy (nil: not a card's, as the terminal's).
+    var card: String?
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(command ? "$ \(text)" : text)
-            .font(.lantern(.mono))
-            .foregroundStyle(theme.ink)
-            .lineLimit(lines)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .accessibilityLabel(command ? "Command: \(text)" : text)
+        if lines == nil {
+            well {
+                CardWords(text: text, mono: true, card: card, name: command ? "Command" : nil)
+            }
+        } else {
+            well {
+                Text(text)
+                    .font(.lantern(.mono))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(lines)
+                    .accessibilityLabel(command ? "Command: \(text)" : text)
+            }
+            .copies([(command ? "Copy Command" : "Copy", text), ("Copy Card", card ?? "")])
+        }
+    }
+
+    private func well(@ViewBuilder words: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if command {
+                Text("$").font(.lantern(.mono)).foregroundStyle(theme.muted).accessibilityHidden(true)
+            }
+            words().frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -75,6 +94,7 @@ private struct PreviewLineView: View {
                 .frame(width: 20)
             Text(text.isEmpty ? " " : text)
                 .foregroundStyle(theme.ink)
+                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 10)
@@ -96,6 +116,8 @@ struct QuestionForm: View {
     var fill: Color?
     /// Whether each question shows its short header over it (the dock puts a lone question's in its own top line).
     var headers = true
+    /// The whole card as plain text, for Copy Card (nil: the questions themselves are the card).
+    var card: String?
     let onSend: ([(String, String)]) -> Void
     @Environment(\.theme) private var theme
     @State private var picks: [String: [String]] = [:]
@@ -110,17 +132,20 @@ struct QuestionForm: View {
 
     var body: some View {
         let answers = answersFrom(questions, picks: picks, typed: typed)
+        let card = card ?? questions.map(questionText).joined(separator: "\n\n")
         VStack(alignment: .leading, spacing: 18) {
             ForEach(questions, id: \.question) { q in
                 VStack(alignment: .leading, spacing: 8) {
                     if headers, !q.header.isEmpty {
                         Text(q.header.uppercased()).font(.lantern(.caption).weight(.bold)).tracking(0.6).foregroundStyle(theme.accentInk)
                     }
-                    Text(q.question).font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink)
+                    CardWords(text: q.question, weight: .semibold, card: card)
                     let isFolded = folded.contains(q.question)
                     let chosen = picks[q.question, default: []]
                     ForEach(q.options.filter { !isFolded || chosen.contains($0.label) }, id: \.label) { option in
                         optionRow(q, option, folded: isFolded)
+                            // A row is a button: touch and hold copies it, and picks nothing.
+                            .copies([("Copy Option", option.description.isEmpty ? option.label : "\(option.label): \(option.description)"), ("Copy Card", card)])
                             .transition(.opacity)
                     }
                     if !isFolded {

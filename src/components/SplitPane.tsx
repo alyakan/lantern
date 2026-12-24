@@ -1,11 +1,14 @@
+import { useChatCovered } from "../lib/pane";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type TransitionEvent } from "react";
 import { clampRatio } from "../lib/layout";
 
 // The chat pane: Step by step's header (the flavour badge and three page dots) has to fit. Keep
 // in sync with .split-left in styles.css.
 const MIN_LEFT = 384;
-// The side pane: its tabs (Changes, Files, Plan, Activity, Tests, Network) and the Changes filter have to fit on one row.
+// The side pane: room for a few of its tabs beside the ⋯ menu (the rest go into it) and for a diff.
 const MIN_RIGHT = 420;
+/** The narrowest split with room for the chat and the panel; under it a thread opens in full, not beside. */
+export const BOTH_PANES = MIN_LEFT + MIN_RIGHT;
 const DURATION = 220; // keep in sync with .split-side.animating in styles.css
 
 interface Props {
@@ -13,6 +16,8 @@ interface Props {
   right: ReactNode;
   ratio: number;
   collapsed: boolean;
+  /** The side pane over the whole window; the left one stays laid out behind it, so it comes back where it was. */
+  wide?: boolean;
   /** What the pane belongs to (a project): when this changes along with `collapsed`, the pane is shown or hidden at once, not slid. */
   scope?: string;
   onRatio: (ratio: number) => void;
@@ -25,7 +30,7 @@ const nextFrame = (fn: () => void) => requestAnimationFrame(() => requestAnimati
 
 // Collapsing slides the review pane out: its outer wrapper animates its width while the pane inside keeps
 // its size, so the diff is clipped rather than squeezed and re-laid-out on every frame.
-export function SplitPane({ left, right, ratio, collapsed, scope, onRatio }: Props) {
+export function SplitPane({ left, right, ratio, collapsed, wide = false, scope, onRatio }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const side = useRef<HTMLDivElement>(null);
   const leftPane = useRef<HTMLDivElement>(null);
@@ -79,6 +84,9 @@ export function SplitPane({ left, right, ratio, collapsed, scope, onRatio }: Pro
 
   const finish = () => setPhase((p) => (p === "closing" ? "closed" : p === "opening" ? "open" : p));
   const animating = phase === "closing" || phase === "opening";
+  // Over the whole window: the left pane is out of sight, and takes no focus, clicks or keys.
+  const covering = wide && phase === "open";
+  useChatCovered(covering);
 
   // Fallback in case transitionend never fires (e.g. the element was hidden mid-animation).
   useEffect(() => {
@@ -120,8 +128,8 @@ export function SplitPane({ left, right, ratio, collapsed, scope, onRatio }: Pro
   };
 
   return (
-    <div ref={root} className={`split${dragging ? " dragging" : ""}`}>
-      <div ref={leftPane} className={`split-left${phase === "open" ? "" : " fill"}`} style={phase === "open" ? { flexBasis: `${ratio * 100}%` } : undefined}>
+    <div ref={root} className={`split${dragging ? " dragging" : ""}${covering ? " wide" : ""}`}>
+      <div ref={leftPane} inert={covering} className={`split-left${phase === "open" ? "" : " fill"}`} style={phase === "open" ? { flexBasis: `${ratio * 100}%` } : undefined}>
         {left}
       </div>
       {phase !== "closed" && (

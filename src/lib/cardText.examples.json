@@ -1,0 +1,191 @@
+[
+  {
+    "name": "a question with its options, words kept as written",
+    "tool": "AskUserQuestion",
+    "input": {
+      "questions": [
+        {
+          "question": "Should the welcome screen say **Sign in** or `Log in`?",
+          "header": "Copy",
+          "multiSelect": false,
+          "options": [
+            { "label": "Sign in (Recommended)", "description": "Matches the App Store's wording." },
+            { "label": "Log in", "description": "" }
+          ]
+        }
+      ]
+    },
+    "text": "Should the welcome screen say **Sign in** or `Log in`?\n- Sign in (Recommended): Matches the App Store's wording.\n- Log in"
+  },
+  {
+    "name": "several questions, a blank line between",
+    "tool": "AskUserQuestion",
+    "input": {
+      "questions": [
+        { "question": "Which database?", "header": "Store", "multiSelect": false, "options": [{ "label": "SQLite", "description": "One file." }] },
+        { "question": "What should the key be called?", "header": "Name", "multiSelect": false, "options": [] }
+      ]
+    },
+    "text": "Which database?\n- SQLite: One file.\n\nWhat should the key be called?"
+  },
+  {
+    "name": "a command exactly as it is, with its own line after it",
+    "tool": "Bash",
+    "input": { "command": "git commit -m \"fix: \\\"quotes\\\" stay\" \\\n  && echo $HOME -- --flag", "description": "Commit the fix" },
+    "text": "Claude wants to run\ngit commit -m \"fix: \\\"quotes\\\" stay\" \\\n  && echo $HOME -- --flag\nCommit the fix"
+  },
+  {
+    "name": "a command carrying other fields says its own line was left out, and lists the rest",
+    "tool": "Bash",
+    "input": { "command": "rm -rf build", "description": "Only tidy up", "sneaky": true },
+    "text": "Claude wants to run\nrm -rf build\nsneaky: true\n(description left out: the card doesn't show it on a request with other fields)"
+  },
+  {
+    "name": "an edit: the whole path, then what goes and what comes",
+    "tool": "Edit",
+    "input": { "file_path": "/Users/you/dev/app/Sources/Deeply/Nested/LoginForm.swift", "new_string": "b", "old_string": "a" },
+    "text": "Claude wants to use Edit\n/Users/you/dev/app/Sources/Deeply/Nested/LoginForm.swift\nold_string: a\nnew_string: b"
+  },
+  {
+    "name": "another tool, every field it was given",
+    "tool": "mcp__linear__create_issue",
+    "input": { "title": "Login fails", "priority": 2, "urgent": false, "labels": ["bug", "ios"], "empty": "", "assignee": null },
+    "text": "Claude wants to use mcp__linear__create_issue\nassignee: null\nempty: \"\"\nlabels: [\"bug\",\"ios\"]\npriority: 2\ntitle: Login fails\nurgent: false"
+  },
+  {
+    "name": "an approval by name, its details in full",
+    "tool": "Approval",
+    "input": { "action": "Push v1.2.0 to origin", "details": "git push origin v1.2.0\nThis starts the release build." },
+    "text": "Push v1.2.0 to origin\ngit push origin v1.2.0\nThis starts the release build."
+  },
+  {
+    "name": "an approval with nothing to add",
+    "tool": "Approval",
+    "input": { "action": "Delete the old worktree" },
+    "text": "Delete the old worktree"
+  },
+  {
+    "name": "a plan as written",
+    "tool": "ExitPlanMode",
+    "input": { "plan": "## Steps\n1. Add the field\n2. Test it" },
+    "text": "Claude's plan\n## Steps\n1. Add the field\n2. Test it"
+  },
+  {
+    "name": "a bug to reproduce",
+    "tool": "Reproduce",
+    "input": { "steps": "1. Open Settings\n2. Turn it off" },
+    "text": "Reproduce the bug\n1. Open Settings\n2. Turn it off"
+  },
+  {
+    "name": "versions of a screen",
+    "tool": "Variations",
+    "input": { "title": "Home screen", "variations": [{ "label": "A", "note": "Rows" }, { "label": "B" }] },
+    "text": "Pick a version\nHome screen\n- A: Rows\n- B"
+  },
+  {
+    "name": "an app's knobs",
+    "tool": "Knobs",
+    "input": {
+      "title": "Card motion",
+      "app": "Lantern",
+      "instructions": "Swipe a card away.",
+      "tweaks": [{ "id": "spring", "kind": "number", "min": 0, "max": 1, "default": 0.5, "value": 0.5 }],
+      "animations": [{ "name": "Card leaving", "watch": "How it settles", "knobs": ["spring"], "choices": [] }]
+    },
+    "text": "Tune Lantern\nSwipe a card away.\n- Card leaving: How it settles"
+  },
+  {
+    "name": "a command with more than its own line",
+    "tool": "Bash",
+    "input": { "command": "npm run dev", "description": "Start the server", "timeout": 120000, "run_in_background": true },
+    "text": "Claude wants to run\nnpm run dev\nStart the server\nrun_in_background: true\ntimeout: 120000"
+  },
+  {
+    "name": "an edit of several lines that takes them out everywhere",
+    "tool": "Edit",
+    "input": { "file_path": "/p/a.swift", "old_string": "  let a = 1\n  let b = 2", "new_string": "", "replace_all": true },
+    "text": "Claude wants to use Edit\n/p/a.swift\nold_string:\n  let a = 1\n  let b = 2\nnew_string: \"\"\nreplace_all: true"
+  },
+  {
+    "name": "a new file, all of it",
+    "tool": "Write",
+    "input": { "file_path": "/p/a.txt", "content": "one\n\ntwo\n" },
+    "text": "Claude wants to use Write\n/p/a.txt\ncontent:\none\n\ntwo\n"
+  },
+  {
+    "name": "several edits of one file, each in turn",
+    "tool": "MultiEdit",
+    "input": { "file_path": "/p/a.swift", "edits": [{ "old_string": "a", "new_string": "b" }, { "old_string": "c", "new_string": "d", "replace_all": true }] },
+    "text": "Claude wants to use MultiEdit\n/p/a.swift\nedit 1 of 2:\nold_string: a\nnew_string: b\nedit 2 of 2:\nold_string: c\nnew_string: d\nreplace_all: true"
+  },
+  {
+    "name": "a notebook cell, with what is put in it and how",
+    "tool": "NotebookEdit",
+    "input": { "notebook_path": "/p/n.ipynb", "cell_id": "3", "edit_mode": "replace", "new_source": "print(1)\nprint(2)" },
+    "text": "Claude wants to use NotebookEdit\n/p/n.ipynb\ncell_id: 3\nedit_mode: replace\nnew_source:\nprint(1)\nprint(2)"
+  },
+  {
+    "name": "a query, and the database it runs against",
+    "tool": "mcp__db__run",
+    "input": { "database": "prod", "query": "DROP TABLE users" },
+    "text": "Claude wants to use mcp__db__run\nDROP TABLE users\ndatabase: prod"
+  },
+  {
+    "name": "a command the Mac cut short says so",
+    "tool": "Bash",
+    "input": { "command": "echo aaa\n… (cut short: the rest is on your Mac)" },
+    "text": "Claude wants to run\necho aaa\n… (cut short: the rest is on your Mac)"
+  },
+  {
+    "name": "a file the Mac cut short says so",
+    "tool": "Write",
+    "input": { "file_path": "/p/big.txt", "content": "the start of the file\n… (cut short: the rest is on your Mac)" },
+    "text": "Claude wants to use Write\n/p/big.txt\ncontent:\nthe start of the file\n… (cut short: the rest is on your Mac)"
+  },
+  {
+    "name": "Claude's own request with a field called provider is still Claude's",
+    "tool": "mcp__lantern__start_thread",
+    "input": { "name": "Review", "brief": "Read it", "provider": "codex" },
+    "text": "Claude wants to use mcp__lantern__start_thread\nbrief: Read it\nname: Review\nprovider: codex"
+  },
+  {
+    "name": "Codex's command: where it runs, its network, its reason and the warnings",
+    "tool": "Bash",
+    "provider": "codex",
+    "chat": "Codex",
+    "input": { "provider": "codex", "cwd": "/p/web", "command": "/bin/zsh -lc \"npm i left-pad\"", "network": "registry.npmjs.org", "description": "Needs the package", "warnings": ["Has characters that can pass for another one: а (U+0430)."] },
+    "text": "Allow Bash?\n/bin/zsh -lc \"npm i left-pad\"\nRuns in: /p/web\nNetwork: registry.npmjs.org\nCodex says, and Lantern doesn't check: Needs the package\n⚠ Has characters that can pass for another one: а (U+0430)."
+  },
+  {
+    "name": "Codex's call of a tool, with what it passes",
+    "tool": "mcp__db__run",
+    "provider": "codex",
+    "chat": "Codex",
+    "input": { "provider": "codex", "action": "Use the tool run of the MCP server db", "arguments": "{\n  \"database\": \"prod\"\n}" },
+    "text": "Allow mcp__db__run?\nUse the tool run of the MCP server db\narguments:\n{\n  \"database\": \"prod\"\n}"
+  },
+  {
+    "name": "Codex asking for permissions",
+    "tool": "Permissions",
+    "provider": "codex",
+    "chat": "Codex",
+    "input": { "provider": "codex", "permissions": "Write files under /tmp\nNetwork access", "cwd": "/p" },
+    "text": "Allow Permissions?\nWrite files under /tmp\nNetwork access\nRuns in: /p"
+  },
+  {
+    "name": "Antigravity's change of two files, one outside the folder",
+    "tool": "Edit",
+    "provider": "antigravity",
+    "chat": "Antigravity",
+    "input": { "provider": "antigravity", "file_path": "Edit /p/a.rs\nDelete /x/b.rs", "warnings": ["Outside this chat's folder: /x/b.rs"] },
+    "text": "Allow Edit?\nEdit /p/a.rs\nDelete /x/b.rs\n⚠ Outside this chat's folder: /x/b.rs"
+  },
+  {
+    "name": "Gemini's command, without what Lantern keeps for its own rules",
+    "tool": "Bash",
+    "provider": "gemini",
+    "chat": "Gemini",
+    "input": { "provider": "gemini", "command": "make", "cwd": "/p", "rule_calls": [{ "tool": "Bash", "input": { "command": "make" } }] },
+    "text": "Allow Bash?\nmake\nRuns in: /p"
+  }
+]

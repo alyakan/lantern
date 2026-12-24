@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
 import { AWAY_FROM_END, JumpToLatest } from "./JumpToLatest";
 import { useSlot } from "../lib/slot";
 import { recallScroll, rememberScroll } from "../lib/scrollMemory";
-import { anchorOf, scrollToAnchor, type ChatAnchor } from "../lib/scrollAnchor";
+import { isGliding, isScrollKey, useGlide } from "../lib/glide";
+import { anchorOf, kept, scrollToAnchor, type ChatAnchor } from "../lib/scrollAnchor";
 import { hasPendingPrompt, type State } from "../store";
 import { workingVerb } from "../lib/verbs";
 import { agentName } from "../lib/provider";
@@ -12,10 +13,12 @@ import { RestoreDialog } from "./RestoreDialog";
 import { api, type RestoreResult } from "../api";
 import { restoredFiles, restoreSummary, undoRestoreSummary, useRestorePoints } from "../lib/restorePoint";
 import { sinceLabel } from "../lib/revert";
+import { escapeSpent, PaneContext, somethingOver, useInKeyPane } from "../lib/pane";
+import { PlanCard, Since } from "./PlanCard";
+import { ALLOW_ARRIVE_MS } from "./PermissionCard";
 
 /** How long after the reader's last wheel, touch or key a scroll still counts as theirs (a trackpad's glide goes on after the fingers lift). */
 const READER_WINDOW_MS = 600;
-const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
 /** More than this many arriving at once is a load (history, earlier turns), not something happening: it doesn't animate. */
 const ENTER_AT_ONCE = 4;
 /** What a row opens to, anywhere in a turn: it settles in as a new row does. */
@@ -43,7 +46,7 @@ export type LoadEarlier = () => Promise<void>;
  * `front`: the chat in front of the window (not a card on the canvas): Escape answers its waiting card. `onSendDeck`: how a
  * deck Claude wrote in this chat is answered (its marks, a question about a card); without it a deck stays markdown.
  */
-export function ChatView({ state, resend, restore, stopFor, loadEarlier, front = false, onSendDeck, top, foldRaw = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; stopFor?: { id: string; onStop: () => void }; loadEarlier?: LoadEarlier; front?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
+export function ChatView({ state, resend, restore, stopFor, loadEarlier, front = false, outOfSight = false, onSendDeck, top, foldRaw = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; stopFor?: { id: string; onStop: () => void }; loadEarlier?: LoadEarlier; front?: boolean; /** Behind the side panel at full width, or a picture open from its box. */ outOfSight?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
   const scroller = useRef<HTMLDivElement>(null);
   // Back in this chat: where you left it; at the end if you were there (or it's new). Kept as a place in the chat, not
   // pixels, since the same chat shows at other widths (its card on the canvas, the chat itself, a resized pane).
@@ -74,7 +77,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   };
   const left = recallScroll<ChatAnchor | -1>(`${slot}:chat`);
   const nearBottom = useRef(left === undefined || left === -1);
-  const anchor = useRef<ChatAnchor | null>(left === undefined || left === -1 ? null : left);
+  const anchor = useRef<ChatAnchor | null>(left === undefined || left === -1 ? null : { ...left });
   // While it is being put back, the scrolling that does it isn't the user's: it mustn't move the place.
   const restoring = useRef(anchor.current !== null);
   useLayoutEffect(() => {
@@ -105,10 +108,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     // The keys that scroll the chat (Page Up, Home, the arrows) go to the page, not to the chat, which has no focus of its own:
     // heard here, so a reader paging up isn't pulled back down by the next word. Not while typing, where they move the caret.
     const keys = (e: KeyboardEvent) => {
-      if (!SCROLL_KEYS.has(e.key)) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      byHand();
+      if (isScrollKey(e)) byHand();
     };
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
@@ -120,9 +120,32 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     };
   }, []);
   // Following the end: the chat is put there, and that is what is remembered for coming back (never an older place).
+  // Not while a glide is on its way there: it would be cut off by the next word.
   const toEnd = (el: HTMLElement) => {
-    el.scrollTop = el.scrollHeight;
+    if (!isGliding(el)) el.scrollTop = el.scrollHeight;
     rememberScroll<ChatAnchor | -1>(`${slot}:chat`, -1);
+  };
+  // Scrolled up from the end: the pill to get back.
+  const [away, setAway] = useState(false);
+  const glide = useGlide();
+  // The pill: to the end in a short glide (lib/glide.ts), following from here on. The reader's hand on it stops it where
+  // it is, and nothing follows from there.
+  const jump = () => {
+    const el = scroller.current;
+    if (!el) return;
+    nearBottom.current = true;
+    anchor.current = null;
+    restoring.current = false;
+    // The glide's own scrolls are nobody's, however soon after a wheel it was asked for.
+    lastInput.current = -Infinity;
+    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, -1);
+    glide.to(el, () => {
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= 1) return;
+      nearBottom.current = false;
+      anchor.current = anchorOf(el);
+      rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? kept(anchor.current) : -1);
+      setAway(true);
+    });
   };
   // Your own message goes to the end, even if you'd scrolled up to read: you're following what you just sent.
   const lastSent = (items: State["items"]) => lastOf(items, (it) => it.type === "user" && !it.auto)?.id;
@@ -133,12 +156,16 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   useLayoutEffect(() => {
     const el = scroller.current;
     const id = lastSent(state.items);
+    // Sent from further up: down to it in a glide, as by the pill. At the end already, or a chat just loading: at once.
+    let fromAbove = false;
     if (id !== sent.current) {
+      fromAbove = !nearBottom.current && !!id && !!sent.current;
       sent.current = id;
       nearBottom.current = true;
     }
-    if (nearBottom.current && el) toEnd(el);
-  }, [state.items, state.thinking]);
+    if (fromAbove) jump();
+    else if (nearBottom.current && el) toEnd(el);
+  }, [state.items, state.thinking, state.todos]);
   // Older turns put in above what is on screen: the turn that was at the top stays there (the browser doesn't hold the
   // place by itself when content appears above it).
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -158,6 +185,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   const showEarlier = () => {
     const el = scroller.current;
     if (!loadEarlier || !el || loadingEarlier) return;
+    glide.stop();
     // Where it is now is what is kept, whether or not it was scrolled away from the end.
     nearBottom.current = false;
     anchor.current = anchorOf(el);
@@ -176,7 +204,8 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (nearBottom.current) toEnd(el);
-      else if (anchor.current) scrollToAnchor(el, anchor.current);
+      // Remembered again: what grew above the place has moved it down its row.
+      else if (anchor.current && scrollToAnchor(el, anchor.current)) rememberScroll<ChatAnchor | -1>(`${slot}:chat`, kept(anchor.current));
     });
     // Border box: any change in a turn's size counts, not only its content's.
     const watch = () => Array.from(el.children).forEach((child) => observer.observe(child, { box: "border-box" }));
@@ -211,21 +240,19 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     arrivals.observe(el, { childList: true, subtree: true });
     return () => arrivals.disconnect();
   }, []);
-  // Scrolled up from the end: the pill to get back.
-  const [away, setAway] = useState(false);
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     const fromEnd = el.scrollHeight - el.scrollTop - el.clientHeight;
     setAway(fromEnd > AWAY_FROM_END);
-    if (restoring.current) return;
+    if (restoring.current || isGliding(el)) return;
     // Not the reader's (see byHand): the pill still tells how far from the end it is, and nothing else changes.
     if (!dragging.current && performance.now() - lastInput.current > READER_WINDOW_MS) return;
     // The same line as the pill's: following stops exactly where the way back shows, with no stretch where neither does.
     nearBottom.current = fromEnd <= AWAY_FROM_END;
     anchor.current = nearBottom.current ? null : anchorOf(el);
     // -1: at the end, so coming back follows the end even if it grew meanwhile.
-    // Kept for coming back, without the row itself (it is gone by then, and held would keep the old page alive).
-    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? { ...anchor.current, el: undefined } : -1);
+    // Kept for coming back, without the page's elements (they are gone by then, and held would keep the old page alive).
+    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? kept(anchor.current) : -1);
   };
   // For the whole turn, until Claude is fully done: a line at the bottom with the turn's word, like Claude Code's
   // spinner under its output.
@@ -242,10 +269,21 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   const [rawShown, setRawShown] = useState(false);
   const folded = foldRaw && !rawShown && state.items.length > RAW_FOLD_AFTER && !hasPendingPrompt(state.items);
   const pending = front && hasPendingPrompt(state.items) ? state.items.filter((it) => it.type === "permission" && it.decision === null) : [];
-  denyNow.current = pending.length === 1 ? () => handlers.onDecide(pending[0].id, false) : null;
+  // A thread beside its chat has its checklist in the conversation and says how long the turn has run. Escape there only
+  // goes back to the list (ThreadPane), and never denies.
+  const beside = useContext(PaneContext) === "side";
+  const alone = !beside && !outOfSight && pending.length === 1 ? pending[0].id : null;
+  denyNow.current = alone ? () => handlers.onDecide(alone, false) : null;
+  // When that request came into sight (again, after being out of it). An Escape pressed just after was on its way before
+  // that (as for ⌘⏎, PermissionCard).
+  const arrived = useRef<{ id: string; at: number } | null>(null);
+  if ((arrived.current?.id ?? null) !== alone) arrived.current = alone ? { id: alone, at: Date.now() } : null;
+  const mine = useInKeyPane();
+  const turnAt = beside ? lastOf(state.items, (it) => it.type === "user" && !it.midTurn) : undefined;
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || !denyNow.current) return;
+      if (e.key !== "Escape" || e.repeat || escapeSpent() || e.defaultPrevented || !denyNow.current || !mine()) return;
+      if (Date.now() - arrived.current!.at < ALLOW_ARRIVE_MS) return;
       // Only from the chat itself (with the request docked where its box is), its empty box, or nowhere in particular (the
       // page): never from another pane's editor, a field with words in it, or anything open over the chat.
       const t = e.target instanceof HTMLElement ? e.target : null;
@@ -253,19 +291,13 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
       const emptyBox = t?.tagName === "TEXTAREA" && !!t.closest(".composer") && (t as HTMLTextAreaElement).value === "";
       const inChat = !!t && (!!wrap.current?.contains(t) || !!t.closest(".permission-dock")) && !t.isContentEditable && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
       if (!(page || emptyBox || inChat)) return;
-      if (document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"]')) return;
+      if (somethingOver()) return;
       e.preventDefault();
       denyNow.current();
     };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
-  const jump = () => {
-    nearBottom.current = true;
-    anchor.current = null;
-    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, -1);
-    scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
-  };
   return (
     <div className={`chat-wrap${waiting ? " waiting" : ""}`} ref={wrap}>
       {state.restoreUndo && (
@@ -312,6 +344,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
         )}
         {state.items.length === 0 && !state.thinking && <div className="empty">{`What should ${agentName(state.provider)} work on?`}</div>}
         <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} resend={resend} restore={restoreRows} stopFor={stopFor} decks={decks} {...handlers} />
+        {beside && <PlanCard todos={state.todos} />}
         {waiting ? (
           <div className="activity waiting-line" role="status">
             <span className="activity-line">
@@ -324,6 +357,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
             <span className="activity-line">
               <span className="spinner" aria-hidden />
               <span className="activity-text">{workingVerb(prompt?.id ?? "start")}</span>
+              {turnAt?.type === "user" && turnAt.at !== undefined && <Since at={turnAt.at} />}
             </span>
           </div>
         )}

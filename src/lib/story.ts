@@ -132,3 +132,7 @@ export function threadForShortcut(n: number, coordinator: string, threads: strin
   if (n === 0) return coordinator;
   return threads[n - 1] ?? null;
 }
+
+/** What a thread's story is read again for: its status, its checklist, a test run and its merge proposal, not every line it writes. */
+export const storyKeyOf = (s: { status: string; todos: { status: string }[]; testRuns: unknown[]; changedFiles: unknown[] }, proposal?: { status: string; commits?: number }) =>
+  `${s.status}|${s.todos.map((t) => t.status[0]).join("")}|${s.testRuns.length}|${s.changedFiles.length}|${proposal?.status ?? ""}:${proposal?.commits ?? 0}`;

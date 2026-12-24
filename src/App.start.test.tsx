@@ -213,7 +213,9 @@ describe("the Work menu in the command palette", () => {
     const line = await screen.findByRole("button", { name: /^Threads, .*1 thread/ });
     fireEvent.click(line);
     fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Audit the API docs/ }));
-    // The thread is a chat of its own, with the way back to the chat that started it.
+    // It opens beside the chat, and from there in full: a chat of its own, with the way back to the chat that started it.
+    fireEvent.click(await screen.findByRole("button", { name: "More about Audit the API docs" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in full" }));
     expect(await screen.findByRole("button", { name: /^Back to (?!the previous chat)/ })).toHaveTextContent(/^from /);
   });
 });

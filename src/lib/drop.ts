@@ -1,4 +1,6 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { shrinkImage, TOO_MANY, type PastedImage } from "./images";
+import { blobOf } from "./sentPictures";
 
 /**
  * Files dropped on the window: their paths go into the box, as dropping them into a terminal running Claude Code does,
@@ -22,10 +24,55 @@ export function insertPaths(text: string, from: number, to: number, paths: strin
   return { text: before + inserted + after, caret: before.length + inserted.length };
 }
 
+/** Where in the window a drag is, in the page's own pixels. */
+export interface DropPoint {
+  x: number;
+  y: number;
+}
+
+/** Whether a dropped path is meant as a picture, by its name: the backend then reads it (see src-tauri/src/pictures.rs). */
+export const isPicturePath = (path: string) => /\.(png|jpe?g|gif|webp|heic|heif|avif|tiff?)$/i.test(path);
+
+/** A dropped file the backend looked at: a picture (its bytes, as they are), one it couldn't read, or any other file. */
+export type DroppedFile = { path: string; name: string } & ({ kind: "picture"; media_type: string; data: string } | { kind: "unreadable" } | { kind: "file" } | { kind: "over_limit" });
+
+/**
+ * What was dropped or pasted on a box that had gone by the time it was read: the box now on screen for that chat takes
+ * it, or the chat's draft when there is none.
+ */
+export interface LateDrop {
+  paths: string[];
+  pictures: PastedImage[];
+  /** The line about what couldn't be added, for a box to show. */
+  note?: string;
+}
+
+/** What to say of a late drop: its own line, and that there were too many when `leftOut` of its pictures found no room. */
+export const lateNote = ({ note = "" }: LateDrop, leftOut: number): string => (leftOut > 0 && !note.includes(TOO_MANY) ? [note, TOO_MANY].filter(Boolean).join(" ") : note);
+
+/** The line about pictures that couldn't be added: those that couldn't be read, and whether some found no room. */
+export const notAdded = (unreadable: string[], over: boolean): string => [unreadable.length > 0 ? `Couldn’t read ${unreadable.join(" and ")}.` : "", over ? TOO_MANY : ""].filter(Boolean).join(" ");
+
+/**
+ * What a drop comes to when there is no box to take it: its pictures read and made ready to send, anything else by its
+ * path. `take` asks the Mac for what was dropped, and is called at once: the next drop replaces what it holds.
+ */
+export async function readDrop(paths: string[], takesPictures: boolean, take: () => Promise<DroppedFile[]>): Promise<LateDrop> {
+  const asPaths = { paths, pictures: [] };
+  if (!takesPictures || !paths.some(isPicturePath)) return asPaths;
+  const files = await take().catch(() => []);
+  if (files.length === 0) return asPaths;
+  const found = files.flatMap((f) => (f.kind === "picture" ? [f] : []));
+  const ready = await Promise.all(found.map((f) => shrinkImage(blobOf(f)).catch(() => null)));
+  const unreadable = [...files.filter((f) => f.kind === "unreadable"), ...found.filter((_, i) => !ready[i])].map((f) => f.name);
+  const note = notAdded(unreadable, files.some((f) => f.kind === "over_limit"));
+  return { paths: files.filter((f) => f.kind === "file").map((f) => f.path), pictures: ready.filter((p): p is PastedImage => !!p), ...(note ? { note } : {}) };
+}
+
 export interface FileDrop {
   /** Files are being dragged over the window (true), or left it (false). */
-  over: (on: boolean) => void;
-  drop: (paths: string[]) => void;
+  over: (on: boolean, at?: DropPoint) => void;
+  drop: (paths: string[], at?: DropPoint) => void;
 }
 
 /**
@@ -38,11 +85,12 @@ export function onFileDrop(handler: FileDrop): () => void {
   let stopped = false;
   getCurrentWebview()
     .onDragDropEvent(({ payload }) => {
-      if (payload.type === "enter" || payload.type === "over") handler.over(true);
+      // (On macOS the position is in points, the page's own pixels, whatever its type says.)
+      if (payload.type === "enter" || payload.type === "over") handler.over(true, payload.position);
       else if (payload.type === "leave") handler.over(false);
       else {
         handler.over(false);
-        if (payload.paths.length > 0) handler.drop(payload.paths);
+        if (payload.paths.length > 0) handler.drop(payload.paths, payload.position);
       }
     })
     .then(

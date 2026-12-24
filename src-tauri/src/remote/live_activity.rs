@@ -1719,7 +1719,7 @@ pub(crate) mod tests {
         r.event("b", asked()).await;
         r.event("b", done(false)).await;
         assert!(r.sent().is_empty());
-        r.event("a", UiEvent::UserText { text: "SECRET MESSAGE".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "SECRET MESSAGE".into(), at: None, sent_by: None, images: 0, record: None }).await;
         let sent = r.sent();
         assert_eq!(props(&sent[0].1)["since"], clock());
         assert_eq!(sent[0].1.priority, 5);
@@ -1740,7 +1740,7 @@ pub(crate) mod tests {
     async fn a_card_that_finds_its_turn_already_over_when_it_registers_is_ended_at_once() {
         let r = rig();
         r.hub.opened("a", "/p/lantern");
-        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", done(false)).await;
         r.card("phone-1", "a");
         r.service.reconcile().await;
@@ -1749,7 +1749,7 @@ pub(crate) mod tests {
         // A chat that is still working is left to the card's own first state.
         let r = rig();
         r.hub.opened("a", "/p/lantern");
-        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.card("phone-1", "a");
         r.service.reconcile().await;
         assert!(r.sent().is_empty());
@@ -1819,7 +1819,7 @@ pub(crate) mod tests {
     async fn a_card_that_missed_its_chats_end_or_answer_is_brought_right_on_the_heartbeat_not_kept_fresh_as_working() {
         let r = rig();
         r.hub.opened("a", "/p/lantern");
-        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.card("phone-1", "a");
         // The turn ended, but the card never heard (the bus was behind, or the push didn't get through).
         r.hub.record(&BusEvent { slot: "a".into(), seq: 100, event: done(false) });
@@ -1832,7 +1832,7 @@ pub(crate) mod tests {
         // A card that says it needs you after the prompt was answered somewhere else is put back to Working.
         let r = rig();
         r.hub.opened("a", "/p/lantern");
-        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.card("phone-1", "a");
         r.event("a", asked()).await;
         assert_eq!(r.sent().len(), 1);
@@ -1949,7 +1949,7 @@ pub(crate) mod tests {
     async fn the_card_says_the_chats_title_but_never_the_stand_in_made_from_the_first_thing_said() {
         let r = rig();
         r.card("phone-1", "a");
-        r.event("a", UiEvent::UserText { text: "my password is hunter2".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "my password is hunter2".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", asked()).await;
         assert!(r.sent().iter().all(|(_, p)| props(p).get("title").is_none()), "the first message stood in as a title");
         r.hub.titled("a", "  Cut the\nrelease  ");
@@ -1977,7 +1977,7 @@ pub(crate) mod tests {
         let r = rig();
         // A card pushed to a minute ago: a change goes out, once; the same numbers again don't, and nor does a change a moment later.
         r.card_aged("phone-1", "a", 60_000);
-        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }).await;
         let before = r.sent().len();
         r.store.live.edit("phone-1", |c| c.last_push = clock() - 60_000);
         r.event("a", plan(vec![todo("completed"), todo("in_progress"), todo("pending")])).await;
@@ -2020,7 +2020,7 @@ pub(crate) mod tests {
         let r = rig();
         r.card("phone-1", "a");
         r.event("a", asked()).await;
-        r.event("a", UiEvent::UserText { text: "my password is hunter2".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "my password is hunter2".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", done(false)).await;
         for (_, push) in r.sent() {
             let text = push.body.to_string();
@@ -2033,7 +2033,7 @@ pub(crate) mod tests {
     // ---- summary cards
 
     fn go() -> UiEvent {
-        UiEvent::UserText { text: "SECRET MESSAGE".into(), at: None, sent_by: None, images: 0 }
+        UiEvent::UserText { text: "SECRET MESSAGE".into(), at: None, sent_by: None, images: 0, record: None }
     }
 
     impl Rig {
@@ -2199,7 +2199,7 @@ pub(crate) mod tests {
         let r = rig();
         r.hub.opened("a", "/code/app");
         r.summary_card("phone-1");
-        r.event("a", UiEvent::UserText { text: "my password is hunter2".into(), at: None, sent_by: None, images: 0 }).await;
+        r.event("a", UiEvent::UserText { text: "my password is hunter2".into(), at: None, sent_by: None, images: 0, record: None }).await;
         r.event("a", asked()).await;
         r.event("a", done(false)).await;
         for (_, push) in r.sent() {

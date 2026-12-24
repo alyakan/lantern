@@ -143,8 +143,25 @@ describe("a coordinator's threads", () => {
     expect(onResolve).toHaveBeenCalledWith("w3", false);
   });
 
+  it("marks its threads as the panel does: idle is quiet, green only for a branch waiting on a merge", () => {
+    let c = three();
+    c = set(c, "w3", { status: "idle", thinking: false, items: [{ type: "assistant", id: "b", text: "Done." }] as State["items"] });
+    c = set(c, "s1", { proposals: [proposal("w1")] });
+    mount(c, "s1");
+    fireEvent.click(line());
+    const dot = (name: string) => within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: new RegExp(name) }).querySelector(".node-dot")!.className;
+    expect(dot("Insights tab")).toBe("node-dot thread-dot idle");
+    expect(dot("Login form")).toBe("node-dot thread-dot ready");
+    expect(dot("Sync layer")).toBe("node-dot thread-dot waiting");
+    cleanup();
+    mount(chatsReducer(c, { type: "set_resolved", slot: "w3", resolved: true, at: 1 }), "s1");
+    fireEvent.click(line());
+    fireEvent.click(within(screen.getByRole("region", { name: "Threads" })).getByRole("button", { name: /Resolved/ }));
+    expect(dot("Insights tab")).toBe("node-dot thread-dot ended");
+  });
+
   it("offers the threads the chat suggested, with why, Start and Dismiss, even before it has threads", () => {
-    const c = set(initialChats(base), "s1", { suggestions: [{ id: "s1", name: "Tests for login", why: "Nothing covers the lockout.", brief: "b" }] });
+    const c = set(initialChats(base), "s1", { suggestions: [{ id: "s1", name: "Tests for login", why: "Nothing covers the **lockout**.", brief: "b" }] });
     mount(c, "s1");
     const card = screen.getByRole("region", { name: "Suggested threads" });
     expect(card.textContent).toContain("Tests for login");

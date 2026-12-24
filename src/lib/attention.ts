@@ -33,7 +33,7 @@ export function attentionFor(items: ChatItem[], folder: string | null, describe:
     if (last.toolName === "ExitPlanMode") return { key: last.id, kind: "waiting", title, body: `Plan ready for review: ${firstLine(input.plan ?? "")}` };
     if (last.toolName === "Approval") return { key: last.id, kind: "waiting", title, body: `Approval needed${typeof input.action === "string" && input.action.trim() ? `: ${firstLine(input.action)}` : ""}` };
     if (last.toolName === "Variations") return { key: last.id, kind: "waiting", title, body: "Pick a version" };
-    if (last.toolName === "Knobs") return { key: last.id, kind: "waiting", title, body: "Tune it with the knobs" };
+    if (last.toolName === "Knobs") return { key: last.id, kind: "waiting", title, body: "Tune the animation" };
     if (last.toolName === "Reproduce") return { key: last.id, kind: "waiting", title, body: `Reproduce the bug: ${firstLine(input.steps ?? "")}` };
     if (last.toolName === QUESTION_TOOL) {
       // Claude's question: the question itself, not the tool it asks with.

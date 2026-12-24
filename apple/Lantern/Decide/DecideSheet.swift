@@ -146,6 +146,7 @@ struct DecideSheet: View {
                 .foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+                .copies([("Copy", base.title), ("Copy Card", cardText(asked.toolName, asked.input, chatProvider: providerAsking(model.sync.state, asked.requestId)))], margin: 10)
             Text("Waiting \(ago(asked.at, now: now))").font(.lantern(.footnote)).foregroundStyle(theme.muted)
         }
         if let view = variationsOf(asked.input) {
@@ -176,15 +177,17 @@ struct DecideSheet: View {
     private func knobsContent(_ asked: Waiting, others: Int) -> some View {
         let now = Int(Date().timeIntervalSince1970 * 1000)
         VStack(alignment: .leading, spacing: 6) {
-            Text("KNOBS")
+            Text("ANIMATION")
                 .font(.lantern(.caption).weight(.bold))
                 .tracking(0.6)
                 .foregroundStyle(theme.accentInk)
-            Text(knobsOf(asked.input)?.title ?? promptView(asked.toolName, asked.input).title)
+            let title = knobsOf(asked.input)?.title ?? promptView(asked.toolName, asked.input).title
+            Text(title)
                 .font(.lantern(.title))
                 .foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+                .copies([("Copy", title), ("Copy Card", cardText(asked.toolName, asked.input, chatProvider: providerAsking(model.sync.state, asked.requestId)))], margin: 10)
             Text("Waiting \(ago(asked.at, now: now))").font(.lantern(.footnote)).foregroundStyle(theme.muted)
         }
         if let view = knobsOf(asked.input) {
@@ -238,6 +241,8 @@ struct DecideSheet: View {
         let approval = approvalOf(asked.toolName, asked.input)
         let preview = base.kind == .allow && approval == nil ? diffPreviewOf(asked.toolName, asked.input) : nil
         let now = Int(Date().timeIntervalSince1970 * 1000)
+        let card = cardText(asked.toolName, asked.input, chatProvider: providerAsking(model.sync.state, asked.requestId))
+        let title = base.kind == .question ? (base.questions.count > 1 ? "Claude has questions" : "Claude has a question") : base.title
 
         VStack(alignment: .leading, spacing: 6) {
             // A question's own header names it under the title, so it gets no tag of its own here.
@@ -247,11 +252,12 @@ struct DecideSheet: View {
                     .tracking(0.6)
                     .foregroundStyle(theme.accentInk)
             }
-            Text(base.kind == .question ? (base.questions.count > 1 ? "Claude has questions" : "Claude has a question") : base.title)
+            Text(title)
                 .font(.lantern(.title))
                 .foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+                .copies([("Copy", base.kind == .question ? "" : title), ("Copy Card", card)], margin: 10)
             Text("Waiting \(ago(asked.at, now: now))").font(.lantern(.footnote)).foregroundStyle(theme.muted)
         }
 
@@ -265,9 +271,9 @@ struct DecideSheet: View {
             if let preview {
                 PreviewView(preview: preview)
             } else if let approval, !approval.why.isEmpty {
-                CommandWell(text: approval.why, lines: nil)
+                CommandWell(text: approval.why, lines: nil, card: card)
             } else if let detail = base.detail {
-                CommandWell(text: detail, command: base.tag == "Run a command", lines: nil)
+                CommandWell(text: detail, command: base.tag == "Run a command", lines: nil, card: card)
             }
             if outcome.isOpen, telling || approval != nil {
                 TextField(approval != nil ? "Add a note for Claude (optional)" : "Tell Claude why", text: $note, axis: .vertical)

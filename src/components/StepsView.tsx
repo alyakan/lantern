@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { CollapsibleText } from "./CollapsibleText";
 import { Md } from "./Md";
 import { AWAY_FROM_END, JumpToLatest } from "./JumpToLatest";
+import { isGliding, useGlide } from "../lib/glide";
 import { useSlot } from "../lib/slot";
 import { FLAVOUR_LABEL, FLAVOURS, flavourName, type Flavour } from "../lib/flavour";
 import { FlavourBadge } from "./FlavourBadge";
@@ -27,6 +28,7 @@ import { phasesFor, phasesOf } from "../lib/phases";
 import { DeckButtons, DeckView, deckSendLabel, type CardAsk } from "./DeckView";
 import { askedAbout, askText, deckAnswers, isDeckAnswers, isFinding, marksFromAnswers, parseDeck, recallMarks, rememberMarks, type BuildPace, type Deck, type DeckCard, type Mark, type Marks } from "../lib/deck";
 import { DoneHandoff, type Handoff } from "./DoneHandoff";
+import { useInKeyPane } from "../lib/pane";
 
 /** What "Update the step with this" sends. */
 export const UPDATE_STEP = "Update the step with this: write the whole step again under its heading, in the same format as before, with what we just discussed worked in and everything else kept.";
@@ -259,10 +261,18 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
   // (switching back to this chat): then each page is where you left it.
   // On the page on screen: scrolled into it and away from its end (a long step, a long discussion).
   const [pageAway, setPageAway] = useState(false);
-  useEffect(() => setPageAway(false), [at]);
+  const glide = useGlide();
+  useEffect(() => {
+    setPageAway(false);
+    glide.stop();
+  }, [at]);
   const jumpToEnd = () => {
     const el = viewport.current?.querySelectorAll<HTMLElement>(".step-page")[at];
-    el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    if (!el) return;
+    const place = `${slot}:${el.dataset.key}`;
+    // The end is the place from now, though the glide there takes a moment; their hand on it keeps where it stopped.
+    rememberScroll(place, el.scrollHeight);
+    glide.to(el, () => rememberScroll(place, el.scrollTop));
   };
   const shownAt = useRef(at);
   useEffect(() => {
@@ -283,12 +293,14 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
   const dealt = !running && !!decks[last] && sentOf[last] === null;
   useEffect(() => {
     const el = document.activeElement;
-    if (dealt && el instanceof HTMLTextAreaElement && !el.value.trim() && !el.closest(".deck")) el.blur();
+    // (Not the box of a thread open beside this chat.)
+    if (dealt && el instanceof HTMLTextAreaElement && !el.value.trim() && !el.closest(".deck") && !el.closest("[data-pane=side]")) el.blur();
   }, [dealt, last]);
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  const mine = useInKeyPane();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(document.activeElement) || document.activeElement?.closest(".monaco-editor")) return;
+      if (!mine() || e.metaKey || e.ctrlKey || e.altKey || isTyping(document.activeElement) || document.activeElement?.closest(".monaco-editor")) return;
       // A dialog or menu that's open takes the arrows for itself.
       if (document.querySelector("dialog[open], .menu, [role='dialog'], [role='menu']")) return;
       keys.current(e);
@@ -526,7 +538,7 @@ export function StepsView({ state, flavour, explain = false, onNext, onSend, onP
               inert={i !== at}
               onScroll={(e) => {
                 const el = e.currentTarget;
-                rememberScroll(`${slot}:${p.key}`, el.scrollTop);
+                if (!isGliding(el)) rememberScroll(`${slot}:${p.key}`, el.scrollTop);
                 if (i === at) setPageAway(el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight > AWAY_FROM_END);
               }}
             >
@@ -788,14 +800,14 @@ function Page({ page, unread, first, live, teach, review, frame = null, onUnit, 
   }, []);
   useEffect(() => {
     const el = root.current?.closest(".step-page");
-    if (!el || !live || turnCount < 2 || !nearEnd.current) return;
+    if (!el || !live || turnCount < 2 || !nearEnd.current || isGliding(el)) return;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
   });
   // And once the answer is done, what comes under it (Update the step with this) is followed too.
   const wasLive = useRef(live);
   useEffect(() => {
     const el = root.current?.closest(".step-page");
-    if (wasLive.current && !live && el && turnCount > 1 && nearEnd.current && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
+    if (wasLive.current && !live && el && turnCount > 1 && nearEnd.current && !isGliding(el) && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
     wasLive.current = live;
   }, [live]);
   // Something new sent in the discussion: show it, and follow its reply from here. (Not when the page is first drawn:
@@ -805,7 +817,7 @@ function Page({ page, unread, first, live, teach, review, frame = null, onUnit, 
     const el = root.current?.closest(".step-page");
     if (el && turnCount > counted.current) {
       nearEnd.current = true;
-      el.scrollTop = el.scrollHeight;
+      if (!isGliding(el)) el.scrollTop = el.scrollHeight;
     }
     counted.current = turnCount;
   }, [turnCount]);

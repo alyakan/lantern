@@ -150,7 +150,7 @@ struct ThreadAskStack: View {
             .background {
                 if e > 0.01 { RoundedRectangle(cornerRadius: 26, style: .continuous).fill(theme.surface).overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(theme.line, lineWidth: 0.5)) }
             }
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .glassEffect(theme.overChat, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     private func kicker(_ ask: ThreadAsk, at: Int, ink: Color) -> some View {
@@ -223,5 +223,7 @@ struct ThreadAskStack: View {
         }
         .accessibilityAction(named: "Next card") { go(to: at + 1) }
         .accessibilityAction(named: "Previous card") { go(to: at - 1) }
+        // The words alone: a drag still moves the deck, and a hold on them never presses the card's button.
+        .copies([("Copy", ask.copyText)], margin: 10)
     }
 }

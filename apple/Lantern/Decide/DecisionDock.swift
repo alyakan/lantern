@@ -1,3 +1,4 @@
+import LanternStore
 import LanternSync
 import LanternView
 import SwiftUI
@@ -15,6 +16,7 @@ struct DecisionDock: View {
     let details: () -> Void
     /// A thread's question docked in its lead's chat: the thread's name, and opening it.
     var from: (title: String, open: () -> Void)?
+    @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var small = false
@@ -101,11 +103,14 @@ struct DecisionDock: View {
                 .foregroundStyle(theme.accentInk)
             // One question is asked once: by the form under the header, and here only while the dock is small.
             if !(single(view) && !small) {
-                Text(view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : view.title)
+                let title = view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : view.title
+                Text(title)
                     .font(.lantern(.body).weight(.semibold))
                     .foregroundStyle(theme.ink)
                     .lineLimit(small ? 1 : 3)
                     .accessibilityAddTraits(.isHeader)
+                    // Cut to a few lines here; the copy is whole.
+                    .copies([("Copy", view.questions.count > 1 ? "" : title), ("Copy Card", cardText(item.toolName, item.input, chatProvider: providerAsking(model.sync.state, item.id)))], margin: 10)
             }
         }
     }
@@ -117,7 +122,7 @@ struct DecisionDock: View {
             if let preview = diffPreviewOf(item.toolName, item.input) {
                 PreviewView(preview: preview)
             } else if let detail = view.detail {
-                CommandWell(text: detail, command: view.tag == "Run a command", lines: 5)
+                CommandWell(text: detail, command: view.tag == "Run a command", lines: 5, card: cardText(item.toolName, item.input, chatProvider: providerAsking(model.sync.state, item.id)))
             }
             if replying, sent == nil {
                 replyBox

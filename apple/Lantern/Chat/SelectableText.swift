@@ -17,6 +17,11 @@ struct SelectableText: UIViewRepresentable {
     let text: NSAttributedString
     /// The whole message as it was written, for the selection menu's Copy Message (nil: no such item).
     var message: String?
+    var messageTitle = "Copy Message"
+    /// VoiceOver gets that item as an action too (a card's words, which have no menu of their own to it).
+    var spoken = false
+    /// What VoiceOver calls the words ("Command"), read before them. Set on the text view itself, so its actions stay with it.
+    var name: String?
     /// Hug the words (a bubble) rather than take the width offered (a reply).
     var hug = false
     /// Lay out on one line per line of the text, as wide as its longest line (code that scrolls sideways).
@@ -49,6 +54,15 @@ struct SelectableText: UIViewRepresentable {
 
     func updateUIView(_ view: ChatTextView, context: Context) {
         context.coordinator.parent = self
+        if let name { view.accessibilityLabel = name }
+        if spoken {
+            view.accessibilityCustomActions = message.map { whole in
+                [UIAccessibilityCustomAction(name: messageTitle) { _ in
+                    UIPasteboard.general.string = whole
+                    return true
+                }]
+            }
+        }
         // Setting the same words again would drop a selection the reader is making (a reply that is still coming changes).
         if !view.attributedText.isEqual(to: text) { view.attributedText = text }
         let open = context.environment.openURL
@@ -98,7 +112,7 @@ struct SelectableText: UIViewRepresentable {
         /// The selection's menu: iOS's own, with Copy Message after Copy.
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
             guard let message = parent.message else { return nil }
-            let copyMessage = UIAction(title: "Copy Message", image: UIImage(systemName: "doc.on.doc")) { _ in
+            let copyMessage = UIAction(title: parent.messageTitle, image: UIImage(systemName: "doc.on.doc")) { _ in
                 UIPasteboard.general.string = message
                 textView.selectedTextRange = nil
             }

@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { initialState, type ChatItem } from "../store";
 import { recallScroll } from "../lib/scrollMemory";
 import { ChatView } from "./ChatView";
+import { ALLOW_ARRIVE_MS } from "./PermissionCard";
 
 const items: ChatItem[] = [
   { type: "user", id: "u1", text: "Add retries" },
@@ -56,15 +57,18 @@ describe("ChatView", () => {
     Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
     let top = 0;
     Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
-    chat.scrollTo = ((opts: ScrollToOptions) => (top = opts.top ?? top)) as typeof chat.scrollTo;
 
     top = 1500;
     byHand(chat);
     expect(screen.queryByRole("button", { name: /Latest/ })).toBeNull();
     top = 600;
     byHand(chat);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
     fireEvent.click(screen.getByRole("button", { name: /Latest/ }));
-    expect(top).toBe(2000);
+    vi.advanceTimersByTime(500);
+    vi.useRealTimers();
+    // There, by the glide (ChatView.glide.test.tsx).
+    expect(top).toBe(1500);
     byHand(chat);
     expect(screen.queryByRole("button", { name: /Latest/ })).toBeNull();
   });
@@ -105,6 +109,17 @@ describe("ChatView", () => {
   describe("a card waiting for an answer", () => {
     const waiting: ChatItem[] = [...items, { type: "permission", id: "p1", toolName: "Bash", input: { command: "rm -rf build" }, decision: null }];
     const running = { ...initialState, status: "running" as const, folder: "/p", items: waiting };
+    afterEach(() => {
+      vi.useRealTimers();
+      // Whatever the last test's Escape was for, this one's presses are their own.
+      fireEvent.pointerDown(document.body);
+    });
+    /** The chat with its request long enough in sight for Escape to answer it. */
+    const seen = (onDecide: (id: string, allow: boolean) => void) => {
+      vi.useFakeTimers();
+      render(<ChatView front state={running} onDecide={onDecide} onOpenFile={() => {}} />);
+      act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS));
+    };
 
     it("says the chat waits for you, with no spinner, instead of that Claude is thinking", () => {
       const { container } = render(<ChatView front state={running} onDecide={() => {}} onOpenFile={() => {}} />);
@@ -114,7 +129,7 @@ describe("ChatView", () => {
 
     it("is denied by Escape in the chat in front, never allowed, and not while typing or in a dialog", () => {
       const onDecide = vi.fn();
-      render(<ChatView front state={running} onDecide={onDecide} onOpenFile={() => {}} />);
+      seen(onDecide);
       // The chat's own box, as the window has it.
       const composer = document.createElement("div");
       composer.className = "composer";
@@ -130,6 +145,8 @@ describe("ChatView", () => {
       fireEvent.keyDown(window, { key: "Escape" });
       expect(onDecide).not.toHaveBeenCalled();
       dialog.remove();
+      // That press was the dialog's: something else is done before the next one counts.
+      fireEvent.pointerDown(box);
       box.value = "";
       fireEvent.keyDown(box, { key: "Escape" });
       expect(onDecide).toHaveBeenCalledWith("p1", false);
@@ -140,7 +157,7 @@ describe("ChatView", () => {
 
     it("isn't denied by the Escape that closes its Always allow… menu, or one pressed in another pane's editor", () => {
       const onDecide = vi.fn();
-      render(<ChatView front state={running} onDecide={onDecide} onOpenFile={() => {}} />);
+      seen(onDecide);
       fireEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
       fireEvent.keyDown(document.body, { key: "Escape" });
       expect(screen.queryByRole("button", { name: /^Always allow/, expanded: true })).toBeNull();
@@ -153,6 +170,49 @@ describe("ChatView", () => {
       fireEvent.keyDown(hidden, { key: "Escape" });
       expect(onDecide).not.toHaveBeenCalled();
       editor.remove();
+    });
+
+    it("isn't denied by an Escape already on its way as the request comes in", () => {
+      vi.useFakeTimers();
+      const onDecide = vi.fn();
+      const view = (state: typeof running) => <ChatView front state={state} onDecide={onDecide} onOpenFile={() => {}} />;
+      const { rerender } = render(view({ ...running, items }));
+      act(() => vi.advanceTimersByTime(5000));
+      rerender(view(running));
+      fireEvent.keyDown(window, { key: "Escape" });
+      act(() => vi.advanceTimersByTime(ALLOW_ARRIVE_MS - 1));
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onDecide).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(1));
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onDecide).toHaveBeenCalledWith("p1", false);
+    });
+
+    it("spends an Escape on whatever it closed, so a second press denies nothing", () => {
+      const onDecide = vi.fn();
+      seen(onDecide);
+      for (const role of ["menu", "dialog", "alertdialog"]) {
+        const over = document.createElement("div");
+        over.setAttribute("role", role);
+        // Closed by its own handler, before the chat hears the press.
+        over.addEventListener("keydown", () => over.remove());
+        document.body.appendChild(over);
+        fireEvent.keyDown(over, { key: "Escape" });
+        fireEvent.keyDown(window, { key: "Escape" });
+        expect(onDecide, role).not.toHaveBeenCalled();
+        fireEvent.keyDown(window, { key: "Shift" });
+      }
+      // Something that isn't any of those, and used the press (a recalled prompt taken back).
+      const field = document.createElement("div");
+      field.addEventListener("keydown", (e) => e.preventDefault());
+      document.body.appendChild(field);
+      fireEvent.keyDown(field, { key: "Escape" });
+      field.remove();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onDecide).not.toHaveBeenCalled();
+      fireEvent.pointerDown(document.body);
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(onDecide).toHaveBeenCalledWith("p1", false);
     });
 
     it("isn't answered by Escape from a chat on the canvas, or when two cards wait", () => {
@@ -325,6 +385,50 @@ describe("ChatView", () => {
     }
   });
 
+  it("keeps the reader where they read as the chat resizes, and remembers the place as it is by then", () => {
+    let resized = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized = cb;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items }} onDecide={() => {}} onOpenFile={() => {}} />);
+      const chat = container.querySelector(".chat") as HTMLElement;
+      let top = 0;
+      Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
+      Object.defineProperty(chat, "scrollHeight", { value: 2000, configurable: true });
+      Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
+      chat.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, width: 600 }) as DOMRect;
+      /** Draws `el` at `y` in the chat's content, `height` tall (jsdom has no layout). */
+      const draw = (el: Element, y: number, height: number) => (el.getBoundingClientRect = () => ({ top: y - top, bottom: y + height - top, height, width: 600 }) as DOMRect);
+      const turn = chat.querySelector("[data-turn]") as HTMLElement;
+      const reply = turn.querySelector(".msg.assistant") as HTMLElement;
+      const paragraph = reply.querySelector("p") as HTMLElement;
+      draw(turn, 0, 900);
+      draw(reply, 0, 900);
+      draw(paragraph, 300, 300);
+      top = 450;
+      byHand(chat);
+      fireEvent.scroll(chat);
+      // Something above the paragraph, in the same reply, takes its height (a picture loading).
+      draw(turn, 0, 1020);
+      draw(reply, 0, 1020);
+      draw(paragraph, 420, 300);
+      resized();
+      expect(top).toBe(570);
+      expect(recallScroll("s1:chat")).toMatchObject({ px: 570, width: 600 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("announces that Claude is thinking while it runs", () => {
     render(<ChatView state={{ ...initialState, status: "running", folder: "/p", items }} onDecide={() => {}} onOpenFile={() => {}} />);
     expect(screen.getByRole("status", { name: "Claude is thinking" })).toBeInTheDocument();
@@ -340,7 +444,10 @@ describe("ChatView", () => {
     Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
     top = 600;
     byHand(chat);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
     rerender(<ChatView state={{ ...initialState, status: "running", folder: "/p", items: [...items, { type: "user", id: "u2", text: "Also this" }] }} {...props} />);
-    expect(top).toBe(2000);
+    vi.advanceTimersByTime(500);
+    vi.useRealTimers();
+    expect(top).toBe(1500);
   });
 });

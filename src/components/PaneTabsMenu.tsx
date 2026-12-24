@@ -11,11 +11,22 @@ export interface TabBadge {
   attention: boolean;
 }
 
+/** A tab that isn't one of the pane's own (a coordinator's Threads and Suggested), listed while it doesn't fit in the strip. */
+export interface ExtraTab {
+  id: string;
+  label: string;
+  badge: string | null;
+  onOpen: () => void;
+}
+
 const LABEL = Object.fromEntries(TABS.map((t) => [t.id, t.label])) as Record<Tab, string>;
 
 /** The badge the ⋯ button carries for the unpinned tabs (the open one is in the strip, so not it): the failures if there are any (in red), otherwise the new requests. */
-export function hiddenBadge(pinned: Tab[], current: Tab, badges: Partial<Record<Tab, TabBadge>>): { n: number; failed: boolean } | null {
-  const hidden = TABS.filter((t) => !pinned.includes(t.id) && t.id !== current).map((t) => badges[t.id]).filter((b): b is TabBadge => !!b?.attention);
+export function hiddenBadge(pinned: Tab[], current: Tab, badges: Partial<Record<Tab, TabBadge>>, away: Set<string> = new Set(), extra: ExtraTab[] = []): { n: number; failed: boolean } | null {
+  const hidden = [
+    ...TABS.filter((t) => away.has(t.id) || (!pinned.includes(t.id) && t.id !== current)).map((t) => badges[t.id]),
+    ...extra.map((t) => (t.badge ? { text: t.badge, failed: false, attention: true } : undefined)),
+  ].filter((b): b is TabBadge => !!b?.attention);
   const failed = hidden.filter((b) => b.failed).reduce((n, b) => n + (Number(b.text) || 1), 0);
   if (failed > 0) return { n: failed, failed: true };
   const n = hidden.reduce((sum, b) => sum + (Number(b.text) || 1), 0);
@@ -26,7 +37,7 @@ export function hiddenBadge(pinned: Tab[], current: Tab, badges: Partial<Record<
  * The ⋯ at the end of the side panel's tab strip: every tab with a pin toggle (a pinned tab sits in the strip, an unpinned one
  * only here), and the pinned ones can be moved up and down. Clicking a name opens that tab, pinned or not.
  */
-export function PaneTabsMenu({ pinned, onPinned, current, badges, onOpen }: { pinned: Tab[]; onPinned: (pinned: Tab[]) => void; current: Tab; badges: Partial<Record<Tab, TabBadge>>; onOpen: (tab: Tab) => void }) {
+export function PaneTabsMenu({ pinned, onPinned, current, badges, onOpen, away, extra = [] }: { pinned: Tab[]; onPinned: (pinned: Tab[]) => void; current: Tab; badges: Partial<Record<Tab, TabBadge>>; onOpen: (tab: Tab) => void; away?: Set<string>; extra?: ExtraTab[] }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const keys = useMenuKeys(open, root);
@@ -44,7 +55,7 @@ export function PaneTabsMenu({ pinned, onPinned, current, badges, onOpen }: { pi
   }, [open]);
 
   const rest = TABS.map((t) => t.id).filter((id) => !pinned.includes(id));
-  const attention = hiddenBadge(pinned, current, badges);
+  const attention = hiddenBadge(pinned, current, badges, away, extra);
   const move = (id: Tab, by: -1 | 1) => {
     const i = pinned.indexOf(id);
     const j = i + by;
@@ -107,6 +118,21 @@ export function PaneTabsMenu({ pinned, onPinned, current, badges, onOpen }: { pi
       </button>
       {open && (
         <div className="menu pane-menu" ref={inside.ref} style={inside.style} role="menu" aria-label="Side panel tabs" onKeyDown={keys.onKeyDown}>
+          {extra.map((t) => (
+            <button
+              key={t.id}
+              role="menuitem"
+              className="menu-row"
+              onClick={() => {
+                t.onOpen();
+                setOpen(false);
+              }}
+            >
+              <span className="menu-row-title">{t.label}</span>
+              {t.badge && <span className="tab-count">{t.badge}</span>}
+            </button>
+          ))}
+          {extra.length > 0 && <div className="menu-sep" role="separator" />}
           <div className="menu-heading" role="presentation">
             Pinned
           </div>

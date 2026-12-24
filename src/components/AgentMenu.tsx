@@ -1,11 +1,13 @@
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { useDismiss } from "../lib/useDismiss";
 
 export interface AgentMenuItem {
   key: string;
   label: string;
   /** One line under the label saying what it does (or why it can't now). */
-  hint: string;
+  hint?: string;
+  /** Its tooltip. */
+  title?: string;
   danger?: boolean;
   disabled?: boolean;
   run: () => void;
@@ -14,13 +16,19 @@ export interface AgentMenuItem {
 const ITEM = '[role="menuitem"]:not(:disabled)';
 
 /**
- * The menu of an agent's card (right-click): what the user can do with that agent without going through the main agent.
+ * The menu of an agent's card or a thread's row (right-click): what the user can do with it without going through the main agent.
  * Opens on its first item; the arrow keys move between items, Enter chooses, Escape or a press elsewhere closes it, and
  * focus goes back to where it was.
  */
-export function AgentMenu({ name, items, x, y, onDismiss }: { name: string; items: AgentMenuItem[]; x: number; y: number; onDismiss: () => void }) {
+export function AgentMenu({ name, items, x, y, onDismiss, className, fit }: { name: string; items: AgentMenuItem[]; x: number; y: number; onDismiss: () => void; className?: string; /** Keep it inside the window: `x` and `y` are the window's own. */ fit?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   useDismiss(true, box, onDismiss);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!fit || !el) return;
+    el.style.left = `${Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(y, window.innerHeight - el.offsetHeight - 8))}px`;
+  }, [fit, x, y]);
   useEffect(() => {
     const from = document.activeElement as HTMLElement | null;
     box.current?.querySelector<HTMLElement>(ITEM)?.focus();
@@ -42,11 +50,11 @@ export function AgentMenu({ name, items, x, y, onDismiss }: { name: string; item
   };
 
   return (
-    <div className="canvas-menu canvas-overlay" role="menu" aria-label={`${name} actions`} ref={box} style={{ left: x, top: y }} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
+    <div className={`canvas-menu canvas-overlay${className ? ` ${className}` : ""}`} role="menu" aria-label={`${name} actions`} ref={box} style={{ left: x, top: y }} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it) => (
-        <button key={it.key} role="menuitem" className={it.danger ? "danger" : undefined} disabled={it.disabled} onClick={it.run}>
+        <button key={it.key} role="menuitem" className={it.danger ? "danger" : undefined} disabled={it.disabled} title={it.title} onClick={it.run}>
           <span className="menu-label">{it.label}</span>
-          <span className="menu-hint">{it.hint}</span>
+          {it.hint && <span className="menu-hint">{it.hint}</span>}
         </button>
       ))}
     </div>

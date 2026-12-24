@@ -165,7 +165,7 @@ pub trait Host: Send + Sync + 'static {
     /// Plays the waiting Knobs card's animation again.
     fn tweak_replay(&self, slot: &str, request_id: &str) -> BoxFut<Result<(), String>>;
     /// What the running app looks like for the waiting Knobs card: one picture, or (`replay`) its animation played again and filmed.
-    fn tweak_preview(&self, slot: &str, request_id: &str, replay: bool) -> BoxFut<Result<Vec<crate::tweaks::Frame>, String>>;
+    fn tweak_preview(&self, slot: &str, request_id: &str, replay: bool, video: bool) -> BoxFut<Result<crate::tweaks::Look, String>>;
     fn wake(&self, slot: &str) -> Result<(), String>;
     /// Asks the window to close a chat for a phone (the gateway has checked it is listed and idle, asleep or stopped; the window
     /// checks again, and refuses a team's Lead or agent).
@@ -1043,13 +1043,13 @@ impl Gateway {
 
     /// A project's release card (Request::Ship).
     /// What the app a waiting Knobs card holds looks like (Request::TweakPreview), for a phone that says it can show it.
-    async fn tweak_preview(&self, shape: bool, slot: String, request_id: String, replay: bool) -> Result<serde_json::Value, String> {
+    async fn tweak_preview(&self, shape: bool, video: bool, slot: String, request_id: String, replay: bool) -> Result<serde_json::Value, String> {
         self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
         if !shape {
             return Err("Update Lantern on your phone to see this.".into());
         }
-        let frames = self.host.tweak_preview(&slot, &request_id, replay).await?;
-        serde_json::to_value(protocol::RemoteTweakPreview { frames: frames.into_iter().map(|f| protocol::RemoteFrame { data: f.data, at_ms: f.at_ms }).collect() }).map_err(|e| e.to_string())
+        let look = self.host.tweak_preview(&slot, &request_id, replay, video).await?;
+        serde_json::to_value(protocol::RemoteTweakPreview::from(look)).map_err(|e| e.to_string())
     }
 
     async fn ship(&self, said: bool, folder: String) -> Result<serde_json::Value, String> {
@@ -1342,6 +1342,7 @@ impl Gateway {
         let (extras, desk, single, work) = (said(protocol::PHONE_EXTRAS), said(protocol::PHONE_DESK), said(protocol::PHONE_SINGLE), said(protocol::PHONE_WORK));
         let web = said(protocol::PHONE_WEB);
         let shape = said(protocol::SHAPE_IT_LIVE);
+        let clips = said(protocol::TWEAK_VIDEO);
         let ship = said(protocol::PHONE_SHIP);
         drop(permit);
         let id = self.next.fetch_add(1, Ordering::SeqCst);
@@ -1354,7 +1355,7 @@ impl Gateway {
         }
         self.store.seen(&device, (self.now)());
         self.changed();
-        let mut session = Session { gw: &self, device: device.clone(), extras, shape, ship, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
+        let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
         let _ = session.run(&mut link, &mut channel, &mut killed).await;
         self.conns.lock().unwrap().remove(&id);
         self.store.seen(&device, (self.now)());
@@ -1466,6 +1467,8 @@ struct Session<'a> {
     extras: bool,
     /// Whether it can read version and knob cards (protocol::SHAPE_IT_LIVE): without it they reach it as "needs the desktop".
     shape: bool,
+    /// Whether it can play a replay as a video (protocol::TWEAK_VIDEO): without it a replay reaches it as pictures.
+    clips: bool,
     /// Whether it can show a release's card (protocol::PHONE_SHIP): without it every Ship request is refused.
     ship: bool,
     provider_usage: bool,
@@ -1550,6 +1553,10 @@ impl<'a> Session<'a> {
         // connection, which stops what they were waiting on.
         let gw: &'a Gateway = self.gw;
         let mut slow: FuturesUnordered<Slow<'a>> = FuturesUnordered::new();
+        // A Knobs card's looks at its app (Request::TweakPreview): one being answered and at most one waiting. A newer one
+        // takes the waiting one's place, which is answered with nothing, so a phone tapping quickly never stacks up recordings.
+        let mut looking: Option<Slow<'a>> = None;
+        let mut next_look: Option<(u64, String, String, bool)> = None;
         self.send_chats(link, channel, true)?;
         self.send_plan(link, channel)?;
         self.send_desk(link, channel)?;
@@ -1574,11 +1581,14 @@ impl<'a> Session<'a> {
                         Request::DeskTalk { desk, text, history } => slow.push(Box::pin(async move { (id, gw.desk_talk(desk, text, history).await) })),
                         Request::DeskReply { desk, slot, text, after } => slow.push(Box::pin(async move { (id, gw.desk_reply(desk, slot, text, after).await) })),
                         Request::ReviewDiff { slot, path } => slow.push(Box::pin(async move { (id, gw.review_diff(slot, path).await) })),
-                        // A film takes seconds: a Keep or a turn sent after it is not to wait behind it. Never refused for the
-                        // others in flight (the card holds them to one at a time), so the newest look at the app always comes.
+                        // A replay takes seconds: a Keep or a turn sent after it is not to wait behind it. Never refused for the
+                        // others in flight, so the newest look at the app always comes.
                         Request::TweakPreview { slot, request_id, replay } => {
-                            let shape = self.shape;
-                            slow.push(Box::pin(async move { (id, gw.tweak_preview(shape, slot, request_id, replay).await) }));
+                            if looking.is_none() {
+                                looking = Some(self.look(id, slot, request_id, replay));
+                            } else if let Some((old, ..)) = next_look.replace((id, slot, request_id, replay)) {
+                                respond(link, channel, old, serde_json::to_value(protocol::RemoteTweakPreview { frames: Vec::new(), video: None }).map_err(|e| e.to_string()))?;
+                            }
                         }
                         Request::Diff { slot, path, scope } => slow.push(Box::pin(async move { (id, gw.file_diff(slot, path, scope).await) })),
                         Request::Changes { slot, scope } => slow.push(Box::pin(async move { (id, gw.changes(slot, scope).await) })),
@@ -1636,6 +1646,10 @@ impl<'a> Session<'a> {
                     }
                 }
                 Some((id, answer)) = slow.next(), if !slow.is_empty() => respond(link, channel, id, answer)?,
+                (id, answer) = async { looking.as_mut().expect("looking").await }, if looking.is_some() => {
+                    looking = next_look.take().map(|(id, slot, request_id, replay)| self.look(id, slot, request_id, replay));
+                    respond(link, channel, id, answer)?;
+                }
                 ev = events.recv() => match ev {
                     Ok(ev) => self.forward(link, channel, &ev)?,
                     // Fell behind the bus: each chat it follows starts over from the hub.
@@ -1659,6 +1673,12 @@ impl<'a> Session<'a> {
                 }
             }
         }
+    }
+
+    /// One look at a waiting Knobs card's app, to be answered beside the loop.
+    fn look(&self, id: u64, slot: String, request_id: String, replay: bool) -> Slow<'a> {
+        let (gw, shape, clips) = (self.gw, self.shape, self.clips);
+        Box::pin(async move { (id, gw.tweak_preview(shape, clips, slot, request_id, replay).await) })
     }
 
     fn forward(&mut self, link: &Link, channel: &mut Channel, ev: &BusEvent) -> Result<(), String> {
@@ -1774,9 +1794,7 @@ impl<'a> Session<'a> {
         // waiting on a prompt is still going.
         if self.gw.hub.chat(slot).is_some_and(|c| matches!(c.status, super::hub::ChatStatus::Working | super::hub::ChatStatus::NeedsYou)) {
             if let Some(Since::Events(kept) | Since::TooOld { kept }) = self.gw.hub.since(slot, 0) {
-                // From the message the user sent: a hook's message after it is still that turn's.
-                let start = kept.iter().rposition(|e| matches!(&e.event, UiEvent::UserText { text, .. } if crate::hooks::post_text(text).is_none())).unwrap_or(0);
-                let live: Vec<RemoteEvent> = kept[start..].iter().filter(|e| e.seq <= seq).filter_map(|e| protocol::to_remote_caps(&e.event, extras, shape)).collect();
+                let live: Vec<RemoteEvent> = kept[live_start(&kept)..].iter().filter(|e| e.seq <= seq).filter_map(|e| protocol::to_remote_caps(&e.event, extras, shape)).collect();
                 events = merge_current_turn(events, live);
             }
         }
@@ -2253,7 +2271,7 @@ impl<'a> Session<'a> {
             Request::DeskTalk { desk, text, history } => self.gw.desk_talk(desk, text, history).await,
             Request::DeskReply { desk, slot, text, after } => self.gw.desk_reply(desk, slot, text, after).await,
             // Answered beside the loop (see `run`); here for completeness.
-            Request::TweakPreview { slot, request_id, replay } => self.gw.tweak_preview(self.shape, slot, request_id, replay).await,
+            Request::TweakPreview { slot, request_id, replay } => self.gw.tweak_preview(self.shape, self.clips, slot, request_id, replay).await,
             Request::PushToken { token } => self.gw.store.set_push_token(&self.device, &token).map(|()| serde_json::Value::Null),
             Request::PushKey { key } => self.gw.store.set_push_key(&self.device, &key).map(|()| serde_json::Value::Null),
             Request::LiveActivity { start_token, card } => {
@@ -2311,12 +2329,37 @@ impl<'a> Session<'a> {
     }
 }
 
+/// Where the current turn begins in what the hub kept of a chat: at the last message the user sent (a hook's message after
+/// it is still that turn's), or at an earlier one when a reply that began before that message isn't whole by then. The saved
+/// chat has no words of a reply until it is whole, so starting later would leave its beginning out and put the rest below
+/// what was sent while it streamed. A reply its turn's end cut off never comes whole and holds nothing back.
+fn live_start(kept: &[BusEvent]) -> usize {
+    let message = |e: &BusEvent| matches!(&e.event, UiEvent::UserText { text, .. } if crate::hooks::post_text(text).is_none());
+    let Some(last) = kept.iter().rposition(message) else { return 0 };
+    // The replies still streaming at that message, each with where its first piece is.
+    let mut streaming: Vec<(&str, usize)> = Vec::new();
+    for (i, e) in kept[..last].iter().enumerate() {
+        match &e.event {
+            UiEvent::TextDelta { parent: None, block_id, .. } if !streaming.iter().any(|(b, _)| b == block_id) => streaming.push((block_id, i)),
+            UiEvent::AssistantText { parent: None, block_id, .. } => streaming.retain(|(b, _)| b != block_id),
+            UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset => streaming.clear(),
+            _ => {}
+        }
+    }
+    match streaming.iter().map(|(_, first)| *first).min() {
+        // No message kept before it (the hub let it go): from the start of what is kept.
+        Some(first) => kept[..first].iter().rposition(message).unwrap_or(0),
+        None => last,
+    }
+}
+
 /// The transcript's events with the hub's of the turn still going after them. The transcript may already hold that turn's
 /// start (claude writes the message as it takes it), and it holds it from a different source than the hub's copy, so
 /// the transcript is cut at that message and the hub's turn replaces what follows it: the same message, written no earlier
 /// than the hub's copy (an earlier turn with the same words, like "Next", is not this one).
 fn merge_current_turn(mut history: Vec<RemoteEvent>, live: Vec<RemoteEvent>) -> Vec<RemoteEvent> {
-    if let Some(RemoteEvent::UserText { text, at: Some(sent), .. }) = live.first() {
+    // The first message the hub's turn still holds: its first event, unless the hub let the turn's start go.
+    if let Some(RemoteEvent::UserText { text, at: Some(sent), .. }) = live.iter().find(|e| matches!(e, RemoteEvent::UserText { .. })) {
         let begun = history.iter().rposition(|e| matches!(e, RemoteEvent::UserText { text: t, at: Some(at), .. } if t == text && *at + 500 >= *sent));
         if let Some(i) = begun {
             history.truncate(i);
@@ -2439,6 +2482,7 @@ pub(crate) mod tests {
         pub review_delay: Mutex<Duration>,
         /// How long the app of a Knobs card takes to show itself (a film).
         pub preview_delay: Mutex<Duration>,
+        pub looks: Mutex<Vec<(bool, bool)>>,
         /// What the Desk's router answers, and what it was shown each time (the chats and the projects); what History's search finds.
         pub desk_answer: Mutex<Option<crate::desk::Route>>,
         pub desk_shown: Mutex<Vec<(Vec<crate::desk::Candidate>, Vec<String>)>>,
@@ -2502,10 +2546,13 @@ pub(crate) mod tests {
             };
             Box::pin(async move { answer })
         }
-        fn tweak_preview(&self, _: &str, request_id: &str, replay: bool) -> BoxFut<Result<Vec<crate::tweaks::Frame>, String>> {
-            let answer = if request_id == "k1" {
-                let n = if replay { 3 } else { 1 };
-                Ok((0..n).map(|i| crate::tweaks::Frame { data: "/9j/4AAQSkZJRg==".into(), at_ms: i * 80 }).collect())
+        fn tweak_preview(&self, _: &str, request_id: &str, replay: bool, video: bool) -> BoxFut<Result<crate::tweaks::Look, String>> {
+            self.looks.lock().unwrap().push((replay, video));
+            let answer = if request_id == "k1" || request_id == "biggest" {
+                let data = if request_id == "biggest" { "A".repeat(crate::clip::BYTES_MAX.div_ceil(3) * 4) } else { "AAAA".into() };
+                let clip = (replay && video).then_some(crate::tweaks::Video { data, width: 414, height: 900, duration_ms: 1200 });
+                let n = if replay && !video { 3 } else { 1 };
+                Ok(crate::tweaks::Look { frames: (0..n).map(|i| crate::tweaks::Frame { data: "/9j/4AAQSkZJRg==".into(), at_ms: i * 80 }).collect(), video: clip })
             } else {
                 Err("That card is closed.".to_string())
             };
@@ -2875,7 +2922,7 @@ pub(crate) mod tests {
     }
 
     fn user(t: &str) -> UiEvent {
-        UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 }
+        UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None }
     }
 
     #[tokio::test]
@@ -3436,24 +3483,56 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_film_being_taken_doesnt_stop_that_phone_keeping_or_turning_meanwhile() {
+    async fn a_phone_that_can_play_a_video_gets_one_and_an_older_phone_gets_pictures() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        let replay = Request::TweakPreview { slot: "a".into(), request_id: "k1".into(), replay: true };
+        let mut old = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
+        let film: protocol::RemoteTweakPreview = serde_json::from_value(old.ask(replay.clone()).await.0.unwrap()).unwrap();
+        assert!(film.video.is_none());
+        assert_eq!(film.frames.len(), 3);
+        let mut new = paired_saying(&r, &[protocol::SHAPE_IT_LIVE, protocol::TWEAK_VIDEO]).await;
+        let answer = new.ask(replay).await.0.unwrap();
+        let clip: protocol::RemoteTweakPreview = serde_json::from_value(answer.clone()).unwrap();
+        assert_eq!(clip.video.unwrap().duration_ms, 1200);
+        assert_eq!(clip.frames.len(), 1);
+        assert_eq!(*r.host.looks.lock().unwrap(), vec![(true, false), (true, true)]);
+        // Pictures are sent as they always were: no `video` at all, so an older phone reads them.
+        assert!(!serde_json::to_string(&film).unwrap().contains("video"));
+        // The largest recording the Mac accepts from an app gets through to the phone whole.
+        let biggest = Request::TweakPreview { slot: "a".into(), request_id: "biggest".into(), replay: true };
+        let big: protocol::RemoteTweakPreview = serde_json::from_value(new.ask(biggest).await.0.unwrap()).unwrap();
+        assert_eq!(big.video.unwrap().data.len(), crate::clip::BYTES_MAX.div_ceil(3) * 4);
+    }
+
+    #[tokio::test]
+    async fn looks_at_an_app_stack_no_higher_than_one_being_taken_and_the_newest_waiting() {
         let r = rig();
         r.hub.opened("a", "/p");
         *r.host.preview_delay.lock().unwrap() = Duration::from_millis(600);
         let mut p = paired_saying(&r, &[protocol::SHAPE_IT_LIVE]).await;
         // More than SLOW_AT_ONCE: choices tapped quickly are all answered, none refused.
-        for id in 100..104 {
+        for id in 100..105 {
             p.send(&ClientMessage::Request { id, request: Request::TweakPreview { slot: "a".into(), request_id: "k1".into(), replay: true } });
         }
-        p.send(&ClientMessage::Request { id: 104, request: Request::ListChats });
-        let mut order = Vec::new();
-        while order.len() < 5 {
-            if let ServerMessage::Response { id, error, .. } = p.next().await.expect("something") {
+        p.send(&ClientMessage::Request { id: 105, request: Request::ListChats });
+        let mut answers = Vec::new();
+        while answers.len() < 6 {
+            if let ServerMessage::Response { id, ok, error } = p.next().await.expect("something") {
                 assert_eq!(error, None, "request {id}");
-                order.push(id);
+                answers.push((id, ok));
             }
         }
-        assert_eq!(order[0], 104, "a quick request is answered while the films are taken: {order:?}");
+        let order: Vec<u64> = answers.iter().map(|a| a.0).collect();
+        let frames = |id: u64| {
+            let ok = answers.iter().find(|a| a.0 == id).unwrap().1.clone().unwrap();
+            serde_json::from_value::<protocol::RemoteTweakPreview>(ok).unwrap().frames.len()
+        };
+        // The three in the middle each lost their place to a newer one, at once and with nothing; the first and the last were taken.
+        assert_eq!(&order[..4], &[101, 102, 103, 105], "{order:?}");
+        assert_eq!([frames(101), frames(102), frames(103)], [0, 0, 0]);
+        assert_eq!([frames(100), frames(104)], [3, 3]);
+        assert_eq!(r.host.looks.lock().unwrap().len(), 2, "the app was looked at twice, not five times");
     }
 
     #[tokio::test]
@@ -4607,7 +4686,7 @@ pub(crate) mod tests {
     fn talked(r: &Rig) {
         r.hub.opened("a", "/Users/me/app");
         r.hub.titled("a", "Release 0.1.53");
-        r.bus.publish("a", UiEvent::UserText { text: "Cut the release".into(), at: Some(1), sent_by: None, images: 0 });
+        r.bus.publish("a", UiEvent::UserText { text: "Cut the release".into(), at: Some(1), sent_by: None, images: 0, record: None });
         r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Done: tests pass.".into() });
     }
 
@@ -4644,7 +4723,7 @@ pub(crate) mod tests {
         *r.host.projects.lock().unwrap() = vec![("/Users/me/app".into(), "app".into())];
         let mut words = crate::endpoints::address_words("https://secret.test:8443", "Secret");
         words.extend(crate::endpoints::Private::key("sk-made-up-0123456789abcdef"));
-        r.bus.publish("a", UiEvent::UserText { text: "use https://secret.test:8443 with sk-made-up-0123456789abcdef".into(), at: Some(9), sent_by: None, images: 0 });
+        r.bus.publish("a", UiEvent::UserText { text: "use https://secret.test:8443 with sk-made-up-0123456789abcdef".into(), at: Some(9), sent_by: None, images: 0, record: None });
         r.host.private_words.lock().unwrap().insert("a".into(), Ok(words));
         let (_, mut p) = paired(&r).await;
         p.ask(Request::Suggest { refresh: false }).await;
@@ -5222,6 +5301,201 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_live_turn_that_lost_its_start_is_cut_at_the_message_it_still_holds() {
+        // The hub let "one" go: what it has begins inside the reply, and "two" must not show twice.
+        let piece = |t: &str| RemoteEvent::TextDelta { block_id: "m:0".into(), text: t.into() };
+        let history = vec![said("one", Some(1_000)), said("two", Some(2_000))];
+        let merged = merge_current_turn(history, vec![piece("He"), said("two", Some(2_000)), piece("llo")]);
+        assert_eq!(merged, vec![said("one", Some(1_000)), piece("He"), said("two", Some(2_000)), piece("llo")]);
+    }
+
+    /// A phone that opens the chat (or starts over) while a reply streams, after more was sent, gets the reply from where it
+    /// began, above what was sent: the saved chat has no words of it until it is whole.
+    #[tokio::test]
+    async fn a_reset_mid_reply_keeps_the_reply_where_it_began() {
+        let sent = |text: &str, at: u64| UiEvent::UserText { text: text.into(), at: Some(at), sent_by: None, images: 0, record: None };
+        let piece = |block: &str, t: &str| UiEvent::TextDelta { parent: None, block_id: block.into(), text: t.into() };
+        let end = || UiEvent::TurnDone { is_error: true, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let shown = |events: Vec<UiEvent>, saved: Vec<UiEvent>| async move {
+            let r = rig();
+            r.hub.opened("a", "/p/lantern");
+            for e in events {
+                r.bus.publish("a", e);
+            }
+            *r.host.history.lock().unwrap() = saved;
+            let (_, mut p) = paired(&r).await;
+            let (_, _, before) = p.ask(Request::Subscribe { slot: "a".into(), after: 0, epoch: EPOCH }).await;
+            before
+                .into_iter()
+                .filter_map(|m| if let ServerMessage::Reset { events, .. } = m { Some(events) } else { None })
+                .flatten()
+                .filter_map(|e| match e {
+                    RemoteEvent::UserText { text, .. } => Some(text),
+                    RemoteEvent::TextDelta { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let saved = vec![sent("one", 1_000), sent("two", 2_000), sent("three", 3_000)];
+        // Two messages sent while one reply streams.
+        let events = vec![sent("one", 1_000), piece("m:0", "He"), sent("two", 2_000), piece("m:0", "ll"), sent("three", 3_000), piece("m:0", "o")];
+        assert_eq!(shown(events, saved).await, ["one", "He", "two", "ll", "three", "o"]);
+        // A reply cut off by its turn's end never comes whole, and does not hold a later turn's reset back.
+        let events = vec![sent("one", 1_000), piece("m:0", "He"), end(), sent("two", 2_000), piece("m:1", "Yes")];
+        assert_eq!(shown(events, vec![sent("one", 1_000), sent("two", 2_000)]).await, ["one", "two", "Yes"]);
+    }
+
+    /// The rows a phone makes of what it is sent, as LanternSync's reducer does: a row stays where its first event put it,
+    /// pieces add to it, and the whole text takes their place. Each row: what it is, its words, and whether they are whole.
+    #[derive(Default)]
+    struct Shown(Vec<(String, String, bool)>);
+
+    impl Shown {
+        fn row(&mut self, key: String, words: &str, whole: bool) -> (&mut (String, String, bool), bool) {
+            let found = self.0.iter().position(|r| r.0 == key);
+            if found.is_none() {
+                self.0.push((key.clone(), words.into(), whole));
+            }
+            let i = found.unwrap_or(self.0.len() - 1);
+            (&mut self.0[i], found.is_some())
+        }
+
+        fn take(&mut self, event: &RemoteEvent) {
+            match event {
+                RemoteEvent::UserText { text, at, .. } => drop(self.row(format!("you {at:?}"), text, true)),
+                RemoteEvent::TextDelta { block_id, text } => {
+                    let (row, had) = self.row(format!("reply {block_id}"), text, false);
+                    if had && !row.2 {
+                        row.1.push_str(text);
+                    }
+                }
+                RemoteEvent::AssistantText { block_id, text } => {
+                    let (row, _) = self.row(format!("reply {block_id}"), text, true);
+                    (row.1, row.2) = (text.clone(), true);
+                }
+                RemoteEvent::ToolStarted { tool_use_id, name, .. } => drop(self.row(format!("step {tool_use_id}"), name, true)),
+                RemoteEvent::TurnDone { .. } => self.0.push(("end".into(), "·".into(), true)),
+                _ => {}
+            }
+        }
+
+        fn words(&self) -> Vec<String> {
+            self.0.iter().map(|r| r.1.clone()).collect()
+        }
+    }
+
+    /// The chat as saved after `events`, as the phone's history is read from it.
+    fn saved(events: &[UiEvent]) -> Vec<UiEvent> {
+        let store = crate::conversations::Store::load(None);
+        store.attach("a", crate::conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: crate::provider::ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        for e in events {
+            store.observe("a", &mut e.clone());
+        }
+        store.events_of_slot("a").expect("attached")
+    }
+
+    fn take_all(shown: &mut Shown, events: &[UiEvent]) {
+        events.iter().filter_map(protocol::to_remote).for_each(|e| shown.take(&e));
+    }
+
+    /// A phone that has `had` of the chat (its first `after` events) asks at the point where `sent` of them have happened,
+    /// then hears the rest live.
+    async fn joining(events: &[UiEvent], after: usize, sent: usize) -> Vec<String> {
+        let r = rig();
+        r.hub.opened("a", "/p/lantern");
+        for e in &events[..sent] {
+            r.bus.publish("a", e.clone());
+        }
+        *r.host.history.lock().unwrap() = saved(&events[..sent]);
+        let mut shown = Shown::default();
+        take_all(&mut shown, &events[..after]);
+        let (_, mut p) = paired(&r).await;
+        let (_, _, before) = p.ask(Request::Subscribe { slot: "a".into(), after: after as u64, epoch: EPOCH }).await;
+        for message in before {
+            match message {
+                ServerMessage::Reset { page, events, .. } => {
+                    if page == 0 {
+                        shown = Shown::default();
+                    }
+                    events.iter().for_each(|e| shown.take(e));
+                }
+                ServerMessage::Event { event, .. } => shown.take(&event),
+                _ => {}
+            }
+        }
+        take_all(&mut shown, &events[sent..]);
+        shown.words()
+    }
+
+    /// Every way a phone comes to hold a chat shows what was sent while a reply streamed in the same place: followed live,
+    /// caught up from any point, started over at any point, and opened again from the saved chat.
+    #[tokio::test]
+    async fn every_path_to_a_chat_keeps_the_same_order() {
+        let you = |text: &str, at: u64| UiEvent::UserText { text: text.into(), at: Some(at), sent_by: None, images: 0, record: None };
+        let piece = |block: &str, t: &str| UiEvent::TextDelta { parent: None, block_id: block.into(), text: t.into() };
+        let whole = |block: &str, t: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: t.into() };
+        let step = || UiEvent::ToolStarted { parent: None, tool_use_id: "t".into(), name: "Run".into(), summary: "cargo test".into() };
+        let stepped = || UiEvent::ToolFinished { parent: None, tool_use_id: "t".into(), is_error: false, output: "ok".into() };
+        let end = || UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let died = || UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() };
+
+        // Each: its events, what every path shows, and the words of a reply that never came whole (the saved chat has none).
+        type Scenario = (&'static str, Vec<UiEvent>, &'static [&'static str], &'static [&'static str]);
+        let scenarios: Vec<Scenario> = vec![
+            ("one message mid-reply", vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "llo"), whole("m:0", "Hello"), end()], &["one", "Hello", "two", "·"], &[]),
+            (
+                "two messages mid-reply",
+                vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "l"), you("three", 3_000), piece("m:0", "lo"), whole("m:0", "Hello"), end()],
+                &["one", "Hello", "two", "three", "·"],
+                &[],
+            ),
+            (
+                "a step after the reply",
+                vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "llo"), whole("m:0", "Hello"), step(), stepped(), piece("n:0", "Do"), whole("n:0", "Done"), end()],
+                &["one", "Hello", "two", "Run", "Done", "·"],
+                &[],
+            ),
+            ("a stopped turn", vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), UiEvent::TurnStopping, end()], &["one", "He", "two", "·"], &["He"]),
+            (
+                "a reply that never came whole",
+                vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), piece("m:0", "l"), died(), you("three", 3_000), piece("n:0", "Ye"), whole("n:0", "Yes"), end()],
+                &["one", "Hel", "two", "three", "Yes", "·"],
+                &["Hel"],
+            ),
+            (
+                "a message that runs after a stop",
+                vec![you("one", 1_000), piece("m:0", "He"), you("two", 2_000), end(), piece("n:0", "Ok"), whole("n:0", "Okay"), end()],
+                &["one", "He", "two", "·", "Okay", "·"],
+                &["He"],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (name, events, want, unsaved) in scenarios {
+            let mut live = Shown::default();
+            take_all(&mut live, &events);
+            assert_eq!(live.words(), want, "{name}: followed live");
+            // What the saved chat can show: all but a reply that never came whole.
+            let kept: Vec<String> = want.iter().filter(|w| !unsaved.contains(w)).map(|w| w.to_string()).collect();
+            let mut reopened = Shown::default();
+            take_all(&mut reopened, &saved(&events));
+            if reopened.words() != kept {
+                wrong.push(format!("{name}: reopened {:?}", reopened.words()));
+            }
+            for sent in 0..=events.len() {
+                for after in 0..=sent {
+                    let got = joining(&events, after, sent).await;
+                    // A phone that starts over has only the saved chat and the running turn.
+                    let fine = got == want || (after == 0 && got == kept);
+                    if !fine {
+                        wrong.push(format!("{name}: had {after}, asked after {sent}: {got:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} paths differ:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[test]
     fn a_long_chat_goes_in_pages_and_an_empty_one_in_one() {
         let big = |i: u32| RemoteEvent::AssistantText { block_id: format!("b{i}"), text: "x".repeat(200_000) };
         let p = pages((0..5).map(big).collect());
@@ -5614,7 +5888,7 @@ pub(crate) mod tests {
         r.hub.set_off_claude("b", true);
         r.hub.desk.set(desk_said(&["a", "b"]));
         let (_, mut p) = paired(&r).await;
-        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
         let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let reply = |slot: &str, after: u64| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "cap the delay".into(), after };
@@ -5654,7 +5928,7 @@ pub(crate) mod tests {
         r.host.private_words.lock().unwrap().insert("a".into(), Ok(words));
         r.host.private_words.lock().unwrap().insert("b".into(), Err("(withheld: the key of \"Secret\" can't be read right now)".into()));
         let (_, mut p) = paired(&r).await;
-        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0 };
+        let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
         let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let reply = |slot: &str| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "use sk-made-up-0123456789abcdef".into(), after: 0 };

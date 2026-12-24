@@ -10,7 +10,7 @@ import { knownProject, menuBarChats, pushMenuBar, validChatText } from "./lib/me
 import { checkRemoteAccount, checkRemoteClose, checkRemoteModel, checkRemoteNewChat, checkRemoteSetAccount, checkRemoteSwitch, windowChats, windowModels, windowPresets, windowProviders, type RemoteContext, type RemoteNewChat, type RemoteSetAccount, type RemoteSetPermissions, type RemoteSetPreset, type RemoteSetWorkflow, type WindowAccount, type WindowPending, type WindowRun } from "./lib/remoteChats";
 import { changeOf, CONTINUE_TEXT, describe as describeChange, nextStep, queue as queueChange, ready as switchReady, wasStopped, type Change, type ConversationChange, type Current, type Pending, type When } from "./lib/pendingSwitch";
 import { connectedNames } from "./lib/remoteControl";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { api, type BranchReview, type ChangeScope, type CommitInfo, type RestoreResult, type RevertOutcome, type WorkView, type Worktree } from "./api";
 import { baseBranchOf, matchChanged, prNumberOf, reviewHints, reviewTargetOf, type PageFindings } from "./lib/review";
@@ -40,7 +40,7 @@ import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
 import { takesShellContext, withShellContext } from "./lib/shell";
 import { heldMidTurn, steers } from "./lib/midTurn";
-import { draftOf, prependDraft } from "./lib/paste";
+import { decodeDraft, draftOf, encodeDraft, prependDraft } from "./lib/paste";
 import { withPrompt } from "./lib/promptHistory";
 import { latestTurnOf, sinceLabel, withRevertNote, type RevertRequest } from "./lib/revert";
 import { withSkillNote } from "./lib/skillNote";
@@ -93,6 +93,7 @@ import { canExplain, FLAVOUR_LABEL, flavourState, savedMode, withFlavourNote, ty
 import { NO_REVIEW, readReview, type ReviewSetting } from "./lib/reviewChain";
 import { launchOf, migrateModeSettings, permissionsOf, PERMISSIONS_LABEL, WORKFLOW_LABEL, workflowOf, savedModeOf, type Permissions, type Workflow } from "./lib/workflow";
 import { FileLinksProvider } from "./lib/fileLinks";
+import { parseLocation } from "./lib/testRuns";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Hud, type HudEvent } from "./components/Hud";
 import { HistoryPopover, type HistoryProject } from "./components/HistoryPopover";
@@ -114,9 +115,15 @@ import { checkItems, type InboxItem, inboxItems } from "./lib/inbox";
 import { useTeamGuards } from "./lib/teamGuards";
 import { PlanPaused } from "./components/PlanPaused";
 import { usePeek } from "./lib/peek";
+import { still } from "./lib/still";
+import { storyKeyOf } from "./lib/story";
 import { MessageInput } from "./components/MessageInput";
 import { RecapLine, useRecap } from "./components/RecapLine";
-import type { PastedImage } from "./lib/images";
+import { batchOf, disown, highestImage, IMAGES_MAX, imagesIn, nextImage, picturesIn, renumbered, withTokens, type PastedImage } from "./lib/images";
+import { type DropPoint, insertPaths, isPicturePath, type LateDrop, lateNote, onFileDrop, readDrop } from "./lib/drop";
+import { fetchSent, keepSent } from "./lib/sentPictures";
+import type { Resent, SentWith } from "./components/ChatStream";
+import { draftKey, loadKeptPictures, picturesSignature, picturesToKeep, saveKeptPictures, type KeptPictures } from "./lib/draftPictures";
 import { describeInput, docksInPlaceOfBox, PermissionCard } from "./components/PermissionCard";
 import { DockedPrompt } from "./components/QuestionCard";
 import { ReviewPanel } from "./components/ReviewPanel";
@@ -130,7 +137,7 @@ import { SetupScreen } from "./components/SetupScreen";
 import { Welcome } from "./components/Welcome";
 import { RestoreCard } from "./components/RestoreCard";
 import { agentSessionsOf, chatsToSave, clearRestoreAfterUpdate, currentFolder, loadSaved, markRestoreAfterUpdate, restoreAfterUpdatePending, restorable, save, savedChatOf, savedReadOnly, screenFirst, startsNow, sessionModesToSave, toCurrentFolders, withOffered, withoutGone, type SavedChat } from "./lib/restore";
-import { SplitPane } from "./components/SplitPane";
+import { BOTH_PANES, SplitPane } from "./components/SplitPane";
 import { TopBar } from "./components/TopBar";
 import { ThreadsBar } from "./components/ThreadsBar";
 import { ThreadHeader } from "./components/ThreadHeader";
@@ -139,7 +146,6 @@ import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
 import { hasThreads, parentOf, parkedToSeed, threadsOf } from "./lib/threads";
-import { useThreadAnswering } from "./lib/useThreadAnswering";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowKey, windowOf, withEndpointWindows } from "./lib/contextShare";
@@ -150,6 +156,8 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ProjectSetupDialog } from "./components/ProjectSetupDialog";
 import { RunPanel } from "./components/RunPanel";
 import { SetupNotice } from "./components/SetupNotice";
+import { GoneThreadPane, ThreadPane, type PaneActions } from "./components/ThreadPane";
+import { focusPane, keyPane, keysToMain, paneAt, type Pane } from "./lib/pane";
 import "./styles.css";
 
 /** How many `name` steps have finished, subagents' included. */
@@ -186,6 +194,15 @@ const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error 
 
 // A stable empty list, so a chat with no skills loaded yet doesn't hand the composer a new one each render.
 const NO_SKILLS: SkillEntry[] = [];
+// The chat on screen, a thread's box beside it and what docks in their place: each drawn again only when what it shows
+// changes, so a word streaming into one chat draws nothing of the other (lib/still.tsx).
+const Chat = still(ChatView, ["testRunFor"]);
+const Steps = still(StepsView, ["testRunFor"]);
+const Box = still(MessageInput);
+const Docked = still(PermissionCard);
+/** The line over the chat's box. It follows its threads, which the box around it need not be drawn again for. */
+const OverBox = createContext<ReactNode>(null);
+const AboveBox = () => <>{useContext(OverBox)}</>;
 
 /** A new chat's first message: what the user typed, or (`click`) words Lantern wrote or passes on, sent by their click. */
 type Opener = string | { click: string };
@@ -314,12 +331,57 @@ export default function App() {
   };
   const active = chats.active;
   const state = chats.slots[active];
+  // A thread open in the side panel, beside the chat that started it: which one, per chat (null: back on the list). Only a
+  // thread of the chat on screen, so one chat is never on both sides.
+  const [openThreadBy, setOpenThreadBy] = useState<Record<string, string | null>>({});
+  const opened = openThreadBy[active];
+  const paneThread = opened && chats.slots[opened] && chats.agents[opened]?.parent === active ? opened : null;
+  // Closed or removed while it was open: the panel says so under its name, rather than going back to the list by itself.
+  const goneThread = opened && !chats.slots[opened] ? opened : null;
+  const paneNames = useRef<Record<string, string>>({});
+  if (paneThread) paneNames.current[paneThread] = chats.agents[paneThread].name;
+  // The thread open beside each chat, by their conversations' ids, so a restart brings it back (never the focus with it).
+  const [besideSessions, setBesideSessions] = usePersistentState<Record<string, string>>("ui.threadBesideBySession", {});
+  const toRestore = useRef(besideSessions);
+  useEffect(() => {
+    let next = besideSessions;
+    for (const [lead, thread] of Object.entries(openThreadBy)) {
+      const from = chats.slots[lead]?.sessionId;
+      const to = thread ? chats.slots[thread]?.sessionId : null;
+      // Not known yet (it is still waking): what is saved stands.
+      if (!from || (thread && chats.slots[thread] && !to) || (next[from] ?? null) === (to ?? null)) continue;
+      next = { ...next };
+      if (to) next[from] = to;
+      else delete next[from];
+    }
+    if (next !== besideSessions) setBesideSessions(next);
+  }, [openThreadBy, chats.slots]);
+  useEffect(() => {
+    if (!Object.keys(toRestore.current).length) return;
+    for (const [lead, s] of Object.entries(chats.slots)) {
+      const wanted = s.sessionId ? toRestore.current[s.sessionId] : undefined;
+      const thread = wanted && Object.keys(chats.agents).find((t) => chats.agents[t].parent === lead && chats.slots[t]?.sessionId === wanted);
+      if (!thread) continue;
+      delete toRestore.current[s.sessionId!];
+      setOpenThreadBy((all) => (all[lead] === undefined ? { ...all, [lead]: thread } : all));
+    }
+  }, [chats.slots, chats.agents]);
+  // The one actually drawn (the panel open, on its Threads tab): that one is read, kept awake, and not asked about twice.
+  const [paneShown, setPaneShown] = useState<string | null>(null);
+  const latestShown = useRef(paneShown);
+  latestShown.current = paneShown;
+  const [paneWide, setPaneWide] = useState(false);
+  const paneFocus = useRef(false);
+  // The push to a thread and back from it, once each; where it was opened from, for the focus to go back to.
+  const [paneMotion, setPaneMotion] = useState<"push" | "pop" | null>(null);
+  const openedFrom = useRef<Record<string, "line" | "row">>({});
+  const returnTo = useRef<string | null>(null);
   // Every project's chats, as a paired phone's Desk feed and Your work see them (lib/desks.ts); the Mac has no Desk of its own.
   const desks = NO_DESKS;
   // Every chat's state, for what reads one chat alone (a thread's merge card, the Threads line), so it redraws for that chat only.
   const [chatStore] = useState(createChatStore);
   chatStore.assign(chats.slots);
-  useLayoutEffect(() => chatStore.notify(), [chats.slots, chatStore]);
+  useLayoutEffect(() => chatStore.notify(), [chats.slots, chats.agents, chatStore]);
   const reopened = useRef(false);
   // This launch follows a restart to update, which asked for the chats back: they are restored by themselves, not offered.
   // The window's own restart marks it in storage; a restart that bypassed the window (a swap script) leaves a file, read once here.
@@ -340,7 +402,20 @@ export default function App() {
   // Each chat's unsent text, so switching away and back doesn't lose it. A ref: typing needn't re-render the app.
   const drafts = useRef<Record<string, string>>({});
   // And the pictures pasted into it, by their `[Image #n]`: in memory only (a draft saved for a restart keeps its text).
+  // How many pictures are on their way to each chat's box, and the box on screen that takes the ones an earlier box was
+  // reading.
+  const addingBy = useRef<Record<string, number>>({});
+  // The chat whose box has a picture open large (one at most: the viewer is a window over the page).
+  const [viewingIn, setViewingIn] = useState<string | null>(null);
+  const boxes = useRef<Record<string, (late: LateDrop) => void>>({});
+  // What a drop couldn't add while its chat had no box on screen, for the next one to say.
+  const lateNotes = useRef<Record<string, string>>({});
   const draftImages = useRef<Record<string, Record<number, PastedImage>>>({});
+  /** What tells an unsaved chat's pictures from another's (see draftKey), by slot. */
+  const draftIds = useRef<Record<string, string>>({});
+  // Those of unsent text as they were kept for this launch (see lib/draftPictures.ts); null until they are read.
+  const keptPictures = useRef<KeptPictures | null>(null);
+  const [keptLoad] = useState(() => loadKeptPictures().then((kept) => (keptPictures.current = kept)));
   // How to start a chat again when its start failed: claude never got far enough to be restarted (see the banner).
   const relaunch = useRef<Record<string, () => void>>({});
   // Counts each chat's starts, so one that was cancelled can tell its late answer is stale.
@@ -351,6 +426,20 @@ export default function App() {
   const [collapsedDefault, setCollapsedDefault] = usePersistentState("review.collapsed", false);
   const [collapsedBy, setCollapsedBy] = usePersistentState<Record<string, boolean>>("review.collapsedByFolder", {});
   const reviewCollapsed = (state.folder ? collapsedBy[state.folder] : undefined) ?? collapsedDefault;
+  // The panel over the whole window, the chat behind it (not while it is put away).
+  const wide = paneWide && !reviewCollapsed && !!state.folder;
+  useEffect(() => {
+    if (reviewCollapsed) setPaneWide(false);
+  }, [reviewCollapsed]);
+  // Another chat on screen is a chat to look at: never one behind a full-width panel.
+  useLayoutEffect(() => setPaneWide(false), [active]);
+  // What is out of sight keeps no focus (the chat behind is inert too): the keys go to the thread's box.
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (!wide || (at && at !== document.body && !at.closest(".split-left"))) return;
+    if (at instanceof HTMLElement) at.blur();
+    document.querySelector<HTMLTextAreaElement>("[data-pane=side] .composer textarea")?.focus();
+  }, [wide]);
   const setReviewCollapsed = (collapsed: boolean) => {
     if (state.folder) setCollapsedBy({ ...collapsedBy, [state.folder]: collapsed });
     else setCollapsedDefault(collapsed);
@@ -371,7 +460,10 @@ export default function App() {
   const [pageRange, setPageRange] = useState<{ from: number; to: number } | null>(null);
   // A file mentioned in Claude's text: in Changes if this chat changed it, otherwise the Files preview at the line.
   const [openRequest, setOpenRequest] = useState<{ path: string; line: number | null; key: number } | null>(null);
+  // A thread's own files, in the Files tab in place of the chat's, from a link in the thread beside it.
+  const [threadFiles, setThreadFiles] = useState<{ lead: string; slot: string; path: string; line: number | null; key: number } | null>(null);
   const openMention = (path: string, line: number | null) => {
+    setThreadFiles(null);
     setReviewCollapsed(false);
     setOpenRequest({ path, line, key: Date.now() });
   };
@@ -379,6 +471,7 @@ export default function App() {
   // ⌘P and ⌘⇧F: the Files tab's search, for file names or text, with the right pane shown.
   const [searchKey, setSearchKey] = useState<{ mode: "files" | "text"; key: number } | null>(null);
   const openSearch = (mode: "files" | "text") => {
+    setThreadFiles(null);
     setReviewCollapsed(false);
     setSearchKey({ mode, key: Date.now() });
   };
@@ -390,6 +483,8 @@ export default function App() {
   const [clearedFailures, setClearedFailures] = useState<Record<string, string>>({});
   // A test run the chat asked the right pane to show.
   const [focusRun, setFocusRun] = useState<{ id: string; key: number } | null>(null);
+  // A thread's own test runs, in the Tests tab in place of the chat's, from a run in the thread beside it.
+  const [threadTests, setThreadTests] = useState<{ lead: string; slot: string; id: string; key: number } | null>(null);
   const [branch, setBranch] = useState<string | null>(null);
   // The backend checks the user's limit on agents running at once: it learns it from here.
   useEffect(() => {
@@ -676,17 +771,19 @@ export default function App() {
     delete ownPrefs.current[slot];
     delete drafts.current[slot];
     delete draftImages.current[slot];
+    delete draftIds.current[slot];
+    delete lateNotes.current[slot];
     delete relaunch.current[slot];
     api.closeSession(slot).catch(() => {});
   };
 
   /**
    * Leaving a chat keeps it open (running or not) so switching back is instant; only an empty chat with nothing typed
-   * is closed. Open chats are closed from the sidebar.
+   * is closed (one still reading a drop isn't empty yet). Open chats are closed from the sidebar.
    */
   const leave = (slot: string) => {
     const s = chats.slots[slot];
-    if (!s || s.items.length > 0 || isBusy(s) || drafts.current[slot]?.trim() || s.status === "asleep" || waking.current.has(slot)) return;
+    if (!s || s.items.length > 0 || isBusy(s) || drafts.current[slot]?.trim() || (addingBy.current[slot] ?? 0) > 0 || s.status === "asleep" || waking.current.has(slot)) return;
     // A thread, or a chat that started threads (an empty one can, from New Thread), stays: they report to each other.
     if (chats.agents[slot] || Object.values(chats.agents).some((a) => a.parent === slot)) return;
     forget(slot);
@@ -712,13 +809,17 @@ export default function App() {
     for (const slot of slots) {
       delete drafts.current[slot];
       delete draftImages.current[slot];
+      delete draftIds.current[slot];
+      delete lateNotes.current[slot];
       delete relaunch.current[slot];
       api.closeSession(slot).catch(() => {});
     }
   };
 
   const switchTo = (slot: string) => {
+    setPaneWide(false);
     if (slot === active || !chats.slots[slot]) return;
+    keysToMain();
     dispatchChats({ type: "activate", slot });
     leave(active);
     const folder = chats.slots[slot].folder;
@@ -1288,7 +1389,7 @@ export default function App() {
     for (const slot of [lead, ...asleep.filter((m) => m !== lead)]) {
       if (!now.has(slot)) continue;
       // Where each one is in the team now (a chat moved under a coordinator while asleep has the place it was given since).
-      const saved = asleep.includes(slot) ? savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents) : null;
+      const saved = asleep.includes(slot) ? savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current) : null;
       if (!saved) continue;
       waking.current.add(slot);
       const ready = restoreInto(slot, saved, opened);
@@ -1331,6 +1432,13 @@ export default function App() {
   };
   // An asleep chat is woken as soon as it is on screen, however it got there (the sidebar, a notification, Restore all…).
   useEffect(() => wakeChat(active), [active, state.status]);
+  const shownStatus = paneShown ? chats.slots[paneShown]?.status : undefined;
+  useEffect(() => {
+    if (paneShown) setThreadFiles(null);
+  }, [paneShown]);
+  useEffect(() => {
+    if (paneShown) wakeChat(paneShown);
+  }, [paneShown, shownStatus]);
   // Threads asked to wake while their Lead was still starting: woken once it is up.
   const wakesWaiting = useRef(new Set<string>());
   useEffect(() => {
@@ -1539,16 +1647,70 @@ export default function App() {
   useEffect(() => {
     if (moves) setOffer((o) => toCurrentFolders(o, moves));
   }, [moves]);
-  // Bumped to remount the chat box when a restore puts unsent text back into the chat on screen.
-  const [composerEpoch, setComposerEpoch] = useState(0);
-  // After Edit (or a restore) the box has the text: focus it, so the user can go on typing.
+  // Bumped per chat to remount its box when text is put into it from outside (Edit, a message that didn't go).
+  // Per chat, so that filling one box leaves the other pane's as it is.
+  const [boxEpochs, setBoxEpochs] = useState<Record<string, number>>({});
+  const boxToFocus = useRef<Pane | null>(null);
+  const rebuildBox = (slot: string, focus?: Pane) => {
+    if (focus) boxToFocus.current = focus;
+    setBoxEpochs((all) => ({ ...all, [slot]: (all[slot] ?? 0) + 1 }));
+  };
+  /** The pane `slot` is drawn in as things are now, or none: for what answers later than it was asked. */
+  const paneOnScreen = (slot: string): Pane | undefined => (latestChats.current.active === slot ? "main" : latestShown.current === slot ? "side" : undefined);
+  // Its box is read again. The keys follow only if they were in that chat's pane already: the box is about to be replaced.
+  const refill = (slot: string) => {
+    const pane = paneOnScreen(slot);
+    rebuildBox(slot, pane && keyPane() === pane ? pane : undefined);
+  };
+  // A restore fills whichever chats it opens: whatever box is on screen is read again, and takes the focus.
+  const [restoreEpoch, setRestoreEpoch] = useState(0);
   useEffect(() => {
-    if (composerEpoch > 0) document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
-  }, [composerEpoch]);
+    if (restoreEpoch > 0) document.querySelector<HTMLTextAreaElement>("[data-pane=main] .composer textarea")?.focus();
+  }, [restoreEpoch]);
+  // After Edit the box has the text: focus it, so the user can go on typing.
+  useEffect(() => {
+    const pane = boxToFocus.current;
+    boxToFocus.current = null;
+    if (pane) document.querySelector<HTMLTextAreaElement>(`[data-pane=${pane}] .composer textarea`)?.focus();
+  }, [boxEpochs]);
+  // Chats whose sent pictures are being read back, to go into the box or out again: one of each at a time.
+  const rereading = useRef(new Set<string>());
+  /** `then` with `text` and its pictures as `withSent` has them; a second click while they're read does nothing. */
+  const reread = (click: "edit" | "send", slot: string, sent: SentWith, text: string, draft: string | undefined, then: (again: Awaited<ReturnType<typeof withSent>>) => void) => {
+    const key = `${click} ${slot}`;
+    if (rereading.current.has(key)) return;
+    rereading.current.add(key);
+    withSent(slot, sent, text, draft)
+      .then((again) => {
+        const now = latestChats.current.slots[slot];
+        if (!now) return;
+        // Cleared, or given another conversation, meanwhile: the message isn't this one's to have.
+        if (!now.items.some((it) => it.id === sent.id)) return to(slot)({ type: "notice", text: `${click === "send" ? "Not sent again" : "Not put back in the box"}: this chat holds another conversation now.` });
+        then(again);
+      })
+      .finally(() => rereading.current.delete(key));
+  };
   // Edit: the message goes back in the box to send as a new one, in front of anything typed. Nothing is sent or removed.
-  const editInBox = (draft: string) => {
-    drafts.current[active] = prependDraft(drafts.current[active] ?? "", draft);
-    setComposerEpoch((e) => e + 1);
+  const editInBox = (draft: string, sent?: SentWith, slot = active) => {
+    const put = (text: string) => {
+      drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", text);
+      // By the time the pictures are read, the user may be in the other pane, or the chat off screen.
+      refill(slot);
+    };
+    if (!sent) return put(draft);
+    reread(
+      "edit",
+      slot,
+      sent,
+      draft,
+      undefined,
+      (again) => {
+        draftImages.current[slot] = { ...draftImages.current[slot], ...again.pictures };
+        put(again.text);
+        const { missing, which } = again;
+        if (missing > 0) to(slot)({ type: "notice", text: `${which[0].toUpperCase()}${which.slice(1)} couldn't be read back, so ${missing === 1 ? "it was" : "they were"} left out.` });
+      },
+    );
   };
 
   // What won't go by itself (see the store's `returned`) goes back into that chat's box, saying why.
@@ -1556,7 +1718,10 @@ export default function App() {
     for (const [slot, s] of Object.entries(chats.slots)) {
       if (!s.returned.length) continue;
       drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", s.returned.map((r) => r.draft ?? draftOf(r.text)).join("\n\n"));
-      if (slot === active) setComposerEpoch((e) => e + 1);
+      // Their pictures go back with them.
+      const pictures = picturesIn(s.returned.map((r) => r.text).join("\n"), s.pictures);
+      if (Object.keys(pictures).length > 0) draftImages.current[slot] = { ...draftImages.current[slot], ...pictures };
+      refill(slot);
       // One line says why; a picture first, being the one that asks something of the user.
       const why = (["picture", "stopped", "moved", "cleared"] as const).find((w) => s.returned.some((r) => r.why === w))!;
       const body = {
@@ -1570,12 +1735,87 @@ export default function App() {
     }
   }, [chats.slots]);
 
+  // Pictures (and paths) that were still on their way when their box went, with no box for that chat on screen now: into
+  // its draft, and no other's.
+  const addLate = (slot: string, late: LateDrop) => {
+    const s = latestChats.current.slots[slot];
+    if (!s) return;
+    const held = draftImages.current[slot] ?? {};
+    const box = decodeDraft(drafts.current[slot] ?? "");
+    const said = [...s.items.flatMap((it) => (it.type === "user" ? [it.text] : [])), ...s.queued];
+    let n = Math.max(nextImage(box.text, { ...s.pictures, ...held }), highestImage(said) + 1);
+    const next = { ...held };
+    const fit = late.pictures.slice(0, Math.max(0, IMAGES_MAX - Object.keys(held).length));
+    for (const picture of fit) next[n++] = picture;
+    const note = lateNote(late, late.pictures.length - fit.length);
+    const before = lateNotes.current[slot];
+    if (note) lateNotes.current[slot] = before && !before.includes(note) ? `${before} ${note}` : note;
+    const words = late.paths.length > 0 ? insertPaths(box.text, box.text.length, box.text.length, late.paths).text : box.text;
+    const saved = encodeDraft(withTokens(words, next), box.pastes);
+    draftImages.current[slot] = next;
+    if (saved) drafts.current[slot] = saved;
+    else delete drafts.current[slot];
+    saveOpen();
+  };
+  // As this render has it: what calls it was made by an earlier one.
+  const addLateNow = useRef(addLate);
+  addLateNow.current = addLate;
+
+  // A drop no box on screen takes (a request stands where the box is, or the side panel is over the whole chat with no
+  // thread in it) goes into that chat's message all the same, and is said to: never nowhere.
+  const strayDrop = async (paths: string[], at?: DropPoint) => {
+    const pane = at ? paneAt(at.x, at.y) : keyPane();
+    const theirs = pane === "side" ? latestShown.current : latestChats.current.active;
+    // A box takes what lands on its own pane (see MessageInput).
+    if (theirs && boxes.current[theirs]) return;
+    const slot = theirs ?? latestChats.current.active;
+    const s = latestChats.current.slots[slot];
+    if (!s) return;
+    const say = (body: string) => setHud({ key: Date.now(), kind: "warning", body });
+    if (!s.folder) return say("Open a folder before adding files.");
+    const takesPictures = capabilitiesOf(s.provider).supports_images !== false;
+    // Counted as on their way, so a box that comes back meanwhile doesn't send without them.
+    const coming = takesPictures ? Math.min(paths.filter(isPicturePath).length, IMAGES_MAX) : 0;
+    addingBy.current[slot] = (addingBy.current[slot] ?? 0) + coming;
+    const late = await readDrop(paths, takesPictures, api.takeDroppedPictures);
+    addingBy.current[slot] -= coming;
+    const box = boxes.current[slot];
+    if (box) box(late);
+    else addLateNow.current(slot, late);
+    if (late.paths.length + late.pictures.length === 0) return say(late.note ?? "Those files couldn’t be added.");
+    const name = theirs ? nameOnScreen(slot) : null;
+    const asked = s.items.some((it) => it.type === "permission" && docksInPlaceOfBox(it));
+    const where = asked ? "It’s in the message box once you’ve answered." : theirs ? "It’s in the message box." : "It’s in the chat behind the panel.";
+    say(`Added to your message${name ? ` for ${name}` : ""}. ${where}`);
+  };
+  const strayNow = useRef(strayDrop);
+  strayNow.current = strayDrop;
+  useEffect(() => onFileDrop({ over: () => {}, drop: (paths, at) => void strayNow.current(paths, at) }), []);
+
+  // Its unsent text back in the box, and the pictures that text names with it.
+  const restoreDraft = (slot: string, c: SavedChat) => {
+    if (!c.draft) return;
+    drafts.current[slot] = c.draft;
+    if (c.draftId) draftIds.current[slot] = c.draftId;
+    else delete draftIds.current[slot];
+    const put = (kept: KeptPictures) => {
+      const pictures = picturesIn(c.draft, kept[draftKey(c)] ?? {});
+      const held = draftImages.current[slot] ?? {};
+      if (Object.keys(pictures).every((n) => held[Number(n)])) return;
+      draftImages.current[slot] = { ...pictures, ...held };
+      refill(slot);
+    };
+    // At once when they are read already, so no save in between sees this chat without them.
+    if (keptPictures.current) put(keptPictures.current);
+    else void keptLoad.then(put);
+  };
+
   // A chat from last time, into `slot`: its conversation continued, or (typed but never sent) a new one in its folder;
   // either way with its unsent text back in the box. A chat that was part of an orchestra comes back as part of it: a worker
   // finds its main agent among the open chats (or, when that is being restored too, in `opened`, by its session).
   // Resolves to whether it opened.
   const restoreInto = (slot: string, c: SavedChat, opened: Record<string, { slot: string; ready: Promise<boolean> }> = {}): Promise<boolean> => {
-    if (c.draft) drafts.current[slot] = c.draft;
+    restoreDraft(slot, c);
     const o = c.orchestra;
     let team: TeamRole | undefined;
     if (o?.role === "main") team = { role: "main", review: o.review ? readReview(o.review) : undefined, coordinator: !!o.coordinator };
@@ -1620,7 +1860,7 @@ export default function App() {
         void restoreInto(own, { ...w, folder: here(w.folder) }, opened);
       }
     }
-    setComposerEpoch((e) => e + 1);
+    setRestoreEpoch((e) => e + 1);
     setLastFolder(c.folder);
   };
 
@@ -1654,7 +1894,7 @@ export default function App() {
         slot = i === 0 ? takeSlot() : `s${++slotSeq.current}`;
         if (i !== 0) dispatchChats({ type: "add", slot });
         if (i !== 0 && lazy(c) && c.sessionId) {
-          if (c.draft) drafts.current[slot] = c.draft;
+          restoreDraft(slot, c);
           const o = c.orchestra;
           if (o?.role === "main") {
             to(slot)({ type: "orchestrator_set", on: true });
@@ -1684,7 +1924,7 @@ export default function App() {
       if (c === first) onScreen = slot;
     });
     if (onScreen) dispatchChats({ type: "activate", slot: onScreen });
-    setComposerEpoch((e) => e + 1);
+    setRestoreEpoch((e) => e + 1);
     // The project to reopen next time is a chat's, never an agent's worktree.
     setLastFolder((inOrder.find((c) => c.orchestra?.role !== "worker") ?? first).folder);
   };
@@ -1733,7 +1973,11 @@ export default function App() {
       live = false;
     };
   }, [active, state.folder, state.commands]);
-  const skillIndex = skillIndexBy[active] ?? NO_SKILLS;
+  const shownCommands = paneShown ? chats.slots[paneShown]?.commands : undefined;
+  useEffect(() => {
+    if (!paneShown || !shownCommands?.length) return;
+    api.skillIndex(paneShown).then((index) => setSkillIndexBy((all) => ({ ...all, [paneShown]: index })), () => {});
+  }, [paneShown, shownCommands]);
   const skillNames = (slot: string) => new Set(describeCommands(chats.slots[slot]?.commands ?? [], skillIndexBy[slot] ?? NO_SKILLS).filter((c) => c.kind === "skill").map((c) => c.name));
 
   // MCP servers that need something, for the "/" menu: checked when a chat is ready and after its turns (not more
@@ -1769,7 +2013,9 @@ export default function App() {
   // `auto`: Lantern sends it, not the user: an automatic turn, which counts toward the cap of them, unless `byUser` (a person's
   // click sent it). `notes`: the notes that waited for it. `byUser` without `auto` is what Lantern writes for a click and the
   // chat shows as a message (see clickIn): the Mac gets both flags either way, so no Auto judge reads it as the user's words.
-  const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, images?: PastedImage[], notes = false, byUser = false) => {
+  // `pictures`: those that may go with it, by their `[Image #n]`: only the ones `text` names do. Whoever sends a message that
+  // waited hands the chat's own; a text that merely names a number (recalled, or a click's) gets none.
+  const sendIn = (slot: string, text: string, draft?: string, auto = false, switchTo?: { flavour: Flavour; explain: boolean }, pictures?: Record<number, PastedImage>, notes = false, byUser = false) => {
     // A slash command goes as typed: no note can be put in front of it, and a picked flavour waits for the next message.
     const slash = !takesShellContext(text);
     const pick = slash ? null : (switchTo?.flavour ?? chats.slots[slot]?.flavourPick ?? null);
@@ -1783,10 +2029,18 @@ export default function App() {
     const map = whole && chat.mode === "steps" ? architectureMap(pagesOf(chat.items)) : null;
     const broken = map?.kind === "broken" && mapNoted.current[slot] !== map.page ? mapNote(map) : null;
     if (map?.kind === "broken" && broken) mapNoted.current[slot] = map.page;
-    to(slot)({ type: "user_sent", text, ...(images?.length ? { images: images.length } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
-    // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue carries text only, and
-    // goes as typed: not Lantern's own messages.)
-    const holdBack = chat?.status === "running" && (!auto || byUser) && !images?.length;
+    const kept = auto || byUser ? {} : picturesIn(text, pictures ?? {});
+    // A token that came with no picture (recalled, typed) must not pick up one another message holds.
+    text = disown(text, kept, chat?.pictures ?? {});
+    draft = draft && disown(draft, kept, chat?.pictures ?? {});
+    const images = imagesIn(text, kept);
+    // A message with pictures goes under an id claude records it by, so they can be read back from its transcript.
+    const record = images.length ? crypto.randomUUID() : undefined;
+    if (record) keepSent(record, images);
+    to(slot)({ type: "user_sent", text, ...(record ? { pictures: kept, record } : {}), ...(auto ? { auto } : {}), ...(byUser ? { click: true } : {}), ...(pick ? { switchedTo: pick, ...(explain ? { explained: true } : {}) } : {}), ...(draft ? { draft } : {}) });
+    // The user's own words, sent mid-turn, that don't reach the agent wait with what is held. (The queue goes as typed: not
+    // Lantern's own messages.)
+    const holdBack = chat?.status === "running" && (!auto || byUser);
     // Commands run since the last message go first, so Claude sees what they printed; skills named mid-message get
     // a note so Claude uses them.
     const items = chats.slots[slot]?.items ?? [];
@@ -1795,7 +2049,7 @@ export default function App() {
     const reverted = withRevertNote(withPageNote([unread, broken].filter(Boolean).join("\n\n") || null, pick ? withFlavourNote(pick, noted, { guide: guides[pick]?.text, explain, explainGuide: guides.explain?.text }) : noted), chats.slots[slot]?.revertNotes ?? []);
     // A chat opened from a place the folder moved from: Claude is told once that the paths in earlier messages are old.
     const moved = withMovedNote(reverted, chats.slots[slot]?.movedFrom ?? null, chats.slots[slot]?.folder ?? null);
-    api.sendMessage(slot, withShellContext(items, moved), auto || byUser, images, notes, byUser).then(
+    api.sendMessage(slot, withShellContext(items, moved), auto || byUser, images.length ? images : undefined, notes, byUser, record).then(
       (turn) => typeof turn === "number" && to(slot)({ type: "turn_numbered", turn }),
       // An automatic message the Mac refused (the chat had its cap of them) waits, in front of any notes that came since.
       // Notes that failed otherwise (its agent was down) wait again too, as the Mac keeps them, for when the chat runs again.
@@ -1810,6 +2064,17 @@ export default function App() {
 
   /** Sends what Lantern writes for a click of the user's (see sendIn's `byUser`). */
   const clickIn = (slot: string, text: string) => sendIn(slot, text, undefined, false, undefined, undefined, false, true);
+
+  /** `text` and its draft naming again the pictures a sent message took (see lib/images.ts `renumbered`). */
+  const withSent = async (slot: string, sent: SentWith, text: string, draft?: string) => {
+    const fetched = sent.record ? await fetchSent(slot, sent.record).catch(() => []) : [];
+    const images = fetched.slice(-sent.count).flatMap((p) => (p ? [{ media_type: p.media_type, data: p.data }] : []));
+    const from = nextImage(drafts.current[slot] ?? "", { ...chats.slots[slot]?.pictures, ...draftImages.current[slot] });
+    const again = renumbered(text, images, from);
+    const missing = sent.count - images.length;
+    const which = sent.count === 1 ? "its picture" : missing === sent.count ? "its pictures" : `${missing} of its ${sent.count} pictures`;
+    return { ...again, draft: draft && renumbered(draft, images, from).text, missing, which };
+  };
 
   // "!command" in the chat box: run in the chat's folder, its output streaming into the conversation.
   const shellSeq = useRef(0);
@@ -1833,7 +2098,7 @@ export default function App() {
   const guards = useTeamGuards(chats, {
     stop: (slot) => stopIn(slot),
     // Only the Resume button sends (after the plan's limit): the user's own message when it carries what they queued.
-    send: (slot, text, click) => (click ? clickIn(slot, text) : sendIn(slot, text)),
+    send: (slot, text, click, pictures) => (click ? clickIn(slot, text) : sendIn(slot, text, undefined, false, undefined, pictures)),
     queue: (slot, items) => to(slot)({ type: "queue_set", items }),
     queueClick: (slot, text) => to(slot)({ type: "click_queued", text }),
     warn: (text) => setHud({ key: Date.now(), kind: "warning", body: text }),
@@ -1898,7 +2163,7 @@ export default function App() {
     for (const { slot, text, click, rest } of due) {
       to(slot)({ type: "queue_set", items: rest });
       if (click) clickIn(slot, text);
-      else sendIn(slot, text);
+      else sendIn(slot, text, undefined, false, undefined, chats.slots[slot]?.pictures);
     }
     // Notes from an orchestra's workers go to the main agent as soon as it is idle (not only when a turn ends: it is
     // usually idle when a worker finishes), joined into one message. Not to a chat that was just sent its queue above: this
@@ -1909,6 +2174,9 @@ export default function App() {
     }
   }, [chats.slots, paused, guards.heldSlots.join(","), switches]);
 
+  // A question asked in a window of its own names its chat when a thread is beside its chat and it could be either of them.
+  const nameOnScreen = (slot: string) => (paneShown && (slot === paneShown || slot === active) ? `“${chats.agents[slot]?.name ?? chatTitle(chats.slots[slot], titles)}”` : null);
+
   /**
    * Restarting a chat's claude (a new mode, effort or preset) stops what it runs in the background: workflows,
    * background subagents and commands. With any running, ask first; `go` runs only if the answer is yes.
@@ -1918,7 +2186,7 @@ export default function App() {
     if (n > 0) {
       const them = n === 1 ? "it" : "them";
       const agent = agentName(chats.slots[slot]?.provider);
-      const sure = await ask(`${n === 1 ? "A background task is" : `${n} background tasks are`} running in this chat (a workflow, a subagent or a command). Changing this restarts ${agent}, which stops ${them}.`, {
+      const sure = await ask(`${n === 1 ? "A background task is" : `${n} background tasks are`} running in ${nameOnScreen(slot) ?? "this chat"} (a workflow, a subagent or a command). Changing this restarts ${agent}, which stops ${them}.`, {
         title: `Restart ${agent}?`,
         kind: "warning",
         okLabel: "Restart anyway",
@@ -1932,7 +2200,7 @@ export default function App() {
   // /clear drops the conversation (the files it changed stay), so it's asked about first.
   const clearChat = async (slot: string) => {
     const sure = await ask("The agent forgets this conversation. The files it changed stay as they are.", {
-      title: "Clear this conversation?",
+      title: nameOnScreen(slot) ? `Clear ${nameOnScreen(slot)}?` : "Clear this conversation?",
       kind: "warning",
       okLabel: "Clear",
       cancelLabel: "Keep it",
@@ -2149,11 +2417,15 @@ export default function App() {
         // only when there is nothing typed; otherwise they stay queued, for the end of this turn.
         const theirs = s.queued;
         const typed = theirs.filter((q) => !s.clicks.includes(q));
-        const along = typed.length ? typed : theirs;
+        const fits = typed.length ? typed : theirs;
+        const along = fits.slice(0, batchOf(fits, s.pictures));
         if (theirs.length) {
-          to(slot)({ type: "queue_set", items: typed.length ? theirs.filter((q) => s.clicks.includes(q)) : [] });
+          // What goes leaves the queue, one for one.
+          const rest = [...theirs];
+          for (const q of along) rest.splice(rest.indexOf(q), 1);
+          to(slot)({ type: "queue_set", items: rest });
           const text = `${CONTINUE_TEXT}\n\n${along.join("\n\n")}`;
-          if (typed.length) sendIn(slot, text);
+          if (typed.length) sendIn(slot, text, undefined, false, undefined, s.pictures);
           else clickIn(slot, text);
         } else sendIn(slot, CONTINUE_TEXT, undefined, true);
         endSwitch(slot, p);
@@ -2224,21 +2496,22 @@ export default function App() {
   };
   const presetOn = presetOf(active).id !== DEFAULT_HARNESS;
   // A thread's model or effort changes on that thread alone, on any preset. What it ran on: its own, or the model it was started on.
-  const onThread = (patch: Partial<{ model: string | null; effort: string | null }>) => {
-    const now = settingsFor(active);
-    const started = ownPrefs.current[active] ? undefined : chats.agents[active]?.model;
-    setThreadOwn(active, { model: started ?? now.model, effort: now.effort, ...patch });
+  const onThread = (slot: string, patch: Partial<{ model: string | null; effort: string | null }>) => {
+    const now = settingsFor(slot);
+    const started = ownPrefs.current[slot] ? undefined : chats.agents[slot]?.model;
+    setThreadOwn(slot, { model: started ?? now.model, effort: now.effort, ...patch });
   };
 
   // Effort is a launch flag, so the chat's claude restarts on the same session to pick it up (like the mode).
   // The effort and model are each provider's own: Claude's are the app-wide ones, another provider's are kept beside them.
-  const changeEffort = (next: string | null) => {
-    const thread = isThread(active);
+  // `slot` is the chat on screen, or a thread open beside it (only a thread is ever the second one).
+  const changeEffort = (next: string | null, slot = active) => {
+    const thread = isThread(slot);
     if (presetOn && !thread) return customize({ effort: next });
-    unlessBackground(active, () => {
+    unlessBackground(slot, () => {
       if (thread) {
-        onThread({ effort: next });
-        if (state.folder) restart(active, state.mode, next);
+        onThread(slot, { effort: next });
+        if (chats.slots[slot]?.folder) restart(slot, chats.slots[slot].mode, next);
         return;
       }
       const own = ownPrefs.current[active];
@@ -2253,10 +2526,10 @@ export default function App() {
 
   // For every open chat on the same provider: applies in-band from each one's next message (or, for a provider whose model
   // is fixed while it runs, from its next start), and to new chats and restarts. Chats on a preset keep the preset's model.
-  const chooseModel = (next: string | null) => {
-    if (isThread(active)) {
-      onThread({ model: next });
-      api.setModel(active, next).catch((e) => dispatch({ type: "failed", text: errText(e) }));
+  const chooseModel = (next: string | null, slot = active) => {
+    if (isThread(slot)) {
+      onThread(slot, { model: next });
+      api.setModel(slot, next).catch((e) => to(slot)({ type: "failed", text: errText(e) }));
       return;
     }
     if (presetOn) return customize({ model: next });
@@ -2301,7 +2574,7 @@ export default function App() {
 
   // From the title bar's failure count: bring the latest failed step's activity into view, opened.
   const showFailure = () => {
-    const marks = document.querySelectorAll(".chat .activity .failed");
+    const marks = document.querySelectorAll(".chat-pane .chat .activity .failed");
     const block = marks[marks.length - 1]?.closest(".activity");
     if (!block) return;
     const line = block.querySelector<HTMLButtonElement>(".activity-line");
@@ -2593,6 +2866,7 @@ export default function App() {
     },
     openTestRun: (slot: string, id: string) => {
       focusAgent(slot);
+      setThreadTests(null);
       setFocusRun({ id, key: Date.now() });
       if (chats.slots[slot]?.folder) setCollapsedBy({ ...collapsedBy, [chats.slots[slot].folder!]: false });
     },
@@ -2676,6 +2950,39 @@ export default function App() {
   doingRef.current = doing;
   // "Tidy up an agent after its merge: Automatically" closes a merged agent that has nothing left to lose.
   useAutoTidy(chats.slots, { closeCheck: doing.closeCheck, closeWorker: doing.closeWorker });
+  // What a thread open beside the chat asks for: the same as the chat on screen does, each for the chat it names.
+  const paneActions = useSteady<PaneActions>({
+    decide: (slot, id, allow, note, answered, remember) => decideIn(slot, id, allow, note, answered, remember),
+    send: (slot, text, draft) => sendIn(slot, text, draft),
+    click: (slot, text) => clickIn(slot, text),
+    stop: (slot) => stopIn(slot, true),
+    // A thread's files are its own folder's: the Files tab shows that one, with the way back to the thread.
+    openFile: (slot, path, line) => {
+      if (!chats.slots[slot]?.folder) return;
+      setReviewCollapsed(false);
+      setThreadFiles({ lead: active, slot, path, line, key: Date.now() });
+    },
+    // Its runs are shown the way its files are: the chat on screen stays, and there is a way back to the thread.
+    openTestRun: (slot, id) => {
+      if (!chats.slots[slot]) return;
+      setReviewCollapsed(false);
+      setThreadTests({ lead: active, slot, id, key: Date.now() });
+    },
+    openThread: (slot) => openThread(slot),
+    stopShell: (slot, id) => void api.stopShell(slot, id).catch(() => {}),
+    shellInput: (slot, id, text) => void api.shellInput(slot, id, text).catch((e) => to(slot)({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
+    edit: (slot, draft, sent) => editInBox(draft, sent, slot),
+    resend: (slot, p) => resendIn(slot, p),
+    loadEarlier: (slot) => loadEarlier(slot),
+    restored: (slot, since, result, summary, files) => {
+      to(slot)({ type: "restore_done", id: result.id, since, summary, files });
+      syncChanges(slot);
+    },
+    restoreUndone: (slot, id, text) => {
+      to(slot)({ type: "restore_undone", id, text });
+      syncChanges(slot);
+    },
+  });
   const nodeActions = useMemo<NodeActions>(
     () => ({
       send: (slot, text) => doingRef.current.send(slot, text),
@@ -2813,7 +3120,27 @@ export default function App() {
 
   // Saved as they change, so a crash or force-quit leaves them to restore too.
   // A chat still open in a folder that has since moved is saved where the folder is now.
-  const saveOpen = () => save(toCurrentFolders(withOffered(chatsToSave(chats.slots, active, drafts.current, titles, chats.agents), offer), moves ?? []));
+  const saveOpen = () => {
+    save(toCurrentFolders(withOffered(chatsToSave(chats.slots, active, drafts.current, titles, chats.agents, draftIds.current), offer), moves ?? []));
+    savePictures();
+  };
+  // The pictures the saved text names, written only when they change; not before the last ones are read, which they'd replace.
+  const savePictures = () => {
+    const kept = keptPictures.current;
+    if (!kept) return;
+    const nothing = Object.keys(kept).length === 0 && Object.values(draftImages.current).every((p) => Object.keys(p).length === 0) && Object.values(chats.slots).every((s) => Object.keys(s.pictures).length === 0);
+    if (nothing) return;
+    const known = (slot: string, saved: SavedChat) => ({ ...kept[draftKey(saved)], ...chats.slots[slot].pictures, ...draftImages.current[slot] });
+    const openNow = Object.keys(chats.slots).flatMap((slot) => {
+      const saved = savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current);
+      return saved ? [{ saved, known: known(slot, saved) }] : [];
+    });
+    // Those still on offer keep theirs.
+    const next = picturesToKeep([...offer.map((saved) => ({ saved, known: kept[draftKey(saved)] ?? {} })), ...openNow]);
+    if (picturesSignature(next) === picturesSignature(kept)) return;
+    keptPictures.current = next;
+    void saveKeptPictures(next);
+  };
   useEffect(saveOpen, [chats.slots, chats.agents, active, titles, offer, moves]);
 
   // A chat that has sat idle off screen for the time in Settings goes to sleep: its claude is stopped and its messages are
@@ -2823,7 +3150,7 @@ export default function App() {
   // A team goes to sleep as one, once every member has rested: its Lead's slot stands for it in the clock.
   const sleepSlots = (slots: string[], idleMs: number) => {
     // What each one is, saved before any of them is put to sleep (an agent's is its place in the team: its Lead's session).
-    const saved = Object.fromEntries(slots.map((slot) => [slot, savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents)]));
+    const saved = Object.fromEntries(slots.map((slot) => [slot, savedChatOf(slot, chats.slots, active, drafts.current, titles, chats.agents, draftIds.current)]));
     for (const slot of slots) {
       const s = chats.slots[slot];
       // What it looked like when it went (sleep.log), to tell a chat that was idle from one that was at work.
@@ -2837,12 +3164,12 @@ export default function App() {
     for (const slot of [...slots].reverse()) api.closeSession(slot).catch(() => {});
   };
   const sleepSweep = () => {
-    const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
+    const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active || slot === paneShown || slot === threadFiles?.slot, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
     const routine = (slot: string) => slot in routineSlots.current;
     // An agent of a team that goes on stands for itself, with its own clock; a team that is all at rest stands for itself, by its Lead.
     const resting = teamsAtRest(chats, routine);
     const inRestingTeam = (slot: string) => resting.includes(chats.agents[slot]?.parent ?? "");
-    const agents = agentsAtRest(chats, routine).filter((slot) => !inRestingTeam(slot));
+    const agents = agentsAtRest(chats, routine).filter((slot) => !inRestingTeam(slot) && slot !== paneShown && slot !== threadFiles?.slot);
     const eligible = new Set([...alone, ...resting, ...agents]);
     const { clock, due } = sweep(idleClock.current, eligible, Date.now(), sleepAfter * 60_000);
     idleClock.current = clock;
@@ -2888,6 +3215,11 @@ export default function App() {
     setUnreadBy((u) => markRead(u, active, chats.slots[active]));
   }, [active, activeSession]);
   useEffect(() => {
+    if (paneShown) setUnreadBy((u) => markRead(u, paneShown, chats.slots[paneShown]));
+  }, [paneShown, shownStatus]);
+  // At full width the panel covers the chat, which is then not on screen.
+  const onScreen = (slot: string) => (slot === chats.active && !wide) || slot === paneShown;
+  useEffect(() => {
     for (const [slot, s] of Object.entries(chats.slots)) {
       const a = attentionFor(s.items, s.folder, describeInput, agentName(s.provider));
       const key = a && `${s.sessionId}:${a.key}`;
@@ -2895,11 +3227,11 @@ export default function App() {
       announced.current[slot] = key;
       // Settings can have this kind of event off, or paused: then neither a notification nor a toast.
       const wanted = shouldNotify(notifyPrefs, a.kind);
-      if (wanted && (!windowFocused() || slot !== chats.active)) notify(a.title, a.body, a.kind);
+      if (wanted && (!windowFocused() || !onScreen(slot))) notify(a.title, a.body, a.kind);
       // A chat finished that isn't on screen: unread until it is opened.
-      if (slot !== chats.active && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
+      if (!onScreen(slot) && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
       // Another chat finished or needs an answer: say so in the window too, and let the toast take you there.
-      if (slot !== chats.active) {
+      if (!onScreen(slot)) {
         const project = s.folder && s.folder !== state.folder ? basename(s.folder) : null;
         if (wanted) setHud({ key: Date.now(), kind: a.kind, body: a.body, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project } });
       }
@@ -2931,7 +3263,24 @@ export default function App() {
   const threadParent = parentOf(chats, active, (slot) => chatTitle(chats.slots[slot], titles));
   // What a thread's header reads again for: its status, its checklist, a test run and its merge proposal, not every line it writes.
   const threadProposal = threadParent ? chats.slots[threadParent.slot]?.proposals.find((p) => p.worker === active) : undefined;
-  const storyKey = `${state.status}|${state.todos.map((t) => t.status[0]).join("")}|${state.testRuns.length}|${state.changedFiles.length}|${threadProposal?.status ?? ""}:${threadProposal?.commits ?? 0}`;
+  const storyKey = storyKeyOf(state, threadProposal);
+  const [threadsKey, setThreadsKey] = useState(0);
+  // Clicking a thread of the chat on screen opens it beside the chat. Anything else (a thread's own lead or sibling, or one
+  // working in cards, whose decks need the window) is switched to, as from the sidebar.
+  const openThread = (slot: string, from?: "line" | "row") => {
+    const s = chats.slots[slot];
+    const room = document.querySelector<HTMLElement>(".split")?.clientWidth;
+    if (!s || chats.agents[slot]?.parent !== active || (s.mode === "steps" && s.items.length > 0) || (!!room && room < BOTH_PANES)) return switchTo(slot);
+    if (from) openedFrom.current[slot] = from;
+    if (slot === paneShown) focusPane("side");
+    else {
+      paneFocus.current = true;
+      setPaneMotion("push");
+    }
+    setOpenThreadBy((all) => ({ ...all, [active]: slot }));
+    setThreadsKey(Date.now());
+    if (reviewCollapsed) setReviewCollapsed(false);
+  };
   const canThread = !!state.orchestrator && !chats.agents[active] && !!state.folder;
   const [newThreadFor, setNewThreadFor] = useState<string | null>(null);
   useAction("new-thread", () => setNewThreadFor(active), canThread);
@@ -2944,16 +3293,15 @@ export default function App() {
     leadSlot,
     (leadView?.groups ?? []).filter((g) => g.key !== "resolved").flatMap((g) => g.rows.map((r) => r.slot)),
     active,
-    switchTo,
+    (slot) => (slot === active ? focusPane("main") : openThread(slot)),
+    paneShown,
   );
-  const [threadsKey, setThreadsKey] = useState(0);
   const showThreads = () => {
     if (reviewCollapsed) setReviewCollapsed(false);
     setThreadsKey(Date.now());
   };
 
   const lastTurn = [...state.items].reverse().find((it) => it.type === "turn");
-  const lastTurnMs = lastTurn?.type === "turn" ? lastTurn.durationMs : null;
   // Recorded when a turn ends: the window it reported belongs to the model that ran it. (The next turn's init
   // changes the model before a new window arrives, so recording on every change could file it under the wrong one.)
   useEffect(() => {
@@ -2961,8 +3309,6 @@ export default function App() {
     const key = windowKey(state.provider?.id, state.model);
     if (windows[key] !== state.contextWindow) setWindows({ ...windows, [key]: state.contextWindow });
   }, [lastTurn?.id]);
-  // What the window is, or null when nothing says: the meter then shows the tokens, not a percent against a guess.
-  const contextWindow = windowOf(state, windows);
   // What the chat (and Step-by-step pages) can do: answer prompts, open files, show test runs. Steady (lib/steady.ts), so
   // while a reply streams the rows that haven't changed aren't drawn again.
   const steadyHandlers = useSteady({
@@ -2970,11 +3316,12 @@ export default function App() {
     onOpenFile: openFile,
     // A thread's card in the chat (started, or its report) opens the thread, while it is still open.
     threadNamed: (name: string) => Object.entries(chats.agents).find(([slot, a]) => a.parent === active && a.name === name && !!chats.slots[slot])?.[0] ?? null,
-    onOpenThread: (slot: string) => switchTo(slot),
+    onOpenThread: (slot: string) => openThread(slot, "line"),
     onStopShell: (id: string) => api.stopShell(active, id).catch(() => {}),
     // A reply that couldn't be typed says so in the command's block (the command most likely just ended).
     onShellInput: (id: string, text: string) => api.shellInput(active, id, text).catch((e) => dispatch({ type: "ui_event", event: { kind: "shell_output", id, text: `\n${errText(e)}\n` } })),
     onOpenTestRun: (id: string) => {
+      setThreadTests(null);
       setFocusRun({ id, key: Date.now() });
       setReviewCollapsed(false);
     },
@@ -2985,7 +3332,31 @@ export default function App() {
   const streamHandlers = useMemo(() => ({ ...steadyHandlers, testRunFor }), [steadyHandlers, testRunFor]);
   // Edit, Retry and Regenerate: only in a chat that's idle (not mid-turn, not ended) and not Step by step, whose pages
   // have their own flow.
-  const resendSteady = useSteady({ onEdit: editInBox, onResend: (p: { text: string; draft?: string; click?: boolean }) => (p.click ? clickIn(active, p.text) : sendIn(active, p.text, p.draft)) });
+  // As this render has it, for a message that goes once its pictures have been read.
+  const sendNow = useRef(sendIn);
+  sendNow.current = sendIn;
+  const resendSteady = useSteady({
+    onEdit: editInBox,
+    onResend: (p: Resent) => resendIn(active, p),
+  });
+  const resendIn = (slot: string, p: Resent) => {
+      if (p.click) return clickIn(slot, p.text);
+      if (!p.pictures) return sendIn(slot, p.text, p.draft);
+      reread(
+        "send",
+        slot,
+        p.pictures,
+        p.text,
+        p.draft,
+        (again) => {
+          // Never without a picture it went with.
+          if (again.missing > 0) return to(slot)({ type: "failed", text: `Not sent again: ${again.which} can't be read back.` });
+          // The chat as it is now: something else may have gone meanwhile.
+          if (latestChats.current.slots[slot].status !== "idle") return to(slot)({ type: "notice", text: "Not sent again: the chat was busy by the time its pictures were read." });
+          sendNow.current(slot, again.text, again.draft, false, undefined, again.pictures);
+        },
+      );
+  };
   const resendHandlers = state.status === "idle" && !stepsMode ? resendSteady : undefined;
   // The newest of the messages sent mid-turn that Claude hasn't read: stopping its turn has it read them all now.
   const notReadId = state.status === "running" && !state.stopRequested && steers(providerIdOf(state.provider)) ? state.items.filter((it) => it.type === "user" && !it.auto && state.unheard.includes(it.id)).map((it) => it.id).pop() : undefined;
@@ -3022,7 +3393,7 @@ export default function App() {
   // The Done page's "Review the changes": the side panel on Changes, showing everything this chat changed.
   const [changesAsked, setChangesAsked] = useState(0);
   // Ship it: the dialog that sends Claude one message to commit, push and open a pull request.
-  const [shipping, setShipping] = useState(false);
+  const [shipping, setShipping] = useState<string | null>(null);
   const handoff = stepsView && state.folder
     ? {
         slot: active,
@@ -3036,7 +3407,7 @@ export default function App() {
           setChangesAsked((n) => n + 1);
         },
         onStartNew: () => startFresh(state.folder!),
-        onShip: () => setShipping(true),
+        onShip: () => setShipping(active),
       }
     : undefined;
   const [shownPage, setShownPage] = useState<{ slot: string; page: string } | null>(null);
@@ -3055,18 +3426,29 @@ export default function App() {
   }, [active, archMap?.page]);
   // A box a part's chip named: the Plan tab comes up on the map with it lit.
   const [archBox, setArchBox] = useState<{ id: string; key: number } | null>(null);
-  const openArchitecture = {
+  const archSteady = useSteady({
     open: (box?: string) => {
       setReviewCollapsed(false);
       setArchOpenKey((k) => k + 1);
       if (box) setArchBox((b) => ({ id: box, key: (b?.key ?? 0) + 1 }));
     },
-    label: (id: string) => (archMap?.kind === "native" ? (archMap.spec.nodes.find((n) => n.id === id)?.label ?? id) : id),
-  };
+  });
+  // The same value while the map is the same: everything that reads it is drawn again for a new one.
+  const openArchitecture = useMemo(() => ({ open: archSteady.open, label: (id: string) => (archMap?.kind === "native" ? (archMap.spec.nodes.find((n) => n.id === id)?.label ?? id) : id) }), [archSteady, archMap]);
   // "How the modes work", open on a mode's page.
   const [guideAt, setGuideAt] = useState<GuideKey | null>(null);
   const [settingsAt, setSettingsAt] = useState<SettingsTab | null>(null);
   useAction("settings", () => setSettingsAt(settingsAt ?? "general"));
+  // The chat whose box Settings was opened from, which a thread's beside its chat has of its own: what is done there is for
+  // that chat. Null: the chat on screen.
+  const [settingsFrom, setSettingsFrom] = useState<string | null>(null);
+  const openSettingsFrom = (slot: string, tab: SettingsTab) => {
+    setSettingsFrom(slot);
+    setSettingsAt(tab);
+  };
+  useEffect(() => {
+    if (settingsAt === null) setSettingsFrom(null);
+  }, [settingsAt]);
   // The disk scan: a panel like Settings, from the title bar's Storage button (or the palette), for the whole app. Claude's
   // suggestions on it wear a dot on the button.
   const [storageOpen, setStorageOpen] = useState(false);
@@ -3081,16 +3463,21 @@ export default function App() {
   // page. Listed as they are when the palette opens.
   const [palette, setPalette] = useState<PaletteEntry[] | null>(null);
   const paletteEntries = (): PaletteEntry[] => {
-    const ready = !!state.folder && !isBusy(state);
+    // What is for a chat is for the pane that has the keys now, and stays for it (nothing, if that one has gone by then).
+    const target = keyPane() === "side" && paneShown && chats.slots[paneShown] ? paneShown : active;
+    const chat = chats.slots[target] ?? state;
+    const of = target === active ? "" : ` · ${chats.agents[target]?.name}`;
+    const onIt = (run: () => void) => () => void (latestChats.current.slots[target] && run());
+    const ready = !!chat.folder && !isBusy(chat);
     const permissions = (["ask", "auto"] as const)
-      .filter((p) => ready && p !== permissionsOf(state) && (p !== "auto" || caps.supports_auto_mode))
-      .map((p): PaletteEntry => ({ id: `permissions:${p}`, title: `Permissions: ${PERMISSIONS_LABEL[p]}`, group: "Permissions", shortcut: null, run: () => changePermissions(p) }));
+      .filter((p) => ready && p !== permissionsOf(chat) && (p !== "auto" || capsOf(target).supports_auto_mode))
+      .map((p): PaletteEntry => ({ id: `permissions:${p}`, title: `Permissions: ${PERMISSIONS_LABEL[p]}`, group: `Permissions${of}`, shortcut: null, run: onIt(() => changePermissions(p, target)) }));
     const workflows = (["chat", "steps"] as const)
-      .filter((w) => ready && w !== workflowOf(state))
-      .map((w): PaletteEntry => ({ id: `workflow:${w}`, title: `Workflow: ${WORKFLOW_LABEL[w]}${w === "steps" ? "…" : ""}`, group: "Workflow", shortcut: null, run: () => changeWorkflow(w) }));
+      .filter((w) => ready && w !== workflowOf(chat))
+      .map((w): PaletteEntry => ({ id: `workflow:${w}`, title: `Workflow: ${WORKFLOW_LABEL[w]}${w === "steps" ? "…" : ""}`, group: `Workflow${of}`, shortcut: null, run: onIt(() => changeWorkflow(w, target)) }));
     const presetes = presets
-      .filter((h) => ready && caps.supports_advisor && h.id !== presetOf(active).id)
-      .map((h): PaletteEntry => ({ id: `preset:${h.id}`, title: `Models: ${h.name}`, group: "Models", shortcut: null, run: () => switchPreset(h) }));
+      .filter((h) => ready && capsOf(target).supports_advisor && h.id !== presetOf(target).id)
+      .map((h): PaletteEntry => ({ id: `preset:${h.id}`, title: `Models: ${h.name}`, group: `Models${of}`, shortcut: null, run: onIt(() => switchPreset(h, target)) }));
     const tabs = (["general", "appearance", "preset", "endpoints", "mcp", "skills", "permissions", "prs", "integrations", "updates"] as SettingsTab[])
       .filter((t) => (t !== "preset" || (!!state.folder && caps.supports_advisor)) && (t !== "skills" || caps.supports_skills))
       .map((t): PaletteEntry => ({ id: `settings:${t}`, title: `Settings: ${TAB_LABEL[t]}`, group: "Settings", shortcut: null, run: () => setSettingsAt(t) }));
@@ -3124,10 +3511,15 @@ export default function App() {
       clickIn(pending.slot, pending.text);
     }
   }, [chats.slots]);
-  useAction("work-build", () => pickFlavour("build"), workReady);
-  useAction("work-review-pr", () => setPrPicker(true), workReady);
-  useAction("work-debug", () => pickFlavour("debug"), workReady);
-  useAction("work-design", () => pickFlavour("architecture"), workReady);
+  // With a thread beside the chat, a command for a chat goes to the pane that has the keys (lib/pane.ts). The ways to start
+  // work are the chat's alone, as in a thread on its own.
+  // (Only a thread on screen takes them: the panel at full width on another tab leaves them with the chat.)
+  const inSide = () => keyPane() === "side" && !!paneShown;
+  const inMain = () => !inSide();
+  useAction("work-build", () => pickFlavour("build"), workReady, undefined, inMain);
+  useAction("work-review-pr", () => setPrPicker(true), workReady, undefined, inMain);
+  useAction("work-debug", () => pickFlavour("debug"), workReady, undefined, inMain);
+  useAction("work-design", () => pickFlavour("architecture"), workReady, undefined, inMain);
   // Pressed again while open, it closes.
   useAction("command-palette", () => setPalette((open) => (open ? null : paletteEntries())));
   // ⌘/ and Help ▸ Keyboard Shortcuts: the sheet of shortcuts, toggled the same way.
@@ -3168,7 +3560,10 @@ export default function App() {
   }, []);
   const bringHere = () => setBringing({ destination: state.folder, from: null });
   useAction("relocate-folder", bringHere, true);
-  useAction("ship-it", () => setShipping(true), !!state.folder && (state.status === "idle" || state.status === "running"));
+  const canShip = (s: State | undefined) => !!s?.folder && (s.status === "idle" || s.status === "running");
+  useAction("ship-it", () => setShipping(active), canShip(state), undefined, inMain);
+  useAction("ship-it", () => setShipping(paneShown), canShip(paneShown ? chats.slots[paneShown] : undefined), undefined, inSide);
+  const shipped = shipping ? chats.slots[shipping] : undefined;
   const relocateMenu = {
     moved: moved.filter((m) => !dismissedMoves.includes(m.old)),
     onRelocate: (from: MovedFolder | null) => (from ? setBringing({ destination: from.suggested, from: from.old }) : bringHere()),
@@ -3390,9 +3785,9 @@ export default function App() {
     onFailed: (folder, slot, snap) => {
       const body = `${basename(folder)}: pull request #${snap.pr.number}`;
       const wanted = shouldNotify(notifyPrefs, "failed");
-      if (wanted && (!windowFocused() || slot !== chats.active)) notify(`Checks failed on ${snap.pr.branch}`, body, "failed");
+      if (wanted && (!windowFocused() || !onScreen(slot))) notify(`Checks failed on ${snap.pr.branch}`, body, "failed");
       const s = chats.slots[slot];
-      if (wanted && s && slot !== chats.active) setHud({ key: Date.now(), kind: "failed", body: `Checks failed on ${snap.pr.branch}`, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project: basename(folder) } });
+      if (wanted && s && !onScreen(slot)) setHud({ key: Date.now(), kind: "failed", body: `Checks failed on ${snap.pr.branch}`, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project: basename(folder) } });
     },
   });
   // Settings → Pull requests lists every project: the open ones and the recents (read when Settings opens).
@@ -3639,89 +4034,111 @@ export default function App() {
   // Claude's question or ask to use a tool, still unanswered, in the chat shown: it waits where the message box is (the first,
   // when there are several).
   const docked = state.items.find((it): it is Extract<ChatItem, { type: "permission" }> => it.type === "permission" && docksInPlaceOfBox(it)) ?? null;
-  // Else one of its threads' questions, docked there too and answered for the thread (the same card waits in the thread).
-  // Only once the user pressed Answer on its card over the box: until then the card says who asks and what.
   // The checklist sits on the threads line's row, when the chat has that line (it has threads and isn't one).
   const planInBar = !!threads && !threadParent;
-  const { threadAsk, answer } = useThreadAnswering(chats, active, !!docked);
   const todoChatList: Record<string, TodoChat> = Object.fromEntries(Object.entries(chats.slots).map(([slot, s]) => [slot, { title: chats.agents[slot]?.name ?? chatTitle(s, titles), working: isBusy(s) }]));
-  const composer = (
-    <MessageInput
-      key={`input-${active}-${composerEpoch}`}
-      todos={planInBar ? [] : state.todos}
-      above={<ThreadsBar slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={switchTo} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={answer} todos={planInBar ? state.todos : undefined} />}
-      status={state.status}
-      waiting={state.status === "running" && hasPendingPrompt(state.items)}
-      provider={state.provider}
+  // The message box of the chat on screen, and of a thread open beside it (`side`): the same box, each for its own chat.
+  const composerFor = (slot: string) => {
+    const side = slot !== active;
+    const s = chats.slots[slot];
+    const provider = providerIdOf(s.provider);
+    const chosen = chatFlavourState(s);
+    const lastTurn = [...s.items].reverse().find((it) => it.type === "turn");
+    const input = (
+    <Box
+      key={`input-${slot}-${restoreEpoch}-${boxEpochs[slot] ?? 0}`}
+      todos={side || planInBar ? [] : s.todos}
+      above={side ? undefined : <AboveBox />}
+      status={s.status}
+      waiting={s.status === "running" && hasPendingPrompt(s.items)}
+      provider={s.provider}
       // A coordinator can change provider with its threads open (they stay on theirs), and a thread on its own.
-      providers={providers.multi && state.folder ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
-      accounts={accounts.length > 0 && activeProvider === CLAUDE && state.folder && !followsLead(chats, active) ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
-      onSend={(text, draft, images) => {
-        if (!images && addTodoFromBox(text)) return;
+      providers={!side && providers.multi && state.folder ? { options: providers.list.map((l) => ({ id: l.id, name: providerName(l.id), capabilities: l.capabilities })), chosen: activeProvider, onChoose: chooseProvider } : undefined}
+      accounts={!side && accounts.length > 0 && activeProvider === CLAUDE && state.folder && !followsLead(chats, active) ? { list: accounts, chosen: accountBySlot[active] ?? "", onChoose: chooseAccount, started: state.items.length > 0, threads: threadAccounts.threadsOn(active).length, moving: threadsMoving(active) } : undefined}
+      onSend={(text, draft, pictures) => {
+        if (!pictures && addTodoFromBox(text)) return;
         // Starting something new instead: the chats from last time aren't offered any more.
-        if (hero) setOffer([]);
-        sendIn(active, text, draft, false, undefined, images);
+        if (hero && !side) setOffer([]);
+        sendIn(slot, text, draft, false, undefined, pictures);
       }}
-      onStop={stop}
-      holds={holdsMessages(active)}
-      onCancelStart={() => cancelStart(active)}
+      onStop={() => stopIn(slot, true)}
+      holds={holdsMessages(slot)}
+      onCancelStart={() => cancelStart(slot)}
       onRun={(command) => {
-        if (hero) setOffer([]);
-        runShell(active, command);
+        if (hero && !side) setOffer([]);
+        runShell(slot, command);
       }}
-      permissions={state.folder ? permissionsOf(state) : undefined}
-      workflow={state.folder ? workflowOf(state) : undefined}
-      flavour={flavour}
-      onPermissionsChange={(p) => changePermissions(p)}
-      onWorkflowChange={(w) => changeWorkflow(w)}
-      holdsAgents={holdsAgents(active)}
-      model={state.model}
-      idlePlaceholder={onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : coordinator ? "Tell the coordinator what you need…" : undefined}
-      sendAndNext={stepsView && !onDeck ? (text) => sendIn(active, andNext(text)) : undefined}
-      hero={hero}
-      folder={state.folder}
+      permissions={s.folder ? permissionsOf(s) : undefined}
+      workflow={s.folder ? workflowOf(s) : undefined}
+      flavour={chosen.flavour}
+      onPermissionsChange={(p) => changePermissions(p, slot)}
+      onWorkflowChange={(w) => changeWorkflow(w, slot)}
+      holdsAgents={holdsAgents(slot)}
+      model={s.model}
+      idlePlaceholder={side ? "Reply in thread" : onDeck ? "Ask about this deck…" : stepsView ? (flavour === "review" ? "Ask about this file…" : "Ask about this page or change it…") : stepsMode && hero ? explain && flavour === "build" ? "What do you want to learn, and what for?" : heroPlaceholder(agentName(state.provider))[flavour ?? "none"] : coordinator ? "Tell the coordinator what you need…" : undefined}
+      sendAndNext={!side && stepsView && !onDeck ? (text, pictures) => sendIn(active, andNext(text), undefined, false, undefined, pictures) : undefined}
+      hero={!side && hero}
+      folder={s.folder}
       onOpenFolder={openFolder}
       sessions={{ load: loadSessions, exclude: openChatIds, onOpen: (id) => openSession(id) }}
       folders={{ load: loadRecentFolders, onPick: (path) => startFresh(path), relocate: relocateMenu }}
       models={{
-        chosen: settingsFor(active).model,
-        onChoose: chooseModel,
+        chosen: settingsFor(slot).model,
+        onChoose: (next) => chooseModel(next, slot),
         // The defaults and versions seen are Claude's; another provider's chat lists its own models.
-        defaultModel: activeProvider === CLAUDE ? defaultModel : null,
-        ids: activeProvider === CLAUDE ? modelIds : undefined,
+        defaultModel: provider === CLAUDE ? defaultModel : null,
+        ids: provider === CLAUDE ? modelIds : undefined,
         // Another provider's, until its session lists them: the names its CLI takes (Claude's built-in list would be wrong for it).
         // An endpoint's is always its own list from Settings: its session, being Claude Code, reports Claude's, which it hasn't.
-        options: isGateway(activeProvider) ? modelOptionsFor(listingOf(activeProvider)?.models ?? [], providerName(activeProvider), true) : activeProvider === CLAUDE || state.models.length > 0 ? state.models : modelOptionsFor(listingOf(activeProvider)?.models ?? [], providerName(activeProvider)),
+        options: isGateway(provider) ? modelOptionsFor(listingOf(provider)?.models ?? [], providerName(provider), true) : provider === CLAUDE || s.models.length > 0 ? s.models : modelOptionsFor(listingOf(provider)?.models ?? [], providerName(provider)),
       }}
-      effort={{ chosen: settingsFor(active).effort, onChoose: changeEffort }}
-      preset={state.folder ? { presets, chosen: presetOf(active).id, onChoose: (id) => switchPreset(findPreset(presets, id)), onEdit: () => setSettingsAt("preset") } : undefined}
-      usage={{ used: state.contextUsed, window: contextWindow, lastTurnMs, session: { cost: state.sessionCost, tokens: state.sessionTokens }, actions: state.folder && !stepsMode ? { onCompact: () => void api.conversationAction(active, "compact").catch((e) => dispatch({ type: "failed", text: errText(e) })), onClear: () => clearChat(active), ...(holdsAgents(active) ? {} : { onFresh: () => continueFresh(active) }) } : undefined }}
-      queue={{ items: state.queued, set: (items) => dispatch({ type: "queue_set", items }), clicks: state.clicks, resend: state.resend, heldUntil: queueWaitsFor(active), sendClick: (text) => clickIn(active, text) }}
+      effort={{ chosen: settingsFor(slot).effort, onChoose: (next) => changeEffort(next, slot) }}
+      preset={s.folder ? { presets, chosen: presetOf(slot).id, onChoose: (id) => switchPreset(findPreset(presets, id), slot), onEdit: () => openSettingsFrom(slot, "preset") } : undefined}
+      usage={{ used: s.contextUsed, window: windowOf(s, windows), lastTurnMs: lastTurn?.type === "turn" ? lastTurn.durationMs : null, session: { cost: s.sessionCost, tokens: s.sessionTokens }, actions: s.folder && s.mode !== "steps" ? { onCompact: () => void api.conversationAction(slot, "compact").catch((e) => to(slot)({ type: "failed", text: errText(e) })), onClear: () => clearChat(slot), ...(holdsAgents(slot) ? {} : { onFresh: () => continueFresh(slot) }) } : undefined }}
+      queue={{ items: s.queued, set: (items, pictures) => to(slot)({ type: "queue_set", items, pictures }), pictures: s.pictures, lastPicture: () => highestImage([...s.items.flatMap((it) => (it.type === "user" ? [it.text] : [])), ...s.queued]), clicks: s.clicks, resend: s.resend, heldUntil: queueWaitsFor(slot), sendClick: (text) => clickIn(slot, text) }}
       pendingSwitch={
-        switches[active] && switches[active].phase === "waiting"
-          ? { text: describeChange(switches[active].change, presetLabel), when: switches[active].when, onNow: () => queueSwitch(active, {}, "now"), onCancel: () => putSwitch(active, null) }
+        switches[slot] && switches[slot].phase === "waiting"
+          ? { text: describeChange(switches[slot].change, presetLabel), when: switches[slot].when, onNow: () => queueSwitch(slot, {}, "now"), onCancel: () => putSwitch(slot, null) }
           : null
       }
-      history={state.folder ? { entries: promptsBy[state.folder] ?? [], remember: (entry) => setPromptsBy({ ...promptsBy, [state.folder!]: withPrompt(promptsBy[state.folder!] ?? [], entry) }) } : undefined}
-      commands={state.commands}
-      skillIndex={skillIndex}
-      findFiles={state.folder ? (query) => api.findFiles(active, query) : undefined}
-      mcpIssues={mcpIssues[active]}
-      onOpenSettings={() => setSettingsAt("mcp")}
+      history={s.folder ? { entries: promptsBy[s.folder] ?? [], remember: (entry) => setPromptsBy({ ...promptsBy, [s.folder!]: withPrompt(promptsBy[s.folder!] ?? [], entry) }) } : undefined}
+      commands={s.commands}
+      skillIndex={skillIndexBy[slot] ?? NO_SKILLS}
+      findFiles={s.folder ? (query) => api.findFiles(slot, query) : undefined}
+      mcpIssues={mcpIssues[slot]}
+      onOpenSettings={() => openSettingsFrom(slot, "mcp")}
       draft={{
-        initial: drafts.current[active] ?? "",
+        initial: drafts.current[slot] ?? "",
         save: (text) => {
-          drafts.current[active] = text;
+          drafts.current[slot] = text;
           saveOpen();
         },
-        images: draftImages.current[active],
+        images: draftImages.current[slot],
         saveImages: (images) => {
-          draftImages.current[active] = images;
+          draftImages.current[slot] = images;
+        },
+        note: lateNotes.current[slot],
+        noteShown: () => delete lateNotes.current[slot],
+        viewing: (open) => setViewingIn((now) => (open ? slot : now === slot ? null : now)),
+        adding: (delta) => (addingBy.current[slot] = (addingBy.current[slot] ?? 0) + delta),
+        add: (late) => {
+          const box = boxes.current[slot];
+          if (box) box(late);
+          else addLateNow.current(slot, late);
+        },
+        listen: (take) => {
+          boxes.current[slot] = take;
+          return () => {
+            if (boxes.current[slot] === take) delete boxes.current[slot];
+          };
         },
       }}
-      update={updateOffer}
+      update={side ? undefined : updateOffer}
     />
-  );
+    );
+    return side ? input : <OverBox.Provider value={<ThreadsBar openSlot={paneShown} slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={openThread} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={openThread} todos={planInBar ? state.todos : undefined} />}>{input}</OverBox.Provider>;
+  };
+  const composer = composerFor(active);
 
   // The project's Run command in the title bar.
   const topRun = state.folder && !state.setup && state.status !== "starting" ? runCommandOf(setupBy, projectFolderOf(active)) : null;
@@ -3745,6 +4162,106 @@ export default function App() {
       )}
     </div>
   );
+  const theirs = threadFiles && threadFiles.lead === active && threadFiles.slot === paneThread ? chats.slots[threadFiles.slot] : undefined;
+  const panelThreadFiles = threadFiles && theirs?.folder
+    ? {
+        slot: threadFiles.slot,
+        name: chats.agents[threadFiles.slot].name,
+        folder: theirs.folder,
+        refreshKey: theirs.claudeEdits,
+        reveal: { path: threadFiles.path, line: threadFiles.line, key: threadFiles.key },
+        onSaved: () => syncChanges(threadFiles.slot),
+        onBack: () => {
+          setThreadFiles(null);
+          paneFocus.current = true;
+          showThreads();
+        },
+      }
+    : null;
+  const tested = threadTests && threadTests.lead === active && threadTests.slot === paneThread ? chats.slots[threadTests.slot] : undefined;
+  const panelThreadTests = threadTests && tested
+    ? {
+        slot: threadTests.slot,
+        name: chats.agents[threadTests.slot].name,
+        runs: tested.testRuns,
+        reveal: { id: threadTests.id, key: threadTests.key },
+        onOpenLocation: (location: string) => {
+          if (!tested.folder) return;
+          const { path, line } = parseLocation(location, tested.folder);
+          setThreadFiles({ lead: active, slot: threadTests.slot, path, line, key: Date.now() });
+        },
+        onBack: () => {
+          setThreadTests(null);
+          paneFocus.current = true;
+          showThreads();
+        },
+      }
+    : null;
+  const paneState = paneThread ? chats.slots[paneThread] : null;
+  // What Settings acts on (see `settingsFrom`); undefined once the thread it was opened from is gone.
+  const settingsSlot = settingsFrom ?? active;
+  const settingsChat = settingsFrom ? chats.slots[settingsFrom] : state;
+  const paneNode = goneThread ? (
+    <GoneThreadPane
+      key={goneThread}
+      name={paneNames.current[goneThread] ?? "Thread"}
+      onBack={() => {
+        returnTo.current = goneThread;
+        setPaneMotion("pop");
+        setOpenThreadBy((all) => ({ ...all, [active]: null }));
+      }}
+    />
+  ) : paneThread && paneState ? (
+    <ThreadPane
+      key={paneThread}
+      slot={paneThread}
+      state={paneState}
+      view={threads}
+      name={chats.agents[paneThread].name}
+      briefed={!chats.agents[paneThread].adopted}
+      proposal={state.proposals.find((p) => p.worker === paneThread)}
+      actions={paneActions}
+      composer={composerFor(paneThread)}
+      viewing={viewingIn === paneThread}
+      extras={
+        (paneState.banner || paneState.setup || paneState.run || (paneState.autoPaused && paneState.status === "idle")) && (
+          <div className="chat-extras">
+            {paneState.banner && <BannerView banner={paneState.banner} onRestart={() => (relaunch.current[paneThread] ? relaunch.current[paneThread]() : restart(paneThread, paneState.mode))} onDismiss={() => to(paneThread)({ type: "dismiss_banner" })} />}
+            {paneState.autoPaused && paneState.status === "idle" && <AutoPausedBar waiting={paneState.wakes.length} onContinue={() => continueTurns(paneThread)} />}
+            {paneState.setup && <SetupNotice card={paneState.setup} onAnswer={(answer) => doing.answerSetup(paneThread, answer)} onClose={() => void closeFull(paneThread)} />}
+            {paneState.run && <RunPanel key={paneState.run.id} run={paneState.run} onStop={() => doing.stopRun(paneThread)} onRestart={() => doing.run(paneThread)} onClose={() => doing.closeRun(paneThread)} />}
+          </div>
+        )
+      }
+      pushed={paneMotion === "push"}
+      onSettled={() => setPaneMotion(null)}
+      onBack={() => {
+        returnTo.current = paneThread;
+        setPaneMotion("pop");
+        setOpenThreadBy((all) => ({ ...all, [active]: null }));
+      }}
+      onOpenFull={() => switchTo(paneThread)}
+      onResolve={(resolved) => dispatchChats({ type: "set_resolved", slot: paneThread, resolved })}
+      onShown={setPaneShown}
+      takeFocus={() => {
+        const wanted = paneFocus.current;
+        paneFocus.current = false;
+        return wanted;
+      }}
+    />
+  ) : undefined;
+  // Back on the list: the keys go to where the thread was opened from, its line in the chat or its row.
+  useLayoutEffect(() => {
+    const slot = returnTo.current;
+    if (!slot || paneThread || goneThread) return;
+    returnTo.current = null;
+    const line = () => document.querySelector<HTMLElement>(`[data-pane=main] .thread-line[data-thread="${slot}"]`);
+    const row = () => document.querySelector<HTMLElement>(`.tp-row-open[data-thread="${slot}"]`);
+    const back = (openedFrom.current[slot] === "line" ? (line() ?? row()) : (row() ?? line())) ?? document.querySelector<HTMLElement>("[data-pane=main] .composer textarea");
+    back?.focus();
+  }, [paneThread, goneThread]);
+  // The Threads tab: always a coordinator's, and any chat's once one of its threads was opened beside it.
+  const threadsHere = coordinator || (active in openThreadBy && (!!threads || !!goneThread) && !threadParent);
   /** Continue for a chat paused after its cap of automatic turns: the Mac counts again and says so, and its waiting notes go. */
   const continueTurns = (slot: string) => void api.continueAutoTurns(slot).catch((e) => to(slot)({ type: "failed", text: errText(e) }));
   // "Close agent" on a full-size card whose setup failed: nothing to lose closes at once, else the user is asked.
@@ -3818,11 +4335,12 @@ export default function App() {
         <SplitPane
           ratio={splitRatio}
           collapsed={reviewCollapsed || !state.folder}
+          wide={wide}
           scope={state.folder ?? ""}
           onRatio={setSplitRatio}
           left={
             (
-            <section className="chat-pane">
+            <section className="chat-pane" data-pane="main">
               {state.folder && state.notesApplied && <NotesApplied text={state.notesApplied} />}
               {!state.folder ? (
                 // Until a folder is open: open one, or pick a recent project. No box, no side panel.
@@ -3853,12 +4371,13 @@ export default function App() {
                     <FileLinksProvider key={active} slot={active} folder={state.folder} epoch={state.seq} onOpen={openLink} changed={reviewChanged}>
                       {stepsView ? (
                         <ReviewDiffsProvider value={reviewDiffs}>
-                        <StepsView key={`steps-${active}`} state={state} {...streamHandlers} onNext={(message) => sendIn(active, message ?? "Next")} onSend={(text, switchTo) => sendIn(active, text, undefined, false, switchTo ? { flavour: switchTo, explain: false } : undefined)} flavour={flavour} explain={explain} onPickFlavour={pickFlavourNow} onPage={setPageRange} onShown={(page) => setShownPage({ slot: active, page })} onReviewFile={(paths) => setReviewFiles((now) => (now.join("\n") === paths.join("\n") ? now : paths))} jump={pageJump?.slot === active ? pageJump : null} handoff={handoff} onFindings={(findings) => setPageFindings({ slot: active, findings })} reviewNotes={{ items: diffComments[active] ?? [], remove: (ids) => updateComments((all) => all.filter((c) => !ids.includes(c.id))) }} />
+                        <Steps key={`steps-${active}`} state={state} {...streamHandlers} onNext={(message) => sendIn(active, message ?? "Next")} onSend={(text, switchTo) => sendIn(active, text, undefined, false, switchTo ? { flavour: switchTo, explain: false } : undefined)} flavour={flavour} explain={explain} onPickFlavour={pickFlavourNow} onPage={setPageRange} onShown={(page) => setShownPage({ slot: active, page })} onReviewFile={(paths) => setReviewFiles((now) => (now.join("\n") === paths.join("\n") ? now : paths))} jump={pageJump?.slot === active ? pageJump : null} handoff={handoff} onFindings={(findings) => setPageFindings({ slot: active, findings })} reviewNotes={{ items: diffComments[active] ?? [], remove: (ids) => updateComments((all) => all.filter((c) => !ids.includes(c.id))) }} />
                         </ReviewDiffsProvider>
                       ) : (
-                        <ChatView
+                        <Chat
                           key={`chat-${active}`}
                           front
+                          outOfSight={wide || viewingIn === active}
                           state={state}
                           {...streamHandlers}
                           resend={resendHandlers}
@@ -3877,21 +4396,11 @@ export default function App() {
                   </ErrorBoundary>
                   {recap && <RecapLine text={recap} />}
                   {chatExtras}
-                  {docked ? (
+                  {docked && viewingIn !== active ? (
                     // Claude's question or approval waits where the message box is, as the Claude app asks: the box comes back
                     // once it is answered.
                     <div className="composer question-dock-wrap">
-                      <PermissionCard key={docked.id} docked item={docked} onDecide={decide} />
-                    </div>
-                  ) : threadAsk ? (
-                    <div className="composer question-dock-wrap">
-                      <PermissionCard
-                        key={`${threadAsk.slot}:${threadAsk.item.id}`}
-                        docked
-                        item={threadAsk.item}
-                        from={{ name: threadAsk.name, onOpen: () => switchTo(threadAsk.slot) }}
-                        onDecide={(id, allow, note, answered, remember) => decideIn(threadAsk.slot, id, allow, note, answered, remember)}
-                      />
+                      <Docked key={docked.id} docked item={docked} onDecide={decide} />
                     </div>
                   ) : (
                     composer
@@ -3917,7 +4426,7 @@ export default function App() {
                 chatBusy={state.status === "running"}
                 pulls={{ onAct: pullAct, names: ticketNames }}
                 prChecks={state.folder ? { view: prChecks.views[activeWork!], busy: isBusy(state), onSend: () => prChecks.sendFailure(activeWork!, active), onStop: () => prChecks.stop(activeWork!) } : undefined}
-                onShip={state.folder ? () => setShipping(true) : undefined}
+                onShip={state.folder ? () => setShipping(active) : undefined}
                 changesKey={peek?.key ?? (changesAsked || undefined)}
                 scope={scope}
                 onScope={setChangeScope}
@@ -3932,6 +4441,8 @@ export default function App() {
                 testRuns={state.testRuns}
                 searchKey={searchKey}
                 openRequest={openRequest}
+                threadFiles={panelThreadFiles}
+                threadTests={panelThreadTests}
                 focusRun={focusRun}
                 selected={state.selectedFile}
                 follow={state.follow}
@@ -3956,10 +4467,11 @@ export default function App() {
                 }
                 findings={reviewSteps && pageFindings?.slot === active ? pageFindings.findings : null}
                 coordinator={
-                  coordinator
-                    ? { lead: active, view: threads, suggestions: state.suggestions ?? [], docked: threadAsk?.slot ?? null, onOpen: switchTo, onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, openKey: threadsKey || undefined }
+                  threadsHere
+                    ? { lead: active, view: threads, popped: paneMotion === "pop", onSettled: () => setPaneMotion(null), suggestions: state.suggestions ?? [], onOpen: (slot) => openThread(slot, "row"), onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: (slot) => openThread(slot, "row"), openKey: threadsKey || undefined, thread: paneNode, lite: !coordinator }
                     : undefined
                 }
+                wide={{ on: wide, toggle: () => setPaneWide((on) => !on) }}
                 revert={{
                   slot: active,
                   blocked: state.status === "running" ? "Wait for Claude to finish before reverting." : null,
@@ -3980,7 +4492,7 @@ export default function App() {
         </div>
         <SettingsView
           open={settingsAt}
-          provider={state.provider}
+          provider={settingsChat?.provider ?? state.provider}
           providers={providers.list
             .filter((p) => p.id !== CLAUDE)
             .map((p) => ({
@@ -3998,13 +4510,13 @@ export default function App() {
                 : undefined,
             }))}
           onClose={() => setSettingsAt(null)}
-          slot={state.folder ? active : null}
-          live={state.status === "idle" || state.status === "running"}
-          mcpTools={state.mcpTools}
-          mcpIssues={(mcpIssues[active] ?? []).map((i) => `${i.name} ${i.problem}`)}
-          commands={state.commands}
-          onCommands={(commands) => dispatch({ type: "ui_event", event: { kind: "commands", commands } })}
-          onRestartChat={() => restart(active, state.mode)}
+          slot={settingsChat?.folder ? settingsSlot : null}
+          live={settingsChat?.status === "idle" || settingsChat?.status === "running"}
+          mcpTools={settingsChat?.mcpTools ?? []}
+          mcpIssues={(mcpIssues[settingsSlot] ?? []).map((i) => `${i.name} ${i.problem}`)}
+          commands={settingsChat?.commands ?? []}
+          onCommands={(commands) => to(settingsSlot)({ type: "ui_event", event: { kind: "commands", commands } })}
+          onRestartChat={() => settingsChat && restart(settingsSlot, settingsChat.mode)}
           prChecks={{ folders: prFolders, saved: prSettings, onChange: (folder, setting) => setPrSettings({ ...prSettings, [folder]: setting }) }}
           linear={{
             folders: prFolders,
@@ -4056,9 +4568,10 @@ export default function App() {
             saved: presets.slice(1),
             onSave: (next) => {
               setSavedPresets(next);
-              // The chat on screen runs its preset as edited (when it's not in the middle of a turn).
-              const mine = next.find((h) => h.id === presetOf(active).id);
-              if (mine && state.folder && state.status === "idle" && JSON.stringify(settingsFor(active, mine)) !== JSON.stringify(settingsFor(active))) switchPreset(mine);
+              // The chat this was opened for runs its preset as edited (when it's not in the middle of a turn). One that is gone
+              // by now gets nothing: never the chat on screen in its place.
+              const mine = next.find((h) => h.id === presetOf(settingsSlot).id);
+              if (mine && settingsChat?.folder && settingsChat.status === "idle" && JSON.stringify(settingsFor(settingsSlot, mine)) !== JSON.stringify(settingsFor(settingsSlot))) switchPreset(mine, settingsSlot);
             },
             folder: state.folder,
             folderDefault: state.folder ? (presetByFolder[state.folder] ?? DEFAULT_HARNESS) : DEFAULT_HARNESS,
@@ -4079,8 +4592,8 @@ export default function App() {
             onClose={() => setPrDialog(null)}
           />
         )}
-        {shipping && state.folder && (
-          <ShipDialog folder={state.folder} title={chatTitle(state, titles)} files={state.changedFiles} running={state.status === "running"} onSend={(text) => clickIn(active, text)} onClose={() => setShipping(false)} />
+        {shipping && shipped?.folder && (
+          <ShipDialog key={shipping} folder={shipped.folder} title={chats.agents[shipping]?.name ?? chatTitle(shipped, titles)} files={shipped.changedFiles} running={shipped.status === "running"} onSend={(text) => clickIn(shipping, text)} onClose={() => setShipping(null)} />
         )}
         {shortcutsOpen && <ShortcutSheet available={availableActions().map((a) => a.id)} onClose={() => setShortcutsOpen(false)} />}
         {whatsNew && <WhatsNew version={whatsNew.version} notes={whatsNew.notes} onClose={() => setWhatsNew(null)} />}
@@ -4096,7 +4609,7 @@ export default function App() {
         {askSwitch && chats.slots[askSwitch.slot] && (
           <div className="app-modal">
             <ConfirmDialog
-              title="Change this chat's settings now?"
+              title={nameOnScreen(askSwitch.slot) ? `Change the settings of ${nameOnScreen(askSwitch.slot)} now?` : "Change this chat's settings now?"}
               confirmLabel="Apply now"
               busyLabel="Applying…"
               busy={false}

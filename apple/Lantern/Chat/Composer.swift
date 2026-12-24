@@ -3,10 +3,10 @@ import LanternView
 import PhotosUI
 import SwiftUI
 
-/// The message bar at the foot of a chat, as WhatsApp lays it out, each part its own Liquid Glass shape of one height with
-/// nothing behind them: the plus, and the field, which holds at its right end one button: the microphone until there is
-/// something to send, then Send; while Claude works with nothing written, Stop in its place. The chat screen puts the threads' circle beside it, in the same
-/// GlassEffectContainer, so the shapes melt into each other as they come and go.
+/// The message bar at the foot of a chat: one Liquid Glass box across it, with nothing behind. It holds the plus at its left
+/// end and at its right end one button: the microphone until there is something to send, then Send; while Claude works with
+/// nothing written, Stop in its place. Both stay on the last line as the words grow. The chat screen puts the threads'
+/// circle beside the box.
 struct Composer: View {
     @Binding var text: String
     let working: Bool
@@ -36,6 +36,10 @@ struct Composer: View {
     @State private var preparing = false
     @State private var photoProblem: String?
     @State private var dictation = Dictation()
+    /// The box's own text view, for the list rules and the "+" menu (see `textView`).
+    @State private var box = FieldSeen()
+    /// The text a list rule (or sending) last put in the box, so that change is not ruled on again.
+    @State private var listWrote: String?
     #if DEBUG
         // `-fixture chat -at addcode` (or `addcode-file`): the Add code sheet already open, for its screenshots.
         @State private var addingCode: AddCodeSheet.Source? = Fixture.requested == .chat
@@ -48,20 +52,18 @@ struct Composer: View {
     private var attached: [PickedImage] { photos?.wrappedValue ?? [] }
     private var ready: Bool {
         guard !preparing else { return false }
-        return !(terminal ? commandOf(text) : text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
+        return !(terminal ? commandOf(text) : sentList(text)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
     }
 
-    /// The height of every shape in the bar (the circles, and the field when it holds one line).
+    /// The height of the box when it holds one line, and the side of the square each of its two buttons takes.
     private static let height: CGFloat = 46
+    /// The words' room on the left when the box has no plus (a terminal).
+    private static let inset: CGFloat = 16
+    /// Where the words start, from the box's left edge.
+    private var wordsInset: CGFloat { terminal ? Self.inset : Self.height }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if !terminal {
-                plus
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-            }
-            field
-        }
+        field
         .padding(.leading, 12)
         .padding(.trailing, trailing)
         .padding(.bottom, 8)
@@ -76,15 +78,28 @@ struct Composer: View {
                 .presentationDetents([.large])
         }
         .animation(.snappy(duration: 0.22), value: dictation.listening)
-        // A long paste is taken out of the box and held as a card. Only a real paste counts: the field focused (a draft
-        // put back is not a paste), not a terminal, and not dictation. Typing by hand ends dictation; so does a "!".
+        // What a change to the box becomes (see boxChange): a long paste held as a card, a list rule, or nothing. Only the
+        // person's own change counts, with the field focused: a draft put back is neither a paste nor typed. Typing by hand
+        // ends dictation; so does a "!".
         .onChange(of: text) { old, now in
-            if focused, !terminal, !dictation.listening, let part = pastedPart(old, now) {
-                held.append(part.pasted)
-                text = part.rest
+            let ours = now == listWrote
+            listWrote = nil
+            let change = boxChange(
+                old: old, new: now, ours: ours, focused: focused, terminal: terminal, listening: dictation.listening,
+                dictated: now == dictation.lastWritten, composing: composing, caret: cursor(in: now)?.from
+            )
+            if case let .held(pasted, rest) = change {
+                held.append(pasted)
+                listWrote = rest
+                text = rest
                 return
             }
             if dictation.listening, now != dictation.lastWritten || terminal { dictation.cancel() }
+            if case let .list(edit) = change { apply(edit, from: now) }
+        }
+        // Seen once it has the keyboard, so the "+" menu still knows the cursor's line after the keyboard has gone.
+        .onChange(of: focused) { _, has in
+            if has { Task { _ = textView } }
         }
         .onDisappear { dictation.cancel() }
         .photosPicker(isPresented: $library, selection: $picked, maxSelectionCount: photoRoom(attached: attached.count), selectionBehavior: .ordered, matching: .images)
@@ -159,15 +174,85 @@ struct Composer: View {
             if files != nil {
                 Button("Lines from a file", systemImage: "doc.text") { addingCode = .file }
             }
+            Section {
+                Button("Bulleted list", systemImage: "list.bullet") { toggleList(.bullet) }
+                Button("Numbered list", systemImage: "list.number") { toggleList(.number) }
+            }
+            // A slash command's words are not prose.
+            .disabled(text.hasPrefix("/"))
         } label: {
+            // Thin, in the text's colour, as the mic across the box is.
             Image(systemName: "plus")
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 20, weight: .regular))
                 .foregroundStyle(theme.ink)
                 .frame(width: Self.height, height: Self.height)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .contentShape(Circle())
+                .contentShape(Rectangle())
         }
-        .accessibilityLabel("Add photos or code")
+        // Top to bottom as written, whichever way the menu opens.
+        .menuOrder(.fixed)
+        .accessibilityLabel("Add photos, code or a list")
+    }
+
+    /// The box's text view: the one being typed into, else the one last seen. The cursor is read and written here, not
+    /// through SwiftUI's selection, which can be from an earlier text (and measuring it against this one crashed). It is
+    /// also asked to bring its Return here first (see ReturnKey).
+    private var textView: UITextView? {
+        if focused, let view = UIResponder.firstNow() as? UITextView, view.isEditable {
+            box.view = view
+            ReturnKey.ask(view) { takeReturn() }
+        }
+        guard let view = box.view, view.window != nil else { return nil }
+        return view
+    }
+
+    /// The cursor or selection in `text`, counted in characters; nil when the field has none, or holds other words.
+    private func cursor(in text: String) -> (from: Int, to: Int)? {
+        guard let view = textView, view.text == text else { return nil }
+        return characterRange(view.selectedRange, in: text)
+    }
+
+    /// An input method has letters not yet made into words: editing the text now would break them.
+    private var composing: Bool { (UIResponder.firstNow() as? UITextInput)?.markedTextRange != nil }
+
+    /// Puts what a list rule worked out from `source` into the box, and says so to VoiceOver when a list starts or ends.
+    /// It goes into the text view itself, at once and as typing does: the next key then lands in the new text, and Undo
+    /// can take it back. A field that has moved on since `source` is left alone, so no typed word is ever written over.
+    private func apply(_ edit: ListEdit, from source: String) {
+        let view = textView
+        if let view, view.text != source { return }
+        if let view, view.text != edit.text {
+            listWrote = edit.text
+            let change = fieldChange(from: view.text, to: edit.text)
+            if let start = view.position(from: view.beginningOfDocument, offset: change.range.location),
+               let end = view.position(from: start, offset: change.range.length), let range = view.textRange(from: start, to: end) {
+                view.replace(range, withText: change.text)
+            }
+        }
+        if edit.text != text {
+            listWrote = edit.text
+            text = edit.text
+        }
+        view?.selectedRange = fieldRange(from: edit.from, to: edit.to, in: edit.text)
+        if let announce = edit.announce {
+            AccessibilityNotification.Announcement(announce == .bulleted ? "Bulleted list" : announce == .numbered ? "Numbered list" : "List ended").post()
+        }
+    }
+
+    private func toggleList(_ kind: ListKind) {
+        dictation.cancel()
+        let view = textView
+        let was = view?.text ?? text
+        guard let edit = listMenuEdit(text: was, selection: view?.selectedRange, kind: kind, composing: view?.markedTextRange != nil) else { return }
+        focused = true
+        apply(edit, from: was)
+    }
+
+    /// Return, before the field acts on it: on a list line the next item starts (or an empty one ends the list) inside the
+    /// key press itself, so the field keeps the keyboard and the next key lands after it.
+    private func takeReturn() -> Bool {
+        guard !composing, let view = textView, let was = view.text, let edit = listReturn(text: was, selection: view.selectedRange) else { return false }
+        apply(edit, from: was)
+        return true
     }
 
     private func take(_ items: [PhotosPickerItem]) async {
@@ -196,10 +281,11 @@ struct Composer: View {
     private func sendAll() {
         dictation.cancel()
         let asCommand = terminal
-        if !held.isEmpty, !asCommand {
-            text = messageWith(held: held, text: text)
-            held = []
-        }
+        // The box's markers go out as markdown's, in the words and in anything cut from them into a card.
+        let whole = outgoingMessage(text: text, held: held, command: asCommand)
+        listWrote = whole
+        text = whole
+        if !asCommand { held = [] }
         send(asCommand)
     }
 
@@ -211,7 +297,7 @@ struct Composer: View {
 
     /// Anything to send, whether or not it can go yet (photos still being prepared make it wait, not turn back into a mic).
     private var hasContent: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty || !held.isEmpty
+        !sentList(text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty || !held.isEmpty
     }
 
     private var mode: Action {
@@ -244,8 +330,8 @@ struct Composer: View {
             }
         } label: {
             Image(systemName: glyph)
-                .font(.system(size: mode == .stop ? 13 : mode == .send ? 15 : 17, weight: mode == .send || mode == .stop ? .bold : .semibold))
-                .foregroundStyle(mode == .mic ? theme.ink2 : mode == .send && !ready ? theme.faint : theme.onAccent)
+                .font(.system(size: mode == .stop ? 13 : mode == .send ? 15 : mode == .mic ? 18 : 17, weight: mode == .send || mode == .stop ? .bold : mode == .mic ? .regular : .semibold))
+                .foregroundStyle(mode == .mic ? theme.ink : mode == .send && !ready ? theme.faint : theme.onAccent)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.variableColor.iterative, isActive: mode == .listening)
                 .frame(width: 34, height: 34)
@@ -289,8 +375,8 @@ struct Composer: View {
         .transition(.scale(scale: 0.6).combined(with: .opacity))
     }
 
-    /// The field, a glass shape of its own: what is held above the words (the terminal line, pastes, photos) and the words,
-    /// growing upward as lines are added, with the one button at its right end.
+    /// The box: what is held above the words (the terminal line, pastes, photos) and the words, growing upward as lines are
+    /// added, with the plus at its left end and the one button at its right.
     private var field: some View {
         VStack(alignment: .leading, spacing: 0) {
             // A "!" first makes the box a terminal, as on the Mac: what is typed runs in the chat's folder, after a swipe.
@@ -317,6 +403,10 @@ struct Composer: View {
                     .padding(.top, 8)
             }
             HStack(alignment: .bottom, spacing: 0) {
+                if !terminal {
+                    plus
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
                 let prompt = dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude")
                 // The placeholder is drawn here, not by the field, so it can stay away while a message flies out of the box: the box is
                 // empty the moment the bubble lifts, and the words come back only once the bubble has gone.
@@ -340,7 +430,7 @@ struct Composer: View {
                     .autocorrectionDisabled(terminal)
                     .lineLimit(1 ... 8)
                     .focused($focused)
-                    .padding(.leading, 16)
+                    .padding(.leading, terminal ? Self.inset : 0)
                     .padding(.vertical, 13)
                     .submitLabel(.return)
                 if dictation.listening, mode != .listening {
@@ -351,10 +441,14 @@ struct Composer: View {
             .frame(minHeight: Self.height)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(dictation.listening ? theme.del.opacity(0.22) : nil), in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
+        .glassEffect(dictation.listening ? .regular.tint(theme.del.opacity(0.22)) : theme.overChat, in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
-        // Where the field is, for a sent message to fly from (kept in a plain property: nothing redraws for it).
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { flights?.field = $0 }
+        // Where the words are typed, for a sent message to fly from: the bubble's own margin before them, not the plus (kept in
+        // a plain property: nothing redraws for it).
+        .onGeometryChange(for: CGRect.self) { [lead = wordsInset - Self.inset] proxy in
+            let box = proxy.frame(in: .global)
+            return CGRect(x: box.minX + lead, y: box.minY, width: box.width - lead, height: box.height)
+        } action: { flights?.field = $0 }
     }
 }
 
@@ -383,4 +477,22 @@ struct CameraPicker: UIViewControllerRepresentable {
 
         func imagePickerControllerDidCancel(_: UIImagePickerController) { done(nil) }
     }
+}
+
+/// The composer's text view, once seen; not held on to.
+@MainActor private final class FieldSeen {
+    weak var view: UITextView?
+}
+
+extension UIResponder {
+    private static weak var found: UIResponder?
+
+    /// Who has the keyboard now.
+    static func firstNow() -> UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(reportFirst), to: nil, from: nil, for: nil)
+        return found
+    }
+
+    @objc private func reportFirst() { UIResponder.found = self }
 }

@@ -45,6 +45,10 @@ pub struct Conversation {
     #[serde(default)]
     pub ran_on: Vec<String>,
     pub native_id: String,
+    /// The sessions it was on before (Continue fresh, /clear, a provider switch): what was said on them is still in their
+    /// transcripts, and a message's pictures are read back from there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_ids: Vec<String>,
     /// The handoff its claude was started with (`handoff_note`): a resumed chat gets it again, or it forgets what came before
     /// a provider switch or a Continue fresh. None for a chat that never had one, and after a /clear.
     #[serde(default)]
@@ -61,6 +65,14 @@ pub struct Conversation {
     pub events: Vec<Value>,
 }
 impl Conversation {
+    /// The session it is on is `id` from now on.
+    fn go_on_as(&mut self, id: &str) {
+        if self.native_id != id && !self.native_id.is_empty() && !self.past_ids.contains(&self.native_id) {
+            self.past_ids.push(self.native_id.clone());
+        }
+        self.native_id = id.into();
+        self.past_ids.retain(|past| past != id);
+    }
     /// `endpoint` is one it runs on: remembered (see `ran_on`).
     fn note_endpoint(&mut self) {
         if let Some(id) = self.endpoint.as_ref().filter(|id| !self.ran_on.contains(id)) {
@@ -125,6 +137,8 @@ struct Data {
     slots: HashMap<String, Conversation>,
     /// Each saved conversation's run of automatic turns, by its id: what `chats` has of it may be older.
     autos: HashMap<String, crate::auto_turns::AutoState>,
+    /// Where each reply still streaming began in its chat's saved events, by slot and block (see `observe`).
+    streaming: HashMap<(String, String), usize>,
 }
 pub struct Store { writer: Option<mpsc::Sender<Job>>, data: Mutex<Data>, on_switch: Mutex<Option<OnSwitch>> }
 
@@ -254,11 +268,22 @@ impl Store {
     }
     /// A new conversation starts in `slot`. It is a switch when one with a session was there (a chat being set up has none).
     pub fn detach(&self, slot: &str) {
-        let gone = self.data.lock().unwrap().slots.remove(slot);
+        let mut d = self.data.lock().unwrap();
+        d.streaming.retain(|(s, _), _| s != slot);
+        let gone = d.slots.remove(slot);
+        drop(d);
         if gone.is_some_and(|c| !c.id.is_empty()) { self.switched(slot); }
     }
     /// Everything the chat open in `slot` has kept (its history too, for a resumed chat), as events.
     pub fn events_of_slot(&self, slot: &str) -> Option<Vec<UiEvent>> { self.data.lock().unwrap().slots.get(slot).map(Conversation::replay) }
+    /// The session the conversation in `slot` is on.
+    pub fn native_id_in(&self, slot: &str) -> Option<String> {
+        self.data.lock().unwrap().slots.get(slot).map(|c| c.native_id.clone()).filter(|id| !id.is_empty())
+    }
+    /// The sessions the conversation in `slot` was on before this one (see `Conversation::past_ids`).
+    pub fn past_ids_in(&self, slot: &str) -> Vec<String> {
+        self.data.lock().unwrap().slots.get(slot).map(|c| c.past_ids.clone()).unwrap_or_default()
+    }
     pub fn attach(&self, slot: &str, mut chat: Conversation) {
         chat.updated_ms = crate::remote::now_ms();
         chat.note_endpoint();
@@ -270,6 +295,7 @@ impl Store {
         // and not a new chat's own setup (it attaches none with an id). A past conversation opened into a chat that had no
         // session yet is one.
         let other = d.slots.get(slot).is_some_and(|c| c.id != chat.id && !(c.id.is_empty() && chat.id.is_empty()));
+        d.streaming.retain(|(s, _), _| s != slot);
         d.slots.insert(slot.into(), chat);
         drop(d);
         if other { self.switched(slot); }
@@ -351,7 +377,7 @@ impl Store {
     }
     pub fn configure(&self, slot: &str, cfg: &SessionConfig) {
         let mut d = self.data.lock().unwrap();
-        let c = d.slots.entry(slot.into()).or_insert_with(|| Conversation { id: String::new(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: None, native_id: String::new(), model: None, effort: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        let c = d.slots.entry(slot.into()).or_insert_with(|| Conversation { id: String::new(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: None, native_id: String::new(), model: None, effort: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         c.provider = cfg.provider;
         let endpoint = cfg.endpoint.as_ref().map(|e| e.id.clone());
         c.picked &= c.endpoint == endpoint;
@@ -366,7 +392,8 @@ impl Store {
         }
     }
     /// Called before publishing, including desktop user messages. Never retain streaming deltas,
-    /// secrets, or account-wide usage. Completed events replay identically on either client.
+    /// secrets, or account-wide usage. Completed events replay identically on either client: a reply is saved whole, but where
+    /// it began, ahead of what was sent while it streamed (the agent reads that after it, and an open chat shows it so).
     pub fn observe(&self, slot: &str, event: &mut UiEvent) {
         // The agent cleared the conversation the chat holds (a /clear): whoever was tied to it lets go. A chat's start
         // announces a reset too, but after `detach` and before `configure`, so it finds nothing here: a new chat's own
@@ -376,15 +403,34 @@ impl Store {
             self.switched(slot);
         }
         let mut d = self.data.lock().unwrap();
-        let Some(c) = d.slots.get_mut(slot) else { return };
+        let Data { slots, streaming, .. } = &mut *d;
+        let Some(c) = slots.get_mut(slot) else { return };
+        if let UiEvent::TextDelta { block_id, .. } = event {
+            streaming.entry((slot.to_string(), block_id.clone())).or_insert(c.events.len());
+        }
+        // A reply cut off never comes whole.
+        if matches!(event, UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset) {
+            streaming.retain(|(s, _), _| s != slot);
+        }
         if let UiEvent::SessionStarted { session_id, .. } = event {
-            c.native_id = session_id.clone();
+            c.go_on_as(session_id);
             if c.id.is_empty() { c.id = session_id.clone(); }
             *session_id = c.id.clone();
         }
         if matches!(event, UiEvent::AutoPaused { .. } | UiEvent::ThreadParked { .. } | UiEvent::TextDelta { .. } | UiEvent::Thinking { .. } | UiEvent::PlanUsage { .. } | UiEvent::WeekUsage { .. } | UiEvent::ProviderUsage { .. } | UiEvent::ShellOutput { .. } | UiEvent::ShellSecret { .. }) { return }
         c.updated_ms = crate::remote::now_ms();
-        c.events.push(encode(event));
+        let began = match event {
+            UiEvent::AssistantText { block_id, .. } => streaming.remove(&(slot.to_string(), block_id.clone())),
+            _ => None,
+        };
+        let sent = |e: &Value| e["kind"] == "user_text" || e["kind"] == "shell_started" || e["kind"] == "agent_message";
+        match began.and_then(|from| c.events.iter().skip(from).position(sent).map(|i| from + i)) {
+            Some(at) => {
+                c.events.insert(at, encode(event));
+                for (_, from) in streaming.iter_mut().filter(|((s, _), from)| s == slot && **from > at) { *from += 1; }
+            }
+            None => c.events.push(encode(event)),
+        }
         if c.id.is_empty() { return; }
         let flush = matches!(event, UiEvent::SessionStarted { .. } | UiEvent::UserText { .. } | UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset | UiEvent::PermissionResolved { .. } | UiEvent::PermissionWithdrawn { .. });
         if flush {
@@ -397,11 +443,50 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Claude reads a message sent while a reply streams after that reply, and so does a chat that is open; the chat opened
+    /// again must too, though the reply is saved only when it is whole.
+    #[test]
+    fn a_message_sent_while_a_reply_streams_is_saved_after_the_whole_reply() {
+        let store = Store::load(None);
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        let user = |text: &str| UiEvent::UserText { text: text.into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None };
+        let piece = |block: &str| UiEvent::TextDelta { parent: None, block_id: block.into(), text: "An".into() };
+        let whole = |block: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: block.into() };
+        let see = |event: UiEvent| store.observe("s1", &mut event.clone());
+        let order = || store.events_of_slot("s1").unwrap().into_iter().filter_map(|e| match e {
+            UiEvent::UserText { text, .. } => Some(text),
+            UiEvent::AssistantText { block_id, .. } => Some(block_id),
+            UiEvent::AgentMessage { text, .. } => Some(text),
+            _ => None,
+        }).collect::<Vec<_>>();
+        see(user("one"));
+        see(piece("b1"));
+        see(user("two"));
+        see(user("three"));
+        see(piece("b1"));
+        see(whole("b1"));
+        see(user("four"));
+        // One with no pieces seen (another agent's, a replayed one) goes where it came.
+        see(whole("b2"));
+        assert_eq!(order(), ["one", "b1", "two", "three", "four", "b2"]);
+        // A reply cut off before it was whole leaves nothing to move a later one by.
+        see(piece("b3"));
+        see(user("five"));
+        see(UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() });
+        see(whole("b3"));
+        assert_eq!(order(), ["one", "b1", "two", "three", "four", "b2", "five", "b3"]);
+        // A thread hears from its coordinator while it writes too.
+        see(piece("b4"));
+        see(UiEvent::AgentMessage { from: "main agent".into(), text: "six".into() });
+        see(whole("b4"));
+        assert_eq!(order()[8..], ["b4", "six"]);
+    }
+
     #[test]
     fn switching_preserves_identity_native_session_and_history_across_reload() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind":"user_text","text":"Fix the bug"})] };
+        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind":"user_text","text":"Fix the bug"})] };
         store.attach("s1", c);
         store.observe("s1", &mut UiEvent::SessionStarted { session_id: "cccc-dddd".into(), model: "gpt".into(), cwd: "/p".into(), permission_mode: "ask".into(), claude_version: "".into() });
         store.flush();
@@ -415,11 +500,11 @@ mod tests {
         let again = store.get("aaaa-bbbb").unwrap();
         store.attach("s1", again);
         assert!(switched.lock().unwrap().is_empty());
-        store.attach("s1", Conversation { id: "eeee".into(), native_id: "eeee".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s1", Conversation { id: "eeee".into(), native_id: "eeee".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         store.detach("s1");
         assert_eq!(*switched.lock().unwrap(), ["s1", "s1"]);
         // A chat with no session yet, given a past conversation: a switch too.
-        store.attach("s2", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s2", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(switched.lock().unwrap().len(), 2, "a new chat's own setup is no switch");
         store.attach("s2", store.get("aaaa-bbbb").unwrap());
         assert_eq!(switched.lock().unwrap().len(), 3);
@@ -427,7 +512,7 @@ mod tests {
         store.observe("s2", &mut UiEvent::ConversationReset);
         assert_eq!(switched.lock().unwrap().len(), 4);
         store.observe("s3", &mut UiEvent::ConversationReset);
-        store.attach("s3", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s3", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(switched.lock().unwrap().len(), 4, "a new chat starting is no switch");
         assert_eq!(restored.events.last().unwrap()["session_id"], "aaaa-bbbb");
     }
@@ -436,10 +521,10 @@ mod tests {
     #[test]
     fn a_threads_parked_flag_is_not_kept_in_the_chats_history() {
         let store = Store::load(None);
-        let c = Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
+        let c = Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
         store.attach("s1", c);
         store.observe("s1", &mut UiEvent::ThreadParked { parked: true });
-        store.observe("s1", &mut UiEvent::UserText { text: "hi".into(), at: None, sent_by: Some("desktop".into()), images: 0 });
+        store.observe("s1", &mut UiEvent::UserText { text: "hi".into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None });
         let kept = store.get("aaaa").unwrap();
         assert!(kept.events.iter().all(|e| e["kind"] != "thread_parked"), "{:?}", kept.events);
         assert_eq!(kept.events.len(), 1);
@@ -451,7 +536,7 @@ mod tests {
         use crate::auto_turns::{Take, LIMIT};
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         for _ in 0..LIMIT {
             store.auto("s1", |a| a.take());
         }
@@ -467,7 +552,7 @@ mod tests {
         assert_eq!(again.auto("s7", |a| a.take()), Take::Paused, "a reload doesn't give it 30 more");
         // A new conversation in that chat has a run of its own.
         again.detach("s7");
-        again.attach("s7", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        again.attach("s7", Conversation { id: String::new(), native_id: String::new(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert_eq!(again.auto("s7", |a| a.take()), Take::Go);
     }
 
@@ -478,7 +563,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
         let events = (0..200).map(|n| serde_json::json!({"kind":"user_text","text":format!("message {n}")})).collect();
-        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events });
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events });
         store.flush();
         let file = dir.path().join("aaaa-bbbb.json");
         let before = std::fs::read(&file).unwrap();
@@ -503,10 +588,10 @@ mod tests {
     fn saves_reach_disk_by_a_flush_and_the_latest_one_wins() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
-        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
+        let c = Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
         store.attach("s1", c);
         for n in 0..50 {
-            store.observe("s1", &mut UiEvent::UserText { text: format!("message {n}"), at: None, sent_by: Some("desktop".into()), images: 0 });
+            store.observe("s1", &mut UiEvent::UserText { text: format!("message {n}"), at: None, sent_by: Some("desktop".into()), images: 0, record: None });
         }
         // Kept in memory at once, whatever the writer has got to.
         assert_eq!(store.get("aaaa-bbbb").unwrap().events.len(), 50);
@@ -546,7 +631,7 @@ impl Store {
                     let (Some(id), Some(folder)) = (payload["id"].as_str(), payload["cwd"].as_str()) else { break };
                     if !crate::history::valid_id(id) { break; }
                     if self.data.lock().unwrap().chats.values().any(|c| c.id == id || c.native_id == id) { break; }
-                    chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: crate::history::modified_ms(&path), events: vec![] });
+                    chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: crate::history::modified_ms(&path), events: vec![] });
                 } else if v["type"] == "turn_context" {
                     if let Some(c) = chat.as_mut() {
                         c.model = payload["model"].as_str().map(str::to_string);
@@ -616,7 +701,7 @@ pub fn encode(event: &UiEvent) -> Value {
 mod regression_tests {
     use super::*;
     use serde_json::json;
-    fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
+    fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
 
     /// A session opened again from history while a saved chat holds it as its last id (not its first) makes a conversation of its own
     /// under that id: the endpoints of both count. A chat being set up is not one that is known.
@@ -637,10 +722,29 @@ mod regression_tests {
     }
 
     #[test]
+    fn a_chat_remembers_every_session_it_has_been_on_through_a_restart() {
+        let dir = std::env::temp_dir().join(format!("lantern-past-ids-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let started = |id: &str| UiEvent::SessionStarted { session_id: id.into(), model: "m".into(), cwd: "/p".into(), permission_mode: "ask".into(), claude_version: "".into() };
+        let store = Store::load(Some(dir.clone()));
+        store.attach("s1", chat("aaaa"));
+        for id in ["aaaa", "bbbb", "bbbb", "cccc", "aaaa"] {
+            store.observe("s1", &mut started(id));
+        }
+        assert_eq!(store.past_ids_in("s1"), ["bbbb".to_string(), "cccc".to_string()], "each once, and never the one it is on");
+        assert_eq!(store.past_ids_in("nobody"), Vec::<String>::new());
+        store.flush();
+        let again = Store::load(Some(dir.clone()));
+        again.attach("s2", again.get("aaaa").unwrap());
+        assert_eq!(again.past_ids_in("s2"), ["bbbb".to_string(), "cccc".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_first_user_message_is_kept_when_the_native_id_arrives_later() {
         let store = Store::load(None);
         store.attach("s1", chat(""));
-        store.observe("s1", &mut UiEvent::UserText { text: "Keep my first message".into(), at: None, sent_by: Some("desktop".into()), images: 0 });
+        store.observe("s1", &mut UiEvent::UserText { text: "Keep my first message".into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None });
         store.observe("s1", &mut UiEvent::SessionStarted { session_id: "aaaa".into(), model: "m".into(), cwd: "/p".into(), permission_mode: "ask".into(), claude_version: "".into() });
         assert!(store.get("aaaa").unwrap().words().contains("Keep my first message"));
     }
@@ -651,8 +755,8 @@ mod regression_tests {
         // lost every one of the user's messages (the replies came back, the prompts did not).
         let store = Store::load(None);
         store.attach("s1", chat("aaaa"));
-        store.observe("s1", &mut UiEvent::UserText { text: "plain".into(), at: Some(5), sent_by: Some("desktop".into()), images: 0 });
-        store.observe("s1", &mut UiEvent::UserText { text: "with photos".into(), at: None, sent_by: Some("phone-x".into()), images: 2 });
+        store.observe("s1", &mut UiEvent::UserText { text: "plain".into(), at: Some(5), sent_by: Some("desktop".into()), images: 0, record: None });
+        store.observe("s1", &mut UiEvent::UserText { text: "with photos".into(), at: None, sent_by: Some("phone-x".into()), images: 2, record: None });
         store.observe("s1", &mut UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "ok".into() });
         let saved = store.get("aaaa");
         let events = saved.as_ref().map(|c| c.events.clone()).unwrap_or_default();
@@ -734,7 +838,7 @@ mod regression_tests {
         store.attach("w1", chat("aaaa"));
         for event in [
             UiEvent::AgentMessage { from: "main agent".into(), text: "Build the login form.".into() },
-            UiEvent::UserText { text: "Use our Button.".into(), at: None, sent_by: None, images: 0 },
+            UiEvent::UserText { text: "Use our Button.".into(), at: None, sent_by: None, images: 0, record: None },
             UiEvent::AgentMessage { from: "main agent".into(), text: "Add a test too.".into() },
         ] {
             store.observe("w1", &mut { event });

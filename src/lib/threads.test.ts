@@ -129,6 +129,17 @@ describe("threadsOf", () => {
     expect(view.groups[2].rows.map((r) => [r.slot, r.label])).toEqual([["w1", "Asleep"]]);
   });
 
+  it("says a thread's latest message in one plain line, and nothing for one with nothing said", () => {
+    const row = (c: Chats, slot: string) => threadsOf(c, "s1")!.groups.flatMap((g) => g.rows).find((r) => r.slot === slot)!;
+    const report = set(three(), "w1", said("## Report: login form\n\nThe form **validates** as you type. Committed as `3f9a2c1`.\n\n- tests pass"));
+    expect(row(report, "w1").said).toBe("The form validates as you type.");
+    // Woken from disk with no conversation: no filler on its row.
+    expect(row(set(three(), "w1", { items: [], agentAsleep: true }), "w1").said).toBe("");
+    // Its latest message is the one that counts, not an older one that happens to read.
+    const later = set(three(), "w1", { items: [{ type: "assistant", id: "a", text: "Built it." }, { type: "assistant", id: "b", text: "```\nnpm test\n```" }] as State["items"] });
+    expect(row(later, "w1").said).toBe("");
+  });
+
   it("leaves out a group with nothing in it, and a thread whose chat is closed", () => {
     let c = start(initialChats(lead), "w1", "One");
     c = set(c, "w1", { status: "running" });
