@@ -426,6 +426,34 @@ struct FetchedPhotosTests {
         #expect(phone.thumbs.count == 2 && phone.thumbs.allSatisfy(exists), "\(phone.thumbs)")
     }
 
+    @Test func thatAreGoneAreNotAskedForAgainWhenTheLinkDrops() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        var down = true
+        phone.answers { if $0 == 0 { JSONValue.null } else if down { throw LinkError.linkLost("gone") } else { nil } }
+        await phone.load()
+        down = false
+        await turnEnds(phone)
+        #expect(phone.indexes == [0, 1, 1, 1], "\(phone.indexes)")
+        #expect(phone.thumbs.count == 1, "\(phone.thumbs)")
+    }
+
+    /// An error may pass, so it is given three goes; what did come is then shown.
+    @Test func thatCameStayWhenTheMacKeepsSayingNoToTheRest() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.answers { if $0 == 1 { throw LinkError.mac("busy") } else { nil } }
+        await phone.load()
+        await turnEnds(phone)
+        #expect(phone.thumbs.isEmpty)
+        await turnEnds(phone)
+        await turnEnds(phone)
+        #expect(phone.indexes == [0, 1, 1, 1, 1, 1, 1], "\(phone.indexes)")
+        #expect(phone.thumbs.count == 1 && phone.thumbs.allSatisfy(exists), "\(phone.thumbs)")
+    }
+
     @Test func areGivenUpAfterTheMacHasSaidNoThreeTimesOverButNeverForALostLink() async {
         let folder = newFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

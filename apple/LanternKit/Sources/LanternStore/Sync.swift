@@ -296,8 +296,8 @@ public final class Sync {
     @ObservationIgnored private var noMorePictures: Set<String> = []
     /// How often the Mac has answered that it hasn't a message's pictures.
     @ObservationIgnored private var picturesDenied: [String: Int] = [:]
-    /// The pictures of a message that came while others are still to come, by index: not fetched twice.
-    @ObservationIgnored private var picturesCome: [String: [Int: Data]] = [:]
+    /// What the Mac has answered for a message\x27s pictures while others are still to come, by index (nil: gone): not asked twice.
+    @ObservationIgnored private var picturesCome: [String: [Int: Data?]] = [:]
     /// The messages being asked for now.
     @ObservationIgnored private var fetches: [String: Task<Void, Never>] = [:]
     /// Every message sent that the Mac hasn't said it took, in the order they were written, kept on this phone (see `Held`).
@@ -1455,9 +1455,9 @@ public final class Sync {
             // The phone was unpaired meanwhile: they were that Mac's.
             guard era == self.era else { return .done }
             let image = answer.flatMap { try? JSONDecoder().decode(RemoteImage.self, from: JSONEncoder().encode($0)) }
-            if let data = image.flatMap({ Data(base64Encoded: $0.data) }) { picturesCome[record, default: [:]][index] = data }
+            picturesCome[record, default: [:]].updateValue(image.flatMap { Data(base64Encoded: $0.data) }, forKey: index)
         }
-        let came = picturesCome[record]?.count ?? 0
+        let came = picturesCome[record]?.values.count { $0 != nil } ?? 0
         let stayed = await keepCome(slot, record, text: u.text)
         // Some gone, or they couldn't be kept (a full disk, bytes that are no picture): no better next time.
         if era == self.era, !stayed || came < u.images { noMorePictures.insert(record) }
@@ -1471,7 +1471,7 @@ public final class Sync {
 
     /// Writes what came of a message's pictures and puts them on it: whether they stayed.
     private func keepCome(_ slot: String, _ record: String, text: String) async -> Bool {
-        guard let came = picturesCome.removeValue(forKey: record), !came.isEmpty else { return false }
+        guard let came = picturesCome.removeValue(forKey: record)?.compactMapValues({ $0 }), !came.isEmpty else { return false }
         var kept = newRecord("record:\(record)", slot: slot, text: text, count: came.count)
         kept.record = record
         writePhotos(kept, came.sorted { $0.key < $1.key }.map(\.value), shownAfter: true)
