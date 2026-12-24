@@ -261,6 +261,8 @@ pub trait Host: Send + Sync + 'static {
     }
     /// Puts an open chat on Chat or Step by step: its claude restarts on the same session (the gateway has checked it may; never a team).
     fn set_workflow(&self, slot: &str, workflow: protocol::RemoteWorkflow) -> Result<(), String>;
+    /// The chat is shown as highlights on a phone, or no longer is (see highlights::Told).
+    fn set_highlights(&self, slot: &str, on: bool) -> Result<(), String>;
     /// Puts an open chat on Ask or Auto: its claude restarts on the same session (the gateway has checked it may).
     fn set_permissions(&self, slot: &str, permissions: protocol::RemotePermissions) -> Result<(), String>;
     /// Puts an open chat on one of the presets listed, as above.
@@ -2075,6 +2077,10 @@ impl<'a> Session<'a> {
             // These two can take long: the connection's loop runs them beside everything else (see `run`); asked here, as a
             // plain request, they are the same thing.
             Request::NewChat { project, text, permissions, preset, workflow, provider, images, model, effort, account, start_id } => self.gw.start_chat(&self.device, project, text, permissions, preset, workflow, provider, images, NewChatModel { model, effort, account, web: false }, start_id).await,
+            Request::SetHighlights { slot, on } => {
+                self.chat_known(&slot)?;
+                host.set_highlights(&slot, on).map(|()| serde_json::Value::Null)
+            }
             Request::SetWorkflow { slot, workflow, when } => {
                 if workflow == protocol::RemoteWorkflow::Team {
                     return Err(TEAM_ON_MAC.into());
@@ -2707,6 +2713,10 @@ pub(crate) mod tests {
         }
         fn set_workflow(&self, slot: &str, workflow: protocol::RemoteWorkflow) -> Result<(), String> {
             self.switched.lock().unwrap().push(format!("{slot}:workflow:{}", workflow.as_str()));
+            Ok(())
+        }
+        fn set_highlights(&self, slot: &str, on: bool) -> Result<(), String> {
+            self.switched.lock().unwrap().push(format!("{slot}:highlights:{on}"));
             Ok(())
         }
         fn set_account(&self, slot: &str, account: Option<&str>) -> Result<(), String> {
@@ -4204,6 +4214,19 @@ pub(crate) mod tests {
         let (_, err, _) = p.ask(set("busy", Steps)).await;
         assert!(err.is_some_and(|e| e.contains("busy")));
         assert_eq!(r.host.switched.lock().unwrap().len(), 1, "none of those reached the app");
+    }
+
+    #[tokio::test]
+    async fn highlights_is_switched_on_an_open_chat_busy_or_not() {
+        let r = rig();
+        r.hub.opened("busy", "/p");
+        let (_, mut p) = paired(&r).await;
+        // Nothing restarts, so a chat in the middle of a turn takes it too.
+        r.bus.publish("busy", UiEvent::Thinking { parent: None });
+        assert!(p.ask(Request::SetHighlights { slot: "busy".into(), on: true }).await.1.is_none());
+        let (_, err, _) = p.ask(Request::SetHighlights { slot: "nope".into(), on: true }).await;
+        assert!(err.is_some_and(|e| e.contains("isn't open")));
+        assert_eq!(*r.host.switched.lock().unwrap(), ["busy:highlights:true"]);
     }
 
     #[tokio::test]

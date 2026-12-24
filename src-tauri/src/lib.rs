@@ -16,6 +16,7 @@ pub mod history;
 pub mod pictures;
 pub mod insights;
 pub mod launch_env;
+pub mod highlights;
 pub mod history_search;
 pub mod hermes;
 pub mod hooks;
@@ -395,7 +396,11 @@ fn hooks_at(app: &AppHandle, state: &AppState, slot: &str, event: ui_event::UiEv
 fn route_hooks(s: &Arc<Slot>, event: ui_event::UiEvent, tell: impl Fn(ui_event::UiEvent) + Send + Sync + 'static) -> Option<ui_event::UiEvent> {
     use ui_event::UiEvent;
     match event {
-        UiEvent::Compacted | UiEvent::ConversationReset => s.hooks.arm_pre(),
+        UiEvent::Compacted | UiEvent::ConversationReset => {
+            s.hooks.arm_pre();
+            let mut highlights = s.highlights.lock().unwrap();
+            if matches!(event, UiEvent::Compacted) { highlights.forgot() } else { highlights.new_conversation() }
+        }
         UiEvent::SessionEnded { .. } => s.hooks.session_ended(),
         UiEvent::AssistantText { parent: None, ref text, .. } => s.hooks.said(text),
         UiEvent::ToolStarted { .. } => s.hooks.used_tool(),
@@ -561,6 +566,12 @@ fn ceiling_of(main: Option<(Mode, bool, provider::Capabilities)>) -> Mode {
 fn settings_changed(before: Option<(Mode, bool, Role)>, cfg: &SessionConfig) -> bool {
     let after = (cfg.mode, args::is_auto(cfg.mode, cfg.auto_approve), cfg.helper.role.clone());
     matches!(cfg.provider, ProviderId::Claude | ProviderId::Gateway) && before.is_some_and(|b| b != after)
+}
+
+/// `text` with Lantern's notes in front of it, or None when there are none.
+fn in_front(notes: &[Option<&str>], text: &str) -> Option<String> {
+    let notes: Vec<&str> = notes.iter().flatten().copied().collect();
+    (!notes.is_empty()).then(|| format!("{}\n\n{text}", notes.join("\n\n")))
 }
 
 /// Whether a message can carry the settings note: not a slash command, which claude reads as one only at the very start
@@ -1286,6 +1297,12 @@ impl remote::gateway::Host for RemoteHost {
     fn insights(&self, range: insights::InsightsRange) -> remote::gateway::BoxFut<Result<insights::Insights, String>> {
         let app = self.app.clone();
         Box::pin(async move { insights_for(&app, range).await })
+    }
+
+    fn set_highlights(&self, slot: &str, on: bool) -> Result<(), String> {
+        let s = self.app.state::<AppState>().slots.get(slot)?;
+        s.highlights.lock().unwrap().switch(on);
+        Ok(())
     }
 
     fn set_workflow(&self, slot: &str, workflow: remote::protocol::RemoteWorkflow) -> Result<(), String> {
@@ -3121,6 +3138,8 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
         changes.clear();
         changes.watch(baseline);
         slot.checkpoints.forget();
+        // Another conversation in this chat: it was never told about Highlights.
+        slot.highlights.lock().unwrap().new_conversation();
     }
     slot.checkpoints.turn_ended();
     if let Some(state) = app.try_state::<AppState>() {
@@ -4621,8 +4640,10 @@ async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images:
     let rests = app.state::<AppState>().rests.clone();
     let place = s.folder().ok();
     let cleared = place.as_deref().filter(|_| carries).and_then(|f| rests.note(f));
-    let notes: Vec<&str> = [cleared.as_deref(), note.as_deref()].into_iter().flatten().collect();
-    let noted = (!notes.is_empty()).then(|| format!("{}\n\n{text}", notes.join("\n\n")));
+    // Highlights, asked for by a phone since Claude last heard: it hears with this message. Claude's own chats only for now.
+    let claudes = s.config.lock().unwrap().as_ref().is_some_and(|c| c.provider == ProviderId::Claude);
+    let cards = if claudes && carries { s.highlights.lock().unwrap().note() } else { None };
+    let noted = in_front(&[cleared.as_deref(), cards.as_deref(), note.as_deref()], text);
     if let Err(e) = claude.send_as(noted.as_deref().unwrap_or(text), images, record).await {
         if let Some(note) = note {
             s.settings_note.lock().unwrap().get_or_insert(note);
@@ -4633,6 +4654,9 @@ async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images:
     }
     if let Some(folder) = &place {
         rests.works(folder, cleared.is_some());
+    }
+    if let Some(cards) = cards {
+        s.highlights.lock().unwrap().heard(&cards);
     }
     // Stop was pressed while it was on its way: the turn it just started stops, as a stopped turn does.
     if s.sending.take() {
@@ -8588,6 +8612,8 @@ mod tests {
 
     #[test]
     fn a_slash_command_goes_without_the_settings_note_so_it_still_runs_as_one() {
+        assert_eq!(in_front(&[None, None], "build it"), None);
+        assert_eq!(in_front(&[Some("[a]"), None, Some("[b]")], "build it").as_deref(), Some("[a]\n\n[b]\n\nbuild it"));
         assert!(!carries_settings_note("/clear"));
         assert!(!carries_settings_note("  /incremental-dev build it"));
         assert!(carries_settings_note("build it"));

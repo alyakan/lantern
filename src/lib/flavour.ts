@@ -86,7 +86,7 @@ const NOTE = new RegExp(`^\\[Lantern: this chat switched to (?:Step-by-step )?($
 
 // The note the backend puts before the first message after a chat's Permissions or Workflow changed, with the new
 // instructions in it (see args::settings_note): it runs to its end mark.
-const SETTINGS_NOTE = /^\[Lantern: this chat's Permissions or Workflow changed[\s\S]*?\(end of Lantern's note\)\]\s*/;
+const SETTINGS_NOTE = /^(?:\[Lantern: (?:this chat's Permissions or Workflow changed|The user reads your replies on a phone, with Highlights on|Highlights is off)[\s\S]*?\(end of Lantern's note\)\]\s*)+/;
 
 /** A message without the settings note before it (a replayed one has it: the backend adds it as the message goes). */
 export const readSettingsNote = (text: string): string => text.replace(SETTINGS_NOTE, "");

@@ -415,6 +415,18 @@ describe("reducer", () => {
     expect(ev(initialState, { kind: "user_text", text: "[Lantern: something else]\n\nhi" }).items[0]).toMatchObject({ text: "[Lantern: something else]\n\nhi" });
   });
 
+  it("a message replayed with a Highlights note in front shows without it", () => {
+    const on = "[Lantern: The user reads your replies on a phone, with Highlights on. Start with <highlights> and [a bracket].\n\n(end of Lantern's note)]";
+    const off = "[Lantern: Highlights is off now.\n\n(end of Lantern's note)]";
+    const flavour = "[Lantern: this chat switched to Debug. The user picked it.]";
+    expect(ev(initialState, { kind: "user_text", text: `${on}\n\nit crashes` }).items[0]).toMatchObject({ type: "user", text: "it crashes" });
+    expect(ev(initialState, { kind: "user_text", text: `${off}\n\nbuild it` }).items[0]).toMatchObject({ type: "user", text: "build it" });
+    expect(ev(initialState, { kind: "user_text", text: `${on}\n\n${flavour}\n\nit crashes` }).items[0]).toMatchObject({ text: "it crashes", switchedTo: "debug" });
+    // Words that only start like the note, with no end of it, are the user's own.
+    const unended = "[Lantern: Highlights is off, I typed this";
+    expect(ev(initialState, { kind: "user_text", text: unended }).items[0]).toMatchObject({ text: unended });
+  });
+
   it("a message replayed from a Learn (or explaining) chat is Build with Explain as you go on, and keeps it when sent", () => {
     const old = ev(initialState, { kind: "user_text", text: "[Lantern: this chat switched to Learn. The user picked it. How Learn works:\n\nLearn: …\n\n(end of Lantern's note)]\n\nteach me" });
     expect(old.items[0]).toMatchObject({ type: "user", text: "teach me", switchedTo: "build", explained: true });

@@ -366,6 +366,10 @@ impl ClaudeSession {
                         sink(ev);
                     }
                 }
+                // Words held back for a whole message that will not come now.
+                for ev in parser.flush() {
+                    sink(ev);
+                }
                 gone.store(true, Ordering::SeqCst);
                 let status = child.wait().await.ok();
                 // Gone: no reply is coming, so whoever waits for one hears now rather than at their timeout. The pid
@@ -1084,6 +1088,20 @@ done"#,
             }
             _ => unreachable!(),
         }
+    }
+
+    #[tokio::test]
+    async fn words_still_held_when_claude_dies_are_shown_before_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.jsonl");
+        let line = |v: serde_json::Value| format!("{v}\n");
+        std::fs::write(&out, line(serde_json::json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "m1"}}})) + &line(serde_json::json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "<highlights>\nheadline: Built."}}}))).unwrap();
+        let fake = script(dir.path(), &format!("cat '{}'\nexit 3", out.display()));
+        let (sink, mut rx) = channel_sink();
+        let _s = Session::spawn(&config(fake, dir.path(), None), sink, no_edits()).unwrap();
+        let first = next_matching(&mut rx, |e| matches!(e, UiEvent::TextDelta { .. } | UiEvent::SessionEnded { .. })).await;
+        assert!(matches!(&first, UiEvent::TextDelta { text, .. } if text == "Built."), "{first:?}");
+        next_matching(&mut rx, |e| matches!(e, UiEvent::SessionEnded { .. })).await;
     }
 
     #[tokio::test]

@@ -1189,6 +1189,16 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_reply_keeps_its_highlights_card() {
+        let hub = hub();
+        let card = || UiEvent::Highlights { block_id: "b1".into(), card: crate::highlights::Highlights { headline: "Built.".into(), lines: vec![], more: 0 } };
+        let whole = UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: "Hello".into() };
+        // As it streams (the card with the first words), then as it ends (the card ahead of the whole text).
+        feed(&hub, "a", vec![card(), delta("b1", "Hel"), delta("b1", "lo"), card(), whole.clone()]);
+        assert_eq!(events(hub.since("a", 0).unwrap()), vec![card(), delta("b1", "Hel"), card(), whole]);
+    }
+
+    #[test]
     fn a_chat_keeps_no_more_than_its_cap_and_a_client_too_far_behind_starts_again() {
         let hub = SessionHub { chats: Mutex::default(), parked_now: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 400, now: || 1 };
         let long = "x".repeat(150);
