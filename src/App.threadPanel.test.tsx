@@ -173,4 +173,38 @@ describe("a thread open beside its chat", () => {
     await waitFor(() => expect(side()).toBeNull());
     expect(box(main()).placeholder).not.toMatch(/coordinator/i);
   });
+
+  it("leaves nothing to type into behind the panel at full width, and shows the chat again on switching chats", async () => {
+    const { sent, slotOf } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    act(() => box(main()).focus());
+    fireEvent.click(screen.getByRole("button", { name: "Full width" }));
+    // Nothing typed can go to a chat that is out of sight.
+    expect(main().closest(".split-left")!.hasAttribute("inert")).toBe(true);
+    expect(main().contains(document.activeElement)).toBe(false);
+    fireEvent.click(within(side()!).getByRole("button", { name: "More about Login form" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in full" }));
+    await waitFor(() => expect(side()).toBeNull());
+    expect(document.querySelector(".split.wide")).toBeNull();
+    expect(main().closest(".split-left")!.hasAttribute("inert")).toBe(false);
+    expect(sent("send_message")).toEqual([]);
+  });
+
+  it("puts a message that didn't go back into the box of its own chat, and rebuilds only that box", async () => {
+    const { slotOf, emit } = await launch();
+    const pane = await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const own = slotOf("9b7e01");
+    const chatBox = box(main());
+    fireEvent.change(chatBox, { target: { value: "half for the coordinator" } });
+    type(pane, "start on it");
+    await within(side()!).findByRole("button", { name: /^Stop/ });
+    type(side()!, "and the tests too");
+    // Its conversation is cleared before that was read: back in the thread's box, not the chat's.
+    await emit(own, { kind: "conversation_reset" });
+    await waitFor(() => expect(box(side()!).value).toContain("and the tests too"));
+    expect(box(main())).toBe(chatBox);
+    expect(chatBox.value).toBe("half for the coordinator");
+  });
 });

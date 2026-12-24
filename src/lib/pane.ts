@@ -4,7 +4,12 @@ import { createContext, useCallback, useContext } from "react";
 export type Pane = "main" | "side";
 export const PaneContext = createContext<Pane>("main");
 
-const paneOf = (at: EventTarget | null): Pane | null => (at instanceof Element ? ((at.closest<HTMLElement>("[data-pane]")?.dataset.pane as Pane | undefined) ?? null) : null);
+// The outermost mark counts: nothing drawn inside a chat (a message, a diagram) can claim to be the other pane.
+const paneOf = (at: EventTarget | null): Pane | null => {
+  let found: Pane | null = null;
+  for (let el = at instanceof Element ? at.closest<HTMLElement>("[data-pane]") : null; el; el = el.parentElement?.closest<HTMLElement>("[data-pane]") ?? null) found = el.dataset.pane as Pane;
+  return found;
+};
 
 let workedIn: Pane = "main";
 if (typeof window !== "undefined") {
@@ -13,6 +18,11 @@ if (typeof window !== "undefined") {
   };
   window.addEventListener("pointerdown", note, true);
   window.addEventListener("focusin", note, true);
+}
+
+/** Another chat came on screen: until the user goes into a thread beside it, the keys are its own. */
+export function keysToMain() {
+  workedIn = "main";
 }
 
 /**

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetActionsForTest } from "../lib/actions";
 import { onFileDrop, type FileDrop } from "../lib/drop";
-import { PaneContext } from "../lib/pane";
+import { keyPane, PaneContext } from "../lib/pane";
 import { initialState, type ChatItem, type State } from "../store";
 import { ChatView } from "./ChatView";
 import { MessageInput } from "./MessageInput";
@@ -186,5 +186,32 @@ describe("a deck of cards in the chat beside an open thread", () => {
     fireEvent.pointerDown(document.querySelector('[data-pane="main"]')!);
     fireEvent.keyDown(document.body, { key: " " });
     expect(container.textContent).toContain("A fresh pairing would mean scanning the code again.");
+  });
+});
+
+describe("a box as it opens", () => {
+  it("takes the keys only in the pane that has them: the other chat is being typed into", () => {
+    render(<Two main={null} side={null} />);
+    fireEvent.pointerDown(document.querySelector("[data-pane=main]")!);
+    cleanup();
+    render(<Two main={null} side={box()} />);
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("which pane something is in", () => {
+  it("is the outermost one: nothing drawn inside a chat can claim to be the other", () => {
+    render(
+      <Two
+        main={
+          <div data-pane="side">
+            <button type="button">inside</button>
+          </div>
+        }
+        side={null}
+      />,
+    );
+    act(() => screen.getByRole("button", { name: "inside" }).focus());
+    expect(keyPane()).toBe("main");
   });
 });

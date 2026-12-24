@@ -150,7 +150,7 @@ import { ProjectSetupDialog } from "./components/ProjectSetupDialog";
 import { RunPanel } from "./components/RunPanel";
 import { SetupNotice } from "./components/SetupNotice";
 import { ThreadPane, type PaneActions } from "./components/ThreadPane";
-import type { Pane } from "./lib/pane";
+import { keyPane, keysToMain, type Pane } from "./lib/pane";
 import "./styles.css";
 
 /** How many `name` steps have finished, subagents' included. */
@@ -366,6 +366,15 @@ export default function App() {
   useEffect(() => {
     if (reviewCollapsed) setPaneWide(false);
   }, [reviewCollapsed]);
+  // Another chat on screen is a chat to look at: never one behind a full-width panel.
+  useLayoutEffect(() => setPaneWide(false), [active]);
+  // What is out of sight keeps no focus (the chat behind is inert too): the keys go to the thread's box.
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (!wide || (at && at !== document.body && !at.closest(".split-left"))) return;
+    if (at instanceof HTMLElement) at.blur();
+    document.querySelector<HTMLTextAreaElement>("[data-pane=side] .composer textarea")?.focus();
+  }, [wide]);
   const setReviewCollapsed = (collapsed: boolean) => {
     if (state.folder) setCollapsedBy({ ...collapsedBy, [state.folder]: collapsed });
     else setCollapsedDefault(collapsed);
@@ -733,7 +742,9 @@ export default function App() {
   };
 
   const switchTo = (slot: string) => {
+    setPaneWide(false);
     if (slot === active || !chats.slots[slot]) return;
+    keysToMain();
     dispatchChats({ type: "activate", slot });
     leave(active);
     const folder = chats.slots[slot].folder;
@@ -1558,18 +1569,25 @@ export default function App() {
   useEffect(() => {
     if (moves) setOffer((o) => toCurrentFolders(o, moves));
   }, [moves]);
-  // Bumped to remount the chat box when a restore puts unsent text back into the chat on screen.
-  const [composerEpoch, setComposerEpoch] = useState(0);
+  // Bumped per chat to remount its box when text is put into it from outside (Edit, a restore, a message that didn't go).
+  // Per chat, so that filling one box leaves the other pane's as it is.
+  const [boxEpochs, setBoxEpochs] = useState<Record<string, number>>({});
+  const boxToFocus = useRef<Pane | null>(null);
+  const paneFor = (slot: string): Pane => (slot === active ? "main" : "side");
+  const rebuildBox = (slot: string, focus?: Pane) => {
+    if (focus) boxToFocus.current = focus;
+    setBoxEpochs((all) => ({ ...all, [slot]: (all[slot] ?? 0) + 1 }));
+  };
   // After Edit (or a restore) the box has the text: focus it, so the user can go on typing.
   useEffect(() => {
-    if (composerEpoch > 0) document.querySelector<HTMLTextAreaElement>(`[data-pane=${editedIn.current}] .composer textarea`)?.focus();
-  }, [composerEpoch]);
-  const editedIn = useRef<Pane>("main");
+    const pane = boxToFocus.current;
+    boxToFocus.current = null;
+    if (pane) document.querySelector<HTMLTextAreaElement>(`[data-pane=${pane}] .composer textarea`)?.focus();
+  }, [boxEpochs]);
   // Edit: the message goes back in the box to send as a new one, in front of anything typed. Nothing is sent or removed.
   const editInBox = (draft: string, slot = active) => {
-    editedIn.current = slot === active ? "main" : "side";
     drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", draft);
-    setComposerEpoch((e) => e + 1);
+    rebuildBox(slot, paneFor(slot));
   };
 
   // What won't go by itself (see the store's `returned`) goes back into that chat's box, saying why.
@@ -1577,7 +1595,8 @@ export default function App() {
     for (const [slot, s] of Object.entries(chats.slots)) {
       if (!s.returned.length) continue;
       drafts.current[slot] = prependDraft(drafts.current[slot] ?? "", s.returned.map((r) => r.draft ?? draftOf(r.text)).join("\n\n"));
-      if (slot === active) setComposerEpoch((e) => e + 1);
+      // The keys follow only if they were in that chat's pane already: its box is about to be replaced.
+      rebuildBox(slot, keyPane() === paneFor(slot) && (slot === active || slot === paneShown) ? paneFor(slot) : undefined);
       // One line says why; a picture first, being the one that asks something of the user.
       const why = (["picture", "stopped", "moved", "cleared"] as const).find((w) => s.returned.some((r) => r.why === w))!;
       const body = {
@@ -1641,7 +1660,7 @@ export default function App() {
         void restoreInto(own, { ...w, folder: here(w.folder) }, opened);
       }
     }
-    setComposerEpoch((e) => e + 1);
+    rebuildBox(slot, "main");
     setLastFolder(c.folder);
   };
 
@@ -1705,7 +1724,7 @@ export default function App() {
       if (c === first) onScreen = slot;
     });
     if (onScreen) dispatchChats({ type: "activate", slot: onScreen });
-    setComposerEpoch((e) => e + 1);
+    if (onScreen) rebuildBox(onScreen, "main");
     // The project to reopen next time is a chat's, never an agent's worktree.
     setLastFolder((inOrder.find((c) => c.orchestra?.role !== "worker") ?? first).folder);
   };
@@ -3713,7 +3732,7 @@ export default function App() {
     const lastTurn = [...s.items].reverse().find((it) => it.type === "turn");
     return (
     <MessageInput
-      key={`input-${slot}-${composerEpoch}`}
+      key={`input-${slot}-${boxEpochs[slot] ?? 0}`}
       todos={!side && planInBar ? [] : s.todos}
       above={side ? undefined : <ThreadsBar openSlot={paneShown} slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={openThread} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={openThread} todos={planInBar ? state.todos : undefined} />}
       status={s.status}

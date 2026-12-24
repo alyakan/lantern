@@ -245,12 +245,12 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
   }, [hero, canType]);
   // The first message or command moves the box from the middle to the bottom (a new box): keep typing in it, unless
   // something else has focus.
+  const mine = useInKeyPane();
   useLayoutEffect(() => {
-    if (canType && (document.activeElement === document.body || !document.activeElement)) area.current?.focus();
+    if (canType && mine() && (document.activeElement === document.body || !document.activeElement)) area.current?.focus();
   }, []);
 
   // Two chats can be on screen, each with a box: a chord or a dropped file is for the one with the keyboard.
-  const mine = useInKeyPane();
   const pane = useContext(PaneContext);
   useShortcut("l", () => area.current?.focus(), canType, false, mine);
   useShortcut(".", () => stop(), running, false, mine);

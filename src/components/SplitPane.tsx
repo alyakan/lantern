@@ -123,7 +123,7 @@ export function SplitPane({ left, right, ratio, collapsed, wide = false, scope, 
 
   return (
     <div ref={root} className={`split${dragging ? " dragging" : ""}${wide && phase === "open" ? " wide" : ""}`}>
-      <div ref={leftPane} className={`split-left${phase === "open" ? "" : " fill"}`} style={phase === "open" ? { flexBasis: `${ratio * 100}%` } : undefined}>
+      <div ref={leftPane} inert={wide && phase === "open"} className={`split-left${phase === "open" ? "" : " fill"}`} style={phase === "open" ? { flexBasis: `${ratio * 100}%` } : undefined}>
         {left}
       </div>
       {phase !== "closed" && (
