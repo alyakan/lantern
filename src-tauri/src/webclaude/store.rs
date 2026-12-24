@@ -247,7 +247,7 @@ fn yes() -> bool {
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { enabled: false, take_down: false, new_chats_auto: true, auto_run: false, clients: vec![], grants: vec![], links: vec![], requests: vec![], outbox: vec![], conversations: HashMap::new(), owned: HashMap::new() }
+        Self { enabled: false, take_down: false, closed_by_user: false, new_chats_auto: true, auto_run: false, clients: vec![], grants: vec![], links: vec![], requests: vec![], outbox: vec![], conversations: HashMap::new(), owned: HashMap::new() }
     }
 }
 
@@ -259,6 +259,9 @@ struct Saved {
     /// Off, and Tailscale hasn't said yet that the public address is closed: the keeper goes on closing it, also after a restart.
     #[serde(default)]
     take_down: bool,
+    /// On, but the user closed the public address in Tailscale: Lantern leaves it closed, also after a restart, until they ask.
+    #[serde(default)]
+    closed_by_user: bool,
     /// A new chat that web Claude's work starts runs on Auto (else Ask). On unless the user turns it off.
     #[serde(default = "yes")]
     new_chats_auto: bool,
@@ -467,11 +470,13 @@ impl Store {
         self.saved.lock().unwrap().enabled
     }
 
-    /// Turned off, the public address is still to be closed: saved together, so quitting before that doesn't lose it.
+    /// Turned off, the public address is still to be closed: saved together, so quitting before that doesn't lose it. Either way
+    /// the user has now said what they want of it, whatever they closed in Tailscale before.
     pub fn set_enabled(&self, on: bool) {
         self.edit(|s| {
             s.enabled = on;
             s.take_down = !on;
+            s.closed_by_user = false;
         });
     }
 
@@ -482,6 +487,18 @@ impl Store {
 
     pub fn set_take_down(&self, on: bool) {
         self.edit(|s| s.take_down = on);
+    }
+
+    /// Whether the user closed the public address in Tailscale.
+    pub fn closed_by_user(&self) -> bool {
+        self.saved.lock().unwrap().closed_by_user
+    }
+
+    /// Saved only when it changes: it is told at every look.
+    pub fn set_closed_by_user(&self, on: bool) {
+        if self.closed_by_user() != on {
+            self.edit(|s| s.closed_by_user = on);
+        }
     }
 
     pub fn new_chats_auto(&self) -> bool {

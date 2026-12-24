@@ -60,7 +60,7 @@ pub fn parse_funnel(v: &Value, dns_name: &str, local: &str) -> Port443 {
         return Port443::Ours { public: v["AllowFunnel"][&key].as_bool().unwrap_or(false) };
     }
     let what = handlers.and_then(|h| h.values().next()).map(|r| r.to_string()).unwrap_or_else(|| "something".into());
-    Port443::Taken(what)
+    Port443::Taken(cut(&what))
 }
 
 /// The address Tailscale says to open, from what it printed (turning Funnel on for the tailnet).
@@ -76,9 +76,23 @@ struct Said {
 }
 
 impl Said {
-    /// Both, for the user or to look for a link in.
-    fn words(&self) -> String {
+    fn all(&self) -> String {
         format!("{}{}", self.out, self.err).trim().to_string()
+    }
+
+    /// For the user, in an error.
+    fn words(&self) -> String {
+        cut(&self.all())
+    }
+}
+
+/// The most of what Tailscale printed that goes into an error: Settings and the inbox show it whole.
+const WORDS_MAX: usize = 300;
+
+fn cut(text: &str) -> String {
+    match text.char_indices().nth(WORDS_MAX) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
     }
 }
 
@@ -146,11 +160,11 @@ async fn port_443(cli: &Path, node: &Node, local: &str) -> Result<Port443, Strin
 
 /// Whether the connector is on the internet. One that isn't is put there when `put_back`, else it is `Gone`.
 pub async fn open(local_port: u16, put_back: bool) -> Result<Reach, Fail> {
-    let cli = cli().ok_or_else(|| "Tailscale isn't installed. Install it from tailscale.com and sign in, then try again.".to_string())?;
-    open_with(&cli, local_port, put_back).await
+    open_with(cli().as_deref(), local_port, put_back).await
 }
 
-async fn open_with(cli: &Path, local_port: u16, put_back: bool) -> Result<Reach, Fail> {
+async fn open_with(cli: Option<&Path>, local_port: u16, put_back: bool) -> Result<Reach, Fail> {
+    let cli = cli.ok_or_else(|| "Tailscale isn't installed. Install it from tailscale.com and sign in, then try again.".to_string())?;
     let node = node(cli).await?;
     if !node.online {
         return Err("Tailscale isn't connected. Check this Mac's internet connection.".to_string().into());
@@ -169,7 +183,7 @@ async fn open_with(cli: &Path, local_port: u16, put_back: bool) -> Result<Reach,
     let port = format!("--https={FUNNEL_PORT}");
     let why = match run(cli, &["funnel", "--bg", &port, &local], 20).await {
         Ok(said) if said.ok => return Ok(Reach::Open(base)),
-        Ok(said) => match url_in(&said.words()) {
+        Ok(said) => match url_in(&said.all()) {
             Some(url) => format!("Tailscale needs Funnel turned on for your tailnet first: open {url}, then try again."),
             None => format!("Tailscale couldn't start Funnel: {}", said.words()),
         },
@@ -181,11 +195,12 @@ async fn open_with(cli: &Path, local_port: u16, put_back: bool) -> Result<Reach,
 
 /// Takes the connector off port 443, if the port is still the connector's. Whether it was on the internet.
 pub async fn close(local_port: u16) -> Result<bool, Fail> {
-    let Some(cli) = cli() else { return Ok(false) };
-    close_with(&cli, local_port).await
+    close_with(cli().as_deref(), local_port).await
 }
 
-async fn close_with(cli: &Path, local_port: u16) -> Result<bool, Fail> {
+async fn close_with(cli: Option<&Path>, local_port: u16) -> Result<bool, Fail> {
+    // Not "nothing to close": while Tailscale.app is updated its command is away, and its Funnel comes back with it.
+    let cli = cli.ok_or_else(|| "Lantern can't find Tailscale on this Mac.".to_string())?;
     let node = node(cli).await?;
     let local = format!("http://127.0.0.1:{local_port}");
     let Port443::Ours { public } = port_443(cli, &node, &local).await? else { return Ok(false) };
@@ -272,8 +287,8 @@ mod tests {
     async fn a_funnel_status_that_cant_be_read_is_an_error_and_nothing_is_changed() {
         for serving in ["echo 'getting serve config: refused' >&2; exit 1", "echo '{}'; exit 1", "echo 'not json'", "true", "echo '[]'"] {
             let t = Script::new(serving);
-            assert!(open_with(&t.cli(), 47124, true).await.is_err(), "{serving}");
-            assert!(close_with(&t.cli(), 47124).await.is_err(), "{serving}");
+            assert!(open_with(Some(&t.cli()), 47124, true).await.is_err(), "{serving}");
+            assert!(close_with(Some(&t.cli()), 47124).await.is_err(), "{serving}");
             assert_eq!(t.changes(), "", "{serving}");
         }
     }
@@ -282,26 +297,54 @@ mod tests {
     async fn a_mac_that_serves_nothing_reads_as_free_and_is_opened_only_when_asked() {
         for serving in ["echo '{}'", "echo null", "echo 'Warning: another version' >&2; echo '{}'"] {
             let t = Script::new(serving);
-            assert_eq!(open_with(&t.cli(), 47124, false).await, Ok(Reach::Gone), "{serving}");
+            assert_eq!(open_with(Some(&t.cli()), 47124, false).await, Ok(Reach::Gone), "{serving}");
             assert_eq!(t.changes(), "");
-            assert_eq!(open_with(&t.cli(), 47124, true).await, Ok(Reach::Open("https://mac.ts.net".into())), "{serving}");
+            assert_eq!(open_with(Some(&t.cli()), 47124, true).await, Ok(Reach::Open("https://mac.ts.net".into())), "{serving}");
             assert_eq!(t.changes().trim(), "funnel --bg --https=443 http://127.0.0.1:47124");
-            assert_eq!(close_with(&t.cli(), 47124).await, Ok(false));
+            assert_eq!(close_with(Some(&t.cli()), 47124).await, Ok(false));
         }
+    }
+
+    /// What Tailscale prints goes into Settings and the inbox: a long output is cut there, on a whole character.
+    #[tokio::test]
+    async fn a_long_output_is_cut_in_the_error_and_its_link_is_still_found() {
+        // Three bytes a character, so a cut by bytes would land inside one.
+        let long = "\u{20ac}".repeat(5_000);
+        let t = Script::new(&format!("echo '{long}' >&2; exit 1"));
+        for why in [open_with(Some(&t.cli()), 47124, true).await.unwrap_err().why, close_with(Some(&t.cli()), 47124).await.unwrap_err().why] {
+            assert!(why.chars().count() < 500, "{}", why.chars().count());
+            assert!(why.ends_with("\u{20ac}\u{2026}"), "{why}");
+        }
+        // What the user serves there is Tailscale's output too.
+        let theirs = json!({"Web": {"mac.ts.net:443": {"Handlers": {"/": {"Text": long}}}}});
+        let Port443::Taken(what) = parse_funnel(&theirs, "mac.ts.net", "http://127.0.0.1:47124") else { panic!() };
+        assert!(what.chars().count() < 500, "{}", what.chars().count());
+        // The link to open is looked for in all of it.
+        let said = Said { ok: false, out: long, err: " https://login.tailscale.com/f/funnel?node=x".into() };
+        assert_eq!(url_in(&said.all()).as_deref(), Some("https://login.tailscale.com/f/funnel?node=x"));
+        let short = Said { ok: false, out: String::new(), err: "refused\n".into() };
+        assert_eq!(short.words(), "refused");
+    }
+
+    /// Tailscale.app is away for a moment while it is updated, and the Funnel's config outlives that.
+    #[tokio::test]
+    async fn with_no_tailscale_command_a_close_isnt_done_and_an_open_never_started() {
+        assert!(!close_with(None, 47124).await.unwrap_err().started);
+        assert!(!open_with(None, 47124, true).await.unwrap_err().started, "a Mac with no Tailscale has nothing to close after it");
     }
 
     #[tokio::test]
     async fn an_open_funnel_is_found_and_taken_down_and_a_tailnet_only_one_is_gone() {
         let web = r#""Web":{"mac.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47124"}}}}"#;
         let t = Script::new(&format!(r#"echo '{{{web},"AllowFunnel":{{"mac.ts.net:443":true}}}}'"#));
-        assert_eq!(open_with(&t.cli(), 47124, false).await, Ok(Reach::Open("https://mac.ts.net".into())));
+        assert_eq!(open_with(Some(&t.cli()), 47124, false).await, Ok(Reach::Open("https://mac.ts.net".into())));
         assert_eq!(t.changes(), "");
-        assert_eq!(close_with(&t.cli(), 47124).await, Ok(true));
+        assert_eq!(close_with(Some(&t.cli()), 47124).await, Ok(true));
         assert_eq!(t.changes().trim(), "funnel --https=443 off");
         let t = Script::new(&format!("echo '{{{web}}}'"));
-        assert_eq!(open_with(&t.cli(), 47124, false).await, Ok(Reach::Gone));
+        assert_eq!(open_with(Some(&t.cli()), 47124, false).await, Ok(Reach::Gone));
         assert_eq!(t.changes(), "");
-        assert_eq!(close_with(&t.cli(), 47124).await, Ok(false), "taken off, and it wasn't on the internet");
+        assert_eq!(close_with(Some(&t.cli()), 47124).await, Ok(false), "taken off, and it wasn't on the internet");
         assert_eq!(t.changes().trim(), "funnel --https=443 off");
     }
 

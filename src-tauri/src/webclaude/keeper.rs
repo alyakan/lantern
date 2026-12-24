@@ -127,7 +127,7 @@ pub(super) struct Health {
     /// When to try again (in trouble), or to look at the Funnel again (when well).
     next: Option<Instant>,
     /// The Funnel was open in this run, and Lantern hasn't closed it since: one that isn't there now was closed by the user,
-    /// and stays closed until they ask for it.
+    /// and stays closed until they ask for it. Once seen so it is saved (`Store::closed_by_user`), for the next launch.
     theirs: bool,
     /// The Funnel was taken off a port another app has. Once is enough, until the port is Lantern's again.
     cleared: bool,
@@ -257,6 +257,7 @@ impl WebClaude {
             // Closed by Lantern, so Lantern may open it again.
             if closed.as_ref().map_or_else(|f| f.started, |open| *open) {
                 h.theirs = false;
+                self.store.set_closed_by_user(false);
             }
             if let Err(f) = closed {
                 why = format!("{why} The public address couldn't be closed yet, so what claude.ai sends may reach that app. {}", f.why);
@@ -290,6 +291,7 @@ impl WebClaude {
             *s.ctx.public.lock().unwrap() = Some(base.clone());
         }
         *self.health.lock().unwrap() = Health { base: Some(base), next: Some(Instant::now() + self.pace.funnel), theirs: true, ..Health::default() };
+        self.store.set_closed_by_user(false);
     }
 
     fn unwell(&self, why: String) {
@@ -310,11 +312,19 @@ impl WebClaude {
 
     /// One look: a server that doesn't answer is started again, and a Funnel that isn't there is put back, unless the user
     /// closed it. In trouble it waits for its next turn, unless `now`. While the setting is off it only takes down a Funnel
-    /// still to be closed, and it ends at once when it is turned off.
-    async fn check(&self, mac: &Arc<dyn Mac>, now: bool) {
+    /// still to be closed, and it ends at once when it is turned off. `asked`: the user asked for it, so a Funnel they closed is
+    /// put back too.
+    async fn check(&self, mac: &Arc<dyn Mac>, now: bool, asked: bool) {
         // Before the setting is read: a turn-off after that is heard.
         let mut off = self.offs.subscribe();
         let _held = self.lifecycle.lock().await;
+        // Here, not before the lock: a look under way then could still find the Funnel closed, and save that again.
+        if asked {
+            let mut h = self.health.lock().unwrap();
+            h.tries = 0;
+            h.theirs = false;
+            self.store.set_closed_by_user(false);
+        }
         let (trouble, due) = {
             let h = self.health.lock().unwrap();
             (h.trouble.is_some(), h.next.is_none_or(|n| Instant::now() >= n))
@@ -339,14 +349,17 @@ impl WebClaude {
         if !(fresh || due || now) {
             return;
         }
-        let put_back = !self.health.lock().unwrap().theirs;
+        let put_back = !self.health.lock().unwrap().theirs && !self.store.closed_by_user();
         let opened = tokio::select! {
             r = self.outside.open(self.port, put_back) => r,
             _ = off.changed() => return,
         };
         match opened {
             Ok(Reach::Open(base)) => self.well(base),
-            Ok(Reach::Gone) => self.trouble("Public access was turned off in Tailscale.".into(), true),
+            Ok(Reach::Gone) => {
+                self.store.set_closed_by_user(true);
+                self.trouble("Public access was turned off in Tailscale.".into(), true);
+            }
             Err(f) => self.unwell(f.why),
         }
     }
@@ -371,7 +384,7 @@ impl WebClaude {
             if moved {
                 self.health.lock().unwrap().tries = 0;
             }
-            self.check(&mac, moved).await;
+            self.check(&mac, moved, false).await;
             let shown = self.shown();
             if said.as_ref() != Some(&shown) {
                 said = Some(shown);
@@ -444,12 +457,7 @@ impl WebClaude {
 
     /// "Try again": now, not at its next turn, and a Funnel the user closed in Tailscale is opened again.
     pub async fn retry(&self, mac: &Arc<dyn Mac>) {
-        {
-            let mut h = self.health.lock().unwrap();
-            h.tries = 0;
-            h.theirs = false;
-        }
-        self.check(mac, true).await;
+        self.check(mac, true, true).await;
         self.nudge.notify_one();
     }
 }
@@ -626,7 +634,10 @@ mod tests {
 
     /// Another app that listens on the port, and hangs up on whoever calls.
     async fn another_app(port: u16) -> tokio::task::JoinHandle<()> {
-        let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        hangs_up(TcpListener::bind(("127.0.0.1", port)).await.unwrap())
+    }
+    /// One that stayed silent instead would keep every hello waiting for its whole time-out.
+    fn hangs_up(listener: TcpListener) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move { while listener.accept().await.is_ok() {} })
     }
 
@@ -660,12 +671,12 @@ mod tests {
     #[tokio::test]
     async fn a_port_still_taken_at_launch_is_tried_again_until_it_is_free() {
         let mut r = Rig::new(true, QUICK).await;
-        let previous = TcpListener::bind(("127.0.0.1", r.port)).await.unwrap();
+        let previous = another_app(r.port).await;
         r.launch();
         until("why", || r.web.shown().error.is_some()).await;
         assert!(r.web.shown().error.unwrap().contains(&r.port.to_string()));
         assert_eq!(r.tailscale.opens.load(SeqCst), 0, "nothing is put on the internet while the port is someone else's");
-        drop(previous);
+        previous.abort();
         r.until_link(Link::On).await;
         assert!(r.listens().await);
     }
@@ -974,12 +985,79 @@ mod tests {
         let other = loop {
             r.web.unlisten().await;
             if let Ok(l) = TcpListener::bind(("127.0.0.1", r.port)).await {
-                break l;
+                break hangs_up(l);
             }
         };
         until("the port held", || r.web.shown().error.is_some_and(|e| e.contains("Another app"))).await;
-        drop(other);
+        other.abort();
         r.until_link(Link::Gone).await;
+        assert_eq!(r.tailscale.puts.load(SeqCst), 1);
+    }
+
+    /// The same Mac after a restart of Lantern: a new one on the store it saved. `public`: its Funnel is open then.
+    async fn relaunched(mut r: Rig, file: &std::path::Path, public: bool) -> Rig {
+        let (tailscale, port) = (r.tailscale.clone(), r.port);
+        if let Some(k) = r.keeper.take() {
+            k.abort();
+            let _ = k.await;
+        }
+        r.web.unlisten().await;
+        tailscale.public.store(public, SeqCst);
+        let mut r = Rig::with(Store::load(Some(file.into())), tailscale, port, Pace { funnel: Duration::from_millis(40), ..QUICK });
+        r.launch();
+        r
+    }
+
+    #[tokio::test]
+    async fn a_funnel_the_user_turned_off_stays_off_after_a_relaunch_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("webclaude.json");
+        std::fs::write(&file, r#"{"enabled": true}"#).unwrap();
+        let mut r = Rig::with(Store::load(Some(file.clone())), Arc::default(), own_port().await, Pace { funnel: Duration::from_millis(40), ..QUICK });
+        r.launch();
+        // Missing, but never seen closed by the user: opened at launch.
+        r.until_link(Link::On).await;
+        assert_eq!(r.tailscale.puts.load(SeqCst), 1);
+        r.tailscale.public.store(false, SeqCst);
+        r.until_link(Link::Gone).await;
+        let r = relaunched(r, &file, false).await;
+        r.until_link(Link::Gone).await;
+        let opens = r.tailscale.opens.load(SeqCst);
+        until("more looks", || r.tailscale.opens.load(SeqCst) > opens + 3).await;
+        assert_eq!(r.web.shown().link, Link::Gone);
+        assert_eq!(r.tailscale.puts.load(SeqCst), 1);
+        r.web.retry(&r.mac).await;
+        assert_eq!((r.web.shown().link, r.tailscale.puts.load(SeqCst)), (Link::On, 2));
+        // Asked for: a launch that finds it missing opens it again.
+        let r = relaunched(r, &file, false).await;
+        until("opened at launch", || r.tailscale.puts.load(SeqCst) == 3).await;
+        // Found open again (the user put it back in Tailscale): closed by them no more.
+        r.tailscale.public.store(false, SeqCst);
+        r.until_link(Link::Gone).await;
+        r.tailscale.public.store(true, SeqCst);
+        r.until_link(Link::On).await;
+        let r = relaunched(r, &file, false).await;
+        until("opened at launch", || r.tailscale.puts.load(SeqCst) == 4).await;
+        // Off and on is asking for it as well.
+        r.tailscale.public.store(false, SeqCst);
+        r.until_link(Link::Gone).await;
+        r.web.turn_off().await;
+        r.web.turn_on(&r.mac).await.unwrap();
+        let r = relaunched(r, &file, false).await;
+        until("opened at launch", || r.tailscale.puts.load(SeqCst) == 6).await;
+    }
+
+    #[tokio::test]
+    async fn a_funnel_lantern_closed_for_another_app_isnt_the_users_doing_after_a_relaunch() {
+        let mut r = Rig::new(true, QUICK).await;
+        // Closed by the user once, opened again by them while Lantern was quit, and now another app has the port.
+        r.web.store.set_closed_by_user(true);
+        r.tailscale.public.store(true, SeqCst);
+        let other = another_app(r.port).await;
+        r.launch();
+        until("the Funnel taken down", || !r.public()).await;
+        other.abort();
+        r.until_link(Link::On).await;
         assert_eq!(r.tailscale.puts.load(SeqCst), 1);
     }
 

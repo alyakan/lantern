@@ -8,8 +8,11 @@ export interface WebInboxProps {
   projects: [string, string][];
   onAllow: (id: string, allow: boolean, code: string | null) => Promise<void>;
   onRun: (id: string, run: boolean, folder: string | null) => Promise<void>;
-  /** The connector is on but has stayed down: why, and since when. Null while it works, and once the user dismissed it. */
-  down?: { why: string; since: number } | null;
+  /**
+   * The connector is on but has stayed down: why, since when, and whether its public access was turned off in Tailscale (Lantern
+   * then doesn't keep trying). Null while it works, and once the user dismissed it.
+   */
+  down?: { why: string; since: number; gone: boolean } | null;
   /** Tries it now. */
   onRetry?: () => Promise<void>;
   onDismissDown?: () => void;
@@ -137,7 +140,7 @@ function RunRow({ card, now, projects, onRun }: { card: Extract<WebCard, { kind:
   );
 }
 
-function DownRow({ down, now, onRetry, onDismiss }: { down: { why: string; since: number }; now: number; onRetry?: () => Promise<void>; onDismiss?: () => void }) {
+function DownRow({ down, now, onRetry, onDismiss }: { down: NonNullable<WebInboxProps["down"]>; now: number; onRetry?: () => Promise<void>; onDismiss?: () => void }) {
   const [trying, setTrying] = useState(false);
   const retry = () => {
     if (trying) return;
@@ -161,7 +164,7 @@ function DownRow({ down, now, onRetry, onDismiss }: { down: { why: string; since
         <button data-go className="primary" aria-disabled={trying} onClick={retry}>
           {trying ? "Trying…" : "Try again"}
         </button>
-        <button title="Hide this until the next time it stops working. Lantern keeps trying" onClick={onDismiss}>
+        <button title={`Hide this until the next time it stops working. ${down.gone ? "Lantern leaves it off until you try again" : "Lantern keeps trying"}`} onClick={onDismiss}>
           Dismiss
         </button>
       </span>
