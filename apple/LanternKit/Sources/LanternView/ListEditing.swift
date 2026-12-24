@@ -360,12 +360,30 @@ public func sentList(_ text: String) -> String {
         }
         end -= 1
     }
+    return joined(ownMarkers(Array(lines.prefix(dropped ? end : lines.count)), command: command, code: code))
+}
+
+/// The lines with every marker the box wrote as markdown's: "- " for a bullet (not in code, or a command), a plain space.
+private func ownMarkers(_ lines: [[Character]], command: Bool, code: [Bool]) -> [[Character]] {
+    var lines = lines
     for i in lines.indices {
         guard let marker = markerOf(lines[i]), marker.space == markerSpace else { continue }
         if marker.sign == "•", !command, !code[i] { lines[i][marker.indent] = "-" }
         lines[i][marker.length - 1] = " "
     }
-    return joined(Array(lines.prefix(dropped ? end : lines.count)))
+    return lines
+}
+
+/// What goes to the Mac: the box's words as `sentList` has them, and the pastes held above it as they were pasted (a card
+/// cut from the box keeps none of the box's own markers, and nothing else of it changes, an empty last item included).
+public func outgoingMessage(text: String, held: [String], command: Bool) -> String {
+    let words = sentList(text)
+    if command || held.isEmpty { return words }
+    let pasted = held.map { card in
+        let lines = linesOf(Array(card))
+        return joined(ownMarkers(lines, command: isCommand(card), code: codeLines(lines)))
+    }
+    return messageWith(held: pasted, text: words)
 }
 
 /// Whether the box wrote this marker: it has the box's space, or it goes on a pasted "• " list.

@@ -205,6 +205,24 @@ private func toggle(_ kind: ListKind, _ before: String) -> (String, ListAnnounce
     }
 }
 
+/// What goes to the Mac: the words in the box, and the pastes held above it.
+@Suite struct ListSendingHeld {
+    @Test func aHeldPasteGoesAsItWasPasted() {
+        // Its empty last item is part of what was pasted.
+        #expect(outgoingMessage(text: "see", held: ["• a\n• "], command: false) == "• a\n•\n\nsee")
+        #expect(outgoingMessage(text: "", held: ["1. a\n2. "], command: false) == "1. a\n2.")
+        // A card cut from the box keeps none of the box's own marker spaces.
+        #expect(outgoingMessage(text: "", held: [box("• a\n• b")], command: false) == "- a\n- b")
+    }
+
+    @Test func theBoxsOwnEmptyItemStillDoesNotGo() {
+        #expect(outgoingMessage(text: box("• a\n• "), held: [], command: false) == "- a")
+        #expect(outgoingMessage(text: box("• a\n• "), held: ["x"], command: false) == "x\n\n- a")
+        // A command takes no held paste with it.
+        #expect(outgoingMessage(text: "!ls", held: ["x"], command: true) == "!ls")
+    }
+}
+
 @Suite struct ListBackspacing {
     @Test func afterAMarkerRemovesTheMarkerNotTheLine() {
         #expect(backspace("a\n• |milk") == ("a\n|milk", .ended))

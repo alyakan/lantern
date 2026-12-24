@@ -283,8 +283,7 @@ struct Composer: View {
         dictation.cancel()
         let asCommand = terminal
         // The box's markers go out as markdown's, in the words and in anything cut from them into a card.
-        let words = sentList(text)
-        let whole = asCommand || held.isEmpty ? words : messageWith(held: held.map(sentList), text: words)
+        let whole = outgoingMessage(text: text, held: held, command: asCommand)
         listWrote = whole
         text = whole
         if !asCommand { held = [] }
