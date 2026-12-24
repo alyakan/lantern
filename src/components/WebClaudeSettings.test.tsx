@@ -144,14 +144,40 @@ describe("Settings › Web Claude", () => {
     expect(screen.getByText("https://mac.tail0.ts.net/mcp")).toBeInTheDocument();
   });
 
-  it("off, says nothing of its state, unless Tailscale couldn't take it down", async () => {
-    const { unmount } = render(<WebClaudeSettings />);
-    await act(async () => {});
-    expect(screen.queryByRole("status")).toBeNull();
-    unmount();
-    view = { ...off(), error: "Tailscale is off." };
+  it("says public access was turned off in Tailscale, and that Lantern leaves it so until Try again", async () => {
+    view = on({ link: "gone", error: "Public access was turned off in Tailscale.", since: 1 });
+    afterRetry = on({ address: "https://mac.tail0.ts.net/mcp" });
     render(<WebClaudeSettings />);
     await act(async () => {});
-    expect(screen.getByRole("status")).toHaveTextContent("Off. Lantern no longer listens, but Tailscale's Funnel couldn't be taken down: Tailscale is off.");
+    expect(screen.getByRole("status")).toHaveTextContent("Claude can't reach Lantern.");
+    expect(screen.getByRole("status")).toHaveTextContent("Public access was turned off in Tailscale.");
+    expect(screen.getByRole("status")).toHaveTextContent("Lantern leaves it off until you try again.");
+    expect(screen.getByRole("status")).not.toHaveTextContent("keeps trying");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => {});
+    expect(calls).toEqual([["retry"]]);
+    expect(screen.getByRole("status")).toHaveTextContent("can reach Lantern.");
+  });
+
+  it("off, says nothing of its state", async () => {
+    render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("off with its public address still open, says so and that Lantern keeps trying", async () => {
+    view = { ...off(), link: "closing", error: "Tailscale is off." };
+    const { unmount } = render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.getByRole("checkbox", { name: "Let web Claude reach Lantern" })).not.toBeChecked();
+    expect(screen.getByRole("status")).toHaveTextContent("The public address couldn't be closed yet.");
+    expect(screen.getByRole("status")).toHaveTextContent("Tailscale is off.");
+    expect(screen.getByRole("status")).toHaveTextContent("Lantern no longer listens there, and keeps trying to close it.");
+    unmount();
+    // At launch, before the first try has ended.
+    view = { ...off(), link: "closing" };
+    render(<WebClaudeSettings />);
+    await act(async () => {});
+    expect(screen.getByRole("status")).toHaveTextContent("Closing the public address…");
   });
 });

@@ -210,7 +210,8 @@ function mockWebClaude() {
   if (want === "on") return { ...base, enabled: true, link: "on", address: "https://mac.tail0.ts.net/mcp" };
   if (want === "starting") return { ...base, enabled: true, link: "starting", error: why, since: MOCK_START };
   if (want === "down") return { ...base, enabled: true, link: "down", error: "Tailscale is off. Turn it on, then try again.", since: MOCK_START - 240_000 };
-  if (want === "stuck") return { ...base, error: "Tailscale is off. Turn it on, then try again." };
+  if (want === "gone") return { ...base, enabled: true, link: "gone", error: "Public access was turned off in Tailscale.", since: MOCK_START };
+  if (want === "stuck") return { ...base, link: "closing", since: MOCK_START, error: "Tailscale is off. Turn it on, then try again." };
   return base;
 }
 const MOCK_START = Date.now();

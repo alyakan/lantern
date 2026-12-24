@@ -40,12 +40,14 @@ export interface WebClaudeView {
   enabled: boolean;
   /**
    * How it really is, whatever the setting says: "starting" while it comes up (or is in trouble for a minute or so), "on" when it answers and
-   * Tailscale has it on the internet, "down" when it still isn't (Lantern goes on trying).
+   * Tailscale has it on the internet, "down" when it still isn't (Lantern goes on trying), "gone" when the user closed it in
+   * Tailscale (Lantern leaves it so until they try again), "closing" when it is off but its public address isn't closed yet
+   * (Lantern goes on trying).
    */
-  link: "off" | "starting" | "on" | "down";
+  link: "off" | "starting" | "on" | "down" | "gone" | "closing";
   /** What to paste in claude.ai's Connectors, while it is up. */
   address: string | null;
-  /** Why it isn't up (off: why Tailscale couldn't take it down). */
+  /** Why it isn't up (closing: why it couldn't be closed yet). */
   error: string | null;
   /** When the trouble began (ms); the same trouble keeps its time. */
   since: number | null;

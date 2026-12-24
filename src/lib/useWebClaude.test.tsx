@@ -64,6 +64,15 @@ describe("a connector that stays down", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it("is no row when the user closed it in Tailscale, or while it is being closed", async () => {
+    render(<Bar />);
+    await act(async () => {});
+    await now({ ...down(5), link: "gone", error: "Public access was turned off in Tailscale." });
+    expect(waiting(0)).toBeInTheDocument();
+    await now({ ...down(5), enabled: false, link: "closing" });
+    expect(waiting(0)).toBeInTheDocument();
+  });
+
   it("dismissed, stays away for that trouble and comes back for another", async () => {
     view = down(5);
     render(<Bar />);

@@ -8,25 +8,31 @@ const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error 
 
 /** How the connector really is, under its switch: what the backend found, never what the switch says. */
 function LinkState({ view, trying, onRetry }: { view: WebClaudeView; trying: boolean; onRetry: () => void }) {
-  if (view.link === "off") {
-    if (!view.error) return null;
+  if (view.link === "off") return null;
+  if (view.link === "closing") {
     return (
       <div className="web-link" role="status">
-        <span className="node-dot held" aria-hidden />
-        <span className="web-link-text">Off. Lantern no longer listens, but Tailscale's Funnel couldn't be taken down: {view.error}</span>
+        <span className={`node-dot ${view.error ? "held" : "working"}`} aria-hidden />
+        <span className="web-link-text">
+          {view.error ? "The public address couldn't be closed yet." : "Closing the public address…"}
+          {view.error && <span className="settings-muted">{view.error}</span>}
+          {view.error && <span className="settings-muted">Lantern no longer listens there, and keeps trying to close it.</span>}
+        </span>
       </div>
     );
   }
-  const dot = view.link === "on" ? "idle" : view.link === "down" && !trying ? "failed" : "working";
+  const stopped = view.link === "down" || view.link === "gone";
+  const dot = view.link === "on" ? "idle" : stopped && !trying ? "failed" : "working";
   return (
     <div className="web-link" role="status">
       <span className={`node-dot ${dot}`} aria-hidden />
       <span className="web-link-text">
-        {view.link === "on" ? "On. Claude on claude.ai can reach Lantern." : view.link === "down" ? "Claude can't reach Lantern." : "Starting…"}
+        {view.link === "on" ? "On. Claude on claude.ai can reach Lantern." : stopped ? "Claude can't reach Lantern." : "Starting…"}
         {view.link !== "on" && view.error && <span className="settings-muted">{view.error}</span>}
         {view.link === "down" && <span className="settings-muted">Lantern keeps trying on its own.</span>}
+        {view.link === "gone" && <span className="settings-muted">Lantern leaves it off until you try again.</span>}
       </span>
-      {view.link === "down" && (
+      {stopped && (
         <button onClick={onRetry} disabled={trying}>
           {trying ? "Trying…" : "Try again"}
         </button>

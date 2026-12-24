@@ -247,7 +247,7 @@ fn yes() -> bool {
 
 impl Default for Saved {
     fn default() -> Self {
-        Self { enabled: false, new_chats_auto: true, auto_run: false, clients: vec![], grants: vec![], links: vec![], requests: vec![], outbox: vec![], conversations: HashMap::new(), owned: HashMap::new() }
+        Self { enabled: false, take_down: false, new_chats_auto: true, auto_run: false, clients: vec![], grants: vec![], links: vec![], requests: vec![], outbox: vec![], conversations: HashMap::new(), owned: HashMap::new() }
     }
 }
 
@@ -256,6 +256,9 @@ struct Saved {
     /// Settings › Web Claude is on.
     #[serde(default)]
     enabled: bool,
+    /// Off, and Tailscale hasn't said yet that the public address is closed: the keeper goes on closing it, also after a restart.
+    #[serde(default)]
+    take_down: bool,
     /// A new chat that web Claude's work starts runs on Auto (else Ask). On unless the user turns it off.
     #[serde(default = "yes")]
     new_chats_auto: bool,
@@ -464,8 +467,21 @@ impl Store {
         self.saved.lock().unwrap().enabled
     }
 
+    /// Turned off, the public address is still to be closed: saved together, so quitting before that doesn't lose it.
     pub fn set_enabled(&self, on: bool) {
-        self.edit(|s| s.enabled = on);
+        self.edit(|s| {
+            s.enabled = on;
+            s.take_down = !on;
+        });
+    }
+
+    /// Whether the public address is still to be closed.
+    pub fn take_down(&self) -> bool {
+        self.saved.lock().unwrap().take_down
+    }
+
+    pub fn set_take_down(&self, on: bool) {
+        self.edit(|s| s.take_down = on);
     }
 
     pub fn new_chats_auto(&self) -> bool {

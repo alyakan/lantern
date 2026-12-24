@@ -2,7 +2,11 @@
 //! apart: a Tailscale that isn't ready (it often isn't when Lantern opens at login) leaves the server listening, and only
 //! the Funnel is tried again. What Settings shows comes from here: from the listener's own answer and from Tailscale, never
 //! from the setting alone.
+//!
+//! It never leaves the public address sending claude.ai's calls to something else: turned off, or with another app on the
+//! port, the Funnel is taken down, and that is tried until it is done. One the user closed in Tailscale stays closed.
 
+use super::funnel::{Fail, Reach};
 use super::mcp::{BoxFut, Mac};
 use super::server;
 use super::WebClaude;
@@ -13,10 +17,14 @@ use tokio::time::Instant;
 
 /// What the keeper needs of the world outside Lantern. The tests bring their own, so none of them runs Tailscale.
 pub trait Outside: Send + Sync {
-    /// Puts 127.0.0.1:`port` on the internet, or finds it there already. Its public base address.
-    fn open(&self, port: u16) -> BoxFut<Result<String, String>>;
-    /// Takes it off again.
-    fn close(&self, port: u16) -> BoxFut<Result<(), String>>;
+    /// Whether 127.0.0.1:`port` is on the internet. One that isn't is put there when `put_back`, else it is `Gone`.
+    fn open(&self, port: u16, put_back: bool) -> BoxFut<Result<Reach, Fail>>;
+    /// Takes it off again. Whether it was on the internet.
+    fn close(&self, port: u16) -> BoxFut<Result<bool, Fail>>;
+    /// Whether a Lantern answers on 127.0.0.1:`port`.
+    fn hello(&self, port: u16) -> BoxFut<bool> {
+        Box::pin(server::says_hello(port))
+    }
     /// This Mac's addresses: another set of them is another network, or Tailscale coming up.
     fn addresses(&self) -> Vec<String>;
     /// The time of day, which goes on while the Mac sleeps (an Instant doesn't).
@@ -31,13 +39,13 @@ pub struct World {
 }
 
 impl Outside for World {
-    fn open(&self, port: u16) -> BoxFut<Result<String, String>> {
+    fn open(&self, port: u16, put_back: bool) -> BoxFut<Result<Reach, Fail>> {
         let public = self.public;
-        Box::pin(async move { if public { super::funnel::open(port).await } else { Ok(format!("http://127.0.0.1:{port}")) } })
+        Box::pin(async move { if public { super::funnel::open(port, put_back).await } else { Ok(Reach::Open(format!("http://127.0.0.1:{port}"))) } })
     }
-    fn close(&self, port: u16) -> BoxFut<Result<(), String>> {
+    fn close(&self, port: u16) -> BoxFut<Result<bool, Fail>> {
         let public = self.public;
-        Box::pin(async move { if public { super::funnel::close(port).await } else { Ok(()) } })
+        Box::pin(async move { if public { super::funnel::close(port).await } else { Ok(false) } })
     }
     fn addresses(&self) -> Vec<String> {
         crate::remote::interface_addresses().into_iter().map(|(name, ip)| format!("{name} {ip}")).collect()
@@ -84,6 +92,10 @@ pub enum Link {
     On,
     /// Still not working after the grace.
     Down,
+    /// The user turned public access off in Tailscale: Lantern leaves it off until they ask for it.
+    Gone,
+    /// Off, but Tailscale couldn't close the public address yet.
+    Closing,
 }
 
 pub(super) struct Server {
@@ -95,6 +107,15 @@ struct Trouble {
     why: String,
     since: Instant,
     since_ms: u64,
+    /// The user closed the Funnel in Tailscale.
+    gone: bool,
+}
+
+/// Why the server couldn't be started.
+enum Deaf {
+    /// Another program has the port.
+    Taken,
+    Other(String),
 }
 
 #[derive(Default)]
@@ -105,8 +126,13 @@ pub(super) struct Health {
     tries: u32,
     /// When to try again (in trouble), or to look at the Funnel again (when well).
     next: Option<Instant>,
-    /// The Funnel couldn't be taken down when it was turned off.
-    left: Option<String>,
+    /// The Funnel was open in this run, and Lantern hasn't closed it since: one that isn't there now was closed by the user,
+    /// and stays closed until they ask for it.
+    theirs: bool,
+    /// The Funnel was taken off a port another app has. Once is enough, until the port is Lantern's again.
+    cleared: bool,
+    /// It is being turned on.
+    opening: bool,
 }
 
 /// The keeper's word on the connector, for the view: its state, the public address, what is wrong and since when.
@@ -148,9 +174,12 @@ impl WebClaude {
         let (enabled, alive) = (self.store.enabled(), self.alive());
         let h = self.health.lock().unwrap();
         if !enabled {
-            return Shown { link: Link::Off, base: None, error: h.left.clone(), since: None };
+            let closing = !h.opening && self.store.take_down();
+            let trouble = h.trouble.as_ref().filter(|_| closing);
+            return Shown { link: if closing { Link::Closing } else { Link::Off }, base: None, error: trouble.map(|t| t.why.clone()), since: trouble.map(|t| t.since_ms) };
         }
         let link = match &h.trouble {
+            Some(t) if t.gone => Link::Gone,
             Some(t) if t.since.elapsed() >= self.pace.grace => Link::Down,
             None if alive && h.base.is_some() => Link::On,
             _ => Link::Starting,
@@ -166,7 +195,7 @@ impl WebClaude {
     /// Whether Lantern's own server answers on the port (another app's answer doesn't count).
     async fn answers(&self) -> bool {
         for _ in 0..2 {
-            if self.alive() && server::says_hello(self.port).await {
+            if self.alive() && self.outside.hello(self.port).await {
                 return true;
             }
         }
@@ -174,7 +203,7 @@ impl WebClaude {
     }
 
     /// Starts the server, on 127.0.0.1 only. One that was there is ended first.
-    async fn listen(&self, mac: &Arc<dyn Mac>) -> Result<(), String> {
+    async fn listen(&self, mac: &Arc<dyn Mac>) -> Result<(), Deaf> {
         self.unlisten().await;
         let port = self.port;
         let mut tries = 0;
@@ -190,16 +219,61 @@ impl WebClaude {
         };
         let listener = bound.map_err(|e| {
             if e.kind() == std::io::ErrorKind::AddrInUse {
-                format!("Another app on this Mac is using port {port}, which the connector needs.")
+                Deaf::Taken
             } else {
-                format!("Lantern couldn't listen on port {port}: {e}.")
+                Deaf::Other(format!("Lantern couldn't listen on port {port}: {e}."))
             }
         })?;
         let known = self.health.lock().unwrap().base.clone();
         let ctx = Arc::new(server::Ctx { store: self.store.clone(), mac: mac.clone(), public: Mutex::new(known) });
         let task = tokio::spawn(server::serve(listener, ctx.clone()));
         *self.server.lock().unwrap() = Some(Server { task, ctx });
-        Ok(())
+        if self.answers().await {
+            Ok(())
+        } else {
+            Err(Deaf::Other(format!("Lantern listens on port {port}, but gets no answer from it.")))
+        }
+    }
+
+    /// Who has the port, in words, and whether it is another Lantern (a dev run, or a second copy).
+    async fn holder(&self) -> (String, bool) {
+        let ours = self.outside.hello(self.port).await;
+        let who = if ours { "Another copy of Lantern" } else { "Another app on this Mac" };
+        (format!("{who} is using port {}, which the connector needs.", self.port), ours)
+    }
+
+    /// Another program has the port. The Funnel would send it claude.ai's calls, tokens included, so it is taken down: once,
+    /// and again only if that failed. Another Lantern keeps it: that is its Funnel now.
+    async fn port_taken(&self, off: &mut tokio::sync::watch::Receiver<u64>) {
+        let (mut why, ours) = self.holder().await;
+        if !ours && !self.health.lock().unwrap().cleared {
+            let closed = tokio::select! {
+                r = self.outside.close(self.port) => r,
+                // Turning off closes it itself.
+                _ = off.changed() => return,
+            };
+            let mut h = self.health.lock().unwrap();
+            h.cleared = closed.is_ok();
+            // Closed by Lantern, so Lantern may open it again.
+            if closed.as_ref().map_or_else(|f| f.started, |open| *open) {
+                h.theirs = false;
+            }
+            if let Err(f) = closed {
+                why = format!("{why} The public address couldn't be closed yet, so what claude.ai sends may reach that app. {}", f.why);
+            }
+        }
+        self.unwell(why);
+    }
+
+    /// Takes the Funnel down after the setting went off. One that fails is tried again (see `keep`), also after a restart.
+    async fn take_down(&self) {
+        match self.outside.close(self.port).await {
+            Ok(_) => {
+                self.store.set_take_down(false);
+                *self.health.lock().unwrap() = Health::default();
+            }
+            Err(f) => self.unwell(f.why),
+        }
     }
 
     /// Ends the server and every connection it has.
@@ -215,53 +289,65 @@ impl WebClaude {
         if let Some(s) = self.server.lock().unwrap().as_ref() {
             *s.ctx.public.lock().unwrap() = Some(base.clone());
         }
-        *self.health.lock().unwrap() = Health { base: Some(base), next: Some(Instant::now() + self.pace.funnel), ..Health::default() };
+        *self.health.lock().unwrap() = Health { base: Some(base), next: Some(Instant::now() + self.pace.funnel), theirs: true, ..Health::default() };
     }
 
     fn unwell(&self, why: String) {
+        self.trouble(why, false);
+    }
+
+    fn trouble(&self, why: String, gone: bool) {
         let mut h = self.health.lock().unwrap();
         let wait = self.pace.first_retry.saturating_mul(1 << h.tries.min(16)).min(self.pace.max_retry);
         h.tries += 1;
         h.next = Some(Instant::now() + wait);
         // The same trouble, or the next one in a row, keeps its time: the user is told once.
         match &mut h.trouble {
-            Some(t) => t.why = why,
-            None => h.trouble = Some(Trouble { why, since: Instant::now(), since_ms: self.outside.wall_ms() }),
+            Some(t) => (t.why, t.gone) = (why, gone),
+            None => h.trouble = Some(Trouble { why, since: Instant::now(), since_ms: self.outside.wall_ms(), gone }),
         }
     }
 
-    /// One look: a server that doesn't answer is started again, and a Funnel that isn't there is put back. In trouble it waits
-    /// for its next turn, unless `now`. Does nothing while the setting is off, and ends at once when it is turned off.
+    /// One look: a server that doesn't answer is started again, and a Funnel that isn't there is put back, unless the user
+    /// closed it. In trouble it waits for its next turn, unless `now`. While the setting is off it only takes down a Funnel
+    /// still to be closed, and it ends at once when it is turned off.
     async fn check(&self, mac: &Arc<dyn Mac>, now: bool) {
         // Before the setting is read: a turn-off after that is heard.
         let mut off = self.offs.subscribe();
         let _held = self.lifecycle.lock().await;
-        if !self.store.enabled() {
-            return;
-        }
         let (trouble, due) = {
             let h = self.health.lock().unwrap();
             (h.trouble.is_some(), h.next.is_none_or(|n| Instant::now() >= n))
         };
+        if !self.store.enabled() {
+            if self.store.take_down() && (due || now) {
+                self.take_down().await;
+            }
+            return;
+        }
         if trouble && !due && !now {
             return;
         }
         let fresh = !self.answers().await;
         if fresh {
-            if let Err(why) = self.listen(mac).await {
-                return self.unwell(why);
+            match self.listen(mac).await {
+                Ok(()) => self.health.lock().unwrap().cleared = false,
+                Err(Deaf::Taken) => return self.port_taken(&mut off).await,
+                Err(Deaf::Other(why)) => return self.unwell(why),
             }
         }
         if !(fresh || due || now) {
             return;
         }
+        let put_back = !self.health.lock().unwrap().theirs;
         let opened = tokio::select! {
-            r = self.outside.open(self.port) => r,
+            r = self.outside.open(self.port, put_back) => r,
             _ = off.changed() => return,
         };
         match opened {
-            Ok(base) => self.well(base),
-            Err(why) => self.unwell(why),
+            Ok(Reach::Open(base)) => self.well(base),
+            Ok(Reach::Gone) => self.trouble("Public access was turned off in Tailscale.".into(), true),
+            Err(f) => self.unwell(f.why),
         }
     }
 
@@ -270,8 +356,11 @@ impl WebClaude {
         let mut seen = Seen::now(self.outside.as_ref());
         let mut said: Option<Shown> = None;
         loop {
-            if !self.store.enabled() {
-                said = None;
+            if !self.store.enabled() && !self.store.take_down() {
+                // A take-down that is done at last is told; a turn-off that went well has its own answer.
+                if said.take().is_some_and(|s| s.link == Link::Closing) {
+                    changed();
+                }
                 self.nudge.notified().await;
                 seen = Seen::now(self.outside.as_ref());
                 continue;
@@ -300,33 +389,43 @@ impl WebClaude {
         }
     }
 
-    /// The user turned it on. One that can't start stays off, with nothing listening, and the error says why.
+    /// The user turned it on. One that can't start stays off, with nothing listening, and the error says why. Tailscale may have
+    /// opened the Funnel all the same (or Lantern quits meanwhile): then it is taken down like one turned off.
     pub async fn turn_on(&self, mac: &Arc<dyn Mac>) -> Result<(), String> {
         let mut off = self.offs.subscribe();
         let _held = self.lifecycle.lock().await;
         if self.store.enabled() {
             return Ok(());
         }
-        *self.health.lock().unwrap() = Health::default();
+        *self.health.lock().unwrap() = Health { opening: true, ..Health::default() };
+        let waits = self.store.take_down();
         let opened = match self.listen(mac).await {
-            Ok(()) => tokio::select! {
-                r = self.outside.open(self.port) => r,
-                _ = off.changed() => Err("It was turned off again.".into()),
-            },
-            Err(e) => Err(e),
+            Ok(()) => {
+                self.store.set_take_down(true);
+                tokio::select! {
+                    r = self.outside.open(self.port, true) => r,
+                    _ = off.changed() => Err(Fail { why: "It was turned off again.".into(), started: true }),
+                }
+            }
+            Err(Deaf::Taken) => Err(self.holder().await.0.into()),
+            Err(Deaf::Other(why)) => Err(why.into()),
         };
-        match opened {
-            Ok(base) => {
+        let failed = match opened {
+            Ok(Reach::Open(base)) => {
                 self.well(base);
                 self.store.set_enabled(true);
                 self.nudge.notify_one();
-                Ok(())
+                return Ok(());
             }
-            Err(e) => {
-                self.unlisten().await;
-                Err(e)
-            }
-        }
+            Ok(Reach::Gone) => Fail::from("Tailscale didn't open the public address.".to_string()),
+            Err(f) => f,
+        };
+        self.unlisten().await;
+        *self.health.lock().unwrap() = Health::default();
+        self.store.set_take_down(waits || failed.started);
+        // The keeper takes it down, so the user hears why at once.
+        self.nudge.notify_one();
+        Err(failed.why)
     }
 
     /// The user turned it off: a try under way ends, nothing listens, and it is taken off the internet. The setting goes
@@ -338,13 +437,18 @@ impl WebClaude {
         // A turn-on that ended just before may have set it.
         self.store.set_enabled(false);
         self.unlisten().await;
-        let left = self.outside.close(self.port).await.err();
-        *self.health.lock().unwrap() = Health { left, ..Health::default() };
+        *self.health.lock().unwrap() = Health::default();
+        self.take_down().await;
+        self.nudge.notify_one();
     }
 
-    /// "Try again": now, not at its next turn.
+    /// "Try again": now, not at its next turn, and a Funnel the user closed in Tailscale is opened again.
     pub async fn retry(&self, mac: &Arc<dyn Mac>) {
-        self.health.lock().unwrap().tries = 0;
+        {
+            let mut h = self.health.lock().unwrap();
+            h.tries = 0;
+            h.theirs = false;
+        }
         self.check(mac, true).await;
         self.nudge.notify_one();
     }
@@ -355,7 +459,7 @@ mod tests {
     use super::*;
     use crate::webclaude::mcp;
     use crate::webclaude::store::Store;
-    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
     use tokio::net::{TcpListener, TcpStream};
 
     struct NoMac;
@@ -374,30 +478,59 @@ mod tests {
         }
     }
 
-    /// A Tailscale the test drives: `why` is what is wrong with it, `hangs` that it doesn't answer.
+    /// A Tailscale the test drives: `why` is what is wrong with it, `hangs` that it doesn't answer. `public` is whether its Funnel
+    /// sends to the connector now.
     #[derive(Default)]
     struct Fake {
         why: Mutex<Option<String>>,
-        hangs: std::sync::atomic::AtomicBool,
+        hangs: AtomicBool,
+        /// An open that fails with `why` was started all the same, and took.
+        took: AtomicBool,
+        public: Arc<AtomicBool>,
+        /// Lantern's server is there and doesn't answer.
+        mute: AtomicBool,
+        /// Looks, with or without putting it back.
         opens: Arc<AtomicU32>,
+        /// The times it was put there.
+        puts: Arc<AtomicU32>,
+        /// Tries to take it down.
         closes: Arc<AtomicU32>,
         addresses: Mutex<Vec<String>>,
         ahead_ms: AtomicU64,
     }
     impl Outside for Fake {
-        fn open(&self, _: u16) -> BoxFut<Result<String, String>> {
+        fn open(&self, _: u16, put_back: bool) -> BoxFut<Result<Reach, Fail>> {
             self.opens.fetch_add(1, SeqCst);
-            let (why, hangs) = (self.why.lock().unwrap().clone(), self.hangs.load(SeqCst));
+            let (why, hangs, took) = (self.why.lock().unwrap().clone(), self.hangs.load(SeqCst), self.took.load(SeqCst));
+            let (public, puts) = (self.public.clone(), self.puts.clone());
             Box::pin(async move {
                 if hangs {
                     std::future::pending::<()>().await;
                 }
-                why.map_or(Ok("https://mac.tail0.ts.net".into()), Err)
+                if took {
+                    public.store(true, SeqCst);
+                }
+                if let Some(why) = why {
+                    return Err(Fail { why, started: took });
+                }
+                if !public.load(SeqCst) {
+                    if !put_back {
+                        return Ok(Reach::Gone);
+                    }
+                    puts.fetch_add(1, SeqCst);
+                    public.store(true, SeqCst);
+                }
+                Ok(Reach::Open("https://mac.tail0.ts.net".into()))
             })
         }
-        fn close(&self, _: u16) -> BoxFut<Result<(), String>> {
+        fn close(&self, _: u16) -> BoxFut<Result<bool, Fail>> {
             self.closes.fetch_add(1, SeqCst);
-            Box::pin(async { Ok(()) })
+            let (why, public) = (self.why.lock().unwrap().clone(), self.public.clone());
+            Box::pin(async move { why.map_or_else(|| Ok(public.swap(false, SeqCst)), |w| Err(w.into())) })
+        }
+        fn hello(&self, port: u16) -> BoxFut<bool> {
+            let mute = self.mute.load(SeqCst);
+            Box::pin(async move { !mute && server::says_hello(port).await })
         }
         fn addresses(&self) -> Vec<String> {
             self.addresses.lock().unwrap().clone()
@@ -436,10 +569,21 @@ mod tests {
         async fn new(on: bool, pace: Pace) -> Rig {
             let port = own_port().await;
             let store = Store::load(None);
-            store.set_enabled(on);
-            let tailscale = Arc::new(Fake::default());
+            if on {
+                store.set_enabled(true);
+            }
+            Self::with(store, Arc::new(Fake::default()), port, pace)
+        }
+        fn with(store: Store, tailscale: Arc<Fake>, port: u16, pace: Pace) -> Rig {
             let web = Arc::new(WebClaude::with(store, port, tailscale.clone(), pace));
             Rig { web, tailscale, mac: Arc::new(NoMac), port, changes: Arc::default(), keeper: None }
+        }
+        /// What is wrong with Tailscale from now on, or nothing.
+        fn tailscale_is(&self, why: Option<&str>) {
+            *self.tailscale.why.lock().unwrap() = why.map(String::from);
+        }
+        fn public(&self) -> bool {
+            self.tailscale.public.load(SeqCst)
         }
         /// What Lantern does at launch.
         fn launch(&mut self) {
@@ -478,6 +622,12 @@ mod tests {
                 return port;
             }
         }
+    }
+
+    /// Another app that listens on the port, and hangs up on whoever calls.
+    async fn another_app(port: u16) -> tokio::task::JoinHandle<()> {
+        let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} })
     }
 
     async fn until(what: &str, f: impl Fn() -> bool) {
@@ -661,5 +811,216 @@ mod tests {
         *r.tailscale.why.lock().unwrap() = None;
         r.web.retry(&r.mac).await;
         assert_eq!(r.web.shown().link, Link::On);
+    }
+
+    /// The Funnel from last time would send claude.ai's calls, tokens included, to whatever app has the port.
+    #[tokio::test]
+    async fn a_port_another_app_has_takes_the_funnel_down_once_and_it_comes_back_with_the_port() {
+        let mut r = Rig::new(true, QUICK).await;
+        r.tailscale.public.store(true, SeqCst);
+        let other = another_app(r.port).await;
+        r.launch();
+        until("the Funnel taken down", || !r.public()).await;
+        until("why", || r.web.shown().error.is_some()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(r.tailscale.closes.load(SeqCst), 1, "once, not on every retry");
+        assert_eq!(r.tailscale.puts.load(SeqCst), 0);
+        other.abort();
+        r.until_link(Link::On).await;
+        assert!(r.public());
+    }
+
+    #[tokio::test]
+    async fn a_funnel_that_couldnt_be_taken_off_another_apps_port_is_tried_again() {
+        let mut r = Rig::new(true, QUICK).await;
+        r.tailscale.public.store(true, SeqCst);
+        r.tailscale_is(Some("Tailscale didn't answer."));
+        let other = another_app(r.port).await;
+        r.launch();
+        until("two tries", || r.tailscale.closes.load(SeqCst) >= 2).await;
+        assert!(r.web.shown().error.unwrap().contains("couldn't be closed yet"), "{:?}", r.web.shown());
+        r.tailscale_is(None);
+        until("the Funnel taken down", || !r.public()).await;
+        other.abort();
+    }
+
+    #[tokio::test]
+    async fn a_port_another_lantern_answers_on_keeps_its_funnel() {
+        let mut r = Rig::new(true, QUICK).await;
+        r.tailscale.public.store(true, SeqCst);
+        let listener = TcpListener::bind(("127.0.0.1", r.port)).await.unwrap();
+        let ctx = Arc::new(server::Ctx { store: Arc::new(Store::load(None)), mac: r.mac.clone(), public: Mutex::new(None) });
+        let other = tokio::spawn(server::serve(listener, ctx));
+        r.launch();
+        until("why", || r.web.shown().error.is_some()).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(r.tailscale.closes.load(SeqCst), 0);
+        assert!(r.public());
+        assert!(r.web.shown().error.unwrap().contains("Another copy of Lantern"), "{:?}", r.web.shown());
+        other.abort();
+    }
+
+    /// Turned off while Tailscale doesn't answer: its Funnel would be back with it, the setting off.
+    #[tokio::test]
+    async fn a_take_down_that_failed_is_tried_again_while_off_until_it_is_done() {
+        let mut r = Rig::new(true, QUICK).await;
+        r.launch();
+        r.until_link(Link::On).await;
+        r.tailscale_is(Some("Tailscale is off."));
+        r.web.turn_off().await;
+        assert!(r.silent().await);
+        assert_eq!((r.web.shown().link, r.web.shown().error.as_deref()), (Link::Closing, Some("Tailscale is off.")));
+        assert!(r.web.store.take_down());
+        let closes = r.tailscale.closes.load(SeqCst);
+        until("more tries", || r.tailscale.closes.load(SeqCst) > closes + 1).await;
+        r.tailscale_is(None);
+        r.until_link(Link::Off).await;
+        assert!(!r.public() && !r.web.store.take_down());
+        assert_eq!(r.web.shown().error, None);
+        let closes = r.tailscale.closes.load(SeqCst);
+        tokio::time::sleep(QUICK.tick * 10).await;
+        assert_eq!(r.tailscale.closes.load(SeqCst), closes, "done, it isn't run again");
+        assert!(r.silent().await);
+    }
+
+    #[tokio::test]
+    async fn a_take_down_cut_short_by_quitting_is_done_at_the_next_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("webclaude.json");
+        // As an older Lantern left it: no word of a take-down.
+        std::fs::write(&file, r#"{"enabled": true}"#).unwrap();
+        let store = Store::load(Some(file.clone()));
+        assert!(!store.take_down());
+        // Quit right after the setting went off, before Tailscale answered.
+        store.set_enabled(false);
+        let again = Store::load(Some(file.clone()));
+        assert!(!again.enabled() && again.take_down(), "saved with the setting, not after the close");
+        let tailscale = Arc::new(Fake::default());
+        tailscale.public.store(true, SeqCst);
+        *tailscale.why.lock().unwrap() = Some("Tailscale didn't answer.".into());
+        let mut r = Rig::with(again, tailscale, own_port().await, QUICK);
+        assert_eq!(r.web.shown().link, Link::Closing);
+        r.launch();
+        until("a try", || r.tailscale.closes.load(SeqCst) >= 1).await;
+        r.tailscale_is(None);
+        r.until_link(Link::Off).await;
+        assert!(!r.public() && r.silent().await);
+        assert!(!Store::load(Some(file)).take_down());
+    }
+
+    #[tokio::test]
+    async fn turning_it_on_ends_a_take_down_that_waits() {
+        let mut r = Rig::new(true, QUICK).await;
+        r.launch();
+        r.until_link(Link::On).await;
+        r.tailscale_is(Some("Tailscale is off."));
+        r.web.turn_off().await;
+        assert!(r.web.store.take_down());
+        r.tailscale_is(None);
+        r.web.turn_on(&r.mac).await.unwrap();
+        assert!(!r.web.store.take_down());
+        tokio::time::sleep(QUICK.tick * 10).await;
+        assert!(r.public());
+        assert_eq!(r.web.shown().link, Link::On);
+    }
+
+    #[tokio::test]
+    async fn a_funnel_the_user_turned_off_in_tailscale_stays_off_until_they_ask() {
+        let mut r = Rig::new(true, Pace { funnel: Duration::from_millis(40), ..QUICK }).await;
+        r.launch();
+        r.until_link(Link::On).await;
+        assert_eq!(r.tailscale.puts.load(SeqCst), 1, "at launch it is opened");
+        r.tailscale.public.store(false, SeqCst);
+        r.until_link(Link::Gone).await;
+        assert_eq!(r.web.shown().error.as_deref(), Some("Public access was turned off in Tailscale."));
+        // Later ticks, a wake, another network, and Tailscale gone and back.
+        let opens = r.tailscale.opens.load(SeqCst);
+        until("more looks", || r.tailscale.opens.load(SeqCst) > opens + 3).await;
+        r.tailscale.ahead_ms.store(3_600_000, SeqCst);
+        r.tailscale.addresses.lock().unwrap().push("en0 192.168.1.9".into());
+        r.tailscale_is(Some("Tailscale is off."));
+        until("the other trouble", || r.web.shown().error.as_deref() == Some("Tailscale is off.")).await;
+        r.tailscale_is(None);
+        r.until_link(Link::Gone).await;
+        assert_eq!(r.tailscale.puts.load(SeqCst), 1);
+        assert!(!r.public() && r.listens().await);
+        // Try again opens it.
+        r.web.retry(&r.mac).await;
+        assert_eq!(r.web.shown().link, Link::On);
+        // So does off and on.
+        r.tailscale.public.store(false, SeqCst);
+        r.until_link(Link::Gone).await;
+        r.web.turn_off().await;
+        r.web.turn_on(&r.mac).await.unwrap();
+        assert!(r.public());
+        // And one the user turns on in Tailscale again is found.
+        r.tailscale.public.store(false, SeqCst);
+        r.until_link(Link::Gone).await;
+        let puts = r.tailscale.puts.load(SeqCst);
+        r.tailscale.public.store(true, SeqCst);
+        r.until_link(Link::On).await;
+        assert_eq!(r.tailscale.puts.load(SeqCst), puts);
+    }
+
+    /// The user's own off isn't undone because another app had the port for a while after it.
+    #[tokio::test]
+    async fn a_funnel_the_user_turned_off_stays_off_after_another_app_had_the_port() {
+        let mut r = Rig::new(true, Pace { funnel: Duration::from_millis(40), ..QUICK }).await;
+        r.launch();
+        r.until_link(Link::On).await;
+        r.tailscale.public.store(false, SeqCst);
+        r.until_link(Link::Gone).await;
+        r.web.unlisten().await;
+        let other = loop {
+            r.web.unlisten().await;
+            if let Ok(l) = TcpListener::bind(("127.0.0.1", r.port)).await {
+                break l;
+            }
+        };
+        until("the port held", || r.web.shown().error.is_some_and(|e| e.contains("Another app"))).await;
+        drop(other);
+        r.until_link(Link::Gone).await;
+        assert_eq!(r.tailscale.puts.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_listens_and_never_answers_isnt_on_and_waits_its_turn() {
+        let slow = Pace { first_retry: Duration::from_secs(600), max_retry: Duration::from_secs(600), ..QUICK };
+        let mut r = Rig::new(true, slow).await;
+        r.tailscale.mute.store(true, SeqCst);
+        r.launch();
+        until("why", || r.web.shown().error.is_some()).await;
+        tokio::time::sleep(QUICK.tick * 10).await;
+        assert_ne!(r.web.shown().link, Link::On);
+        assert_eq!(r.tailscale.opens.load(SeqCst), 0, "Tailscale isn't run for it");
+        r.tailscale.mute.store(false, SeqCst);
+        r.web.retry(&r.mac).await;
+        assert_eq!(r.web.shown().link, Link::On);
+        // Nor can it be turned on.
+        r.web.turn_off().await;
+        r.tailscale.mute.store(true, SeqCst);
+        assert!(r.web.turn_on(&r.mac).await.is_err());
+        assert!(!r.web.store.enabled() && !r.public());
+    }
+
+    /// Tailscale took the Funnel and Lantern gave up waiting for its answer: off, with the Funnel left open.
+    #[tokio::test]
+    async fn a_turn_on_that_failed_after_tailscale_took_it_is_taken_down_again() {
+        let mut r = Rig::new(false, QUICK).await;
+        r.launch();
+        r.tailscale.took.store(true, SeqCst);
+        r.tailscale_is(Some("Tailscale didn't answer in time."));
+        assert_eq!(r.web.turn_on(&r.mac).await, Err("Tailscale didn't answer in time.".into()));
+        assert!(!r.web.store.enabled());
+        assert!(r.public() && r.web.store.take_down());
+        assert_eq!(r.web.shown().link, Link::Closing);
+        r.tailscale_is(None);
+        r.until_link(Link::Off).await;
+        assert!(!r.public() && !r.web.store.take_down());
+        // One that never got as far leaves nothing to take down.
+        r.tailscale.took.store(false, SeqCst);
+        r.tailscale_is(Some("Tailscale is off."));
+        assert!(r.web.turn_on(&r.mac).await.is_err());
+        assert_eq!(r.web.shown().link, Link::Off);
     }
 }
