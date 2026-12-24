@@ -136,7 +136,11 @@ function countingLines(lines: string[], code: boolean[]): Set<number> {
     const indent = /^[ \t]*/.exec(line)![0].length;
     if (marker && /^[0-9]/.test(marker[2])) {
       close(indent + 1);
-      open.set(indent, [...(open.get(indent) ?? []), { line: i, number: parseInt(marker[2], 10) }]);
+      const item = { line: i, number: parseInt(marker[2], 10) };
+      const run = open.get(indent);
+      // Added in place: a copy of the run for each of its lines takes seconds in a very long list.
+      if (run) run.push(item);
+      else open.set(indent, [item]);
     } else close(!line.trim() || code[i] ? 0 : indent);
   });
   close(0);
