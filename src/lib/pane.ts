@@ -26,13 +26,13 @@ if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", note, true);
   window.addEventListener("focusin", note, true);
   window.addEventListener("focusout", () => setTimeout(mark), true);
-  // Anything else done since Escape left a thread: the next Escape is meant.
+  // Anything else done since that Escape: the next one is meant.
   window.addEventListener("pointerdown", () => (escaped = false), true);
   window.addEventListener("keydown", (e) => e.key !== "Escape" && (escaped = false), true);
 }
 
-// Escape took the keys out of a thread. A second press may already be on its way, and it is no answer to what the chat
-// they land in is asking.
+// Escape took the keys out of a thread, or shut a picture held over the chat. A second press may already be on its way,
+// and it is no answer to what the chat it lands in is asking.
 let escaped = false;
 export const leftByEscape = () => {
   escaped = true;

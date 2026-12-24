@@ -648,6 +648,38 @@ describe("pictures with a thread open beside its chat", () => {
     expect(sent("interrupt")).toEqual([]);
   });
 
+  it("denies nothing on a second press after Escape shut a picture", async () => {
+    const { sent, drop, emit, lead } = await opened();
+    await drop(100, "chat.png");
+    type(main(), "look at this");
+    await waitFor(() => expect(shown(main())).toHaveLength(1));
+    await emit(lead, request("perm-lead", "npm run lint"));
+    await within(main()).findByRole("button", { name: "Allow" });
+    const viewer = () => document.querySelector("dialog.picture-viewer");
+    fireEvent.click(shown(main())[0]);
+    await waitFor(() => expect(viewer()).not.toBeNull());
+    fireEvent.keyDown(viewer()!, { key: "Escape" });
+    await waitFor(() => expect(viewer()).toBeNull());
+    // The keyboard is back on the thumbnail, in the chat whose request is waiting.
+    const thumbnail = shown(main())[0];
+    expect(document.activeElement).toBe(thumbnail);
+    fireEvent.keyDown(thumbnail, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
+
+    // Anything else first, and the next Escape is meant.
+    fireEvent.keyDown(thumbnail, { key: "Shift" });
+    fireEvent.keyDown(thumbnail, { key: "Escape" });
+    expect(sent("respond_permission")).toMatchObject([{ slot: lead, requestId: "perm-lead" }]);
+  });
+
+  it("puts a picture pasted into a pane in that pane's box", async () => {
+    await opened();
+    const file = new File(["x"], "pasted.png", { type: "image/png" });
+    await act(async () => void fireEvent.paste(box(side()!), { clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => file }], files: [file], types: ["Files"], getData: () => "" } }));
+    await waitFor(() => expect(held(side()!)).toBe(1));
+    expect(held(main())).toBe(0);
+  });
+
   it("regenerates a thread's answer with its picture, in the thread", async () => {
     const { sent, drop, emit, own } = await opened();
     await drop(900, "thread.png");
