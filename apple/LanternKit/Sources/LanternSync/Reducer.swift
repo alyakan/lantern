@@ -149,6 +149,7 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         }
         var item = UserItem(id: cid.map { "local-\($0)" } ?? "u-\(e.at.map(String.init) ?? "")-\(e.text.prefix(40))", text: e.text, at: e.at, sentBy: e.sentBy)
         item.images = max(e.images ?? 0, 0)
+        item.record = e.record
         if let mine, case let .user(kept) = items[mine] {
             // An opening message keeps its id, so its row doesn't come in again; the pictures this phone sent are still where it kept them.
             if kept.opening { item.id = kept.id }

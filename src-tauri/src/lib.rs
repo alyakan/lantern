@@ -1094,6 +1094,24 @@ impl remote::gateway::Host for RemoteHost {
         })
     }
 
+    fn message_picture(&self, slot: String, record: String, index: usize) -> remote::gateway::BoxFut<Result<remote::protocol::RemoteImage, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let found = pictures_of(app, &slot, record).await?;
+            let picture = found.and_then(|all| all.into_iter().nth(index).flatten()).ok_or("That message has no such picture.")?;
+            // As small as a card's, for the link; the phone keeps a copy smaller still.
+            tauri::async_runtime::spawn_blocking(move || {
+                use base64::Engine;
+                let engine = base64::engine::general_purpose::STANDARD;
+                let bytes = engine.decode(&picture.data).map_err(|_| "That picture couldn't be read.".to_string())?;
+                let small = shape_images::for_phone(bytes)?;
+                Ok(remote::protocol::RemoteImage { media_type: "image/jpeg".into(), data: engine.encode(small.jpeg) })
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        })
+    }
+
     fn permission_image(&self, slot: &str, request_id: &str, index: usize) -> remote::gateway::BoxFut<Option<shape_images::Prepared>> {
         let app = self.app.clone();
         let (slot, request_id) = (slot.to_string(), request_id.to_string());
@@ -4305,13 +4323,20 @@ fn record_for(provider: Option<ProviderId>, pictured: bool, offered: Option<Stri
 /// The pictures of a message of chat `slot`, by the id its event carries, read from the transcript Claude Code keeps of
 /// that chat (see pictures.rs): Lantern keeps no copies. The window names no file.
 #[tauri::command]
-async fn message_pictures(app: AppHandle, state: State<'_, AppState>, slot: String, record: String) -> Result<Option<Vec<Option<remote::protocol::RemoteImage>>>, String> {
+async fn message_pictures(app: AppHandle, slot: String, record: String) -> Result<Option<Vec<Option<remote::protocol::RemoteImage>>>, String> {
+    pictures_of(app, &slot, record).await
+}
+
+/// The same for the window and a phone: only this chat's own transcripts are looked in.
+async fn pictures_of(app: AppHandle, slot: &str, record: String) -> Result<Option<Vec<Option<remote::protocol::RemoteImage>>>, String> {
     if !pictures::is_id(&record) {
         return Err("Not a message id.".into());
     }
-    let s = state.slots.get(&slot)?;
+    let state = app.state::<AppState>();
+    let s = state.slots.get(slot)?;
     let running = s.session.lock().await.as_ref().and_then(|claude| claude.session_id());
     // Finding the transcripts and reading them both touch the disk: off the thread that answers the window.
+    let (app, slot) = (app.clone(), slot.to_string());
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut files: Vec<std::path::PathBuf> = s.read_from.lock().unwrap().iter().cloned().collect();

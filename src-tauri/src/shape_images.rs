@@ -201,6 +201,21 @@ pub fn prepare(real: &Path, roots: &[PathBuf]) -> Result<Prepared, String> {
     if bytes.len() as u64 > SOURCE_MAX {
         return Err(format!("{name} is empty or bigger than {} MB.", SOURCE_MAX >> 20));
     }
+    shrink_bytes(bytes, name)
+}
+
+/// A sent message's picture as a phone is sent it: as it is when it is a small enough JPEG already, else shrunk.
+pub fn for_phone(bytes: Vec<u8>) -> Result<Prepared, String> {
+    if let Some((width, height)) = jpeg_size(&bytes) {
+        if width.max(height) <= LONG_SIDE_MAX && bytes.len() <= JPEG_MAX {
+            return Ok(Prepared { jpeg: bytes, width, height });
+        }
+    }
+    shrink_bytes(bytes, "That picture")
+}
+
+/// Shrinks a picture's bytes, checked first (a picture by its first bytes, a fair number of pixels by its header).
+fn shrink_bytes(bytes: Vec<u8>, name: impl std::fmt::Display) -> Result<Prepared, String> {
     if crate::remote::protocol::kind_of(&bytes[..bytes.len().min(16)]).is_none() {
         return Err(format!("{name} isn't a picture: only PNG, JPEG, GIF and WebP files are shown."));
     }
@@ -354,6 +369,18 @@ mod tests {
         let ok = Command::new("/usr/bin/sips").args(["-z", &h.to_string(), &w.to_string(), &small, "--out"]).arg(&out).output().unwrap().status.success();
         assert!(ok);
         out.display().to_string()
+    }
+
+    /// A picture that is small already goes as it is; a big one, or one that isn't a JPEG, is made a small JPEG.
+    #[test]
+    fn a_sent_messages_picture_is_shrunk_for_a_phone_only_when_it_needs_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = std::fs::read(sized(dir.path(), "big.png", 3000, 1500)).unwrap();
+        let shrunk = for_phone(big).unwrap();
+        assert!(shrunk.width == LONG_SIDE_MAX && shrunk.height < LONG_SIDE_MAX && shrunk.jpeg.len() <= JPEG_MAX);
+        assert!(shrunk.jpeg.starts_with(&[0xFF, 0xD8]));
+        assert_eq!(for_phone(shrunk.jpeg.clone()).unwrap().jpeg, shrunk.jpeg);
+        assert!(for_phone(b"not a picture".to_vec()).is_err());
     }
 
     fn crc32(bytes: &[u8]) -> u32 {

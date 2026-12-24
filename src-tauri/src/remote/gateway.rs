@@ -160,6 +160,11 @@ pub trait Host: Send + Sync + 'static {
     fn answer(&self, slot: &str, request_id: &str, allow: bool, message: Option<String>, updated_input: Option<serde_json::Value>, by: &str) -> BoxFut<Result<(), String>>;
     /// One picture (a JPEG) of a waiting Variations card, or none once the card is answered or withdrawn.
     fn permission_image(&self, slot: &str, request_id: &str, index: usize) -> BoxFut<Option<crate::shape_images::Prepared>>;
+    /// One picture of a sent message (`record`, the id its event carries), shrunk for a phone. The gateway has checked the chat
+    /// is one it has open and the id's shape; a path is never named.
+    fn message_picture(&self, _slot: String, _record: String, _index: usize) -> BoxFut<Result<protocol::RemoteImage, String>> {
+        Box::pin(async { Err("Open this chat on your Mac.".to_string()) })
+    }
     /// Turns a knob of the waiting Knobs card in the running app; what the app has now.
     fn tweak_set(&self, slot: &str, request_id: &str, id: &str, value: f64) -> BoxFut<Result<f64, String>>;
     /// Plays the waiting Knobs card's animation again.
@@ -1043,6 +1048,20 @@ impl Gateway {
 
     /// A project's release card (Request::Ship).
     /// What the app a waiting Knobs card holds looks like (Request::TweakPreview), for a phone that says it can show it.
+    /// Request::MessagePicture.
+    async fn message_picture(&self, slot: String, record: String, index: u32) -> Result<serde_json::Value, String> {
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+        if !crate::pictures::is_id(&record) {
+            return Err("That isn't a message.".into());
+        }
+        let index = index as usize;
+        if index >= crate::pictures::IN_ONE_RECORD {
+            return Err("That message has no such picture.".into());
+        }
+        let picture = self.host.message_picture(slot, record, index).await?;
+        serde_json::to_value(picture).map_err(|e| e.to_string())
+    }
+
     async fn tweak_preview(&self, shape: bool, video: bool, slot: String, request_id: String, replay: bool) -> Result<serde_json::Value, String> {
         self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
         if !shape {
@@ -1572,7 +1591,7 @@ impl<'a> Session<'a> {
                     let msg: ClientMessage = serde_json::from_slice(&plain).map_err(|e| e.to_string())?;
                     let ClientMessage::Request { id, request } = msg else { continue };
                     match request {
-                        Request::Suggest { .. } | Request::Cruise { .. } | Request::Insights { .. } | Request::ReviewDiff { .. } | Request::DeskRoute { .. } | Request::DeskTalk { .. } | Request::DeskReply { .. } | Request::WorkStep { .. } | Request::Pulls { .. } | Request::PullStep { .. } | Request::Dashboards { .. } | Request::Ship { .. } if slow.len() >= SLOW_AT_ONCE => {
+                        Request::Suggest { .. } | Request::Cruise { .. } | Request::Insights { .. } | Request::ReviewDiff { .. } | Request::DeskRoute { .. } | Request::DeskTalk { .. } | Request::DeskReply { .. } | Request::WorkStep { .. } | Request::Pulls { .. } | Request::PullStep { .. } | Request::Dashboards { .. } | Request::Ship { .. } | Request::MessagePicture { .. } if slow.len() >= SLOW_AT_ONCE => {
                             respond(link, channel, id, Err("That is one thing at a time: wait for the others to finish first.".into()))?;
                         }
                         Request::Suggest { refresh } => slow.push(Box::pin(async move { (id, gw.suggest(refresh).await) })),
@@ -1600,6 +1619,8 @@ impl<'a> Session<'a> {
                         Request::Pulls { slot, fresh } => slow.push(Box::pin(async move { (id, gw.pulls(slot, fresh).await) })),
                         Request::PullStep { slot, key } => slow.push(Box::pin(async move { (id, gw.pull_step(slot, key).await) })),
                         Request::Dashboards { slot } => slow.push(Box::pin(async move { (id, gw.dashboards(slot).await) })),
+                        // Read from a transcript and shrunk: beside the loop, so the chat's events keep coming.
+                        Request::MessagePicture { slot, record, index } => slow.push(Box::pin(async move { (id, gw.message_picture(slot, record, index).await) })),
                         // A release card reads git and GitHub, and a start takes a lock and reads them again: neither holds up the
                         // connection. A start or a stop is the person's own tap, so it is never refused for the others in flight.
                         Request::Ship { folder } => {
@@ -2255,6 +2276,8 @@ impl<'a> Session<'a> {
             Request::Pulls { slot, fresh } => self.gw.pulls(slot, fresh).await,
             Request::PullStep { slot, key } => self.gw.pull_step(slot, key).await,
             Request::Dashboards { slot } => self.gw.dashboards(slot).await,
+            // Answered beside the loop (see `run`); here for completeness.
+            Request::MessagePicture { slot, record, index } => self.gw.message_picture(slot, record, index).await,
             Request::DashboardTrust { slot, file, hash } => self.gw.dashboard_trust(slot, file, hash).await,
             // The first three are answered beside the loop (see run); here for the cases that reach this match.
             Request::Ship { folder } => self.gw.ship(self.ship, folder).await,
@@ -2430,6 +2453,11 @@ pub(crate) mod tests {
         pub pending: Mutex<Vec<Pending>>,
         /// The pictures of the waiting Variations card, by index.
         pub pictures: Mutex<Vec<crate::shape_images::Prepared>>,
+        /// The pictures of a sent message, by index, and what was asked for: ("slot record", index).
+        pub message_pictures: Mutex<Vec<protocol::RemoteImage>>,
+        pub message_picture_asks: Mutex<Vec<(String, usize)>>,
+        /// How long it takes to answer with one.
+        pub message_picture_delay: Mutex<Duration>,
         /// The knob turns and replays asked of the running app: ("id", value), and "replay" as ("", 0).
         pub knob_calls: Mutex<Vec<(String, f64)>>,
         /// The pictures that went with each message in `sent`.
@@ -2527,6 +2555,15 @@ pub(crate) mod tests {
         fn permission_image(&self, _: &str, _: &str, index: usize) -> BoxFut<Option<crate::shape_images::Prepared>> {
             let picture = self.pictures.lock().unwrap().get(index).cloned();
             Box::pin(async move { picture })
+        }
+        fn message_picture(&self, slot: String, record: String, index: usize) -> BoxFut<Result<protocol::RemoteImage, String>> {
+            self.message_picture_asks.lock().unwrap().push((format!("{slot} {record}"), index));
+            let picture = self.message_pictures.lock().unwrap().get(index).cloned();
+            let delay = *self.message_picture_delay.lock().unwrap();
+            Box::pin(async move {
+                tokio::time::sleep(delay).await;
+                picture.ok_or_else(|| "no such picture".to_string())
+            })
         }
         fn tweak_set(&self, _: &str, request_id: &str, id: &str, value: f64) -> BoxFut<Result<f64, String>> {
             let answer = if request_id == "k1" {
@@ -3440,6 +3477,40 @@ pub(crate) mod tests {
         // A picture that isn't there (the card was answered), and a chat that isn't open.
         assert!(new.ask(Request::PermissionImage { slot: "a".into(), request_id: "v1".into(), index: 1 }).await.1.unwrap().contains("closed"));
         assert!(new.ask(Request::PermissionImage { slot: "nope".into(), request_id: "v1".into(), index: 0 }).await.1.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_phone_asks_for_a_messages_picture_only_in_a_chat_it_can_read_and_only_by_a_plain_id() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        *r.host.message_pictures.lock().unwrap() = vec![protocol::RemoteImage { media_type: "image/jpeg".into(), data: "/9j/".into() }];
+        let mut phone = paired_saying(&r, &[]).await;
+        let id = "0b1c2d3e-0000-4000-8000-000000000001";
+        let ask = |slot: &str, record: &str, index| Request::MessagePicture { slot: slot.into(), record: record.into(), index };
+        let (ok, err, _) = phone.ask(ask("a", id, 0)).await;
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(serde_json::from_value::<protocol::RemoteImage>(ok.unwrap()).unwrap().data, "/9j/");
+        // A chat that isn't open, an id that isn't one (never a path), and an index no message has.
+        assert!(phone.ask(ask("nope", id, 0)).await.1.is_some());
+        for bad in ["", "../../etc/passwd", "0b1c2d3e", "0b1c2d3e-0000-4000-8000-00000000000/"] {
+            assert!(phone.ask(ask("a", bad, 0)).await.1.is_some(), "{bad:?}");
+        }
+        assert!(phone.ask(ask("a", id, 1000)).await.1.is_some());
+        assert!(phone.ask(ask("a", id, 1)).await.1.is_some());
+        assert_eq!(*r.host.message_picture_asks.lock().unwrap(), vec![(format!("a {id}"), 0), (format!("a {id}"), 1)]);
+    }
+
+    #[tokio::test]
+    async fn a_picture_being_read_and_shrunk_doesnt_hold_the_connection_up() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        *r.host.message_picture_delay.lock().unwrap() = Duration::from_millis(400);
+        let (_, mut p) = paired(&r).await;
+        let ask = Request::MessagePicture { slot: "a".into(), record: "0b1c2d3e-0000-4000-8000-000000000001".into(), index: 0 };
+        p.send(&ClientMessage::Request { id: 1, request: ask });
+        let started = std::time::Instant::now();
+        assert!(p.ask(Request::ListWaiting).await.1.is_none());
+        assert!(started.elapsed() < Duration::from_millis(300), "answered beside the picture");
     }
 
     #[tokio::test]
@@ -5268,7 +5339,7 @@ pub(crate) mod tests {
     }
 
     fn said(text: &str, at: Option<u64>) -> RemoteEvent {
-        RemoteEvent::UserText { text: text.into(), at, sent_by: None, images: None }
+        RemoteEvent::UserText { text: text.into(), at, sent_by: None, images: None, record: None }
     }
 
     #[test]

@@ -622,6 +622,7 @@ struct ChatScreen: View {
         a.changes = { openChanges() }
         if let startNew { a.newChat = { startNew(model.sync.state.chats.first { $0.slot == slot }?.project) } }
         a.retry = { id in Task { await model.sync.retry(slot, itemId: id) } }
+        a.photos = { id in Task { await model.sync.loadPictures(slot, itemId: id) } }
         a.shell.stop = { id in Task { do { try await model.sync.shellStop(slot, id: id) } catch { problem = error.localizedDescription } } }
         a.shell.input = { id, text in Task { do { try await model.sync.shellInput(slot, id: id, text) } catch { problem = error.localizedDescription } } }
         // Read and sent by the person, never for them: the output is whatever the command printed, secrets included.

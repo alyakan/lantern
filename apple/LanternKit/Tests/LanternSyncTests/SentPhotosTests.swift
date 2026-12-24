@@ -3,13 +3,13 @@ import LanternSync
 import Testing
 
 /// A message as the chat's saved history tells of it: no sender.
-private func replayed(_ text: String, at: Int, images: Int = 1) -> RemoteEvent {
-    .userText(.init(at: at, images: images, sentBy: nil, text: text))
+private func replayed(_ text: String, at: Int, images: Int = 1, record: String? = nil) -> RemoteEvent {
+    .userText(.init(at: at, images: images, record: record, sentBy: nil, text: text))
 }
 
 /// A message as the Mac tells of it when it takes it.
-private func told(_ text: String, at: Int, by: String, images: Int = 1) -> RemoteEvent {
-    .userText(.init(at: at, images: images, sentBy: by, text: text))
+private func told(_ text: String, at: Int, by: String, images: Int = 1, record: String? = nil) -> RemoteEvent {
+    .userText(.init(at: at, images: images, record: record, sentBy: by, text: text))
 }
 
 private func view(_ events: [RemoteEvent], hidden: Int = 0, done: Bool = true) -> ChatView {
@@ -85,6 +85,26 @@ struct SentPhotosTests {
         #expect(shown([sure, kept("m-2", sentAt: 5000, at: nil, tookAt: 9000)], later) == [["kept:m-1.jpg"]])
         // Taken by the Mac only long after it was written (it waited for the Mac): it can be anything dated until then.
         #expect(shown([sure, kept("m-2", sentAt: 5000, at: nil, tookAt: 1_000_400)], later) == [[]])
+    }
+
+    /// The Mac's own name for a message with pictures says whose they are, whatever its words and date say.
+    @Test func goBackByTheMacsNameForTheMessage() {
+        var records = [kept()]
+        var chat = view([told("look", at: 7000, by: "phone:m-1", record: "r1")])
+        place(&records, &chat)
+        #expect(records[0].record == "r1")
+        #expect(shown(records, [replayed("something else", at: 999_000, record: "r1")]) == [["kept:m-1.jpg"]])
+        // And only that one.
+        #expect(shown(records, [replayed("look", at: 7000, record: "r2")]) == [[]])
+    }
+
+    /// Pictures fetched from the Mac are known by its name alone, and hold nothing else back.
+    @Test func fetchedPicturesNeverStandInTheWayOfSentOnes() {
+        var fetched = kept("record:r9", sentAt: 5200, at: nil)
+        fetched.record = "r9"
+        #expect(shown([kept(), fetched], [replayed("look", at: 5500)]) == [["kept:m-1.jpg"]])
+        #expect(shown([fetched], [replayed("look", at: 5500)]) == [[]])
+        #expect(shown([fetched], [replayed("look", at: 5500, record: "r9")]) == [["kept:record:r9.jpg"]])
     }
 
     @Test func stayInTheirOwnChat() {

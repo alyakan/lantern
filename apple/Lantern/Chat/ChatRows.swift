@@ -15,6 +15,8 @@ struct ChatActions {
     /// Opens the changes of these files.
     var files: ([String]) -> Void = { _ in }
     var retry: (String) -> Void = { _ in }
+    /// Asks the Mac for the photos of a message that has none here.
+    var photos: (String) -> Void = { _ in }
     var retryTurn: (() -> Void)?
     /// Opens a prompt whole, to read all of it before deciding.
     var decide: (String) -> Void = { _ in }
@@ -57,7 +59,7 @@ struct TimelineRowView: View {
     var body: some View {
         switch row {
         case let .user(item, showTime):
-            UserBubble(item: item, showTime: showTime, now: now, flying: flying, retry: actions.retry)
+            UserBubble(item: item, showTime: showTime, now: now, flying: flying, photos: actions.photos, retry: actions.retry)
         case let .assistant(item, _):
             // A reply that finishes becomes (same id) a summary, a page or a deck: what it was and what it is must not cross-fade
             // while the row's size changes (the words would show twice, a step apart), so each just is there.
@@ -107,6 +109,7 @@ struct UserBubble: View {
     let showTime: Bool
     let now: Int
     var flying = false
+    var photos: (String) -> Void = { _ in }
     let retry: (String) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
@@ -175,6 +178,7 @@ struct UserBubble: View {
                 Label(item.images == 1 ? "1 photo" : "\(item.images) photos", systemImage: "photo")
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)
+                    .task(id: item.record) { if item.record != nil { photos(item.id) } }
             }
         }
         .padding(.top, 8)

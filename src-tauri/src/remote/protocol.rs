@@ -15,7 +15,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP, MESSAGE_PICTURES];
+
+/// A phone may ask for the pictures of a sent message (Request::MessagePicture), by the `record` its UserText carries.
+pub const MESSAGE_PICTURES: &str = "messagepictures";
 
 /// A phone's messages go in a line of their own on the Mac (gateway::send_line): one sent while the link drops still goes, and
 /// sent again it waits for the first and is told how that went. A phone may send again what was lost with the link.
@@ -271,10 +274,14 @@ pub enum RemoteEvent {
         #[ts(type = "number | null")]
         at: Option<u64>,
         sent_by: Option<String>,
-        /// How many pictures went with it, when any did: only the count is ever sent, never the pictures.
+        /// How many pictures went with it, when any did: only the count goes with the message.
         #[serde(default)]
         #[ts(optional)]
         images: Option<u32>,
+        /// The Mac's name for a message with pictures, to ask for them by (Request::MessagePicture).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        record: Option<String>,
     },
     /// Claude is thinking (the main thread; a subagent's thinking isn't sent).
     Thinking,
@@ -393,7 +400,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
     Some(match event {
         // A post-hook is Lantern's own message (see hooks.rs): the phone is not shown it as the user's, only told that what follows is the hook's.
         U::UserText { text, .. } if crate::hooks::post_text(text).is_some() => R::HookTurn { text: crate::hooks::post_text(text).unwrap_or_default().to_string() },
-        U::UserText { text, at, sent_by, images, record: _ } => R::UserText { text: super::hub::without_notes(text).to_string(), at: *at, sent_by: sent_by.clone(), images: (*images > 0).then_some(*images) },
+        U::UserText { text, at, sent_by, images, record } => R::UserText { text: super::hub::without_notes(text).to_string(), at: *at, sent_by: sent_by.clone(), images: (*images > 0).then_some(*images), record: record.clone().filter(|_| *images > 0) },
         U::Thinking { parent: None } => R::Thinking,
         U::TextDelta { parent: None, block_id, text } => R::TextDelta { block_id: block_id.clone(), text: text.clone() },
         U::AssistantText { parent: None, block_id, text } => R::AssistantText { block_id: block_id.clone(), text: text.clone() },
@@ -1789,6 +1796,9 @@ pub enum Request {
     Wake { slot: String },
     /// One picture of a waiting Variations card (`index`, from 0), as a RemoteImage (a JPEG at most 1568 px). Only with "shapeitlive".
     PermissionImage { slot: String, request_id: String, index: u32 },
+    /// One picture of a sent message (`record`: its UserText's; `index`, from 0), as a RemoteImage (a JPEG at most 1568 px).
+    /// Only the pictures in the chat's own transcript; never a path. Only with "messagepictures".
+    MessagePicture { slot: String, record: String, index: u32 },
     /// Turns one knob of a waiting Knobs card in the running app, and answers with a `RemoteKnobValue` (what the app has now: it
     /// clamps to its own range). Only with "shapeitlive".
     TweakSet { slot: String, request_id: String, id: String, value: f64 },
@@ -2406,6 +2416,18 @@ mod tests {
     }
 
     #[test]
+    fn a_messages_picture_is_asked_by_its_id_and_the_id_goes_only_with_pictures() {
+        let id = "0b1c2d3e-0000-4000-8000-000000000001";
+        let asked = format!(r#"{{"op":"message_picture","slot":"a","record":"{id}","index":1}}"#);
+        let ask: Request = serde_json::from_str(&asked).unwrap();
+        assert_eq!(ask, Request::MessagePicture { slot: "a".into(), record: id.into(), index: 1 });
+        assert!(FEATURES.contains(&"messagepictures") && FEATURES.contains(&MESSAGE_PICTURES));
+        let sent = |images| UiEvent::UserText { text: "x".into(), at: None, sent_by: None, images, record: Some(id.into()) };
+        assert!(matches!(to_remote(&sent(2)), Some(RemoteEvent::UserText { record: Some(r), .. }) if r == id));
+        assert!(matches!(to_remote(&sent(0)), Some(RemoteEvent::UserText { record: None, .. })));
+    }
+
+    #[test]
     fn a_picture_of_a_card_is_a_request_only_a_mac_that_lists_shapeitlive_takes() {
         let ask: Request = serde_json::from_str(r#"{"op":"permission_image","slot":"a","request_id":"v1","index":2}"#).unwrap();
         assert_eq!(ask, Request::PermissionImage { slot: "a".into(), request_id: "v1".into(), index: 2 });
@@ -2597,7 +2619,7 @@ mod tests {
     #[test]
     fn a_message_reaches_the_phone_without_lanterns_notes() {
         let sent = UiEvent::UserText { text: "[Lantern: this chat switched to Debug. The user picked it.]\n\nit crashes".into(), at: Some(3), sent_by: Some("desktop".into()), images: 0, record: None };
-        assert_eq!(to_remote(&sent), Some(RemoteEvent::UserText { text: "it crashes".into(), at: Some(3), sent_by: Some("desktop".into()), images: None }));
+        assert_eq!(to_remote(&sent), Some(RemoteEvent::UserText { text: "it crashes".into(), at: Some(3), sent_by: Some("desktop".into()), images: None, record: None }));
     }
 
     #[test]

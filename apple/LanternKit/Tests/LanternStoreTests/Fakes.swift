@@ -70,9 +70,9 @@ final class Rig {
     var frames: [() -> Void] = []
     var sync: Sync!
 
-    init(now: Int = 100, id: String = "m-1", outbox: (any OutboxStore)? = nil, pictures: (any PhotoStore)? = nil) {
+    init(now: Int = 100, id: String = "m-1", outbox: (any OutboxStore)? = nil, pictures: (any PhotoStore)? = nil, retryAfter: Duration = Sync.retryAfter) {
         sync = Sync(schedule: { [weak self] fn in self?.frames.append(fn) }, now: { now }, newId: { id }, outbox: outbox ?? NoOutbox(),
-                    pictures: pictures ?? NoPhotos())
+                    pictures: pictures ?? NoPhotos(), retryAfter: retryAfter)
     }
 
     func frame() {

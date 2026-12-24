@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import LanternLink
 import LanternProtocol
 import LanternStore
 import LanternSync
@@ -235,6 +236,124 @@ struct KeptPhotosTests {
         #expect(await FilePhotoStore(folder: folder).load() == [])
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try JSONEncoder().encode([record("m-1", sentAt: 1, files: ["../sent.json"])]).write(to: folder.appendingPathComponent("sent.json"))
+        #expect(await FilePhotoStore(folder: folder).load() == [])
+    }
+}
+
+/// A phone whose chat came from its history: one message with two pictures, named by the Mac, none of them here.
+@MainActor
+private struct Reader {
+    let r: Rig
+    let mac: FakeSession
+
+    static let id = "0b1c2d3e-0000-4000-8000-000000000001"
+
+    init(_ folder: URL, features: [String] = ["messagepictures"]) async {
+        r = Rig(pictures: FilePhotoStore(folder: folder), retryAfter: .milliseconds(5))
+        await r.sync.restoreHeld()
+        mac = FakeSession(epoch: 1, answers: ["message_picture": json(#"{"media_type":"image/jpeg","data":"\#(jpeg(40).base64EncodedString())"}"#)], features: features)
+        r.sync.onSession(mac)
+        r.sync.apply(.pushed(.chats(.init(chats: [chat("a", session: "s1")]))))
+        r.sync.apply(.pushed(.reset(.init(done: true, events: [.userText(.init(at: 5600, images: 2, record: Self.id, sentBy: nil, text: "look"))], hidden: 0, page: 0, seq: 1, slot: "a"))))
+        r.sync.flush()
+        await settle()
+        r.sync.flush()
+    }
+
+    func load() async {
+        guard let item = user(r.items().first) else { return }
+        await r.sync.loadPictures("a", itemId: item.id)
+        await r.sync.picturesKept()
+        r.sync.flush()
+    }
+
+    var thumbs: [String] { user(r.items().first)?.thumbs ?? [] }
+    var asks: [Request] { mac.ops("message_picture") }
+}
+
+@MainActor
+@Suite("Pictures asked of the Mac")
+struct FetchedPhotosTests {
+    @Test func areAskedForOneByOneOnceAndKept() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        await phone.load()
+        #expect(phone.asks == [.messagePicture(.init(index: 0, record: Reader.id, slot: "a")), .messagePicture(.init(index: 1, record: Reader.id, slot: "a"))])
+        #expect(phone.thumbs.count == 2 && phone.thumbs.allSatisfy(exists), "\(phone.thumbs)")
+        await phone.load()
+        #expect(phone.asks.count == 2)
+        // The next time the app runs, they are here already.
+        let again = await Reader(folder)
+        #expect(again.thumbs.count == 2 && again.asks.isEmpty, "\(again.thumbs)")
+    }
+
+    @Test func areNotAskedOfAMacThatDoesntSayItHasThem() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder, features: ["images"])
+        await phone.load()
+        #expect(phone.asks.isEmpty && phone.thumbs.isEmpty)
+    }
+
+    /// The chat's turn ended (by then the Mac has written the message down).
+    private func turnEnds(_ phone: Reader) async {
+        phone.r.sync.onPushed(.event(.init(event: .turnDone(.init(contextWindow: nil, durationMs: 1, isError: false, result: nil)), seq: 2, slot: "a")))
+        await settle()
+        await phone.r.sync.picturesAsked()
+        phone.r.sync.flush()
+    }
+
+    private let gone = LinkError.mac("Those pictures aren't in this chat's transcript.")
+
+    /// Some of them alone would read as all there were: the count stays. They are asked for once more shortly, then again when the
+    /// chat's turn ends.
+    @Test func areAllOrNoneAndAskedAgainWhenTheTurnEnds() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.mac.fail["message_picture"] = gone
+        await phone.load()
+        #expect(phone.thumbs.isEmpty && user(phone.r.items().first)?.images == 2 && phone.asks.count == 2)
+        await phone.load()
+        #expect(phone.asks.count == 2)
+        phone.mac.fail = [:]
+        await turnEnds(phone)
+        #expect(phone.thumbs.count == 2 && phone.asks.count == 4, "\(phone.thumbs) \(phone.asks.count)")
+    }
+
+    /// The Mac hasn't written it down yet, or is busy with other things: asked again shortly.
+    @Test func comeAfterAFailureThatPasses() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.mac.failOnce["message_picture"] = gone
+        await phone.load()
+        #expect(phone.thumbs.count == 2 && phone.asks.count == 3)
+    }
+
+    @Test func areAskedAgainOnTheNextConnection() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.mac.fail["message_picture"] = gone
+        await phone.load()
+        phone.mac.fail = [:]
+        phone.r.sync.onSession(phone.mac)
+        await settle()
+        await phone.r.sync.picturesAsked()
+        phone.r.sync.flush()
+        #expect(phone.thumbs.count == 2 && phone.asks.count == 4)
+    }
+
+    /// Bytes that don't read as a picture would be a blank square: the count stays.
+    @Test func thatArentPicturesLeaveTheCount() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.mac.answers["message_picture"] = json(#"{"media_type":"image/jpeg","data":"bm90IGEgcGljdHVyZQ=="}"#)
+        await phone.load()
+        #expect(phone.thumbs.isEmpty && user(phone.r.items().first)?.images == 2)
         #expect(await FilePhotoStore(folder: folder).load() == [])
     }
 }

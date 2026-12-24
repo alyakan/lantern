@@ -18,7 +18,7 @@ pub const SHOWN_BYTES_MAX: usize = 5 << 20;
 pub const SHOWN_PIXELS_MAX: u64 = 40_000_000;
 
 /// The most pictures looked at in one record: claude joins messages that waited out a turn into one.
-const IN_ONE_RECORD: usize = 4 * IMAGES_MAX;
+pub const IN_ONE_RECORD: usize = 4 * IMAGES_MAX;
 
 /// A new message id, as Claude Code writes them (a random UUID).
 pub fn new_id() -> String {

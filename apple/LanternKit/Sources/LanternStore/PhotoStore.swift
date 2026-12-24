@@ -63,7 +63,14 @@ public actor FilePhotoStore: PhotoStore {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             leaveOutOfBackups(folder)
-            for (name, picture) in zip(record.files, pictures) { try write(Self.small(picture), to: name) }
+            for (name, picture) in zip(record.files, pictures) {
+                // Bytes that don't read as a picture would show as a blank square.
+                guard let copy = Self.small(picture) else {
+                    remove(record.files)
+                    return nil
+                }
+                try write(copy, to: name)
+            }
         } catch {
             remove(record.files)
             return nil
@@ -181,15 +188,15 @@ public actor FilePhotoStore: PhotoStore {
         names.reduce(0) { $0 + ((try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent($1).path)[.size] as? Int) ?? 0) }
     }
 
-    /// A smaller copy, with nothing the camera wrote beside the picture; the bytes as they are when they don't read as one.
-    private nonisolated static func small(_ data: Data) -> Data {
+    /// A smaller copy, with nothing the camera wrote beside the picture; nil when the bytes don't read as one.
+    private nonisolated static func small(_ data: Data) -> Data? {
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: longEdge] as CFDictionary
         let out = NSMutableData()
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options),
-              let destination = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return data }
+              let destination = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? out as Data : data
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
     }
 }
