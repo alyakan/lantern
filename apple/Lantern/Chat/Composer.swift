@@ -240,12 +240,11 @@ struct Composer: View {
 
     private func toggleList(_ kind: ListKind) {
         dictation.cancel()
-        // A box never tapped has no cursor: the line meant is the last.
         let view = textView
         let was = view?.text ?? text
-        let at = view.flatMap { characterRange($0.selectedRange, in: was) } ?? (was.count, was.count)
+        guard let edit = listMenuEdit(text: was, selection: view?.selectedRange, kind: kind, composing: composing) else { return }
         focused = true
-        apply(listToggle(text: was, from: at.0, to: at.1, kind: kind), from: was)
+        apply(edit, from: was)
     }
 
     /// Return, before the field acts on it: on a list line the next item starts (or an empty one ends the list) inside the

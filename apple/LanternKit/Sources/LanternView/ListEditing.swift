@@ -301,6 +301,14 @@ public func listTyping(old: String, new: String, caret: Int?) -> ListEdit? {
     return ListEdit(text: text, from: at, to: at, announce: announce)
 }
 
+/// The "+" menu's choice on what the message box holds: the selection's lines, or the last one where there is no cursor
+/// (a box never tapped). Nil while a keyboard is still composing, as typing and Return leave the text alone then too.
+public func listMenuEdit(text: String, selection: NSRange?, kind: ListKind, composing: Bool) -> ListEdit? {
+    guard !composing else { return nil }
+    let at = selection.flatMap { characterRange($0, in: text) } ?? (text.count, text.count)
+    return listToggle(text: text, from: at.0, to: at.1, kind: kind)
+}
+
 /// The "+" menu's Bulleted list and Numbered list, on every line the selection touches. The same choice on lines that all
 /// have it takes the markers off; the other one switches them.
 public func listToggle(text: String, from: Int, to: Int, kind: ListKind) -> ListEdit {

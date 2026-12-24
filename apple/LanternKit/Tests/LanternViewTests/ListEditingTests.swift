@@ -223,6 +223,22 @@ private func toggle(_ kind: ListKind, _ before: String) -> (String, ListAnnounce
     }
 }
 
+/// The "+" menu's two lists, asked for with whatever the field holds at that moment.
+@Suite struct ListMenu {
+    @Test func aKeyboardStillComposingIsLeftAlone() {
+        // Japanese or Chinese letters not yet made into words: rewriting the text now would break them.
+        #expect(listMenuEdit(text: "にほn", selection: NSRange(location: 3, length: 0), kind: .bullet, composing: true) == nil)
+        #expect(listMenuEdit(text: "a", selection: nil, kind: .number, composing: true) == nil)
+    }
+
+    @Test func itTakesTheSelectedLineAndWithNoCursorTheLastOne() {
+        #expect(listMenuEdit(text: "a\nb", selection: NSRange(location: 1, length: 0), kind: .bullet, composing: false)?.text == box("• a\nb"))
+        #expect(listMenuEdit(text: "a\nb", selection: nil, kind: .bullet, composing: false)?.text == box("a\n• b"))
+        // A cursor left from a longer text is no place in this one.
+        #expect(listMenuEdit(text: "a\nb", selection: NSRange(location: 9, length: 0), kind: .bullet, composing: false)?.text == box("a\n• b"))
+    }
+}
+
 @Suite struct ListBackspacing {
     @Test func afterAMarkerRemovesTheMarkerNotTheLine() {
         #expect(backspace("a\n• |milk") == ("a\n|milk", .ended))
