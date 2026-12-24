@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import type { RestoreResult } from "../api";
 import { ArchitecturePane } from "../lib/architecturePane";
 import { FileLinksProvider } from "../lib/fileLinks";
-import { focusPane, PaneContext, useSidePaneUp } from "../lib/pane";
+import { focusPane, leftByEscape, PaneContext, useSidePaneUp } from "../lib/pane";
 import { steers } from "../lib/midTurn";
 import { useDismiss } from "../lib/useDismiss";
 import { still } from "../lib/still";
@@ -140,12 +140,13 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLTextAreaElement;
     // With its story open, Escape is the story's.
-    if (about || e.key !== "Escape" || e.defaultPrevented) return;
+    if (about || e.key !== "Escape" || e.repeat || e.defaultPrevented) return;
     const emptyBox = t.tagName === "TEXTAREA" && !!t.closest(".composer-box") && t.value === "";
     // Not from a field, nor with something open over the card: that Escape is theirs.
     const request = !!t.closest(".question-dock-wrap") && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"], .always-menu');
     if (!emptyBox && !request) return;
     e.preventDefault();
+    leftByEscape();
     onBack();
   };
 

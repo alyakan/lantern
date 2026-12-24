@@ -208,6 +208,59 @@ describe("a thread open beside its chat", () => {
     expect(sent("respond_permission")).toEqual([]);
   });
 
+  it("never denies the chat's request with what is left of an Escape that took the keys there", async () => {
+    const { sent, slotOf, emit } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const lead = slotOf("c0ffee");
+    const later = () => act(() => new Promise((r) => setTimeout(r, 60)));
+    await emit(lead, request("perm-lead", "npm run lint"));
+    await within(main()).findByRole("button", { name: "Allow" });
+    const denied = () => sent("respond_permission").map((a) => [a.slot, a.requestId, a.allow]);
+    const escape = (repeat = false) => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape", repeat });
+
+    // Held down in the thread's box: the first goes back, the repeats land in the chat.
+    act(() => box(side()!).focus());
+    escape();
+    await waitFor(() => expect(side()).toBeNull());
+    await later();
+    escape(true);
+    escape(true);
+    // Pressed again, straight after.
+    escape();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await later();
+    expect(denied()).toEqual([]);
+    expect(within(main()).getByRole("button", { name: "Allow" })).toBeInTheDocument();
+
+    // A held key alone never denies, even once the user is back at work here.
+    fireEvent.pointerDown(main());
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    escape(true);
+    expect(denied()).toEqual([]);
+    // Used on purpose, it does.
+    escape();
+    await waitFor(() => expect(denied()).toEqual([[lead, "perm-lead", false]]));
+  });
+
+  it("lets Escape deny in the chat again after any other key", async () => {
+    const { sent, slotOf, emit } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const lead = slotOf("c0ffee");
+    await emit(lead, request("perm-lead", "npm run lint"));
+    await within(main()).findByRole("button", { name: "Allow" });
+    act(() => box(side()!).focus());
+    fireEvent.keyDown(box(side()!), { key: "Escape" });
+    await waitFor(() => expect(side()).toBeNull());
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(sent("respond_permission")).toEqual([]);
+    fireEvent.keyDown(document.body, { key: "Shift" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(sent("respond_permission").map((a) => [a.requestId, a.allow])).toEqual([["perm-lead", false]]));
+  });
+
   it("is never on both sides: switching to the thread itself leaves only the chat", async () => {
     const { slotOf } = await launch();
     await openThread();

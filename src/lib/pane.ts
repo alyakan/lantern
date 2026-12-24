@@ -26,7 +26,18 @@ if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", note, true);
   window.addEventListener("focusin", note, true);
   window.addEventListener("focusout", () => setTimeout(mark), true);
+  // Anything else done since Escape left a thread: the next Escape is meant.
+  window.addEventListener("pointerdown", () => (escaped = false), true);
+  window.addEventListener("keydown", (e) => e.key !== "Escape" && (escaped = false), true);
 }
+
+// Escape took the keys out of a thread. A second press may already be on its way, and it is no answer to what the chat
+// they land in is asking.
+let escaped = false;
+export const leftByEscape = () => {
+  escaped = true;
+};
+export const stillLeaving = () => escaped;
 
 /**
  * The keys go to that pane: its box, or the request standing where the box was. The request itself takes them, never one of
