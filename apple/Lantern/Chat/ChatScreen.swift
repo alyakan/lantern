@@ -458,13 +458,10 @@ struct ChatScreen: View {
         .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
         .followsFoot($position, tracker: foot, plan: plan)
         .flightWatch(flights, plan: plan, rows: rows)
-        // A system bar, so the words passing under the box and under what is over it are softly blurred, as under iOS's own bars.
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
-        .safeAreaBar(edge: .bottom, spacing: 0) {
-            // The bar takes the side panel's width change at once: animated, iOS leaves the checklist line drawn where it started,
-            // behind the box.
+        // Never `safeAreaBar` here (see BarBackdrop).
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             overTheBox()
-                .transaction(value: panel != nil) { $0.animation = nil }
+                .background { BarBackdrop() }
                 .measuring(foot)
         }
         // The room the chat has, measured outside the inset (so the dock's own height never shrinks it): a docked card may take
