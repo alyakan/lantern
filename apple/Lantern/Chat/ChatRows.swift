@@ -22,6 +22,27 @@ struct ChatActions {
     var deck: (DeckRow) -> Void = { _ in }
     /// A command run from the terminal: stop it, answer what it asks, or put what it printed in the box for Claude.
     var shell = ShellActions()
+    /// Opens this chat's Changes, and New chat in its project: what a page's buttons that send nothing do (nil: there is no
+    /// way there from this screen).
+    var changes: (() -> Void)?
+    var newChat: (() -> Void)?
+
+    /// A page's buttons that have somewhere to go from here: one that opens what this screen can't is left out.
+    func offered(_ actions: [PageAction]) -> [PageAction] {
+        actions.filter { action in action.go.map { opening($0) != nil } ?? true }
+    }
+
+    func press(_ action: PageAction) {
+        if let reply = action.reply { send(reply) }
+        if let go = action.go { opening(go)?() }
+    }
+
+    private func opening(_ go: PageGo) -> (() -> Void)? {
+        switch go {
+        case .changes: changes
+        case .new: newChat
+        }
+    }
 }
 
 /// One row of the chat.
@@ -43,7 +64,7 @@ struct TimelineRowView: View {
             MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
                 .transition(.identity)
         case let .page(page):
-            PageCard(row: page, send: actions.send)
+            PageCard(row: page, chat: actions)
                 .transition(.identity)
         case let .deck(deck):
             DeckCardRow(row: deck) { actions.deck(deck) }
@@ -388,7 +409,7 @@ struct ResultPills: View {
 /// A page from a chat before Cards (Step by step): its kicker, its title, what it says, and its buttons while it is the live one.
 private struct PageCard: View {
     let row: PageRow
-    let send: (String) -> Void
+    let chat: ChatActions
     @Environment(\.theme) private var theme
     /// How tall the buttons are once drawn, so they can close to nothing from that height.
     @State private var actionsHeight: CGFloat?
@@ -398,6 +419,7 @@ private struct PageCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceSetting
 
     var body: some View {
+        let buttons = chat.offered(row.page.actions)
         // Spaced by hand (a stack's own spacing stays between a view that has closed to nothing and what is above it), so the gap above
         // the buttons can close with them.
         VStack(alignment: .leading, spacing: 0) {
@@ -416,22 +438,8 @@ private struct PageCard: View {
             // The buttons leave with their card's height, in the same animation that resizes the card, and never drawn outside it:
             // they are clipped to a frame that shrinks to nothing (the gap above them inside it), rather than faded where they were
             // while the card around them closes.
-            if !row.page.actions.isEmpty, row.live || actionsHeight != nil {
-                HStack(spacing: 10) {
-                    ForEach(row.page.actions, id: \.label) { action in
-                        Button(action.label) {
-                            if let reply = action.reply { send(reply) }
-                        }
-                        .buttonStyle(.plain)
-                        .font(.lantern(.callout).weight(.semibold))
-                        .foregroundStyle(action.primary ? theme.onAccent : theme.ink)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                        .background(action.primary ? theme.accent : theme.raised, in: Capsule())
-                        .disabled(action.reply == nil && action.go == nil)
-                    }
-                }
+            if !buttons.isEmpty, row.live || actionsHeight != nil {
+                PageButtons(actions: buttons) { chat.press($0) }
                 .padding(.top, 14)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if row.live, $0 > 0 { actionsHeight = $0 } }
                 // The buttons are gone before the card has closed much: a quick fade of their own, so no half-drawn button shows at

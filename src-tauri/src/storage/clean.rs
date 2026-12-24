@@ -1,5 +1,6 @@
-//! Deleting. The only way anything is removed, and only the Storage tab's Delete reaches it, with an id from this app's own
-//! last scan: no path from the webview or from Claude is ever used. Each item is checked again here, at the moment of the
+//! Deleting. Only the Storage tab's Delete reaches it, with an id from this app's own last scan: no path from the webview or
+//! from Claude is ever used. (The build output of a thread that sleeps is cleared without a click, by threads.rs, which
+//! finds it itself and sends each folder through the same `guard`.) Each item is checked again here, at the moment of the
 //! delete, whatever the scan said: it may have changed, or been swapped for a link, since.
 
 use super::scan::{self, Env};
@@ -87,7 +88,7 @@ fn shape_ok(home: &Path, kind: Kind, canon: &Path) -> bool {
 
 /// The real path of `path` if it is safe to remove: a real folder or file (not a link, nor reached through one) strictly
 /// inside the home folder, outside what is protected, and of the shape its kind has.
-fn guard(env: &Env, kind: Kind, path: &Path) -> Result<PathBuf, String> {
+pub(super) fn guard(env: &Env, kind: Kind, path: &Path) -> Result<PathBuf, String> {
     let home = std::fs::canonicalize(&env.home).map_err(|e| e.to_string())?;
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if meta.file_type().is_symlink() {

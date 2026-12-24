@@ -261,7 +261,7 @@ struct ChatsView: View {
         } else if let open {
             // A thread opens on top of the chat that started it, so Back goes to that chat.
             let stack = threadStack(open: open, chats: model.sync.state.chats)
-            ChatStack(root: stack.root ?? open, threads: stack.threads) { self.open = $0 }
+            ChatStack(root: stack.root ?? open, threads: stack.threads, startNew: { newChat = NewChatDraft(project: $0) }) { self.open = $0 }
                 .id(open)
                 // On a phone a chat has the whole screen; its box sits where the tab bar was.
                 .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
@@ -316,7 +316,7 @@ extension ChatsView {
         let chats = model.sync.state.chats
         let target = open.flatMap { slot in chats.contains { $0.slot == slot && ($0.project ?? "") == project } ? slot : nil } ?? coordinator
         let stack = threadStack(open: target, chats: chats)
-        return ChatStack(root: stack.root ?? target, threads: stack.threads) { self.open = $0 }
+        return ChatStack(root: stack.root ?? target, threads: stack.threads, startNew: { newChat = NewChatDraft(project: $0) }) { self.open = $0 }
             .id(target)
             .toolbar(.hidden, for: .tabBar)
     }

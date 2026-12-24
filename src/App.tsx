@@ -143,9 +143,10 @@ import { ThreadsBar } from "./components/ThreadsBar";
 import { ThreadHeader } from "./components/ThreadHeader";
 import { useThreadShortcuts } from "./lib/useThreadShortcuts";
 import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
+import { openFolders, useThreadSpace } from "./lib/threadSpace";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
-import { hasThreads, parentOf, parkedToSeed, threadsOf } from "./lib/threads";
+import { hasThreads, parentOf, parkedToSeed, restKey, threadsOf } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowKey, windowOf, withEndpointWindows } from "./lib/contextShare";
@@ -2930,6 +2931,8 @@ export default function App() {
       setReviewCollapsed(false);
     },
     removeWorktree: (worker: string) => api.discardWorktree(worker, false).catch((e) => Promise.reject(errText(e))),
+    // As closing one: the backend has told the main agent, and the chat goes from the app now.
+    removeMergedWorktree: (worker: string, named: string[]) => api.removeThreadWorktree(worker, named, openFolders(chats, worktreeBySession)).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
     closeCheck: (worker: string) => api.closeWorkerCheck(worker).catch((e) => Promise.reject(errText(e))),
     // The backend has stopped it and told the main agent by the time this resolves; the chat goes from the app now.
     closeWorker: (worker: string, agreed?: CloseAgreed) => api.closeWorker(worker, agreed).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
@@ -3004,6 +3007,7 @@ export default function App() {
       reviewMerge: (worker, file) => doingRef.current.reviewMerge(worker, file),
       removeWorktree: (worker) => doingRef.current.removeWorktree(worker),
       spawn: (main, worker) => doingRef.current.spawn(main, worker),
+      removeMergedWorktree: (worker, named) => doingRef.current.removeMergedWorktree(worker, named),
       closeCheck: (worker) => doingRef.current.closeCheck(worker),
       closeWorker: (worker, agreed) => doingRef.current.closeWorker(worker, agreed),
       setPermissions: (slot, permissions) => doingRef.current.setPermissions(slot, permissions),
@@ -3160,8 +3164,7 @@ export default function App() {
       // Asleep first, so the end of its process (which closing it makes) is not taken for a crash.
       to(slot)({ type: "sleep", folder: s.folder!, sessionId: s.sessionId!, title: chatTitle(s, titles), ...(saved[slot] ? { saved: saved[slot]! } : {}) });
     }
-    // Agents first, then the Lead that knows them.
-    for (const slot of [...slots].reverse()) api.closeSession(slot).catch(() => {});
+    (slots.length > 1 ? api.sleepTeam(slots) : api.closeSession(slots[0])).catch(() => {});
   };
   const sleepSweep = () => {
     const alone = Object.entries(chats.slots).flatMap(([slot, s]) => (canSleep(s, { active: slot === active || slot === paneShown || slot === threadFiles?.slot, agent: !!chats.agents[slot], threads: hasThreads(chats, slot), routine: slot in routineSlots.current }) ? [slot] : []));
@@ -3255,10 +3258,12 @@ export default function App() {
 
   // The chat's threads, for the line over its box; a thread's way back to the chat that started it; and the New Thread form,
   // open for one chat (it closes when another is on screen).
+  const threadSpace = useThreadSpace(active, restKey(chats, active), openFolders(chats, worktreeBySession));
   const threads = threadsOf(
     chats,
     active,
     Object.fromEntries(Object.entries(threadAccounts.behind).flatMap(([slot, b]) => (chats.agents[slot]?.parent === active ? [[slot, lineOf(b, accountOf(active) ?? "", accountName)]] : []))),
+    threadSpace,
   );
   const threadParent = parentOf(chats, active, (slot) => chatTitle(chats.slots[slot], titles));
   // What a thread's header reads again for: its status, its checklist, a test run and its merge proposal, not every line it writes.

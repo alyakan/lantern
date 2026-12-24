@@ -77,6 +77,8 @@ export interface NodeActions {
   setDraft(slot: string, text: string): void;
   /** Removes a merged worker's worktree; rejects with why it couldn't. */
   removeWorktree(worker: string): Promise<void>;
+  /** Removes a merged thread's worktree, keeping its branch, and closes the thread; rejects with why it couldn't. `named`: the files the user was told go with it. */
+  removeMergedWorktree(worker: string, named: string[]): Promise<void>;
   /** What closing a worker would throw away; rejects with why it can't be closed (its branch is being merged, say). */
   closeCheck(worker: string): Promise<CloseCheck>;
   /** The user's answer on an agent whose setup stopped ("start" it anyway, run the setup "again"), or "stop" a setup that is running. */

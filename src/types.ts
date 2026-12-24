@@ -316,6 +316,16 @@ export interface RelocateOutcome {
   rules: number;
 }
 
+/** What a sleeping thread's row says of its worktree (the backend's orchestra::rest::Space). */
+export interface ThreadSpace {
+  /** The bytes of build output cleared as it slept; 0: none. */
+  cleared: number;
+  /** Its branch is merged, so its worktree can go: what that frees, and all that is in it but not in git, by name (a folder ends in /; Xcode's for it begin with ~/), which goes with it. */
+  offer: { bytes: number; ignored: string[] } | null;
+  /** Where its worktree is, whole, when it was being removed and couldn't be put back in its place. */
+  aside: string | null;
+}
+
 /** What closing a worker would throw away (the backend's CloseCheck): asked before anything is stopped or removed. */
 export interface CloseCheck {
   /** It has a worktree of its own; a worker in the shared folder only gets stopped. */

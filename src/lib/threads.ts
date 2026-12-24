@@ -4,6 +4,7 @@ import { stepLabel } from "./activity";
 import { gist } from "./gist";
 import { outsideHooks } from "./hookItems";
 import { QUESTION_TOOL } from "./questions";
+import type { ThreadSpace } from "../types";
 import type { AccountLine } from "./threadAccounts";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
 import { isPlainLine, plainStep, plainStepText, toolVerb } from "./threadLine";
@@ -57,6 +58,8 @@ export interface ThreadRow {
   proposal: MergeProposal | null;
   /** It isn't on its coordinator's Claude account (yet): which it is on, and when it moves or why it couldn't. */
   account?: AccountLine;
+  /** It sleeps, and its build files were cleared or its worktree can go. */
+  space?: ThreadSpace;
 }
 
 export interface ThreadGroup {
@@ -116,9 +119,9 @@ export const hasThreads = (chats: Chats, slot: string): boolean => Object.entrie
 
 /**
  * The threads of chat `lead`, grouped; null when it has none open (or is a thread itself, which has none). `accounts`: what to
- * say of each one that isn't on its coordinator's Claude account.
+ * say of each one that isn't on its coordinator's Claude account. `space`: what of each one's worktree.
  */
-export function threadsOf(chats: Chats, lead: string, accounts: Record<string, AccountLine> = {}): ThreadsView | null {
+export function threadsOf(chats: Chats, lead: string, accounts: Record<string, AccountLine> = {}, space: Record<string, ThreadSpace> = {}): ThreadsView | null {
   const owner = chats.slots[lead];
   if (!owner || chats.agents[lead]) return null;
   const open = new Map((owner.proposals ?? []).filter((p) => p.status === "open").map((p) => [p.worker, p]));
@@ -155,6 +158,7 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       step: status === "working" || status === "starting" ? stepOf(s.items, progress?.current ?? null) : null,
       proposal,
       ...(accounts[slot] ? { account: accounts[slot] } : {}),
+      ...(status === "idle" && isAsleep(s) && space[slot] ? { space: space[slot] } : {}),
     });
   }
   const groups = [...rows].filter(([, list]) => list.length > 0).map(([key, list]) => ({ key, title: TITLES[key], rows: list }));
@@ -163,6 +167,14 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
   const counts = { waiting: count("waiting"), ready: count("ready"), working: count("working"), resolved: count("resolved") };
   return { lead, groups, counts: { total: counts.waiting + counts.ready + counts.working + count("idle"), ...counts } };
 }
+
+const isAsleep = (s: State) => s.agentAsleep || s.status === "asleep";
+
+/** Which threads chat `lead` has and which of them sleep: when it changes, what is known of their worktrees is asked again. */
+export const restKey = (chats: Chats, lead: string): string =>
+  Object.entries(chats.agents)
+    .flatMap(([slot, a]) => (a.parent === lead && chats.slots[slot] ? [`${slot}:${isAsleep(chats.slots[slot]) ? "asleep" : "awake"}`] : []))
+    .join(" ");
 
 /** Each message is read once, however often the list is made again. */
 const gists = new WeakMap<ChatItem, string>();

@@ -123,6 +123,8 @@ pub struct AppState {
     artifacts: Arc<artifacts::Artifacts>,
     /// The Storage tab's scan, and what Claude's storage_* tools read and mark (see storage/mod.rs).
     storage: Arc<storage::Storage>,
+    /// Clears the build output of threads that finished and went to sleep (see orchestra/rest.rs).
+    rests: Arc<orchestra::rest::Rests>,
     /// How many workers may run at once across all of Lantern (Settings → General; the window sends it).
     agent_limit: std::sync::atomic::AtomicUsize,
     /// What History's full-text search has read of past chats, and the number of its newest search (see history_search.rs).
@@ -4176,6 +4178,27 @@ async fn close_session(state: State<'_, AppState>, slot: String) -> Result<(), S
     Ok(())
 }
 
+/// A chat and its threads, all at rest, go to sleep together (`slots`, the chat first): each is closed as by `close_session`,
+/// and the worktrees of the threads are cleared of build output once their processes are gone.
+#[tauri::command]
+async fn sleep_team(state: State<'_, AppState>, slots: Vec<String>) -> Result<(), String> {
+    // While the orchestra still knows them.
+    state.orchestra.leave_to_rest(&state.rests, &slots);
+    // The threads first, then the chat that knows them; all of them before anything here waits, so a chat opened again
+    // meanwhile isn't the one that is closed.
+    for slot in slots.iter().rev() {
+        state.orchestra.forget(slot);
+    }
+    let closing: Vec<Arc<Slot>> = slots.iter().rev().filter_map(|slot| state.slots.remove(slot)).collect();
+    for slot in slots.iter().rev() {
+        state.asides.stop_slot(slot).await;
+        state.remote.hub.closed(slot);
+    }
+    slots::shut_down_all(closing).await;
+    state.rests.ring();
+    Ok(())
+}
+
 /// Asks a side question about a chat (see aside.rs): the first question of side chat `aside` starts a read-only copy of the
 /// chat's conversation, the rest follow up in it. The answer comes as `aside-event`s, never as the chat's own events.
 /// `model`: what the side chat runs on; None is the chat's. Resolves to whether it has the chat's conversation to start from.
@@ -4559,8 +4582,14 @@ async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images:
     s.checkpoints.turn_started();
     // The chat's Permissions or Workflow changed since its last message: Claude hears it with this one (the user's, or its
     // Lead's for an agent). Put back if the message doesn't go, so the next one carries it.
-    let note = if carries_settings_note(text) { s.settings_note.lock().unwrap().take() } else { None };
-    let noted = note.as_ref().map(|note| format!("{note}\n\n{text}"));
+    let carries = carries_settings_note(text);
+    let note = if carries { s.settings_note.lock().unwrap().take() } else { None };
+    // Its build output was cleared while it slept: said once, so a slow first build is no surprise.
+    let rests = app.state::<AppState>().rests.clone();
+    let place = s.folder().ok();
+    let cleared = place.as_deref().filter(|_| carries).and_then(|f| rests.note(f));
+    let notes: Vec<&str> = [cleared.as_deref(), note.as_deref()].into_iter().flatten().collect();
+    let noted = (!notes.is_empty()).then(|| format!("{}\n\n{text}", notes.join("\n\n")));
     if let Err(e) = claude.send_as(noted.as_deref().unwrap_or(text), images, record).await {
         if let Some(note) = note {
             s.settings_note.lock().unwrap().get_or_insert(note);
@@ -4568,6 +4597,9 @@ async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images:
         s.checkpoints.turn_ended();
         s.changes.lock().unwrap().cancel_turn(turn);
         return Err(e);
+    }
+    if let Some(folder) = &place {
+        rests.works(folder, cleared.is_some());
     }
     // Stop was pressed while it was on its way: the turn it just started stops, as a stopped turn does.
     if s.sending.take() {
@@ -4588,11 +4620,29 @@ async fn orchestra_approve_merge(state: State<'_, AppState>, worker: String) -> 
     state.orchestra.approve_merge(&worker).await
 }
 
+/// What to say of the worktrees of chat `main`'s sleeping threads, by slot: the build output cleared as one slept, and that its
+/// worktree can go once its work is merged. `chats` are the places of the window's open chats, the sleeping ones too, which
+/// only the window knows. `rests-changed` says to ask again.
+#[tauri::command]
+async fn thread_space(state: State<'_, AppState>, main: String, chats: orchestra::rest::Chats) -> Result<std::collections::HashMap<String, orchestra::rest::Space>, String> {
+    Ok(state.rests.space(&state.orchestra, &main, &chats))
+}
+
+/// Removes the worktree of a sleeping thread whose work is merged, when the user says so on its row, which named the files `named`
+/// that go with it; its branch is kept. The window then closes its chat.
+#[tauri::command]
+async fn remove_thread_worktree(state: State<'_, AppState>, worker: String, named: Vec<String>, chats: orchestra::rest::Chats) -> Result<(), String> {
+    // Not waited for: it is out of its place, and deleting it takes a while.
+    state.orchestra.remove_merged(&state.rests, &worker, named, chats).await.map(drop)
+}
+
 /// Puts an idle agent to sleep to save memory (the window decides when: see Settings > General > Memory). Refused for an agent
 /// that is not resting, which the window ignores.
 #[tauri::command]
 async fn orchestra_sleep_agent(state: State<'_, AppState>, slot: String) -> Result<(), String> {
-    state.orchestra.sleep_agent(&slot).await
+    state.orchestra.rest_agent(&slot).await?;
+    state.rests.ring();
+    Ok(())
 }
 
 /// Has a thread follow its coordinator to the Claude account the coordinator is on now (see Orchestra::follow_account): "moved",
@@ -4716,7 +4766,9 @@ async fn orchestra_adopt_asleep(state: State<'_, AppState>, main: String, slot: 
         return Err("Not a session id.".into());
     }
     let asleep = Asleep { main: &main, slot: &slot, name: &name, folder: std::path::Path::new(&folder), session_id: &session_id, branch: branch.as_deref(), user_chat };
-    adopt_asleep(&state.endpoints, &state.provider_keys, &state.conversations, &state.orchestra, asleep).await
+    adopt_asleep(&state.endpoints, &state.provider_keys, &state.conversations, &state.orchestra, asleep).await?;
+    state.rests.ring();
+    Ok(())
 }
 
 /// A sleeping chat to put on a Lead's list (see `orchestra_adopt_asleep`).
@@ -6750,6 +6802,27 @@ pub fn run() {
                     folders
                 },
             ));
+            let handle = app.handle().clone();
+            let for_rests = app.handle().clone();
+            let rests = Arc::new(orchestra::rest::Rests::load(
+                std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default(),
+                app.path().app_data_dir().ok().map(|d| d.join("rests.json")),
+                move || for_rests.try_state::<AppState>().map(|s| [s.slots.running_folders(), s.slots.running_worktrees()].concat()).unwrap_or_default(),
+                move || {
+                    let _ = handle.emit("rests-changed", ());
+                },
+            ));
+            {
+                let (rests, orchestra) = (rests.clone(), orchestra.clone());
+                tauri::async_runtime::spawn(async move {
+                    // Neither waits for the deleting (the handle they give would).
+                    drop(rests.sweep(&orchestra).await);
+                    loop {
+                        rests.wait().await;
+                        drop(rests.round(&orchestra).await);
+                    }
+                });
+            }
             // Follows the capture while any folder has a watch (a poll with none reads nothing).
             let following = network.clone();
             std::thread::spawn(move || loop {
@@ -6767,7 +6840,7 @@ pub fn run() {
                     eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
                 }
             });
-            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))), web_claude_public())) });
+            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, rests, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))), web_claude_public())) });
             // A chat's log made after its thread parked learns that from the orchestra.
             {
                 let (orchestra, hub) = (app.state::<AppState>().orchestra.clone(), app.state::<AppState>().remote.hub.clone());
@@ -6905,6 +6978,9 @@ pub fn run() {
             apply_preset,
             set_account,
             close_session,
+            sleep_team,
+            thread_space,
+            remove_thread_worktree,
             orchestra_sleep_agent,
             orchestra_follow_account,
             earlier_events,

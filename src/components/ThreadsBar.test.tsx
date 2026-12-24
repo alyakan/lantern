@@ -22,17 +22,17 @@ function three(): Chats {
   return c;
 }
 
-function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen?: (open: boolean) => void; onAnswer?: (slot: string) => void } = {}) {
+function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen?: (open: boolean) => void; onAnswer?: (slot: string) => void; space?: Parameters<typeof threadsOf>[3] } = {}) {
   const store = createChatStore();
   store.set(chats.slots);
   const onOpen = vi.fn();
   const onResolve = vi.fn();
-  const actions = { spawn: vi.fn(() => Promise.resolve()), setReview: vi.fn() } as unknown as NodeActions;
+  const actions = { spawn: vi.fn(() => Promise.resolve()), setReview: vi.fn(), removeMergedWorktree: vi.fn(() => Promise.resolve()) } as unknown as NodeActions;
   const parent = chats.agents[slot] ? { slot: chats.agents[slot].parent, title: "Native app" } : null;
   render(
     <ChatStoreContext.Provider value={store}>
       <NodeActionsContext.Provider value={actions}>
-        <ThreadsBar slot={slot} view={threadsOf(chats, slot)} parent={parent} canStart={!parent} onOpen={onOpen} newOpen={extra.newOpen ?? false} onNewOpen={extra.onNewOpen ?? (() => {})} onResolve={onResolve} onAnswer={extra.onAnswer} />
+        <ThreadsBar slot={slot} view={threadsOf(chats, slot, {}, extra.space)} parent={parent} canStart={!parent} onOpen={onOpen} newOpen={extra.newOpen ?? false} onNewOpen={extra.onNewOpen ?? (() => {})} onResolve={onResolve} onAnswer={extra.onAnswer} />
       </NodeActionsContext.Provider>
     </ChatStoreContext.Provider>,
   );
@@ -52,6 +52,16 @@ describe("the Threads line over a chat's box", () => {
     mount(three(), "s1");
     expect(line().textContent).toContain("1 working · 1 needs you · 3 threads");
     expect(line().getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("says what a sleeping thread's worktree gave back, and offers a merged one's removal", async () => {
+    const c = set(three(), "w1", { agentAsleep: true });
+    const { actions } = mount(c, "s1", { space: { w1: { cleared: 16_200_000_000, offer: { bytes: 90_000_000, ignored: [] }, aside: null } } });
+    fireEvent.click(line());
+    expect(screen.getByText("Cleared 16 GB of build files · Merged, its worktree takes 90 MB")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Login form's worktree…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove worktree" }));
+    expect(actions.removeMergedWorktree).toHaveBeenCalledWith("w1", []);
   });
 
   it("opens to the threads grouped Waiting on you, Working, Idle, and a row goes to its thread", () => {

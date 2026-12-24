@@ -106,6 +106,18 @@ private struct PreviewLineView: View {
     }
 }
 
+/// The field of a QuestionForm that has the keyboard.
+struct TypedField: Equatable {
+    /// Which question it is, and whether it is the last (Send is right under it).
+    let index: Int
+    let last: Bool
+    /// From the top of the form to the field's foot, and the field's height.
+    let foot: CGFloat
+    let height: CGFloat
+    /// Whether the cursor is at the end of what is in it.
+    let atEnd: Bool
+}
+
 /// Picks for a question prompt, one question after another: each option a row, ticked when picked (one, or several when the
 /// question allows), and a field for words of your own. `onSend` gets the answers once every question has one. A question with
 /// one answer folds to its pick once made (held lit a moment first, the others dimmed), with Change to see them all again.
@@ -118,10 +130,17 @@ struct QuestionForm: View {
     var headers = true
     /// The whole card as plain text, for Copy Card (nil: the questions themselves are the card).
     var card: String?
+    /// Told which field is being typed in and where it is (nil: none is), for whoever scrolls the form to keep it in sight.
+    var typing: ((TypedField?) -> Void)?
     let onSend: ([(String, String)]) -> Void
     @Environment(\.theme) private var theme
     @State private var picks: [String: [String]] = [:]
     @State private var typed: [String: String] = [:]
+    @FocusState private var focused: String?
+    @State private var cursors: [String: TextSelection] = [:]
+    /// Each field's box, from the top of the form.
+    @State private var boxes: [String: CGRect] = [:]
+    private static let space = "QuestionForm"
     /// The one-answer questions folded to their pick.
     @State private var folded: Set<String> = []
     /// The one-answer questions whose pick is being held before they fold.
@@ -149,13 +168,15 @@ struct QuestionForm: View {
                             .transition(.opacity)
                     }
                     if !isFolded {
-                        TextField("Or say something else", text: Binding(get: { typed[q.question] ?? "" }, set: { typed[q.question] = $0 }), axis: .vertical)
+                        TextField("Or say something else", text: Binding(get: { typed[q.question] ?? "" }, set: { typed[q.question] = $0 }), selection: Binding(get: { cursors[q.question] }, set: { cursors[q.question] = $0 }), axis: .vertical)
+                            .focused($focused, equals: q.question)
                             .font(.lantern(.callout))
                             .lineLimit(1 ... 4)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
                             .background(fill ?? theme.sheetCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(fill == nil ? theme.line : .clear, lineWidth: 0.5))
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)).integral } action: { boxes[q.question] = $0 }
                             .transition(.opacity)
                     }
                 }
@@ -174,6 +195,14 @@ struct QuestionForm: View {
             // A light tap only when the send starts.
             .sensoryFeedback(.selection, trigger: sending) { _, now in now }
         }
+        .coordinateSpace(.named(Self.space))
+        .onChange(of: typedField) { _, now in typing?(now) }
+        .onDisappear { typing?(nil) }
+    }
+
+    private var typedField: TypedField? {
+        guard let focused, let index = questions.firstIndex(where: { $0.question == focused }), let box = boxes[focused] else { return nil }
+        return TypedField(index: index, last: index == questions.count - 1, foot: box.maxY, height: box.height, atEnd: cursors[focused].atEnd(of: typed[focused] ?? ""))
     }
 
     private func optionRow(_ q: Question, _ option: QuestionOption, folded isFolded: Bool) -> some View {
@@ -205,6 +234,8 @@ struct QuestionForm: View {
                     folded.insert(q.question)
                     // Words typed would be sent in place of the pick: folded, the pick is the answer.
                     typed[q.question] = nil
+                    // The cursor was a place in those words.
+                    cursors[q.question] = nil
                 }
             }
         } label: {

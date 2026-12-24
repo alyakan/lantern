@@ -14,7 +14,7 @@ import type { DroppedFile } from "./lib/drop";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
 import type { WindowDesk } from "./lib/desk";
 import type { WindowWork } from "./lib/phoneWork";
-import type { Account, AsideEvent, AuthState, CaptureStatus, ChatSearchResults, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, Endpoint, EndpointStatus, FileDiff, FolderSessions, FoundFile, GhAccess, HermesStatus, HistoryPage, HostedProvider, LinearWork, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, OldLocation, OpenedSession, OpenPr, ProjectPulls, ProviderInfo, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RepoStatus, RuleEntry, Served, SessionSummary, Settings, SetupSuggestion, ShipAction, ShipCard, ShipInfo, ShipRunCard, ShipWhich, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, UiEvent, UpdateInfo, UpdateState } from "./types";
+import type { Account, AsideEvent, AuthState, CaptureStatus, ChatSearchResults, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, Endpoint, EndpointStatus, FileDiff, FolderSessions, FoundFile, GhAccess, HermesStatus, HistoryPage, HostedProvider, LinearWork, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, OldLocation, OpenedSession, OpenPr, ProjectPulls, ProviderInfo, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RepoStatus, RuleEntry, Served, SessionSummary, Settings, SetupSuggestion, ShipAction, ShipCard, ShipInfo, ShipRunCard, ShipWhich, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, ThreadSpace, UiEvent, UpdateInfo, UpdateState } from "./types";
 
 /** What the Changes pane compares against: the chat's start, the last message sent, or git's last commit. */
 export type ChangeScope = "session" | "turn" | "git" | "pr" | "branch" | "commit";
@@ -151,6 +151,8 @@ export const api = {
   /** Moves a started Claude chat to another account (an id; null is the default login): its claude restarts on the same session. */
   setAccount: (slot: string, account: string | null) => invoke<void>("set_account", { slot, account }),
   closeSession: (slot: string) => invoke<void>("close_session", { slot }),
+  /** A chat and its threads (the chat first) go to sleep together: closed, and the threads' worktrees cleared of build output. */
+  sleepTeam: (slots: string[]) => invoke<void>("sleep_team", { slots }),
   setModel: (slot: string, model: string | null) => invoke<void>("set_model", { slot, model }),
   /** Resolves to the turn's number (see the Changes pane's per-turn views). */
   /** `auto`: Lantern sends it, not the user (an agents' note to a Lead): the user's hooks aren't run for it. */
@@ -200,6 +202,11 @@ export const api = {
   /** A thread's story (its goal, steps, test counts, pictures, and merge sheet), and one of its pictures by the id the story gave. */
   threadStory: (worker: string) => invoke<import("../shared/protocol/generated/RemoteThreadStory").RemoteThreadStory>("orchestra_thread_story", { worker }),
   threadPicture: (worker: string, id: string) => invoke<import("../shared/protocol/generated/RemoteImage").RemoteImage>("orchestra_thread_picture", { worker, id }),
+  /** What to say of the worktrees of chat `main`'s threads, by thread; `onRestsChanged` says to ask again. `chats`: every open chat's places (see `openFolders`). */
+  threadSpace: (main: string, chats: Record<string, string[]>) => invoke<Record<string, ThreadSpace>>("thread_space", { main, chats }),
+  onRestsChanged: (cb: () => void): Promise<UnlistenFn> => listen("rests-changed", () => cb()),
+  /** Removes a merged thread's worktree and keeps its branch; rejects with why it couldn't. `named`: the files the user was told go with it. */
+  removeThreadWorktree: (worker: string, named: string[], chats: Record<string, string[]>) => invoke<void>("remove_thread_worktree", { worker, named, chats }),
   closeWorkerCheck: (worker: string) => invoke<CloseCheck>("orchestra_close_check", { worker }),
   /** Stops a worker and removes its worktree and branch (and tells its main agent). Work that would be thrown away needs `agreed`: the numbers the user confirmed, which a worker that has gone on since is refused over. */
   /** How many workers may run at once across all of Lantern (Settings → General). */

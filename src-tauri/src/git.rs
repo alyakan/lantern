@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod landed;
+pub use landed::{landed, landing, Landing};
+
 /// The git directory of the checkout at `folder`: `.git` itself, or (in a linked worktree, where `.git` is a file saying
 /// `gitdir: <path>`) the directory that file points to.
 fn git_dir(folder: &Path) -> Option<PathBuf> {
@@ -768,6 +771,53 @@ fn is_listed(repo: &Path, root: &Path, path_env: Option<&str>) -> bool {
     let wanted = root.to_string_lossy();
     // git writes the real path (/private/var for /var on a Mac).
     list.lines().filter_map(|l| l.strip_prefix("worktree ")).any(|p| p == wanted || p.strip_prefix("/private").is_some_and(|rest| rest == wanted))
+}
+
+/// What git keeps for the worktree `wt` alone and that would be lost with its record: a rebase or a bisect under way, a lock,
+/// settings of its own. The first thing found there that isn't known to be nothing of the kind.
+pub fn only_there(wt: &Checked) -> Option<String> {
+    const KNOWN: [&str; 9] = ["HEAD", "ORIG_HEAD", "FETCH_HEAD", "COMMIT_EDITMSG", "AUTO_MERGE", "commondir", "gitdir", "index", "logs"];
+    let names = |dir: &Path| -> Option<Vec<String>> { std::fs::read_dir(dir).ok()?.map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned())).collect() };
+    let Some(all) = names(&wt.admin) else { return Some("its folder".into()) };
+    // `refs` holds the refs of this worktree alone, and `lantern-index-` begins the name of a checkpoint's own index.
+    let fine = |name: &str| KNOWN.contains(&name) || name.starts_with("lantern-index-") || name == "refs" && names(&wt.admin.join("refs")).is_some_and(|r| r.is_empty());
+    let logs = names(&wt.admin.join("logs")).unwrap_or_default().into_iter().find(|l| l != "HEAD").map(|l| format!("logs/{l}"));
+    all.into_iter().find(|name| !fine(name)).or(logs)
+}
+
+/// How many commits were made in the worktree `wt` that no branch, tag or remote has, and that its branch's own log doesn't
+/// know either: only the worktree's log leads to them.
+pub fn commits_only_there(repo: &Path, wt: &Checked, branch: &str, path_env: Option<&str>) -> Result<usize, String> {
+    let of_branch = run(repo, &["reflog", "show", "--format=%H", &format!("refs/heads/{branch}")], path_env)?;
+    let kept: std::collections::HashSet<&str> = of_branch.lines().collect();
+    let here = run_at(At::Worktree(wt), &["reflog", "show", "--format=%H", "HEAD"], path_env)?;
+    let own: std::collections::BTreeSet<&str> = here.lines().filter(|c| !kept.contains(c)).collect();
+    if own.is_empty() {
+        return Ok(0);
+    }
+    if own.len() > 2000 {
+        return Err("Its log is too long to look through.".into());
+    }
+    let args: Vec<&str> = ["rev-list", "--count"].into_iter().chain(own).chain(["--not", "--branches", "--tags", "--remotes"]).collect();
+    run(repo, &args, path_env)?.parse().map_err(|_| "Its log can't be read.".into())
+}
+
+/// Forgets the worktree `wt`, whose folder is out of its place already: all of git's record of it, or nothing. `git worktree
+/// remove` deletes a record file by file, and one it can't finish is a worktree git no longer knows.
+pub fn forget_worktree(wt: &Checked) -> Result<(), String> {
+    let _one_at_a_time = worktree_lock();
+    if std::fs::symlink_metadata(wt.admin.join("locked")).is_ok() {
+        return Err("The worktree is locked.".into());
+    }
+    let (Some(worktrees), Some(name)) = (wt.admin.parent(), wt.admin.file_name()) else { return Err("Its record isn't where git keeps them.".into()) };
+    let common = worktrees.parent().ok_or("Its record isn't where git keeps them.")?;
+    let aside = common.join(format!("lantern-removed-{}", name.to_string_lossy()));
+    let _ = std::fs::remove_dir_all(&aside);
+    std::fs::rename(&wt.admin, &aside).map_err(|e| format!("Git's record of the worktree can't be changed: {e}."))?;
+    let _ = std::fs::remove_dir_all(&aside);
+    // Only when it was the last one, as git does.
+    let _ = std::fs::remove_dir(worktrees);
+    Ok(())
 }
 
 /// Removes a worktree and, when asked, its branch. `force` throws away uncommitted work and an unmerged branch. A branch

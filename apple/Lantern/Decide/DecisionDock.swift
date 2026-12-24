@@ -26,20 +26,36 @@ struct DecisionDock: View {
     @State private var tries = 0
     @State private var cardHeight: CGFloat = 0
     @FocusState private var noteFocused: Bool
+    /// Whether the note was last typed in at its end. Not asked of the field: one bound to its cursor, made again with its
+    /// words (after Back, or a fold), puts the cursor after their first letter.
+    @State private var noteAtEnd = true
+    /// The question's field that has the keyboard, and the height of the form it is in.
+    @State private var typedField: TypedField?
+    @State private var formHeight: CGFloat = 0
+    /// The tallest the questions are: past it they scroll inside the card.
+    private static let formLimit: CGFloat = 360
 
     var body: some View {
         let view = promptView(item.toolName, item.input)
+        // The question's field being typed in, while there is anything to keep in sight for it.
+        let field = small || sent != nil ? nil : typedField
+        let formRoom = min(formHeight, Self.formLimit)
         let card = VStack(alignment: .leading, spacing: 12) {
             header(view)
             if !small {
                 if view.kind == .question {
                     ScrollView {
-                        QuestionForm(questions: view.questions, sending: sent != nil, fill: theme.surface, headers: !single(view)) { answers in
+                        QuestionForm(questions: view.questions, sending: sent != nil, fill: theme.surface, headers: !single(view), typing: { typedField = $0 }) { answers in
                             go(true, answers: answers, message: nil)
                         }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { formHeight = $0 }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 360)
+                    // Under the last field comes Send; an earlier field is kept at the foot of what shows.
+                    .keepingFootInView(field != nil, field: field?.index ?? 0, atEnd: field?.atEnd ?? true,
+                                       offset: field.flatMap { $0.last ? nil : max(0, $0.foot - formRoom) },
+                                       content: field?.height ?? 0, limit: limit)
+                    .frame(maxHeight: Self.formLimit)
                 } else {
                     commandBody(view)
                 }
@@ -61,6 +77,12 @@ struct DecisionDock: View {
             card.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // While something is typed in it, the field and the buttons under it stay in sight: the keyboard can leave the card
+        // less room than it needs. An earlier question's field has no buttons under it, so it is the field's foot that shows.
+        .keepingFootInView(field != nil || (replying && noteFocused && sent == nil), field: field?.index ?? 0,
+                           atEnd: field?.atEnd ?? noteAtEnd,
+                           offset: field.flatMap { $0.last ? nil : max(0, cardHeight - max(0, formRoom - $0.foot) - min(cardHeight, limit ?? cardHeight)) },
+                           content: field?.height ?? cardHeight, limit: limit)
         // Its shadow may spill out of the scroll view, but only while nothing scrolls (clipped, it is what keeps a long card inside).
         .scrollClipDisabled(cardHeight <= (limit ?? .infinity))
         .frame(height: cardHeight > 0 ? min(cardHeight, limit ?? .infinity) : nil)
@@ -203,6 +225,7 @@ struct DecisionDock: View {
                 .font(.lantern(.callout))
                 .lineLimit(1 ... 5)
                 .focused($noteFocused)
+                .onChange(of: note) { old, new in noteAtEnd = changedAtEnd(from: old, to: new) }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))

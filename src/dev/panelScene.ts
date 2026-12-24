@@ -108,6 +108,8 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
       if (t.state === "stuck") await to({ kind: "merge_resolved", worker: t.id, outcome: "conflicts", detail: "src/settings.tsx and src/App.tsx" });
     }
   }
+  // `&space`: two of them sleep, and their rows say what became of their build files and worktrees (see `thread_space`).
+  if (new URLSearchParams(location.search).has("space")) for (const id of ["w1", "w2"]) await send(id)({ kind: "agent_asleep", asleep: true });
   for (const worker of merged) await to({ kind: "merge_resolved", worker, outcome: "merged", detail: "main" });
   if (scene === "one") return;
   await to({

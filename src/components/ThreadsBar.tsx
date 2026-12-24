@@ -11,6 +11,7 @@ import { ReviewMenu } from "./ReviewMenu";
 import { ThreadAccount } from "./ThreadsPane";
 import { AgentPlanSheet } from "./AgentPlanSheet";
 import { ThreadAsks } from "./ThreadAsks";
+import { ThreadSpace } from "./ThreadSpace";
 
 interface Props {
   /** The chat on screen. */
@@ -203,6 +204,7 @@ function Rows({ group, onOpen, onResolve, onRetryAccount }: { group: ThreadGroup
             </button>
           )}
           <ThreadAccount row={r} onRetry={onRetryAccount} />
+          <ThreadSpace row={r} />
         </li>
       ))}
     </ul>

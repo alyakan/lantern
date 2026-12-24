@@ -55,15 +55,22 @@ struct Composer: View {
         return !(terminal ? commandOf(text) : sentList(text)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
     }
 
-    /// The height of the box when it holds one line, and the side of the square each of its two buttons takes.
-    private static let height: CGFloat = 46
+    /// The least height of the box, and the side of the square each of its two buttons takes.
+    fileprivate static let height: CGFloat = 46
+    /// Above and below the words, inside the box.
+    fileprivate static let wordsPadding: CGFloat = 13
     /// The words' room on the left when the box has no plus (a terminal).
     private static let inset: CGFloat = 16
     /// Where the words start, from the box's left edge.
     private var wordsInset: CGFloat { terminal ? Self.inset : Self.height }
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
         field
+        // A field keeps its old face while it has the keyboard, so "!" left a command in the words' face until the box was
+        // left: the mode's own goes on its view at once.
+        .onChange(of: terminal) { _, now in textView?.font = OnWordsLine.face(terminal: now, size: textSize) }
         .padding(.leading, 12)
         .padding(.trailing, trailing)
         .padding(.bottom, 8)
@@ -405,6 +412,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 0) {
                 if !terminal {
                     plus
+                        .modifier(OnWordsLine(terminal: false))
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
                 let prompt = dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude")
@@ -431,12 +439,17 @@ struct Composer: View {
                     .lineLimit(1 ... 8)
                     .focused($focused)
                     .padding(.leading, terminal ? Self.inset : 0)
-                    .padding(.vertical, 13)
+                    .padding(.vertical, Self.wordsPadding)
+                    // (A smaller line than the buttons, a terminal's, stays in the middle of the box.)
+                    .frame(minHeight: Self.height)
                     .submitLabel(.return)
-                if dictation.listening, mode != .listening {
-                    listeningButton
+                HStack(spacing: 0) {
+                    if dictation.listening, mode != .listening {
+                        listeningButton
+                    }
+                    action
                 }
-                action
+                .modifier(OnWordsLine(terminal: terminal))
             }
             .frame(minHeight: Self.height)
         }
@@ -450,6 +463,63 @@ struct Composer: View {
             return CGRect(x: box.minX + lead, y: box.minY, width: box.width - lead, height: box.height)
         } action: { flights?.field = $0 }
     }
+}
+
+/// Stands a control of the bar on the middle of the last line of words as the eye reads it, between the middle of the small
+/// letters and that of the capitals. The box is taller than its 46pt buttons, much taller at large text sizes, so standing
+/// them on its bottom edge puts them low. Where that middle lies comes from a one-line copy of the box's field that is
+/// never seen, and the font's own measures: the real field can't say (its baselines are nonsense while it is empty, and
+/// past its own height over several lines).
+struct OnWordsLine: ViewModifier {
+    /// The box's words are a terminal's: smaller, and monospaced.
+    let terminal: Bool
+    /// Off where no box is beside the control.
+    var on = true
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        ZStack(alignment: Alignment(horizontal: .center, vertical: .wordsMiddle)) {
+            if on { ruler }
+            content
+        }
+    }
+
+    /// The box's words as UIKit has them: what its `.lantern(.body)` and `.lantern(.mono)` come to at a text size.
+    static func face(terminal: Bool, size: DynamicTypeSize) -> UIFont {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        guard terminal else { return .preferredFont(forTextStyle: .body, compatibleWith: traits) }
+        // From the text style's own description, which keeps its line spacing as SwiftUI's face does.
+        let styled = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote, compatibleWith: traits)
+        return UIFont(descriptor: styled.withDesign(.monospaced) ?? styled, size: 0)
+    }
+
+    private var ruler: some View {
+        let font = Self.face(terminal: terminal, size: size)
+        // How far over the baseline that middle is.
+        let rise = (font.capHeight + font.xHeight) / 4
+        return TextField("", text: .constant("x"), axis: .vertical)
+            .font(terminal ? .lantern(.mono) : .lantern(.body))
+            .lineLimit(1 ... 8)
+            .padding(.vertical, Composer.wordsPadding)
+            .frame(minHeight: Composer.height)
+            // (A set width, not fixedSize: asked for its own size this field says less than it takes.)
+            .frame(width: 100)
+            .frame(width: 0)
+            .hidden()
+            .disabled(true)
+            .accessibilityHidden(true)
+            // (Made anew with the mode: a field doesn't take another face while it stands.)
+            .id(terminal)
+            .alignmentGuide(.wordsMiddle) { $0[.firstTextBaseline] - rise }
+    }
+}
+
+private extension VerticalAlignment {
+    private enum WordsMiddle: AlignmentID {
+        static func defaultValue(in d: ViewDimensions) -> CGFloat { d[VerticalAlignment.center] }
+    }
+
+    static let wordsMiddle = VerticalAlignment(WordsMiddle.self)
 }
 
 /// The camera, for one photo taken now (SwiftUI has no camera view of its own).

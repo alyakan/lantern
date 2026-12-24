@@ -42,6 +42,14 @@ pub struct Env {
     pub tmp_open: std::sync::OnceLock<Option<Vec<PathBuf>>>,
 }
 
+impl Env {
+    /// What clearing after a thread needs: nothing in the temporary folders is looked at.
+    pub fn for_threads(home: PathBuf, path_env: Option<String>, in_use: Vec<PathBuf>) -> Self {
+        let in_use = in_use.into_iter().filter_map(|p| std::fs::canonicalize(p).ok()).collect();
+        Self { home, path_env, now: super::now_secs(), in_use, temp_base: None, shared_tmp: None, tmp_open: Default::default() }
+    }
+}
+
 /// Whether a chat or an agent is working in `path` or somewhere inside it.
 pub(crate) fn busy(env: &Env, path: &Path) -> bool {
     let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -50,7 +58,7 @@ pub(crate) fn busy(env: &Env, path: &Path) -> bool {
 
 /// `args` after `--no-optional-locks`: a scan looks at repositories agents are working in, and git's own habit of
 /// refreshing the index as it reads would take `index.lock` from under their `git add`.
-fn lockless<'a>(args: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn lockless<'a>(args: &[&'a str]) -> Vec<&'a str> {
     std::iter::once("--no-optional-locks").chain(args.iter().copied()).collect()
 }
 
@@ -125,7 +133,7 @@ pub struct Found {
 }
 
 /// What a folder named `name` is when it is build output, given the names beside it.
-fn artifact(name: &str, beside: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+pub(super) fn artifact(name: &str, beside: &dyn Fn(&str) -> bool) -> Option<&'static str> {
     match name {
         "node_modules" => Some("Installed packages: `npm install` (or yarn, pnpm) brings them back"),
         "target" if beside("Cargo.toml") => Some("Rust build output: the next `cargo build` rebuilds it (a full build takes minutes)"),
@@ -196,8 +204,12 @@ pub struct Wt {
 
 /// The repository's worktrees, the main one first. Parsed from the NUL-separated form: a path may hold anything.
 pub fn worktrees(repo: &Path, env: &Env) -> Vec<Wt> {
-    let Ok(out) = git::run_raw(repo, &lockless(&["worktree", "list", "--porcelain", "-z"]), env.path_env.as_deref()) else { return vec![] };
-    parse_worktrees(&out)
+    list_worktrees(repo, env).unwrap_or_default()
+}
+
+/// `worktrees`, for whoever has to know when git couldn't say.
+pub fn list_worktrees(repo: &Path, env: &Env) -> Result<Vec<Wt>, String> {
+    git::run_raw(repo, &lockless(&["worktree", "list", "--porcelain", "-z"]), env.path_env.as_deref()).map(|out| parse_worktrees(&out))
 }
 
 pub(crate) fn parse_worktrees(out: &str) -> Vec<Wt> {
@@ -632,25 +644,51 @@ pub fn shared_tmp() -> Option<PathBuf> {
     std::fs::canonicalize("/tmp").ok().filter(|p| p == Path::new("/private/tmp") && p.is_dir())
 }
 
+/// Every path a running program of the user's has open, and every folder one runs in, as one `lsof` of the whole Mac says
+/// (see `parse_open`). None when it can't say.
+pub fn lsof() -> Option<String> {
+    lsof_within(Duration::from_secs(90))
+}
+
+/// `lsof`, given up on after `limit`. An answer that leaves out this very process is no answer.
+pub fn lsof_within(limit: Duration) -> Option<String> {
+    let me = format!("p{}", std::process::id());
+    run_program("/usr/sbin/lsof", &["-Fn", "-w"], limit).ok().filter(|out| out.lines().any(|l| l == me))
+}
+
 /// What running programs have open under /tmp (their files and their working folders), from one `lsof` of the whole Mac,
 /// read once per scan or delete. None when lsof can't say: nothing in /tmp is then offered.
 pub fn tmp_open(env: &Env) -> Option<&[PathBuf]> {
     let root = env.shared_tmp.as_deref()?;
     env.tmp_open
-        .get_or_init(|| {
-            let out = run_program("/usr/sbin/lsof", &["-Fn", "-w"], Duration::from_secs(90)).ok()?;
-            Some(parse_open(&out, root))
-        })
+        .get_or_init(|| Some(parse_open(&lsof()?, root)))
         .as_deref()
 }
 
-/// The paths under `root` in `lsof -Fn` output (its `n` lines), with /tmp read as the /private/tmp it is.
+/// A name as `lsof` writes it, read back: it prints every byte outside ASCII as `\xNN`, so a home folder with an accent in
+/// its name would never match its own path. None when there is nothing to read back.
+fn unescaped(name: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    if !name.contains("\\x") {
+        return None;
+    }
+    let (bytes, mut out, mut i) = (name.as_bytes(), Vec::with_capacity(name.len()), 0);
+    while i < bytes.len() {
+        let hex = bytes.get(i..i + 4).filter(|b| b.starts_with(b"\\x")).and_then(|b| std::str::from_utf8(&b[2..]).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(hex.unwrap_or(bytes[i]));
+        i += if hex.is_some() { 4 } else { 1 };
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+}
+
+/// The paths under `root` in `lsof -Fn` output (its `n` lines), with /tmp read as the /private/tmp it is. A name lsof
+/// escaped is given both ways, since a file may really be called that.
 pub(crate) fn parse_open(out: &str, root: &Path) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = out
         .lines()
         .filter_map(|l| l.strip_prefix('n'))
         .map(|p| p.strip_prefix("/tmp/").map(|rest| format!("/private/tmp/{rest}")).unwrap_or_else(|| p.to_string()))
-        .map(PathBuf::from)
+        .flat_map(|p| [unescaped(&p), Some(PathBuf::from(p))].into_iter().flatten())
         .filter(|p| p.starts_with(root) && p != root)
         .collect();
     paths.sort();
@@ -1068,6 +1106,14 @@ pub(crate) mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!((list[0].path.to_str().unwrap(), list[0].branch.as_deref()), ("/a b\n/main", Some("main")));
         assert!(list[1].detached && list[1].locked && list[1].branch.is_none());
+    }
+
+    #[test]
+    fn open_files_are_matched_whatever_their_names_hold() {
+        let out = "p1\nfcwd\nn/Users/Jos\\xc3\\xa9/wt/a\nn/Users/x/lit\\x41/f\nn/Users/x/plain\n";
+        assert_eq!(parse_open(out, Path::new("/Users/José")), [PathBuf::from("/Users/José/wt/a")]);
+        assert_eq!(parse_open(out, Path::new("/Users/x/lit\\x41")), [PathBuf::from("/Users/x/lit\\x41/f")]);
+        assert_eq!(parse_open(out, Path::new("/Users/x")).len(), 3);
     }
 
     #[test]
