@@ -22,10 +22,16 @@ export function insertPaths(text: string, from: number, to: number, paths: strin
   return { text: before + inserted + after, caret: before.length + inserted.length };
 }
 
+/** Where in the window a drag is, in the page's own pixels. */
+export interface DropPoint {
+  x: number;
+  y: number;
+}
+
 export interface FileDrop {
   /** Files are being dragged over the window (true), or left it (false). */
-  over: (on: boolean) => void;
-  drop: (paths: string[]) => void;
+  over: (on: boolean, at?: DropPoint) => void;
+  drop: (paths: string[], at?: DropPoint) => void;
 }
 
 /**
@@ -38,11 +44,12 @@ export function onFileDrop(handler: FileDrop): () => void {
   let stopped = false;
   getCurrentWebview()
     .onDragDropEvent(({ payload }) => {
-      if (payload.type === "enter" || payload.type === "over") handler.over(true);
+      // (On macOS the position is in points, the page's own pixels, whatever its type says.)
+      if (payload.type === "enter" || payload.type === "over") handler.over(true, payload.position);
       else if (payload.type === "leave") handler.over(false);
       else {
         handler.over(false);
-        if (payload.paths.length > 0) handler.drop(payload.paths);
+        if (payload.paths.length > 0) handler.drop(payload.paths, payload.position);
       }
     })
     .then(

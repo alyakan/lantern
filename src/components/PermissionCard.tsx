@@ -11,6 +11,7 @@ import { KNOBS_TOOL, VARIATIONS_TOOL } from "../lib/shape";
 import { VariationsCard } from "./VariationsCard";
 import { KnobsCard } from "./KnobsCard";
 import { useRequestCopy } from "./CardCopy";
+import { useInKeyPane } from "../lib/pane";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 
@@ -143,6 +144,7 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
   const menu = useRef<HTMLDivElement>(null);
   useDismiss(menuOpen, menu, () => setMenuOpen(false));
   const dockedHere = useContext(DockedPrompt);
+  const mine = useInKeyPane();
   const [replying, setReplying] = useState(false);
   const [reply, setReply] = useState("");
   const pending = item.decision === null;
@@ -153,7 +155,7 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
   useEffect(() => {
     if (!docked || !pending || replying) return;
     const onKey = (e: KeyboardEvent) => {
-      if (Date.now() - shownAt.current < ALLOW_ARRIVE_MS || !allowChord(e)) return;
+      if (Date.now() - shownAt.current < ALLOW_ARRIVE_MS || !mine() || !allowChord(e)) return;
       e.preventDefault();
       onDecide(item.id, true);
     };

@@ -103,10 +103,17 @@ interface Handler {
   enabled: () => boolean;
   /** What the palette calls it now, when that changes (Hide Sidebar, then Show Sidebar). */
   title: () => string | undefined;
+  /** Which of several owners is meant now (two live chats each have a box): false when this one is not. */
+  here?: () => boolean;
 }
 
 // The components that own each action, in the order they mounted. The newest owner wins, so one action has one handler.
 const owners = new Map<string, Handler[]>();
+
+/** The owner an action goes to: the newest of those it is meant for. */
+function ownerOf(id: string): Handler | undefined {
+  return owners.get(id)?.filter((h) => h.here?.() ?? true).pop();
+}
 
 // Within this long, a second run of the same action is the same keystroke arriving twice (the webview's keydown and the
 // menu's event), so it's dropped.
@@ -115,8 +122,7 @@ let lastRun = { id: "", at: 0 };
 
 /** Runs an action if an owner has it enabled. True when it's enabled (so the key it came from is used up). */
 export function runAction(id: string): boolean {
-  const list = owners.get(id);
-  const handler = list?.[list.length - 1];
+  const handler = ownerOf(id);
   if (!handler?.enabled()) return false;
   const now = Date.now();
   if (lastRun.id === id && now - lastRun.at < SAME_RUN_MS) return true;
@@ -155,15 +161,15 @@ let listening = false;
  * and only while `enabled`. The latest `run`, `enabled` and `title` (the palette's wording, if it changes) are the ones used,
  * so no effect needs to re-register it.
  */
-export function useAction(id: ActionId, run: () => void, enabled = true, title?: string): void {
-  const latest = useRef({ run, enabled, title });
-  latest.current = { run, enabled, title };
+export function useAction(id: ActionId, run: () => void, enabled = true, title?: string, here?: () => boolean): void {
+  const latest = useRef({ run, enabled, title, here });
+  latest.current = { run, enabled, title, here };
   useEffect(() => {
     if (!listening) {
       listening = true;
       window.addEventListener("keydown", onKeyDown);
     }
-    const handler: Handler = { run: () => latest.current.run(), enabled: () => latest.current.enabled, title: () => latest.current.title };
+    const handler: Handler = { run: () => latest.current.run(), enabled: () => latest.current.enabled, title: () => latest.current.title, here: () => latest.current.here?.() ?? true };
     const list = owners.get(id) ?? [];
     owners.set(id, [...list, handler]);
     return () => {
@@ -177,8 +183,7 @@ export function useAction(id: ActionId, run: () => void, enabled = true, title?:
 /** The actions that can run now, with their shortcuts, for the palette. */
 export function availableActions(): PaletteEntry[] {
   return ACTIONS.flatMap((def) => {
-    const list = owners.get(def.id);
-    const handler = list?.[list.length - 1];
+    const handler = ownerOf(def.id);
     if (!handler?.enabled()) return [];
     return [{ id: def.id, title: sentenceCase(handler.title() ?? def.title), group: def.group, shortcut: shortcutLabel(def), run: () => runAction(def.id) }];
   });

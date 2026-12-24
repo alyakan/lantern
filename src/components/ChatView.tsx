@@ -12,6 +12,7 @@ import { RestoreDialog } from "./RestoreDialog";
 import { api, type RestoreResult } from "../api";
 import { restoredFiles, restoreSummary, undoRestoreSummary, useRestorePoints } from "../lib/restorePoint";
 import { sinceLabel } from "../lib/revert";
+import { useInKeyPane } from "../lib/pane";
 
 /** How long after the reader's last wheel, touch or key a scroll still counts as theirs (a trackpad's glide goes on after the fingers lift). */
 const READER_WINDOW_MS = 600;
@@ -243,9 +244,10 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   const folded = foldRaw && !rawShown && state.items.length > RAW_FOLD_AFTER && !hasPendingPrompt(state.items);
   const pending = front && hasPendingPrompt(state.items) ? state.items.filter((it) => it.type === "permission" && it.decision === null) : [];
   denyNow.current = pending.length === 1 ? () => handlers.onDecide(pending[0].id, false) : null;
+  const mine = useInKeyPane();
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || !denyNow.current) return;
+      if (e.key !== "Escape" || e.defaultPrevented || !denyNow.current || !mine()) return;
       // Only from the chat itself (with the request docked where its box is), its empty box, or nowhere in particular (the
       // page): never from another pane's editor, a field with words in it, or anything open over the chat.
       const t = e.target instanceof HTMLElement ? e.target : null;

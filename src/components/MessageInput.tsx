@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, useContext } from "react";
 import type { Status } from "../store";
 import { AgentPlanSheet } from "./AgentPlanSheet";
 import type { Account, AgentTodo, FoundFile, ModelOption, ProviderInfo, RecentFolder, SessionSummary, SkillEntry, SlashCommand } from "../types";
@@ -8,7 +8,7 @@ import { useShortcut } from "../lib/shortcuts";
 import { matchCommands } from "../lib/slash";
 import { listKey } from "../lib/listKey";
 import { waitsForTurnEnd } from "../lib/midTurn";
-import { insertPaths, onFileDrop } from "../lib/drop";
+import { insertPaths, onFileDrop, type DropPoint } from "../lib/drop";
 import { IMAGES_MAX, imagesIn, imageToken, nextImage, shrinkImage, type PastedImage } from "../lib/images";
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
 import { describeCommands, replaceTrigger, sections as menuSections, triggerAt, type MenuCommand } from "../lib/complete";
@@ -28,6 +28,7 @@ import { textareaHeight } from "../lib/textareaHeight";
 import { SessionPill } from "./SessionPill";
 import { SideChat } from "./SideChat";
 import { UpdateButton } from "./UpdateButton";
+import { keyPane, paneAt, PaneContext, useInKeyPane } from "../lib/pane";
 
 const MAX_HEIGHT = 200; // about 8 lines
 // Stable, so a chat whose provider has no commands doesn't hand the menu a new list each render.
@@ -248,8 +249,11 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     if (canType && (document.activeElement === document.body || !document.activeElement)) area.current?.focus();
   }, []);
 
-  useShortcut("l", () => area.current?.focus(), canType);
-  useShortcut(".", () => stop(), running);
+  // Two chats can be on screen, each with a box: a chord or a dropped file is for the one with the keyboard.
+  const mine = useInKeyPane();
+  const pane = useContext(PaneContext);
+  useShortcut("l", () => area.current?.focus(), canType, false, mine);
+  useShortcut(".", () => stop(), running, false, mine);
   // The side chat: a quick question about the chat, answered apart from it, open while Claude works too. Closing it puts
   // the cursor back in the box.
   const [asideOpen, setAsideOpen] = useState(false);
@@ -258,7 +262,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     setAsideOpen(false);
     area.current?.focus();
   };
-  useShortcut("b", () => (asideOpen ? closeAside() : setAsideOpen(true)), sideChatReady);
+  useShortcut("b", () => (asideOpen ? closeAside() : setAsideOpen(true)), sideChatReady, false, mine);
 
   // The levels the chosen model takes (all of them until claude has listed its models); none hides the picker.
   const modelOption = models?.options?.find((o) => (models.chosen === null ? o.value === "default" : o.value === models.chosen));
@@ -377,7 +381,10 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     setText(next.text);
     el?.focus();
   };
-  useEffect(() => onFileDrop({ over: setDropping, drop: (paths) => dropInto.current(paths) }), []);
+  useEffect(() => {
+    const meant = (at?: DropPoint) => (at ? paneAt(at.x, at.y) : keyPane()) === pane;
+    return onFileDrop({ over: (on, at) => setDropping(on && meant(at)), drop: (paths, at) => meant(at) && dropInto.current(paths) });
+  }, [pane]);
   useLayoutEffect(() => {
     if (caretTo.current === null || !area.current) return;
     area.current.setSelectionRange(caretTo.current, caretTo.current);

@@ -6,6 +6,7 @@ import { AgentText } from "./AgentText";
 import { CopyButton, useCardMenu } from "./CardCopy";
 import { cardText } from "../lib/cardText";
 import { CLAUDE, providerName } from "../lib/provider";
+import { useInKeyPane } from "../lib/pane";
 
 type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 /** What Claude is told when you skip its question. */
@@ -86,6 +87,7 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
   const [settling, setSettling] = useState(false);
   const glide = useGlideHeight();
   // The number keys, for the question shown now (kept fresh each render for the window's listener).
+  const mine = useInKeyPane();
   const digit = useRef<(n: number) => void>(() => {});
   // Copy: the whole card, or the option right-clicked. It only reads: nothing here picks or sends.
   const copyText = () => cardText(QUESTION_TOOL, item.input);
@@ -111,7 +113,7 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
       if (e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
       const focus = document.activeElement;
       // Not while something else is typed in, or another part of the window (the Files editor) has the keys.
-      if (typingIn(focus) || (focus && focus !== document.body && !root.current?.contains(focus))) return;
+      if (!mine() || typingIn(focus) || (focus && focus !== document.body && !root.current?.contains(focus))) return;
       e.preventDefault();
       digit.current(Number(e.key) - 1);
     };
@@ -123,7 +125,7 @@ export function QuestionCard({ item, onDecide, docked = false, from }: { item: P
   useEffect(() => {
     if (!onRecap || leaving) return;
     const focus = document.activeElement;
-    if (!focus || focus === document.body || root.current?.contains(focus)) sendButton.current?.focus({ preventScroll: true });
+    if (mine() && (!focus || focus === document.body || root.current?.contains(focus))) sendButton.current?.focus({ preventScroll: true });
   }, [onRecap, leaving]);
 
   if (item.decision !== null) {
