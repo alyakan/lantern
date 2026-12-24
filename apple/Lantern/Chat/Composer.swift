@@ -242,7 +242,7 @@ struct Composer: View {
         dictation.cancel()
         let view = textView
         let was = view?.text ?? text
-        guard let edit = listMenuEdit(text: was, selection: view?.selectedRange, kind: kind, composing: composing) else { return }
+        guard let edit = listMenuEdit(text: was, selection: view?.selectedRange, kind: kind, composing: view?.markedTextRange != nil) else { return }
         focused = true
         apply(edit, from: was)
     }
