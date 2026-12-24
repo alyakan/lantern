@@ -413,6 +413,7 @@ private struct PromptCard: View {
     let item: PromptItem
     let answer: (_ requestId: String, _ allow: Bool, _ answers: [(String, String)]?) async -> Bool
     let open: () -> Void
+    @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @State private var sent: Bool?
     /// Answers that didn't go: each brings a fresh swipe back.
@@ -435,7 +436,7 @@ private struct PromptCard: View {
     }
 
     private func open(_ view: PromptView) -> some View {
-        let card = cardText(item.toolName, item.input)
+        let card = cardText(item.toolName, item.input, chatProvider: providerAsking(model.sync.state, item.id))
         return VStack(alignment: .leading, spacing: 8) {
             Text(view.tag.uppercased())
                 .font(.lantern(.caption).weight(.bold))
@@ -554,7 +555,7 @@ private struct PromptCard: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .copies([("Copy Card", cardText(item.toolName, item.input))])
+        .copies([("Copy Card", cardText(item.toolName, item.input, chatProvider: providerAsking(model.sync.state, item.id)))])
     }
 }
 

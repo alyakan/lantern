@@ -146,7 +146,7 @@ struct DecideSheet: View {
                 .foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-                .copies([("Copy", base.title), ("Copy Card", cardText(asked.toolName, asked.input))], margin: 10)
+                .copies([("Copy", base.title), ("Copy Card", cardText(asked.toolName, asked.input, chatProvider: providerAsking(model.sync.state, asked.requestId)))], margin: 10)
             Text("Waiting \(ago(asked.at, now: now))").font(.lantern(.footnote)).foregroundStyle(theme.muted)
         }
         if let view = variationsOf(asked.input) {
@@ -187,7 +187,7 @@ struct DecideSheet: View {
                 .foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-                .copies([("Copy", title), ("Copy Card", cardText(asked.toolName, asked.input))], margin: 10)
+                .copies([("Copy", title), ("Copy Card", cardText(asked.toolName, asked.input, chatProvider: providerAsking(model.sync.state, asked.requestId)))], margin: 10)
             Text("Waiting \(ago(asked.at, now: now))").font(.lantern(.footnote)).foregroundStyle(theme.muted)
         }
         if let view = knobsOf(asked.input) {
@@ -241,7 +241,7 @@ struct DecideSheet: View {
         let approval = approvalOf(asked.toolName, asked.input)
         let preview = base.kind == .allow && approval == nil ? diffPreviewOf(asked.toolName, asked.input) : nil
         let now = Int(Date().timeIntervalSince1970 * 1000)
-        let card = cardText(asked.toolName, asked.input)
+        let card = cardText(asked.toolName, asked.input, chatProvider: providerAsking(model.sync.state, asked.requestId))
         let title = base.kind == .question ? (base.questions.count > 1 ? "Claude has questions" : "Claude has a question") : base.title
 
         VStack(alignment: .leading, spacing: 6) {

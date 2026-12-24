@@ -12,40 +12,74 @@ type Fields = Record<string, unknown>;
 const lines = (parts: string[]) => parts.filter((p) => p !== "").join("\n");
 const item = (label: string, about: string) => (about ? `- ${label}: ${about}` : `- ${label}`);
 
-/** A value as its field's line shows it: words as they are, anything else as compact JSON with its keys in order. */
+/** A value as its field's line shows it: words as they are, anything else (nothing at all included) as compact JSON with its keys in order. */
 function written(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (value === null || value === undefined) return "";
-  const sorted = (_: string, v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v as Fields).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
-  return JSON.stringify(value, sorted);
+  if (typeof value === "string" && value !== "") return value;
+  const sorted = (_: string, v: unknown) => (isFields(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+  return JSON.stringify(value, sorted) ?? "";
 }
 
-/** A tool's request: what Claude wants, then the command, path or address in full, or every field it was given. */
+const isFields = (v: unknown): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** A field on a line of its own, "name: value"; a value of several lines starts on the next one. */
+function field(name: string, value: unknown): string {
+  const text = written(value);
+  return text.includes("\n") ? `${name}:\n${text}` : `${name}: ${text}`;
+}
+
+/** Every field not already placed: a change's old then new, then the rest by name. A MultiEdit's edits are read out in turn. */
+function rest(tool: string, input: Fields, placed: Set<string>): string[] {
+  const change = ["old_string", "new_string"];
+  const left = Object.keys(input)
+    .filter((k) => !placed.has(k))
+    .sort();
+  return [...change.filter((k) => left.includes(k)), ...left.filter((k) => !change.includes(k))].flatMap((k) => {
+    const value = input[k];
+    if (tool === "MultiEdit" && k === "edits" && Array.isArray(value) && value.every(isFields))
+      return value.map((edit, n) => lines([`edit ${n + 1} of ${value.length}:`, ...rest("", edit, new Set())]));
+    return [field(k, value)];
+  });
+}
+
+/** A tool's request: what Claude wants, then the command, path or address in full, then everything else it was given. */
 function toolText(tool: string, input: Fields): string {
   const head = `Claude wants to ${tool === "Bash" ? "run" : `use ${tool}`}`;
-  const main = ["command", "file_path", "notebook_path", "url", "query"].map((k) => input[k]).find((v): v is string => typeof v === "string");
-  // A command's own line, only on a request shaped as Bash's own, as the card shows it.
-  const about = tool === "Bash" && typeof input.description === "string" && Object.keys(input).every((k) => BASH_KEYS.includes(k)) ? input.description : "";
-  if (main !== undefined) return lines([head, main, about]);
-  const fields = Object.keys(input)
-    .sort()
-    .map((k) => [k, written(input[k])])
-    .filter(([, v]) => v !== "")
-    .map(([k, v]) => `${k}: ${v}`);
-  return lines([head, ...fields]);
+  const main = ["command", "file_path", "notebook_path", "url", "query"].find((k) => typeof input[k] === "string" && input[k] !== "");
+  // A command's own line shows only on a request shaped as Bash's own. On any other the card hides it, and the copy says so.
+  const about = tool === "Bash" && typeof input.description === "string" ? input.description : "";
+  const shaped = tool === "Bash" && Object.keys(input).every((k) => BASH_KEYS.includes(k));
+  const hidden = about !== "" && !shaped && main !== undefined;
+  const bare = shaped ? about : "";
+  const placed = new Set([...(main ? [main] : []), ...(bare || hidden ? ["description"] : [])]);
+  return lines([head, main ? (input[main] as string) : "", bare, ...rest(tool, input, placed), hidden ? "(description left out: the card doesn't show it on a request with other fields)" : ""]);
 }
 
-/** Another agent's request, as its card lays it out. */
+/** Another agent's request, as its card lays it out, then anything else it carries. */
 function providerText(tool: string, input: Fields, provider: string): string {
-  const text = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
-  const warnings = Array.isArray(input.warnings) ? input.warnings.filter((w): w is string => typeof w === "string") : [];
+  // `provider` and `rule_calls` are Lantern's own bookkeeping, not part of the request.
+  const placed = new Set(["provider", "rule_calls"]);
+  const text = (k: string) => {
+    const value = input[k];
+    if (typeof value !== "string" || value === "") return "";
+    placed.add(k);
+    return value;
+  };
+  const action = text("action");
+  const main = text("command") || text("file_path") || text("permissions");
+  const cwd = text("cwd");
+  const network = text("network");
+  const description = text("description");
+  const given = Array.isArray(input.warnings) ? input.warnings : [];
+  const warnings = given.filter((w): w is string => typeof w === "string");
+  if (warnings.length > 0 && warnings.length === given.length) placed.add("warnings");
   return lines([
     `Allow ${tool}?`,
-    text("action"),
-    text("command") || text("file_path") || text("permissions"),
-    text("cwd") && `Runs in: ${text("cwd")}`,
-    text("network") && `Network: ${text("network")}`,
-    text("description") && `${providerName(provider)} says, and Lantern doesn't check: ${text("description")}`,
+    action,
+    main,
+    ...rest(tool, input, placed),
+    cwd && `Runs in: ${cwd}`,
+    network && `Network: ${network}`,
+    description && `${providerName(provider)} says, and Lantern doesn't check: ${description}`,
     ...warnings.map((w) => `⚠ ${w}`),
   ]);
 }

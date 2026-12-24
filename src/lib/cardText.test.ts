@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { cardText } from "./cardText";
+import { providerName } from "./provider";
 // The phone's tests read the same file (CardTextTests.swift).
 import examples from "./cardText.examples.json";
 
 describe("a card's words, copied", () => {
-  it.each(examples)("$name", ({ tool, input, text }) => {
-    expect(cardText(tool, input)).toBe(text);
+  it.each(examples)("$name", (example) => {
+    const { tool, input, text } = example;
+    expect(cardText(tool, input, "provider" in example ? example.provider : undefined)).toBe(text);
+  });
+
+  // The phone is told the chat's name, not the id: it takes a request for another agent's only when the two agree.
+  it("names each agent as the examples' chats do", () => {
+    const asked = examples.filter((e) => "provider" in e) as { provider: string; chat: string }[];
+    expect(asked.length).toBeGreaterThan(3);
+    for (const e of asked) expect(providerName(e.provider)).toBe(e.chat);
   });
 
   it("gives another agent's request as its card reads", () => {

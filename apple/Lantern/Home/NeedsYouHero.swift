@@ -75,7 +75,7 @@ struct NeedsYouHero: View {
 
     /// What waits, as plain text ("" once the Mac has stopped listing it: the card is only showing its check).
     private var card: String {
-        model.sync.state.waiting.first { $0.requestId == hero.requestId }.map { cardText($0.toolName, $0.input) } ?? ""
+        model.sync.state.waiting.first { $0.requestId == hero.requestId }.map { cardText($0.toolName, $0.input, chatProvider: providerAsking(model.sync.state, $0.requestId)) } ?? ""
     }
 
     private var words: some View {
