@@ -175,6 +175,13 @@ pub fn find(files: &[PathBuf], id: &str) -> Result<Option<Vec<Option<RemoteImage
     there.then_some(None).ok_or_else(|| "Those pictures aren't in this chat's transcript.".into())
 }
 
+/// Picture `index` of a message that had `count`, among all its record holds. A record two queued messages were joined into
+/// holds more, the earlier one's first, so a message's own are the last ones (the window takes them the same way).
+pub fn own(all: Vec<Option<RemoteImage>>, count: usize, index: usize) -> Option<RemoteImage> {
+    let earlier = all.len().saturating_sub(count);
+    all.into_iter().skip(earlier).take(count).nth(index).flatten()
+}
+
 /// One image block, if it is fit to show: its bytes are here (never a URL), not too many, a JPEG, PNG, WebP or GIF by
 /// those bytes, and no bigger to draw than SHOWN_PIXELS_MAX.
 fn shown(block: &Value) -> Option<RemoteImage> {
@@ -382,6 +389,20 @@ mod tests {
 
     fn user(uuid: &str, content: Value) -> Value {
         json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": content}})
+    }
+
+    #[test]
+    fn a_record_two_messages_were_joined_into_gives_each_picture_from_the_later_ones_own() {
+        // The joined record sits under the later message's id and holds the earlier one's picture first.
+        let (_dir, path) = transcript(&[user(AT_REST, json!([block("image/png", &png(1)), block("image/png", &png(2)), {"type": "text", "text": "first"}, block("image/png", &png(3)), {"type": "text", "text": "second"}]))]);
+        let all = read(&path, AT_REST).unwrap();
+        let data = |count, index| own(all.clone(), count, index).map(|p| p.data);
+        // The later message had one picture: the record's last, not the earlier message's.
+        assert_eq!(data(1, 0), Some(png(3)));
+        assert_eq!((data(2, 0), data(2, 1)), (Some(png(2)), Some(png(3))));
+        assert_eq!(data(1, 1), None);
+        // A message that says it had more than the record holds gets what there is, as the window does.
+        assert_eq!((data(4, 0), data(4, 2), data(4, 3)), (Some(png(1)), Some(png(3)), None));
     }
 
     #[test]

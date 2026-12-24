@@ -1094,18 +1094,19 @@ impl remote::gateway::Host for RemoteHost {
         })
     }
 
-    fn message_picture(&self, slot: String, record: String, index: usize) -> remote::gateway::BoxFut<Result<remote::protocol::RemoteImage, String>> {
+    fn message_picture(&self, slot: String, record: String, index: usize, count: usize) -> remote::gateway::BoxFut<Result<Option<remote::protocol::RemoteImage>, String>> {
         let app = self.app.clone();
         Box::pin(async move {
-            let found = pictures_of(app, &slot, record).await?;
-            let picture = found.and_then(|all| all.into_iter().nth(index).flatten()).ok_or("That message has no such picture.")?;
+            // No record yet is an error (it may be written by the time it is asked again); a record without the picture is not.
+            let all = pictures_of(app, &slot, record).await?.ok_or("That message isn't written down on your Mac yet.")?;
+            let Some(picture) = pictures::own(all, count, index) else { return Ok(None) };
             // As small as a card's, for the link; the phone keeps a copy smaller still.
             tauri::async_runtime::spawn_blocking(move || {
                 use base64::Engine;
                 let engine = base64::engine::general_purpose::STANDARD;
-                let bytes = engine.decode(&picture.data).map_err(|_| "That picture couldn't be read.".to_string())?;
-                let small = shape_images::for_phone(bytes)?;
-                Ok(remote::protocol::RemoteImage { media_type: "image/jpeg".into(), data: engine.encode(small.jpeg) })
+                // One that can't be read or shrunk won't be later either.
+                let small = engine.decode(&picture.data).ok().and_then(|bytes| shape_images::for_phone(bytes).ok());
+                Ok(small.map(|s| remote::protocol::RemoteImage { media_type: "image/jpeg".into(), data: engine.encode(s.jpeg) }))
             })
             .await
             .map_err(|e| e.to_string())?

@@ -174,7 +174,8 @@ struct UserBubble: View {
                     .foregroundStyle(theme.muted)
                     .opacity(flying ? 0 : 1)
                     .animation(.smooth(duration: 0.25), value: flying)
-            } else if item.images > 0, item.thumbs.isEmpty {
+            } else if item.images > item.thumbs.count {
+                // Under the ones there are, too: some alone would read as all there were.
                 Label(item.images == 1 ? "1 photo" : "\(item.images) photos", systemImage: "photo")
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)

@@ -1796,9 +1796,12 @@ pub enum Request {
     Wake { slot: String },
     /// One picture of a waiting Variations card (`index`, from 0), as a RemoteImage (a JPEG at most 1568 px). Only with "shapeitlive".
     PermissionImage { slot: String, request_id: String, index: u32 },
-    /// One picture of a sent message (`record`: its UserText's; `index`, from 0), as a RemoteImage (a JPEG at most 1568 px).
-    /// Only the pictures in the chat's own transcript; never a path. Only with "messagepictures".
-    MessagePicture { slot: String, record: String, index: u32 },
+    /// One picture of a sent message (`record`: its UserText's; `count`: how many pictures that message had; `index`, from 0),
+    /// as a RemoteImage (a JPEG at most 1568 px). A record two messages were joined into holds more than `count`: the
+    /// message's own are its last. `null`: the Mac has the record but not that picture, or none it can send, and never will.
+    /// An error may pass (not written down yet, busy, the chat not open). Only the pictures in the chat's own transcript;
+    /// never a path. Only with "messagepictures".
+    MessagePicture { slot: String, record: String, index: u32, count: u32 },
     /// Turns one knob of a waiting Knobs card in the running app, and answers with a `RemoteKnobValue` (what the app has now: it
     /// clamps to its own range). Only with "shapeitlive".
     TweakSet { slot: String, request_id: String, id: String, value: f64 },
@@ -2418,9 +2421,9 @@ mod tests {
     #[test]
     fn a_messages_picture_is_asked_by_its_id_and_the_id_goes_only_with_pictures() {
         let id = "0b1c2d3e-0000-4000-8000-000000000001";
-        let asked = format!(r#"{{"op":"message_picture","slot":"a","record":"{id}","index":1}}"#);
+        let asked = format!(r#"{{"op":"message_picture","slot":"a","record":"{id}","index":1,"count":2}}"#);
         let ask: Request = serde_json::from_str(&asked).unwrap();
-        assert_eq!(ask, Request::MessagePicture { slot: "a".into(), record: id.into(), index: 1 });
+        assert_eq!(ask, Request::MessagePicture { slot: "a".into(), record: id.into(), index: 1, count: 2 });
         assert!(FEATURES.contains(&"messagepictures") && FEATURES.contains(&MESSAGE_PICTURES));
         let sent = |images| UiEvent::UserText { text: "x".into(), at: None, sent_by: None, images, record: Some(id.into()) };
         assert!(matches!(to_remote(&sent(2)), Some(RemoteEvent::UserText { record: Some(r), .. }) if r == id));

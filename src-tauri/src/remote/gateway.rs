@@ -162,7 +162,7 @@ pub trait Host: Send + Sync + 'static {
     fn permission_image(&self, slot: &str, request_id: &str, index: usize) -> BoxFut<Option<crate::shape_images::Prepared>>;
     /// One picture of a sent message (`record`, the id its event carries), shrunk for a phone. The gateway has checked the chat
     /// is one it has open and the id's shape; a path is never named.
-    fn message_picture(&self, _slot: String, _record: String, _index: usize) -> BoxFut<Result<protocol::RemoteImage, String>> {
+    fn message_picture(&self, _slot: String, _record: String, _index: usize, _count: usize) -> BoxFut<Result<Option<protocol::RemoteImage>, String>> {
         Box::pin(async { Err("Open this chat on your Mac.".to_string()) })
     }
     /// Turns a knob of the waiting Knobs card in the running app; what the app has now.
@@ -1049,16 +1049,16 @@ impl Gateway {
     /// A project's release card (Request::Ship).
     /// What the app a waiting Knobs card holds looks like (Request::TweakPreview), for a phone that says it can show it.
     /// Request::MessagePicture.
-    async fn message_picture(&self, slot: String, record: String, index: u32) -> Result<serde_json::Value, String> {
+    async fn message_picture(&self, slot: String, record: String, index: u32, count: u32) -> Result<serde_json::Value, String> {
         self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
         if !crate::pictures::is_id(&record) {
             return Err("That isn't a message.".into());
         }
-        let index = index as usize;
-        if index >= crate::pictures::IN_ONE_RECORD {
+        let (index, count) = (index as usize, count as usize);
+        if count > crate::pictures::IN_ONE_RECORD || index >= count {
             return Err("That message has no such picture.".into());
         }
-        let picture = self.host.message_picture(slot, record, index).await?;
+        let picture = self.host.message_picture(slot, record, index, count).await?;
         serde_json::to_value(picture).map_err(|e| e.to_string())
     }
 
@@ -1620,7 +1620,7 @@ impl<'a> Session<'a> {
                         Request::PullStep { slot, key } => slow.push(Box::pin(async move { (id, gw.pull_step(slot, key).await) })),
                         Request::Dashboards { slot } => slow.push(Box::pin(async move { (id, gw.dashboards(slot).await) })),
                         // Read from a transcript and shrunk: beside the loop, so the chat's events keep coming.
-                        Request::MessagePicture { slot, record, index } => slow.push(Box::pin(async move { (id, gw.message_picture(slot, record, index).await) })),
+                        Request::MessagePicture { slot, record, index, count } => slow.push(Box::pin(async move { (id, gw.message_picture(slot, record, index, count).await) })),
                         // A release card reads git and GitHub, and a start takes a lock and reads them again: neither holds up the
                         // connection. A start or a stop is the person's own tap, so it is never refused for the others in flight.
                         Request::Ship { folder } => {
@@ -2277,7 +2277,7 @@ impl<'a> Session<'a> {
             Request::PullStep { slot, key } => self.gw.pull_step(slot, key).await,
             Request::Dashboards { slot } => self.gw.dashboards(slot).await,
             // Answered beside the loop (see `run`); here for completeness.
-            Request::MessagePicture { slot, record, index } => self.gw.message_picture(slot, record, index).await,
+            Request::MessagePicture { slot, record, index, count } => self.gw.message_picture(slot, record, index, count).await,
             Request::DashboardTrust { slot, file, hash } => self.gw.dashboard_trust(slot, file, hash).await,
             // The first three are answered beside the loop (see run); here for the cases that reach this match.
             Request::Ship { folder } => self.gw.ship(self.ship, folder).await,
@@ -2556,13 +2556,17 @@ pub(crate) mod tests {
             let picture = self.pictures.lock().unwrap().get(index).cloned();
             Box::pin(async move { picture })
         }
-        fn message_picture(&self, slot: String, record: String, index: usize) -> BoxFut<Result<protocol::RemoteImage, String>> {
-            self.message_picture_asks.lock().unwrap().push((format!("{slot} {record}"), index));
+        fn message_picture(&self, slot: String, record: String, index: usize, count: usize) -> BoxFut<Result<Option<protocol::RemoteImage>, String>> {
+            self.message_picture_asks.lock().unwrap().push((format!("{slot} {record} of {count}"), index));
             let picture = self.message_pictures.lock().unwrap().get(index).cloned();
+            let gone = picture.is_none() && count == 3;
             let delay = *self.message_picture_delay.lock().unwrap();
             Box::pin(async move {
                 tokio::time::sleep(delay).await;
-                picture.ok_or_else(|| "no such picture".to_string())
+                if gone {
+                    return Ok(None);
+                }
+                picture.map(Some).ok_or_else(|| "no such picture".to_string())
             })
         }
         fn tweak_set(&self, _: &str, request_id: &str, id: &str, value: f64) -> BoxFut<Result<f64, String>> {
@@ -3486,7 +3490,7 @@ pub(crate) mod tests {
         *r.host.message_pictures.lock().unwrap() = vec![protocol::RemoteImage { media_type: "image/jpeg".into(), data: "/9j/".into() }];
         let mut phone = paired_saying(&r, &[]).await;
         let id = "0b1c2d3e-0000-4000-8000-000000000001";
-        let ask = |slot: &str, record: &str, index| Request::MessagePicture { slot: slot.into(), record: record.into(), index };
+        let ask = |slot: &str, record: &str, index| Request::MessagePicture { slot: slot.into(), record: record.into(), index, count: 2 };
         let (ok, err, _) = phone.ask(ask("a", id, 0)).await;
         assert!(err.is_none(), "{err:?}");
         assert_eq!(serde_json::from_value::<protocol::RemoteImage>(ok.unwrap()).unwrap().data, "/9j/");
@@ -3496,8 +3500,14 @@ pub(crate) mod tests {
             assert!(phone.ask(ask("a", bad, 0)).await.1.is_some(), "{bad:?}");
         }
         assert!(phone.ask(ask("a", id, 1000)).await.1.is_some());
+        // Past the message's own pictures, or more than any record holds: not looked for.
+        assert!(phone.ask(ask("a", id, 2)).await.1.is_some());
+        assert!(phone.ask(Request::MessagePicture { slot: "a".into(), record: id.into(), index: 0, count: 1000 }).await.1.is_some());
         assert!(phone.ask(ask("a", id, 1)).await.1.is_some());
-        assert_eq!(*r.host.message_picture_asks.lock().unwrap(), vec![(format!("a {id}"), 0), (format!("a {id}"), 1)]);
+        // One the Mac will never have is an empty success, not an error that might pass.
+        let (ok, err, _) = phone.ask(Request::MessagePicture { slot: "a".into(), record: id.into(), index: 1, count: 3 }).await;
+        assert!(err.is_none() && ok.is_none_or(|v| v.is_null()), "{err:?}");
+        assert_eq!(*r.host.message_picture_asks.lock().unwrap(), vec![(format!("a {id} of 2"), 0), (format!("a {id} of 2"), 1), (format!("a {id} of 3"), 1)]);
     }
 
     #[tokio::test]
@@ -3506,7 +3516,7 @@ pub(crate) mod tests {
         r.hub.opened("a", "/p");
         *r.host.message_picture_delay.lock().unwrap() = Duration::from_millis(400);
         let (_, mut p) = paired(&r).await;
-        let ask = Request::MessagePicture { slot: "a".into(), record: "0b1c2d3e-0000-4000-8000-000000000001".into(), index: 0 };
+        let ask = Request::MessagePicture { slot: "a".into(), record: "0b1c2d3e-0000-4000-8000-000000000001".into(), index: 0, count: 1 };
         p.send(&ClientMessage::Request { id: 1, request: ask });
         let started = std::time::Instant::now();
         assert!(p.ask(Request::ListWaiting).await.1.is_none());

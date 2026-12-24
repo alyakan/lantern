@@ -287,10 +287,19 @@ public final class Sync {
     @ObservationIgnored private var sentPhotos: [SentPhotos] = []
     @ObservationIgnored private var photosRead = false
     @ObservationIgnored private var photoWork: Task<Void, Never>?
-    /// Pictures being asked of the Mac, one message at a time, and the messages it wouldn't give them for (by its name for them,
-    /// with their chat): asked again when that chat's turn ends or it comes again, and on a new connection.
+    /// Pictures are asked of the Mac one message at a time, in this line.
     @ObservationIgnored private var fetchWork: Task<Void, Never>?
+    /// The messages (by the Mac's name for each, with its chat) whose pictures didn't come and are to be asked for again: when
+    /// the chat's turn ends or it comes again, and on a new connection.
     @ObservationIgnored private var refusedPictures: [String: String] = [:]
+    /// Those not to be asked for again while the app runs: gone, unfit, unable to be kept, or refused too often.
+    @ObservationIgnored private var noMorePictures: Set<String> = []
+    /// How often the Mac has answered that it hasn't a message's pictures.
+    @ObservationIgnored private var picturesDenied: [String: Int] = [:]
+    /// The pictures of a message that came while others are still to come, by index: not fetched twice.
+    @ObservationIgnored private var picturesCome: [String: [Int: Data]] = [:]
+    /// The messages being asked for now.
+    @ObservationIgnored private var fetches: [String: Task<Void, Never>] = [:]
     /// Every message sent that the Mac hasn't said it took, in the order they were written, kept on this phone (see `Held`).
     @ObservationIgnored private var outbox: [Held] = []
     /// The outbox's messages being sent now (or about to be, by a start): the rest wait for the Mac.
@@ -522,6 +531,10 @@ public final class Sync {
         sentPhotos = []
         photosRead = false
         refusedPictures = [:]
+        noMorePictures = []
+        picturesDenied = [:]
+        picturesCome = [:]
+        fetches = [:]
         lastEpoch = nil
         session = nil
         followed = []
@@ -1356,65 +1369,113 @@ public final class Sync {
 
     /// The most pictures one message is asked for (the Mac gives no more).
     private static let picturesMost = 16
+    /// How many times over (two asks each) the Mac may answer that it hasn't a message's pictures before it isn't asked again.
+    private static let denialsMost = 3
+
+    /// How one go at a message's pictures went: nothing left to ask, the Mac answered no, or it couldn't be reached.
+    private enum Asked { case done, denied, unreached }
 
     /// Asks the Mac for the pictures of a message that has none here (one sent from the Mac, or from before they were kept), and
-    /// keeps them: what is on this phone is used first. All of them or none, since some alone would read as all there were.
+    /// keeps them: what is on this phone is used first.
     public func loadPictures(_ slot: String, itemId: String) async {
         guard case let .user(u)? = state.views[slot]?.items.first(where: { $0.kind == .user && $0.id == itemId }), let record = u.record,
-              refusedPictures[record] == nil else { return }
-        await fetchPictures(slot, record)
+              refusedPictures[record] == nil, !noMorePictures.contains(record) else { return }
+        await fetchPictures(slot, record).value
     }
 
     /// Once the pictures being asked of the Mac have come, or not (tests).
     public func picturesAsked() async {
-        await fetchWork?.value
+        while let fetch = fetches.values.first { await fetch.value }
         await picturesKept()
     }
 
     private func askRefusedPictures(_ slot: String?) {
         for (record, chat) in refusedPictures where slot == nil || chat == slot {
             refusedPictures[record] = nil
-            Task { await self.fetchPictures(chat, record) }
+            fetchPictures(chat, record)
         }
     }
 
     /// Asked, and once more shortly: the Mac may not have written the message down yet, or be busy with something else.
-    private func fetchPictures(_ slot: String, _ record: String) async {
-        for attempt in 0 ..< 2 {
-            if attempt > 0 { try? await Task.sleep(for: retryAfterFor) }
-            let before = fetchWork
-            let work = Task {
-                await before?.value
-                return await self.askPictures(slot, record)
+    @discardableResult
+    private func fetchPictures(_ slot: String, _ record: String) -> Task<Void, Never> {
+        if let going = fetches[record] { return going }
+        let era = era
+        let fetch = Task {
+            var asked = Asked.unreached
+            for attempt in 0 ..< 2 {
+                if attempt > 0 { try? await Task.sleep(for: retryAfterFor) }
+                let before = fetchWork
+                let work = Task {
+                    await before?.value
+                    return await self.askPictures(slot, record)
+                }
+                // The next one waits for this one.
+                fetchWork = Task { _ = await work.value }
+                asked = await work.value
+                if asked == .done { break }
             }
-            // The next one waits for this one.
-            fetchWork = Task { _ = await work.value }
-            if await work.value { return }
+            guard era == self.era else { return }
+            fetches[record] = nil
+            switch asked {
+            case .done: break
+            case .unreached: refusedPictures[record] = slot
+            case .denied:
+                picturesDenied[record, default: 0] += 1
+                if picturesDenied[record, default: 0] < Self.denialsMost {
+                    refusedPictures[record] = slot
+                } else {
+                    noMorePictures.insert(record)
+                    // What did come stays.
+                    if let u = message(slot, record) { _ = await keepCome(slot, record, text: u.text) }
+                    picturesCome[record] = nil
+                }
+            }
         }
-        refusedPictures[record] = slot
+        fetches[record] = fetch
+        return fetch
     }
 
-    /// One go at a message's pictures: false when they were wanted and didn't come.
-    private func askPictures(_ slot: String, _ record: String) async -> Bool {
+    /// One go at a message's pictures. What comes is kept; a picture the Mac answers it hasn't (or one that doesn't read as
+    /// sent) is left out, and the message's count says it was there.
+    private func askPictures(_ slot: String, _ record: String) async -> Asked {
         retryRestore()
         await picturesKept()
-        let items = state.views[slot]?.items ?? []
-        let message = items.compactMap { if case let .user(u) = $0, u.record == record { u } else { nil } }.first
-        guard has("messagepictures"), let u = message, u.thumbs.isEmpty, (1 ... Self.picturesMost).contains(u.images) else { return true }
+        guard has("messagepictures"), !noMorePictures.contains(record), let u = message(slot, record), u.thumbs.isEmpty,
+              (1 ... Self.picturesMost).contains(u.images) else { return .done }
         let era = era
-        var pictures: [Data] = []
-        for index in 0 ..< u.images {
-            guard let image = try? await ask(.messagePicture(.init(index: index, record: record, slot: slot)), as: RemoteImage.self, within: Session.uploadWait),
-                  let data = Data(base64Encoded: image.data) else { return false }
+        for index in 0 ..< u.images where picturesCome[record]?[index] == nil {
+            let answer: JSONValue?
+            do {
+                answer = try await ask(.messagePicture(.init(count: u.images, index: index, record: record, slot: slot)), within: Session.uploadWait)
+            } catch {
+                if case .mac = error as? LinkError { return .denied }
+                return .unreached
+            }
             // The phone was unpaired meanwhile: they were that Mac's.
-            guard era == self.era else { return true }
-            pictures.append(data)
+            guard era == self.era else { return .done }
+            let image = answer.flatMap { try? JSONDecoder().decode(RemoteImage.self, from: JSONEncoder().encode($0)) }
+            if let data = image.flatMap({ Data(base64Encoded: $0.data) }) { picturesCome[record, default: [:]][index] = data }
         }
-        var kept = newRecord("record:\(record)", slot: slot, text: u.text, count: pictures.count)
+        let came = picturesCome[record]?.count ?? 0
+        let stayed = await keepCome(slot, record, text: u.text)
+        // Some gone, or they couldn't be kept (a full disk, bytes that are no picture): no better next time.
+        if era == self.era, !stayed || came < u.images { noMorePictures.insert(record) }
+        return .done
+    }
+
+    /// The message a chat has by the Mac's name for it.
+    private func message(_ slot: String, _ record: String) -> UserItem? {
+        state.views[slot]?.items.lazy.compactMap { if case let .user(u) = $0, u.record == record { u } else { nil } }.first
+    }
+
+    /// Writes what came of a message's pictures and puts them on it: whether they stayed.
+    private func keepCome(_ slot: String, _ record: String, text: String) async -> Bool {
+        guard let came = picturesCome.removeValue(forKey: record), !came.isEmpty else { return false }
+        var kept = newRecord("record:\(record)", slot: slot, text: text, count: came.count)
         kept.record = record
-        writePhotos(kept, pictures, shownAfter: true)
+        writePhotos(kept, came.sorted { $0.key < $1.key }.map(\.value), shownAfter: true)
         await picturesKept()
-        // Not kept (no room, bytes that are no picture, or nothing keeps them here): the count stays.
         return sentPhotos.contains { $0.record == record }
     }
 

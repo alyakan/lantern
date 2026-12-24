@@ -58,8 +58,13 @@ public func putBackPhotos(_ records: inout [SentPhotos], in view: inout ChatView
         if let mine = r.session, let session { return mine == session }
         return r.slot == slot && r.epoch == epoch
     }
+    /// As many pictures as the message had. Those fetched from the Mac may be fewer (it no longer has the rest): the message
+    /// still says how many there were.
+    func takes(_ u: UserItem, _ r: SentPhotos) -> Bool {
+        u.images == r.files.count || (r.clientId.hasPrefix("record:") && r.files.count < u.images)
+    }
     func put(_ record: SentPhotos, on index: Int) {
-        guard case var .user(u) = view.items[index], u.thumbs.isEmpty, u.images == record.files.count else { return }
+        guard case var .user(u) = view.items[index], u.thumbs.isEmpty, takes(u, record) else { return }
         u.thumbs = record.files.map(uri)
         view.items[index] = .user(u)
     }

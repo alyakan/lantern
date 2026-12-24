@@ -248,8 +248,8 @@ private struct Reader {
 
     static let id = "0b1c2d3e-0000-4000-8000-000000000001"
 
-    init(_ folder: URL, features: [String] = ["messagepictures"]) async {
-        r = Rig(pictures: FilePhotoStore(folder: folder), retryAfter: .milliseconds(5))
+    init(_ folder: URL, features: [String] = ["messagepictures"], store: (any PhotoStore)? = nil) async {
+        r = Rig(pictures: store ?? FilePhotoStore(folder: folder), retryAfter: .milliseconds(5))
         await r.sync.restoreHeld()
         mac = FakeSession(epoch: 1, answers: ["message_picture": json(#"{"media_type":"image/jpeg","data":"\#(jpeg(40).base64EncodedString())"}"#)], features: features)
         r.sync.onSession(mac)
@@ -269,6 +269,16 @@ private struct Reader {
 
     var thumbs: [String] { user(r.items().first)?.thumbs ?? [] }
     var asks: [Request] { mac.ops("message_picture") }
+    /// Which pictures were asked for, in order.
+    var indexes: [Int] { asks.compactMap { if case let .messagePicture(p) = $0 { p.index } else { nil } } }
+
+    /// The Mac answers each picture itself.
+    func answers(_ picture: @escaping (Int) throws -> JSONValue?) {
+        mac.reply = { request in
+            guard case let .messagePicture(p) = request else { return nil }
+            return try picture(p.index)
+        }
+    }
 }
 
 @MainActor
@@ -279,7 +289,8 @@ struct FetchedPhotosTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let phone = await Reader(folder)
         await phone.load()
-        #expect(phone.asks == [.messagePicture(.init(index: 0, record: Reader.id, slot: "a")), .messagePicture(.init(index: 1, record: Reader.id, slot: "a"))])
+        // Each says how many pictures the message has: a record two were joined into holds more, and its last are these.
+        #expect(phone.asks == [.messagePicture(.init(count: 2, index: 0, record: Reader.id, slot: "a")), .messagePicture(.init(count: 2, index: 1, record: Reader.id, slot: "a"))])
         #expect(phone.thumbs.count == 2 && phone.thumbs.allSatisfy(exists), "\(phone.thumbs)")
         await phone.load()
         #expect(phone.asks.count == 2)
@@ -306,9 +317,8 @@ struct FetchedPhotosTests {
 
     private let gone = LinkError.mac("Those pictures aren't in this chat's transcript.")
 
-    /// Some of them alone would read as all there were: the count stays. They are asked for once more shortly, then again when the
-    /// chat's turn ends.
-    @Test func areAllOrNoneAndAskedAgainWhenTheTurnEnds() async {
+    /// The Mac hasn't the message (yet): asked once more shortly, then again when the chat's turn ends.
+    @Test func thatTheMacHasntYetAreAskedAgainWhenTheTurnEnds() async {
         let folder = newFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let phone = await Reader(folder)
@@ -355,5 +365,86 @@ struct FetchedPhotosTests {
         await phone.load()
         #expect(phone.thumbs.isEmpty && user(phone.r.items().first)?.images == 2)
         #expect(await FilePhotoStore(folder: folder).load() == [])
+        // They would be no better next time.
+        await turnEnds(phone)
+        await phone.load()
+        #expect(phone.asks.count == 2, "\(phone.indexes)")
+    }
+
+    @Test func thatCantBeKeptAreNotFetchedAgain() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // As on a phone with a full disk: nothing is kept.
+        let phone = await Reader(folder, store: NoPhotos())
+        await phone.load()
+        await turnEnds(phone)
+        await phone.load()
+        #expect(phone.indexes == [0, 1] && phone.thumbs.isEmpty, "\(phone.indexes)")
+    }
+
+    @Test func thatCameStayWhenTheMacSaysAnotherIsGone() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.answers { $0 == 0 ? JSONValue.null : nil }
+        await phone.load()
+        // The one that came is shown; the message still says it had two.
+        #expect(phone.thumbs.count == 1 && phone.thumbs.allSatisfy(exists), "\(phone.thumbs)")
+        #expect(user(phone.r.items().first)?.images == 2)
+        await turnEnds(phone)
+        phone.r.sync.onSession(phone.mac)
+        await settle()
+        await phone.load()
+        #expect(phone.indexes == [0, 1], "\(phone.indexes)")
+        // The next time the app runs, too.
+        let again = await Reader(folder)
+        #expect(again.thumbs.count == 1 && again.asks.isEmpty, "\(again.thumbs)")
+    }
+
+    @Test func thatAreAllGoneAreNotAskedForAgain() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.answers { _ in JSONValue.null }
+        await phone.load()
+        await turnEnds(phone)
+        await phone.load()
+        #expect(phone.indexes == [0, 1] && phone.thumbs.isEmpty, "\(phone.indexes)")
+    }
+
+    @Test func thatCameAreNotFetchedAgainWhenTheLinkDropsPartWay() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        var down = true
+        phone.answers { if $0 == 1, down { throw LinkError.linkLost("gone") } else { nil } }
+        await phone.load()
+        #expect(phone.thumbs.isEmpty)
+        down = false
+        await turnEnds(phone)
+        #expect(phone.indexes == [0, 1, 1, 1], "\(phone.indexes)")
+        #expect(phone.thumbs.count == 2 && phone.thumbs.allSatisfy(exists), "\(phone.thumbs)")
+    }
+
+    @Test func areGivenUpAfterTheMacHasSaidNoThreeTimesOverButNeverForALostLink() async {
+        let folder = newFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let phone = await Reader(folder)
+        phone.mac.fail["message_picture"] = gone
+        await phone.load()
+        for _ in 0 ..< 4 { await turnEnds(phone) }
+        await phone.load()
+        #expect(phone.asks.count == 6, "\(phone.indexes)")
+
+        let other = newFolder()
+        defer { try? FileManager.default.removeItem(at: other) }
+        let second = await Reader(other)
+        second.mac.fail["message_picture"] = LinkError.linkLost("gone")
+        await second.load()
+        for _ in 0 ..< 4 { await turnEnds(second) }
+        #expect(second.asks.count == 10, "\(second.indexes)")
+        second.mac.fail = [:]
+        await turnEnds(second)
+        #expect(second.thumbs.count == 2, "\(second.thumbs)")
     }
 }

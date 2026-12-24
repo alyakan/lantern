@@ -14,6 +14,8 @@ final class FakeSession: MacSession {
     var fail: [String: any Error]
     /// Fails the next ask of an op once, then answers as usual.
     var failOnce: [String: any Error] = [:]
+    /// Answers a request itself, when it needs more than its op to (nil: as below).
+    var reply: ((Request) throws -> JSONValue?)?
     /// Ops whose answers wait until let go, one by one, in the order they were asked.
     var gated: Set<String> = []
     private var gates: [CheckedContinuation<Void, Never>] = []
@@ -34,6 +36,7 @@ final class FakeSession: MacSession {
         if gated.contains(op) { await withCheckedContinuation { gates.append($0) } }
         if let error = failOnce.removeValue(forKey: op) { throw error }
         if let error = fail[op] { throw error }
+        if let answer = try reply?(request) { return answer }
         return answers[op] ?? .null
     }
 
