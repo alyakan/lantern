@@ -90,10 +90,11 @@ pub(super) fn cargo(args: &[&str], at: &At) -> Result<(), &'static str> {
 /// Folders whose manifests are not the project's own.
 const BUILT: [&str; 5] = [".git", "node_modules", "target", ".build", "DerivedData"];
 
-/// A Swift manifest without its comments, so one written between the parts of a name doesn't hide it. None for a kind of string
-/// this doesn't read.
+/// A Swift manifest without its comments, so one written between the parts of a name doesn't hide it. None when it holds
+/// something this doesn't read, which could make what follows look like a comment or a string that it isn't: a string inside a
+/// string (interpolation), a multi-line or raw string, or a `/` in the code (a regular expression).
 fn code(text: &str) -> Option<String> {
-    if ["\"\"\"", "#\"", "#/"].iter().any(|kind| text.contains(kind)) {
+    if ["\"\"\"", "#\"", "#/", "\\("].iter().any(|kind| text.contains(kind)) {
         return None;
     }
     let mut out = String::new();
@@ -102,7 +103,7 @@ fn code(text: &str) -> Option<String> {
     while let Some(c) = chars.next() {
         let next = chars.peek().copied();
         if line {
-            line = c != '\n';
+            line = !matches!(c, '\n' | '\r');
         } else if block > 0 {
             // Swift's block comments nest.
             if c == '*' && next == Some('/') {
@@ -124,6 +125,8 @@ fn code(text: &str) -> Option<String> {
         } else if c == '/' && next == Some('*') {
             chars.next();
             block = 1;
+        } else if c == '/' {
+            return None;
         } else {
             string = c == '"';
             out.push(c);

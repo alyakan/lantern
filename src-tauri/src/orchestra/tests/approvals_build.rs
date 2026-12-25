@@ -183,3 +183,20 @@ fn a_project_is_not_reached_through_a_link() {
         d.refuses(&[&XCODE.replace("App.xcodeproj", project)]);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_manifest_this_cannot_read_is_one_that_may_fetch() {
+    let d = project();
+    for manifest in [
+        // A string inside a string: what looks like the start of a comment isn't one.
+        "let package = Package(name: \"K\", dependencies: [\"\\(\"//\")\" == \"\" ? nil : .package(url: \"x\", from: \"1.0.0\")])\n",
+        // A regular expression's quote, and then a comment inside what looked like a string.
+        "let q = /\"/\nlet package = Package(name: \"K\", dependencies: [./**/package(url/**/: \"x\", from: \"1.0.0\")])\n",
+        // A carriage return ends a comment too.
+        "// a comment\rlet package = Package(name: \"K\", dependencies: [.package(url: \"x\", from: \"1.0.0\")])\n",
+    ] {
+        write(&d, "pkg/Package.swift", manifest);
+        d.refuses(&["swift build --package-path {f}/pkg --disable-automatic-resolution", XCODE]);
+    }
+}
