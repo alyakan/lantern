@@ -275,7 +275,7 @@ public struct ApprovalsSwitch: Equatable, Sendable {
 public func approvalsSwitchOf(_ chats: [RemoteChat], slot: String, macHas: Bool) -> ApprovalsSwitch? {
     guard macHas, let chat = chats.first(where: { $0.slot == slot }), chat.coordinator == true, chat.lead == nil else { return nil }
     let on = chat.answersApprovals == true
-    let base = "The coordinator may allow ordinary work in a thread's folder: reading any file there (.env too), editing, committing, builds, tests and the simulator, while anything else stays yours and it never denies. Builds and tests run the thread's code with this Mac's normal access, and tests may download packages."
+    let base = "The coordinator may allow ordinary work in a thread's folder: reading any file there (.env too), editing, committing (signed as your Git settings say), builds, tests and the simulator, while anything else stays yours and it never denies. Builds and tests run the thread's code with this Mac's normal access, and tests may download packages."
     if on, chat.permissions != .auto {
         return ApprovalsSwitch(on: on, short: "Does nothing while this chat is on Ask.", warns: true,
                                note: "\(base) This chat is on Ask, so it answers nothing until you put it on Auto.")
