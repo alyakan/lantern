@@ -582,7 +582,7 @@ done`);
     p.write("defaults", `echo 0.0.0-fake`);
     p.write("codesign", `case "$1" in
   --verify) exit "\${FAKE_CODESIGN_VERIFY:-0}" ;;
-  -dv) printf 'Authority=Developer ID Application: Aly Yakan (ABCDE12345)\\nTeamIdentifier=ABCDE12345\\n' ;;
+  -dv) printf "Authority=Developer ID Application: Aly Yakan (\${FAKE_TEAM_ID:-2NT5QR24SX})\\nTeamIdentifier=\${FAKE_TEAM_ID:-2NT5QR24SX}\\n" ;;
 esac
 exit 0`);
     p.write("spctl", `if [ "\${FAKE_SPCTL_RC:-0}" = "0" ]; then echo "Lantern.app: accepted"; else echo "Lantern.app: rejected"; fi
@@ -634,6 +634,14 @@ exit 0`);
     const r = stage(p, { FAKE_CODESIGN_VERIFY: "1" });
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("signature is not valid");
+  });
+
+  it("FAILS when the app is signed by another team (the -dv grep used to accept any TeamIdentifier)", () => {
+    const p = project();
+    fakeTools(p);
+    const r = stage(p, { FAKE_TEAM_ID: "ABCDE12345" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("unexpected TeamIdentifier");
   });
 
   it("FAILS when spctl rejects the app", () => {

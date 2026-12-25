@@ -21,7 +21,9 @@ ditto "$MNT/Lantern.app" "$OUT/Lantern.app"
 echo "version: $(defaults read "$OUT/Lantern.app/Contents/Info" CFBundleShortVersionString)"
 if ! codesign --verify --deep --strict "$OUT/Lantern.app"; then echo "codesign: the signature is not valid"; exit 1; fi
 echo "codesign: ok"
-codesign -dv "$OUT/Lantern.app" 2>&1 | grep -E "Authority=Developer ID Application|TeamIdentifier"
+codesign -dv "$OUT/Lantern.app" > "$DL/codesign.txt" 2>&1
+grep -E "Authority=Developer ID Application|TeamIdentifier" "$DL/codesign.txt"
+if ! grep -qx 'TeamIdentifier=2NT5QR24SX' "$DL/codesign.txt"; then echo "codesign: unexpected TeamIdentifier"; exit 1; fi
 if spctl --assess --type execute -vv "$OUT/Lantern.app" > "$DL/spctl.txt" 2>&1; then
   spctl_rc=0
 else
