@@ -11,6 +11,8 @@ struct WorkBeside {
 extension EnvironmentValues {
     /// The piece of work shown beside the list, whose row is marked.
     @Entry var workPicked: String?
+    /// This chat is kept under Work's page on an iPad: the bar over both is not its to fill.
+    @Entry var underWork = false
 }
 
 /// The page beside an iPad's Work list: the piece that is picked, or the first that is your move until one is.

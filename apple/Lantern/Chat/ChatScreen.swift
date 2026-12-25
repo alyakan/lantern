@@ -45,6 +45,7 @@ struct ChatScreen: View {
     /// A thread's raw work is folded behind "Show the raw work" until asked for.
     @State private var rawShown = false
     /// Photos attached to the next message.
+    @Environment(\.underWork) private var underWork
     @State private var photos: [PickedImage] = []
     /// Pictures held over the chat, and those let go there, for its box to take.
     #if DEBUG
@@ -54,6 +55,8 @@ struct ChatScreen: View {
         @State private var dropping = false
     #endif
     @State private var dropped: [NSItemProvider] = []
+    /// The message box is there to take them, not a question in its place.
+    @State private var boxShown = false
     /// Long pastes taken out of the box and held above it, not sent yet.
     @State private var held: [String] = []
     #if DEBUG
@@ -132,6 +135,9 @@ struct ChatScreen: View {
         let working = chat?.status == .working
         // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
         let docked = dockedPrompt(in: view)
+        // Under Work's page the bar isn't this chat's to fill.
+        let barChat = underWork ? nil : chat
+        let barTitle: String = underWork ? "" : chat?.title ?? "Chat"
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = Int(context.date.timeIntervalSince1970 * 1000)
             let _ = stallTick
@@ -146,12 +152,13 @@ struct ChatScreen: View {
         }
         .background(theme.ground)
         .chatMotion(flights)
-        .modifier(TakesPictures(on: canPhoto && docked == nil && chat?.status != .asleep, over: $dropping, taken: $dropped))
+        .modifier(TakesPictures(on: takesPictures, over: $dropping, taken: $dropped))
         .overlay { loading(view, held: drawn.hold.holding && drawn.nothing) }
-        .navigationTitle(chat?.title ?? "Chat")
+        .navigationTitle(barTitle)
+        .navigationBarBackButtonHidden(underWork)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let chat { bar(chat, view: view, changed: changedFiles(view?.items ?? []).count) }
+            if let chat = barChat { bar(chat, view: view, changed: changedFiles(view?.items ?? []).count) }
         }
         .modifier(FollowsWords(live: live, words: liveWords(view)))
         .modifier(GrownOutOfBar(shown: $highlights, closed: closedHighlights) { highlightsPage(asleep: chat?.status == .asleep) })
@@ -405,6 +412,8 @@ struct ChatScreen: View {
                             }
                             Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: threadsButton != nil ? 8 : 12, typeNow: typeNow,
                                      dropping: dropping, dropped: $dropped)
+                                .onAppear { boxShown = true }
+                                .onDisappear { boxShown = false }
                         }
                         .animation(.calm(.smooth(duration: 0.3)), value: planOf(view?.todos ?? []).shows)
                         .transition(.opacity)
@@ -775,6 +784,9 @@ struct ChatScreen: View {
         #endif
         return try await model.sync.diff(slot, path: path)
     }
+
+    /// Whether pictures can be let go over the chat now: its box is there, and has room for one more.
+    private var takesPictures: Bool { canPhoto && boxShown && photoRoom(attached: photos.count) > 0 }
 
     /// Whether this Mac takes photos with a message.
     private var canPhoto: Bool {

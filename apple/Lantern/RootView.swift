@@ -103,6 +103,8 @@ struct ChatsView: View {
     @State private var columnsBeforePanel: NavigationSplitViewVisibility?
     /// The chat an iPad reopens at its next launch, saved when one is opened.
     @AppStorage("lastOpenChat") private var lastOpenChat = ""
+    /// The project whose page was open in an iPad's sidebar when it went to Work, to come back to.
+    @State private var projectBeforeWork: String?
     /// The piece of work an iPad shows beside the list, and what became of the steps asked for (the row and the page both say it).
     @State private var workPicked: String?
     @State private var workSteps = WorkSteps()
@@ -151,6 +153,7 @@ struct ChatsView: View {
         .task(id: push.opening) {
             guard let slot = push.opening else { return }
             newChat = nil
+            tab = .chats
             open = slot
             push.opening = nil
         }
@@ -228,12 +231,47 @@ struct ChatsView: View {
             }
             .navigationSplitViewColumnWidth(min: 300, ideal: 320, max: 400)
         } detail: {
-            if tab == .work {
-                WorkBesidePage(picked: workPicked, steps: workSteps, openChat: openFromWork)
-            } else {
-                detail
-                    .environment(\.panelOpened) { open in panelChanged(open) }
+            // The chat stays where it was under Work, so coming back finds it as it was left. Nothing in it answers a key or a drop there.
+            detail
+                .environment(\.panelOpened) { open in panelChanged(open) }
+                .environment(\.underWork, tab == .work)
+                .disabled(tab == .work)
+                .accessibilityHidden(tab == .work)
+                .overlay {
+                    if tab == .work {
+                        WorkBesidePage(picked: workPicked, steps: workSteps, openChat: openFromWork)
+                    }
+                }
+        }
+        #if DEBUG
+            // `-fixture chat -at towork`: goes to Work a moment after launch, as Command 2 would; `towork-back` comes back after,
+            // `towork-hidden` then hides the list.
+            .task {
+                guard let at = Fixture.at, at.hasPrefix("towork") else { return }
+                try? await Task.sleep(for: .seconds(1))
+                tab = .work
+                try? await Task.sleep(for: .seconds(1))
+                if at == "towork-back" { tab = .chats }
+                if at == "towork-hidden" { columns = .detailOnly }
             }
+        #endif
+        // Work's list needs the sidebar, and its root: a project's page over it, or a chat's panel in its place, waits for Chats.
+        .onChange(of: tab) { _, now in
+            if now == .work {
+                projectBeforeWork = project
+                project = nil
+                columns = .all
+            } else {
+                if project == nil { project = projectBeforeWork }
+                projectBeforeWork = nil
+                if columnsBeforePanel != nil { columns = .detailOnly }
+            }
+        }
+        .onAppear {
+            // A window grown from the phone's layout on its Work tab.
+            guard tab == .work, project != nil else { return }
+            projectBeforeWork = project
+            project = nil
         }
         .navigationSplitViewStyle(.balanced)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { windowWidth = $0 }
@@ -353,7 +391,9 @@ extension ChatsView {
         guard let open else { return }
         let s = model.sync.state
         let home = startIdOf(open).flatMap { id in s.starts.first { $0.id == id }?.projectName } ?? s.chats.first { $0.slot == open }.map { $0.project ?? "" }
-        if let home, home != project { project = home }
+        guard let home, home != project else { return }
+        // An iPad's sidebar is on Work: the project's page waits for Chats.
+        if tab == .work, width == .regular { projectBeforeWork = home } else { project = home }
     }
 }
 

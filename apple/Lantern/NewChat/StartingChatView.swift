@@ -12,6 +12,7 @@ struct StartingChatView: View {
     let edit: (NewChatDraft) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @Environment(\.underWork) private var underWork
     @State private var draft = ""
     /// Long pastes taken out of the box and held above it, not sent yet.
     @State private var held: [String] = []
@@ -56,15 +57,17 @@ struct StartingChatView: View {
         .background(theme.ground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text("New chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink)
-                    Text("\(start.projectName) · \(start.problem != nil ? "didn't start" : "starting")")
-                        .font(.lantern(.caption))
-                        .foregroundStyle(theme.muted)
+            if !underWork {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text("New chat").font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink)
+                        Text("\(start.projectName) · \(start.problem != nil ? "didn't start" : "starting")")
+                            .font(.lantern(.caption))
+                            .foregroundStyle(theme.muted)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
             }
         }
         // The chat's own box, there from the start: what is typed is kept for the chat (under this start until the Mac has it).

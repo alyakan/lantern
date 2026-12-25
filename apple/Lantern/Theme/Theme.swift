@@ -50,10 +50,10 @@ private struct ThemeReader: ViewModifier {
 
     func body(content: Content) -> some View {
         let theme = Theme.for(scheme)
-        // An iPad's tall sheet in clear glass takes a green cast from what is behind it in the dark. There it is the surface's own
-        // colour; a phone's half sheet stays glass. (Outside a sheet this does nothing.)
+        // An iPad's tall sheet in clear glass takes a green cast from what is behind it in the dark. There it is a page
+        // of its own; a phone's half sheet stays glass. (Outside a sheet this does nothing.)
         if UIDevice.current.userInterfaceIdiom == .pad {
-            content.environment(\.theme, theme).presentationBackground(theme.surface)
+            content.environment(\.theme, theme).presentationBackground(theme.page(overApp: true))
         } else {
             content.environment(\.theme, theme)
         }
