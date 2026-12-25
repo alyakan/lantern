@@ -53,10 +53,15 @@ private struct ThemeReader: ViewModifier {
         // An iPad's tall sheet in clear glass takes a green cast from what is behind it in the dark. There it is a page
         // of its own; a phone's half sheet stays glass. (Outside a sheet this does nothing.)
         if UIDevice.current.userInterfaceIdiom == .pad {
-            content.environment(\.theme, theme).presentationBackground(theme.page(overApp: true))
+            soft(content).environment(\.theme, theme).presentationBackground(theme.page(overApp: true))
         } else {
-            content.environment(\.theme, theme)
+            soft(content).environment(\.theme, theme)
         }
+    }
+
+    /// What scrolls under a bar fades out there, on every screen, with no line where the bar begins.
+    private func soft(_ content: Content) -> some View {
+        content.scrollEdgeEffectStyle(.soft, for: .all)
     }
 }
 
