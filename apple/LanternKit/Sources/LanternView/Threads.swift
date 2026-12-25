@@ -168,6 +168,18 @@ public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSinc
                        needsYou: waiting.count, ready: owed, failed: stopped)
 }
 
+/// The list as it was for the threads being marked done or open again (`marking`: which they are to be), so a row keeps its place
+/// until it has said that it is done.
+public func beforeMarking(_ chats: [RemoteChat], _ marking: [String: Bool]) -> [RemoteChat] {
+    guard !marking.isEmpty else { return chats }
+    return chats.map { c in
+        guard let done = marking[c.slot] else { return c }
+        var before = c
+        before.resolved = !done
+        return before
+    }
+}
+
 /// The threads a search finds, by name or by what their row says, in the order they are listed; everything for an empty search.
 public func threadsMatching(_ query: String, in rows: [ThreadEntry]) -> [ThreadEntry] {
     let words = query.split(whereSeparator: \.isWhitespace)

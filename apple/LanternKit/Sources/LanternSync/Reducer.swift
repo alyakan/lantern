@@ -517,6 +517,13 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
         view.hidden = hidden
         view.items = earlier + view.items.filter { it in !earlier.contains { $0.kind == it.kind && $0.id == it.id } }
         s.views[slot] = view
+    case let .threadResolved(slot, resolved):
+        s.chats = state.chats.map {
+            guard $0.slot == slot else { return $0 }
+            var c = $0
+            c.resolved = resolved
+            return c
+        }
     case let .pushed(msg):
         return pushed(state, msg)
     }

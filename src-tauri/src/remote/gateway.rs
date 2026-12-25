@@ -1791,8 +1791,9 @@ impl<'a> Session<'a> {
 
     fn send_chats(&mut self, link: &Link, channel: &mut Channel, always: bool) -> Result<(), String> {
         let chats: Vec<RemoteChat> = self.gw.hub.chats().into_iter().map(RemoteChat::from).collect();
-        // Only what a list shows counts as a change, not every new event's number (a chat's mode and preset are shown).
-        let shown = |c: &[RemoteChat]| c.iter().map(|c| (c.slot.clone(), c.title.clone(), c.status, c.permissions, c.preset.clone(), c.project_color.clone(), c.workflow, c.preview.clone(), c.account.clone(), c.progress.clone())).collect::<Vec<_>>();
+        // Everything a list says counts as a change but these two, which move with every event of a busy chat. (Named by what is left
+        // out: a list of what counts was missing "resolved", and a phone heard of it only once something else changed.)
+        let shown = |c: &[RemoteChat]| c.iter().map(|c| RemoteChat { last_seq: 0, active_at: 0, ..c.clone() }).collect::<Vec<_>>();
         if always || shown(&chats) != shown(&self.last_chats) {
             send_message(link, channel, &ServerMessage::Chats { chats: chats.clone() })?;
         }
@@ -5124,6 +5125,30 @@ pub(crate) mod tests {
         r.hub.record(&ev(4, UiEvent::ThreadParked { parked: false }));
         let next = tokio::time::timeout(Duration::from_secs(5), next_chats(&mut p)).await.expect("the phone is told the park ended");
         assert_eq!(parked(&next), Some(false));
+    }
+
+    #[tokio::test]
+    async fn the_chat_list_is_sent_again_when_only_what_the_window_says_of_a_thread_changes() {
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        r.hub.opened("w1", "/p-wt/w1");
+        let told = |resolved: bool, answers_approvals: bool| {
+            let thread = crate::remote::hub::Told { lead: Some("lead".into()), resolved, ..Default::default() };
+            let lead = crate::remote::hub::Told { coordinator: true, answers_approvals, ..Default::default() };
+            r.hub.window_said(HashMap::from([("w1".to_string(), thread), ("lead".to_string(), lead)]));
+        };
+        told(false, false);
+        let (_, mut p) = paired(&r).await;
+        let resolved = |chats: &[RemoteChat]| chats.iter().any(|c| c.slot == "w1" && c.resolved);
+        let answers = |chats: &[RemoteChat]| chats.iter().any(|c| c.slot == "lead" && c.answers_approvals);
+        assert!(!resolved(&next_chats(&mut p).await));
+        // Nothing else about either row changed: a quiet Mac would otherwise never tell the phone.
+        told(true, false);
+        let next = tokio::time::timeout(Duration::from_secs(5), next_chats(&mut p)).await.expect("the phone is told the thread was resolved");
+        assert!(resolved(&next));
+        told(true, true);
+        let next = tokio::time::timeout(Duration::from_secs(5), next_chats(&mut p)).await.expect("the phone is told of the approvals switch");
+        assert!(answers(&next));
     }
 
     #[tokio::test]

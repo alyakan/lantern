@@ -109,6 +109,12 @@ struct ThreadsList: View {
     #endif
     @FocusState private var typing: Bool
     @State private var problem: String?
+    /// The threads being marked done (true) or open again (false), until the Mac has answered.
+    @State private var marking: [String: Bool] = [:]
+    /// Why one couldn't be, said on its own row.
+    @State private var unmarked: [String: String] = [:]
+    /// Counts the ones that went through, for the tap that is felt.
+    @State private var markedCount = 0
     /// What the user just set the approvals switch to, until the Mac's list says so too.
     @State private var approvalsAsked: Bool?
     /// The full note of the approvals switch is folded away until the user asks for it.
@@ -161,9 +167,20 @@ struct ThreadsList: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .sensoryFeedback(.success, trigger: markedCount)
         .sheet(item: $opened) { ArtifactAlone(slot: slot, artifact: $0.artifact).themed().environment(model) }
         .sheet(item: $merging) { ReadyToMergeSheet(slot: $0.id).themed().environment(model).halfOrFullSheet() }
         .background { ShelfFollower(slot: slot) }
+        #if DEBUG
+            // `-at threads-five-resolve` (`-refused`): resolves a thread after a moment, so the row's wait can be seen.
+            .task {
+                guard Fixture.at?.hasPrefix("threads-five-resolve") == true else { return }
+                try? await Task.sleep(for: .seconds(2))
+                let now = Int(Date().timeIntervalSince1970 * 1000)
+                guard let e = threadsOf(model.sync.state.chats, lead: slot, now: now)?.groups.flatMap(\.rows).first(where: { $0.slot == "w2" }) else { return }
+                resolve(e, true)
+            }
+        #endif
         // The iPad's column outlives its project: the next one's page starts afresh.
         .onChange(of: slot) {
             shelf = nil
@@ -186,7 +203,7 @@ struct ThreadsList: View {
     @ViewBuilder
     private func content(now: Int) -> some View {
         let s = model.sync.state
-        let threads = threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince, waiting: s.waiting, seen: model.seen.marks)
+        let threads = threadsOf(beforeMarking(s.chats, marking), lead: slot, now: now, workingSince: s.workingSince, waiting: s.waiting, seen: model.seen.marks)
         let others = otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince, seen: model.seen.marks)
         let suggested = suggestionsOf(s.chats, lead: slot)
         let artifacts = ArtifactShelf.shared.items[slot] ?? []
@@ -425,6 +442,8 @@ struct ThreadsList: View {
     /// What a row says under the thread's name: what it asks, or what it is doing in words. Never a command: the
     /// line is `plainStatus`, and with none the thread's state.
     private func sub(_ e: ThreadEntry) -> String {
+        if let done = marking[e.slot] { return done ? "Resolving…" : "Reopening…" }
+        if let why = unmarked[e.slot] { return why }
         if e.status == .needsYou { return e.asks ?? e.line ?? "Waiting on you" }
         if e.failed { return "Stopped on an error" }
         return e.line ?? e.label
@@ -434,11 +453,21 @@ struct ThreadsList: View {
     /// beside it can't be marked resolved).
     private func row(_ e: ThreadEntry, resolvable: Bool) -> some View {
         let waits = e.status == .needsYou
+        let busy = marking[e.slot] != nil
+        let refused = !busy && unmarked[e.slot] != nil
         let lines = typeSize.isAccessibilitySize ? 3 : 1
+        let mayMark = mayResolve && resolvable && !busy
         return VStack(alignment: .leading, spacing: 9) {
             Button { pick(e.slot) } label: {
                 HStack(alignment: .top, spacing: Self.gap) {
-                    ThreadMarkView(mark: e.mark).frame(width: mark, height: mark)
+                    ZStack {
+                        if busy {
+                            ProgressView().tint(theme.ink2).transition(.opacity).accessibilityHidden(true)
+                        } else {
+                            ThreadMarkView(mark: e.mark).transition(.opacity)
+                        }
+                    }
+                    .frame(width: mark, height: mark)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(e.title)
@@ -454,8 +483,8 @@ struct ThreadsList: View {
                         }
                         Text(sub(e))
                             .font(.lantern(.callout))
-                            .foregroundStyle(theme.ink2)
-                            .lineLimit(lines)
+                            .foregroundStyle(refused ? theme.del : theme.ink2)
+                            .lineLimit(refused ? 4 : lines)
                             .contentTransition(.opacity)
                     }
                 }
@@ -468,10 +497,13 @@ struct ThreadsList: View {
                 if waits, let asks = e.asks {
                     Button("Copy Question") { UIPasteboard.general.string = asks }
                 }
-                if mayResolve, resolvable { Button(e.resolved ? "Reopen" : "Resolve") { resolve(e, !e.resolved) } }
+                if mayMark { Button(e.resolved ? "Reopen" : "Resolve") { resolve(e, !e.resolved) } }
             }
             if let tag = e.tag {
-                tagView(tag, of: e).padding(.leading, mark + Self.gap)
+                tagView(tag, of: e)
+                    .padding(.leading, mark + Self.gap)
+                    .opacity(busy ? 0.4 : 1)
+                    .disabled(busy)
             }
         }
         .padding(.vertical, 11)
@@ -487,7 +519,7 @@ struct ThreadsList: View {
             if waits, let asks = e.asks {
                 Button("Copy Question", systemImage: "doc.on.doc") { UIPasteboard.general.string = asks }
             }
-            if mayResolve, resolvable {
+            if mayMark {
                 if e.resolved {
                     Button("Reopen", systemImage: "arrow.uturn.backward") { resolve(e, false) }
                 } else {
@@ -496,7 +528,7 @@ struct ThreadsList: View {
             }
         }
         .swipeActions(edge: .trailing) {
-            if mayResolve, resolvable {
+            if mayMark {
                 if e.resolved {
                     Button("Reopen") { resolve(e, false) }.tint(theme.accent)
                 } else {
@@ -537,19 +569,48 @@ struct ThreadsList: View {
         .contentShape(Capsule())
     }
 
-    /// Marks a thread done, or open again, on the Mac.
+    /// Marks a thread done, or open again, on the Mac. Its row says so from the tap until the Mac has answered, and then moves.
     private func resolve(_ e: ThreadEntry, _ done: Bool) {
-        problem = nil
-        Task {
-            do {
-                #if DEBUG
-                    if Fixture.requested != nil { return }
-                #endif
-                try await model.sync.resolveThread(e.slot, resolved: done)
-            } catch {
-                problem = error.localizedDescription
-            }
+        guard marking[e.slot] == nil else { return }
+        let calm = Animation.calm(.smooth(duration: 0.25))
+        withAnimation(calm) {
+            unmarked[e.slot] = nil
+            marking[e.slot] = done
         }
+        AccessibilityNotification.Announcement(done ? "Resolving \(e.title)" : "Reopening \(e.title)").post()
+        Task {
+            // Long enough to be read when the Mac answers at once, so the row doesn't flicker on its way.
+            async let read: Void? = try? Task.sleep(for: .milliseconds(450))
+            var why: String?
+            do {
+                try await tell(e.slot, done)
+            } catch {
+                why = resolveProblem(error)
+            }
+            _ = await read
+            withAnimation(calm) {
+                marking[e.slot] = nil
+                unmarked[e.slot] = why
+            }
+            if why == nil { markedCount += 1 }
+            AccessibilityNotification.Announcement(why ?? (done ? "\(e.title), resolved" : "\(e.title), open again")).post()
+            // Read, it gives the row's own line back (unless another try has begun).
+            guard why != nil else { return }
+            try? await Task.sleep(for: .seconds(8))
+            if marking[e.slot] == nil { withAnimation(calm) { unmarked[e.slot] = nil } }
+        }
+    }
+
+    private func tell(_ slot: String, _ done: Bool) async throws {
+        #if DEBUG
+            if Fixture.requested != nil {
+                try await Task.sleep(for: .seconds(2))
+                if Fixture.at?.hasSuffix("-refused") == true { throw SyncError("Your Mac didn't answer. Try again.") }
+                model.sync.apply(.threadResolved(slot: slot, resolved: done))
+                return model.sync.flush()
+            }
+        #endif
+        try await model.sync.resolveThread(slot, resolved: done)
     }
 
     private var macHasApprovals: Bool {

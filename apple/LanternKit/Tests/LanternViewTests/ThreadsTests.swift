@@ -31,6 +31,15 @@ struct ThreadsTests {
         #expect(threadsOf(list, lead: "gone", now: now) == nil)
     }
 
+    @Test func aThreadBeingMarkedKeepsItsPlaceUntilItsRowHasSaidSo() {
+        // The Mac's list has them already: w1 done, w2 open again.
+        let list = [chat("main"), chat("w1", lead: "main", resolved: true), chat("w2", lead: "main", resolved: false), chat("w3", lead: "main")]
+        let held = threadsOf(beforeMarking(list, ["w1": true, "w2": false]), lead: "main", now: now)!
+        #expect(held.groups.flatMap(\.rows).map(\.slot) == ["w1", "w3"])
+        #expect(held.resolved.map(\.slot) == ["w2"])
+        #expect(beforeMarking(list, [:]) == list)
+    }
+
     @Test func groupsThemAsTheMacDoesWaitingOnYouThenWorkingThenIdle() {
         let list = [
             chat("main", title: "Split it"),

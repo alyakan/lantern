@@ -21,8 +21,15 @@ extension Session: MacSession {
 /// What a Continue that didn't go says under it, in plain words: what the phone itself says, or the Mac's own answer, never
 /// a socket's or a decoder's text.
 public func continueProblem(_ error: any Error) -> String {
-    let notConnected = "Your Mac isn't connected right now. Continue once it is."
-    let fallback = "Couldn't continue this chat. Try again."
+    macProblem(error, notConnected: "Your Mac isn't connected right now. Continue once it is.", fallback: "Couldn't continue this chat. Try again.")
+}
+
+/// Why a thread wasn't marked done or open again, in the same plain words.
+public func resolveProblem(_ error: any Error) -> String {
+    macProblem(error, notConnected: "Your Mac isn't connected right now.", fallback: "That didn't go through. Try again.")
+}
+
+private func macProblem(_ error: any Error, notConnected: String, fallback: String) -> String {
     switch error {
     case let e as SyncError:
         return e.message
@@ -331,6 +338,12 @@ public final class Sync {
     /// The chat list a new connection starts with (the Mac sends it first): what waited is checked against it before it goes.
     @ObservationIgnored private var freshChats = Gate(open: true)
     @ObservationIgnored private var starting: [String: KeptStart] = [:]
+    /// The threads the Mac just agreed to mark done or open again, until its list says so too (see `resolveThread`).
+    @ObservationIgnored private var marked: [String: MarkedThread] = [:]
+    @ObservationIgnored private var markCount = 0
+    /// How long that is waited for.
+    public static let markStands: Duration = .seconds(10)
+    private let markStandsFor: Duration
     /// A chat's first message while it goes: what is sent after it in the same chat waits for it, so they arrive in order.
     @ObservationIgnored private var firstGoing: [String: Task<Void, Never>] = [:]
 
@@ -350,8 +363,10 @@ public final class Sync {
         outbox: any OutboxStore = NoOutbox(),
         pictures: any PhotoStore = NoPhotos(),
         settleWait: Duration = Sync.settleWait,
-        retryAfter: Duration = Sync.retryAfter
+        retryAfter: Duration = Sync.retryAfter,
+        markStands: Duration = Sync.markStands
     ) {
+        markStandsFor = markStands
         self.settleWaitFor = settleWait
         self.retryAfterFor = retryAfter
         // Nothing is written before what was kept is read back (restoreHeld), or it would be written over.
@@ -480,7 +495,8 @@ public final class Sync {
     /// What the Mac pushed (Connection's onPushed). A chat list that moved on also refreshes what waits on you.
     public func onPushed(_ msg: ServerMessage) {
         switch msg {
-        case let .chats(c):
+        case let .chats(said):
+            let c = ServerMessage.Chats(chats: withMarks(said.chats))
             learnSessions(c.chats)
             let statuses = { (cs: [RemoteChat]) in cs.map { "\($0.slot):\($0.status)" } }
             // A prompt that comes right after another was answered leaves the status as it was: while a chat needs the user, every
@@ -490,7 +506,7 @@ public final class Sync {
             }
             let started = mayHaveStarted(c.chats)
             // Messages that waited for the Mac are checked against it: in the state before they are looked at.
-            apply(.pushed(msg))
+            apply(.pushed(.chats(c)))
             // Before what waited is sent, so that it goes with the note that asks for cards.
             for slot in started { tellHighlights(slot) }
             if !freshChats.isOpen || hasWaiting { flush() }
@@ -1943,10 +1959,51 @@ public final class Sync {
         _ = try await ask(.dismissSuggestedThread(.init(id: id, slot: slot)))
     }
 
-    /// Marks a thread done (it folds away), or open again.
+    /// Marks a thread done (it folds away), or open again. The Mac says yes before its own list has it, so the phone's list has it from
+    /// the yes on, and keeps it past a list that was on its way.
     public func resolveThread(_ slot: String, resolved: Bool) async throws {
         try need("coordinator", "Update Lantern on your Mac to resolve threads.")
         _ = try await ask(.resolveThread(.init(resolved: resolved, slot: slot)))
+        markCount += 1
+        let mark = markCount
+        marked[slot] = MarkedThread(resolved: resolved, mark: mark)
+        apply(.threadResolved(slot: slot, resolved: resolved))
+        flush()
+        Task { [weak self, markStandsFor] in
+            try? await Task.sleep(for: markStandsFor)
+            self?.letGoOfMark(slot, mark)
+        }
+    }
+
+    /// A thread the Mac agreed to mark, until its list says the same.
+    private struct MarkedThread {
+        let resolved: Bool
+        let mark: Int
+        /// The Mac's list has come since, and said otherwise.
+        var denied = false
+    }
+
+    /// The Mac's list with what it agreed to a moment ago already in it.
+    private func withMarks(_ chats: [RemoteChat]) -> [RemoteChat] {
+        guard !marked.isEmpty else { return chats }
+        return chats.map { c in
+            guard let m = marked[c.slot] else { return c }
+            if (c.resolved == true) == m.resolved {
+                marked[c.slot] = nil
+                return c
+            }
+            marked[c.slot]?.denied = true
+            var shown = c
+            shown.resolved = m.resolved
+            return shown
+        }
+    }
+
+    /// The Mac has had its time: if its list still said otherwise, the list is right.
+    private func letGoOfMark(_ slot: String, _ mark: Int) {
+        guard let m = marked[slot], m.mark == mark else { return }
+        marked[slot] = nil
+        if m.denied { apply(.threadResolved(slot: slot, resolved: !m.resolved)) }
     }
 
     /// Whether the Mac lets a coordinator answer its threads' harmless requests, with a switch the phone can turn.
