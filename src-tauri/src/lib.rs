@@ -2072,9 +2072,9 @@ impl orchestra::Host for AppHost {
             // carry on. A chat with none has nothing to wake to.
             // One moved to another provider and not written to since has only what it said before, which it was handed: the session it
             // was on is that provider's.
-            let moved = state.conversations.just_moved(slot);
-            cfg.resume = cfg.resume.or_else(|| state.orchestra.session_of(slot).filter(|_| !moved));
-            if cfg.resume.is_none() && !moved {
+            let afresh = state.conversations.started_afresh(slot);
+            cfg.resume = cfg.resume.or_else(|| state.orchestra.session_of(slot).filter(|_| !afresh));
+            if cfg.resume.is_none() && !afresh {
                 return Err("It has no conversation to carry on.".into());
             }
             // Its endpoint as it is saved now: one that was removed, or switched off for other chats, doesn't start again, here or
@@ -3086,7 +3086,7 @@ enum Start {
     /// The same conversation goes on: a new mode, another provider, a wake.
     Again,
     /// A past conversation is opened in the slot: its own changes and rules, not those of what was there before. It keeps what was
-    /// said even when its agent starts afresh (it was moved and not written to since, see `Conversation::session_here`).
+    /// said even when its agent starts afresh (see `Conversation::session_here`).
     Reopened,
     /// A new conversation: whatever was in the slot lets go of it.
     New,
@@ -4006,7 +4006,7 @@ async fn conversation_in(state: &AppState, session: &mut Option<Session>, cfg: &
         let path = history::transcript_path_with_aliases(&root, &cfg.folder, &aliases_for(state, &cfg.folder.to_string_lossy()), &native)?;
         history::replay(&path).events
     };
-    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
+    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
 }
 
 /// Continues a long chat in a fresh session of the same provider, with only the words of the conversation carried over (as a
@@ -4040,6 +4040,7 @@ async fn continue_fresh(app: AppHandle, state: State<'_, AppState>, slot: String
     cfg.resume = None;
     cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
     chat.handoff = Some(handoff);
+    chat.afresh = true;
     state.conversations.attach(&slot, chat);
     on_leads_account(&state, &slot, &mut cfg);
     if let Err(e) = launch(&app, &slot, &s, cfg.clone(), Start::Again).await {
@@ -6578,7 +6579,7 @@ async fn open_session(
     let parent_slot = settings.worker.as_ref().map(|w| w.parent.clone());
     let asked = (settings.mode, settings.auto_approve);
     let worker = settings.worker.clone();
-    // None: it was moved to another provider and not written to since, so its agent starts afresh from the handoff below.
+    // None: its agent was started afresh (a move, Continue fresh) and not written to since, so it is again, from the handoff below.
     let resume = match &archived { Some(chat) => chat.session_here().map(str::to_string), None => Some(session_id.clone()) };
     let binary = if archived.is_some() { settings.provider.provider().locate(None).map(|p|p.display().to_string()).unwrap_or(claude_path) } else { claude_path };
     let mut cfg = new_config(&state, &s, binary, folder, settings, resume).await?;
@@ -6614,7 +6615,7 @@ async fn open_session(
             let events = s.session.lock().await.as_mut().ok_or("The session did not start")?.transcript().await?;
             if !events.is_empty() { chat.events = events.iter().map(conversations::encode).collect(); }
             // Preserve the newly opened native id even if the adapter had to start again.
-            if let Some(current) = state.conversations.get(&chat.id) { chat.native_id = current.native_id; }
+            if let Some(current) = state.conversations.get(&chat.id) { (chat.native_id, chat.afresh) = (current.native_id, current.afresh); }
             state.conversations.attach(&slot, chat.clone());
         }
         let page = history::page(replayed_with_ids(&state, &chat).await, None, history::PAGE_TURNS);
@@ -6656,7 +6657,7 @@ async fn open_session(
         relocate::Ready::Resumable(path) => {
             let mut replayed = tauri::async_runtime::spawn_blocking(move || history::replay(&path)).await.map_err(|e| e.to_string())?;
             // The window gets the last turns; the change tracker below is filled from every edit of the session, shown or not.
-            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, ran_on: carried, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
+            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, ran_on: carried, past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
             let page = history::page(std::mem::take(&mut replayed.events), None, history::PAGE_TURNS);
             // Registered before it starts, so its first events are seen, and unregistered if it never does.
             if let Some(w) = worker {
@@ -7973,7 +7974,7 @@ mod tests {
         keys.set_endpoint_key(&a, "made-up-key-of-a").unwrap();
         keys.set_endpoint_key(&b, "made-up-key-of-b").unwrap();
 
-        chats.attach("w1", conversations::Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        chats.attach("w1", conversations::Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         for to in [Some(&a), None, Some(&b)] {
             let mut cfg = thread_config();
             if let Some(id) = to {
@@ -8103,7 +8104,7 @@ mod tests {
         vault.locked.store(true, SeqCst);
         let keys = Arc::new(provider_keys::ProviderKeys::new(vault.clone(), None));
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
-        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
+        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
         chats.attach("s1", chat("aaaa-1", "aaaa-n1", vec![]));
         chats.attach("s2", chat("bbbb-1", "bbbb-n1", vec![ids[0].clone(), "removed-before-launch".into()]));
         chats.flush();
@@ -8185,7 +8186,7 @@ mod tests {
         let ids: Vec<String> = store.replace(vec![saved("First"), saved("Second")]).unwrap().into_iter().map(|e| e.id).collect();
         store.note_seen("removed-1", "https://removed.test", None);
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
-        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
+        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
         chats.attach("open", chat("aaaa-1", "aaaa-n1", vec![ids[0].clone()]));
         chats.flush();
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
@@ -8220,7 +8221,7 @@ mod tests {
         let old = title_words_in(&store, &keys, &chats, "bbbb-history", false).await;
         assert_eq!(title_prompt("a message", &old).as_deref(), Some("a message"), "{:?}", old.as_ref().err());
         // A chat that ran on it is still held back by it.
-        chats.attach("s9", conversations::Conversation { id: "cccc-1".into(), native_id: "cccc-1".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec!["removed-before-launch".into()], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        chats.attach("s9", conversations::Conversation { id: "cccc-1".into(), native_id: "cccc-1".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec!["removed-before-launch".into()], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert!(title_words_in(&store, &keys, &chats, "cccc-1", false).await.is_err());
     }
 
@@ -8271,7 +8272,7 @@ mod tests {
         let c = desk::Candidate { id: "a".into(), title: name, project: "p".into(), workflow: "chat".into(), status: "idle".into(), last };
         let shown = told_candidate(&c, &words);
         assert!(!shown.title.contains("sk-ma") && !shown.last.contains("sk-ma"), "{shown:?}");
-        let past = conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": format!("{}{KEY}", "x".repeat(70))})] };
+        let past = conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": format!("{}{KEY}", "x".repeat(70))})] };
         let title = told(past.title(), &words);
         assert!(title.ends_with('…') && !title.contains("sk-ma"), "{title}");
     }
