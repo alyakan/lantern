@@ -161,7 +161,7 @@ extension ArtifactKind {
 }
 
 /// One artifact, read from the Mac when it opens (and again when Claude writes it again).
-private struct ArtifactView: View {
+struct ArtifactView: View {
     let slot: String
     let artifact: Artifact
     @Environment(AppModel.self) private var model
@@ -240,10 +240,12 @@ private struct ArtifactView: View {
 
 /// A page drawn with scripts off, in a store that keeps nothing, where nothing but the page itself may load: a link tapped in it
 /// goes nowhere. The page's own policy says the same (artifactPolicy), so it holds even if one of these were missed.
-private struct ArtifactPage: UIViewRepresentable {
+struct ArtifactPage: UIViewRepresentable {
     let html: String
+    /// Called once with a picture of the page's top, when the page is only drawn to be photographed (a card in the Threads page).
+    var pictured: ((UIImage) -> Void)?
 
-    func makeCoordinator() -> Guard { Guard() }
+    func makeCoordinator() -> Guard { Guard(pictured: pictured) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -268,6 +270,32 @@ private struct ArtifactPage: UIViewRepresentable {
 
     final class Guard: NSObject, WKNavigationDelegate {
         var shown: String?
+        private let pictured: ((UIImage) -> Void)?
+
+        init(pictured: ((UIImage) -> Void)?) {
+            self.pictured = pictured
+        }
+
+        func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
+            guard let pictured else { return }
+            Task { @MainActor [weak webView] in
+                // Loaded isn't drawn yet: an empty picture is taken again a moment later.
+                for _ in 0 ..< 8 {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard let webView, let image = try? await webView.takeSnapshot(configuration: nil) else { return }
+                    if Self.hasInk(image) { return pictured(image) }
+                }
+            }
+        }
+
+        /// Whether anything is drawn in a picture of a page (a page has no background of its own, so an empty one is clear).
+        private static func hasInk(_ image: UIImage) -> Bool {
+            let side = 24
+            var alpha = [UInt8](repeating: 0, count: side * side)
+            guard let cg = image.cgImage, let small = CGContext(data: &alpha, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+            small.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return alpha.contains { $0 > 0 }
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             isOwnPage(action.request.url?.absoluteString ?? "") ? .allow : .cancel

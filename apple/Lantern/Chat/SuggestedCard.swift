@@ -287,6 +287,7 @@ private struct SuggestionRow<Answers: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             words(lines: whole || open ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Both ways of showing them, unseen, at this width: whether two lines of each is all there is to read.
                 .background(alignment: .topLeading) {

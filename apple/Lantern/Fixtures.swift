@@ -53,6 +53,12 @@
             requested == .byproject || requested == .teamclose || (requested == .ship && at == "row") ? "lantern" : nil
         }
 
+        /// `-at threads-open`, `coordinator-…` and `threads-five…` open on the Threads page (`-tap` opens it after a moment).
+        static var opensThreads: Bool {
+            guard requested == .chat, let at else { return false }
+            return at == "threads-open" || at.hasPrefix("coordinator-") || at.hasPrefix("threads-five") && !at.hasSuffix("-tap")
+        }
+
         /// What `-at` names, if anything.
         static var at: String? {
             let args = ProcessInfo.processInfo.arguments
@@ -403,7 +409,7 @@
         }
 
         /// The made-up chat's files, and one of them.
-        static var artifactItems: [Artifact] {
+        static let artifactItems: [Artifact] = {
             let now = Int(Date().timeIntervalSince1970 * 1000)
             let min = 60000
             return [
@@ -412,7 +418,7 @@
                 Artifact(name: "release-notes.md", kind: .markdown, modified: now - 26 * 60 * min, size: 800),
                 Artifact(name: "sync-states.mmd", kind: .mermaid, modified: now - 3 * 24 * 60 * min, size: 300),
             ]
-        }
+        }()
 
         /// The artifact `-at page|notes|flow` opens.
         static var openArtifact: Artifact? {
@@ -437,6 +443,15 @@
                 </ol>
                 <table><tr><th>Step</th><th>Budget</th></tr><tr><td>Dial</td><td>2 s</td></tr><tr><td>Handshake</td><td>300 ms</td></tr><tr><td>Replay</td><td>1 s</td></tr></table>
                 <p style="margin-top:16px;padding:10px 12px;border-radius:10px;background:var(--field);border:1px solid var(--line)">Scripts are off, and <a href="https://example.com">links</a> go nowhere.</p>
+                """
+            case "maps/native-app-map.svg":
+                """
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" font-family="-apple-system" font-size="15" text-anchor="middle">
+                <g fill="none" stroke="#8a8a90" stroke-width="2"><path d="M180 62V92M110 132V152M250 132V152"/></g>
+                <g fill="#f5b70022" stroke="#f5b700" stroke-width="1.5"><rect x="110" y="22" width="140" height="40" rx="10"/><rect x="50" y="92" width="120" height="40" rx="10"/>
+                <rect x="190" y="92" width="120" height="40" rx="10"/><rect x="50" y="152" width="120" height="40" rx="10"/><rect x="190" y="152" width="120" height="40" rx="10"/></g>
+                <g fill="#f5b700"><text x="180" y="47">Lantern app</text><text x="110" y="117">Chats</text><text x="250" y="117">Work</text><text x="110" y="177">Sync</text><text x="250" y="177">Store</text></g>
+                </svg>
                 """
             case "release-notes.md":
                 "# 0.1.170\n\n- **Run cards** wait on Home.\n- The terminal runs `!` commands after Face ID.\n- Artifacts open from a chat's ⋯ menu.\n"
@@ -742,8 +757,9 @@
                 return c
             }
             // `-at coordinator`: chat "b" is the project's coordinator, with three threads (one working, one ready to merge, one
-            // resolved) and two suggestions (`coordinator-threads` opens its Threads sheet, `coordinator-resolved` with Resolved unfolded).
-            // `-at threads-five` / `threads-five-b`: the coordinator's Threads sheet (open at launch; `-tap` opens it after a moment) over five
+            // resolved) and two suggestions (`coordinator-threads` opens its Threads page, `coordinator-resolved` with Resolved unfolded, `coordinator-suggested` on Suggested,
+            // `coordinator-artifacts` on Artifacts, `coordinator-search` with a search typed).
+            // `-at threads-five` / `threads-five-b`: the coordinator's Threads page (open at launch; `-tap` opens it after a moment) over five
             // threads that were started in this order but have last spoken in another, each with the raw command the Mac's row line holds
             // while it works. `-b`: one of them has asked a question, and so moved to Waiting on you.
             let five = Fixture.at?.hasPrefix("threads-five") == true
