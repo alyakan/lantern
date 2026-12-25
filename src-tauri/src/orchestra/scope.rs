@@ -1,11 +1,20 @@
 //! What a coordinator may allow for a thread (`allow_thread_request`), decided in code and not left to the coordinator's judgment:
-//! reading and searching files inside the thread's own folder, a few plain shell commands that print files, read-only git on a
-//! repository inside the folder, and the project's test runs pinned to the folder. Nothing here installs, publishes, builds, writes
-//! on purpose, reaches the network or leaves the folder; the rest is the user's to allow.
+//! ordinary development work inside the thread's own folder, and nothing beyond it. It is an allow list: a tool, a program and
+//! each of its options is named here or in a module below, and what isn't is the user's.
 //!
-//! What is allowed is allowed with its eyes open: a test run runs code the thread wrote, git runs the filters and monitors a
-//! repository's config names (the thread may have set them), and a file is read whatever it holds (`.env` too). The user chose that
-//! for the switch; what stays out is whatever leaves the folder or changes the machine.
+//! - reading and searching (Read, LS, Grep, Glob; `reads` for the shell's programs);
+//! - editing a file that doesn't decide what runs (`edits`);
+//! - git: reading, and staging, committing, a new branch and unstaging in the thread's own worktree (`git_ops`);
+//! - builds and checks, in the form that fetches nothing where the tool has one (`builds`);
+//! - a simulator: looking, booting, running the thread's app and photographing it (`sim`).
+//!
+//! A shell command is read as a shell reads it (`shell`) and judged command by command (`commands`); a path must be inside the
+//! folder, links and second names followed.
+//!
+//! What is allowed is allowed with its eyes open. Builds, tests and package scripts run code the thread wrote, with whatever
+//! network and files the thread's shell has: Lantern puts no sandbox round it. git reading runs the filters and monitors a
+//! repository's config names, and a file is read whatever it holds (`.env` too). The user chose that for the switch; what stays
+//! out is a command that itself reaches out of the folder or changes the machine.
 
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
@@ -299,6 +308,6 @@ pub(super) fn allowed(tool: &str, input: &Value, folder: &Path, repo: Option<&Pa
     if ok {
         Ok(())
     } else {
-        Err("a coordinator allows only: reading and searching files inside the thread's own folder, by absolute path (Grep and Glob with their `path` set); ls, cat, head, tail, wc and pwd in plain words on such files; read-only git as `git -C <the thread's own checkout of this project's repository>` with status, diff, log, show, blame, rev-parse or branch --list; and test runs pinned to the folder (`cargo test` or `cargo clippy` with `--manifest-path <folder>/.../Cargo.toml`, `npm --prefix <folder> test`, `swift test --package-path <folder>/...`). Never an install, a publish, a build, a write, anything that reaches the network or leaves the folder".into())
+        Err("it isn't one of the tools or paths a coordinator may allow: a file or folder inside the thread's own folder, by absolute path (Grep and Glob with their `path` set)".into())
     }
 }

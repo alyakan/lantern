@@ -275,11 +275,11 @@ public struct ApprovalsSwitch: Equatable, Sendable {
 public func approvalsSwitchOf(_ chats: [RemoteChat], slot: String, macHas: Bool) -> ApprovalsSwitch? {
     guard macHas, let chat = chats.first(where: { $0.slot == slot }), chat.coordinator == true, chat.lead == nil else { return nil }
     let on = chat.answersApprovals == true
-    let base = "The coordinator may allow these requests of its threads itself, and says why in the thread: reading anything inside the thread's folder (files like .env too), read-only git, and running the project's tests (which runs the thread's code). Anything else, or unclear, still waits for you, and it never denies."
+    let base = "The coordinator may allow ordinary work in a thread's own folder: reading, editing, committing, builds, tests and the simulator (builds and tests run the thread's code). Anything outside the folder, installs, pushes, releases, credentials and settings stay yours, and it never denies."
     if on, chat.permissions != .auto {
         return ApprovalsSwitch(on: on, short: "Does nothing while this chat is on Ask.", warns: true,
                                note: "\(base) This chat is on Ask, so it answers nothing until you put it on Auto.")
     }
-    return ApprovalsSwitch(on: on, short: "Reads, read-only git and tests. Only on Auto.", warns: false,
+    return ApprovalsSwitch(on: on, short: "Work inside a thread's folder. Only on Auto.", warns: false,
                            note: "\(base) It works only while this chat's Permissions are Auto.")
 }
