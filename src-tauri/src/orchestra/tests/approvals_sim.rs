@@ -4,8 +4,17 @@ use super::approvals_reads::Dirs;
 
 fn app() -> Dirs {
     let d = Dirs::new();
-    std::fs::create_dir_all(d.path().join("build/App.app")).unwrap();
+    built(&d, "build/App.app", "com.example.app", &[0xcf, 0xfa, 0xed, 0xfe]);
     d
+}
+
+/// What a build leaves at `at`: an Info.plist that names the app, and its program, which starts with `magic`.
+fn built(d: &Dirs, at: &str, id: &str, magic: &[u8]) {
+    let app = d.path().join(at);
+    std::fs::create_dir_all(&app).unwrap();
+    let info = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string><key>CFBundleExecutable</key><string>App</string></dict></plist>\n");
+    std::fs::write(app.join("Info.plist"), info).unwrap();
+    std::fs::write(app.join("App"), magic).unwrap();
 }
 
 #[test]
@@ -43,4 +52,20 @@ fn a_screenshot_is_not_written_through_a_link_onto_another_file() {
     let d = app();
     std::os::unix::fs::symlink(format!("{}/src/main.rs", d.f), d.path().join("shot.png")).unwrap();
     d.refuses(&["xcrun simctl io booted screenshot {f}/shot.png"]);
+}
+
+#[test]
+fn only_an_app_built_from_the_worktree_is_launched_or_stopped() {
+    let d = app();
+    d.allows(&["xcrun simctl launch booted com.example.app", "xcrun simctl terminate booted com.example.app"]);
+    let others = ["xcrun simctl launch booted com.example.other", "xcrun simctl terminate booted com.example.other", "xcrun simctl launch booted com.google.Maps"];
+    d.refuses(&others);
+    // A name written down with no program built beside it, or with words for a program, is not an app that was built.
+    built(&d, "fake/Other.app", "com.example.other", b"#!/bin/sh\n");
+    d.refuses(&others);
+    std::fs::remove_file(d.path().join("fake/Other.app/App")).unwrap();
+    d.refuses(&others);
+    // Nor one whose Info.plist can't be read.
+    std::fs::write(d.path().join("build/App.app/Info.plist"), "not a plist").unwrap();
+    d.refuses(&["xcrun simctl launch booted com.example.app"]);
 }
