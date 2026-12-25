@@ -261,14 +261,10 @@ struct ChatScreen: View {
             if held.isEmpty { held = model.drafts.held(slot) }
             if let chat { model.seen.markSeen(slot, at: chat.activeAt) }
         }
-        // Followed by this, not by onAppear and onDisappear (see WhileInWindow).
-        .background(following)
+        .modifier(Watched(slot: slot, screen: screen, activeAt: chat?.activeAt))
         .onChange(of: draft) { _, now in model.drafts.save(slot, now) }
         .onChange(of: photos) { _, now in model.drafts.setPhotos(slot, now) }
         .onChange(of: held) { _, now in model.drafts.setHeld(slot, now) }
-        .onChange(of: chat?.activeAt) { _, at in
-            if let at { model.seen.markSeen(slot, at: at) }
-        }
     }
 
     private func liveWords(_ view: ChatView?) -> String? {
@@ -318,12 +314,6 @@ struct ChatScreen: View {
         case let .ask(ask): take(ask)
         case let .file(path): if widthClass == .regular { panel = .changes(focus: path) } else { changes = ChangesRequest(focus: path) }
         }
-    }
-
-    private var following: WhileInWindow {
-        let sync = model.sync
-        let screen = screen
-        return WhileInWindow(id: slot, came: { sync.follow($0, screen: screen) }, left: { sync.unfollow($0, screen: screen) })
     }
 
     /// The panel beside the chat: its Changes, or the deck. Its own view when the panel is set again (a different file or deck)
@@ -1187,6 +1177,34 @@ private struct GrownOutOfBar<Page: View>: ViewModifier {
         } else {
             content.fullScreenCover(isPresented: $shown, onDismiss: closed) { page() }
         }
+    }
+}
+
+/// A chat being read: its words are followed, and what comes in it is seen as it comes. Not while an iPad keeps it under Work's
+/// page: what comes then is new when the reader is back.
+private struct Watched: ViewModifier {
+    let slot: String
+    let screen: String
+    let activeAt: Int?
+    @Environment(AppModel.self) private var model
+    @Environment(\.underWork) private var underWork
+
+    func body(content: Content) -> some View {
+        content
+            // Followed by this, not by onAppear and onDisappear (see WhileInWindow).
+            .background { if !underWork { following } }
+            .onChange(of: activeAt) { seen() }
+            .onChange(of: underWork) { seen() }
+    }
+
+    private func seen() {
+        if !underWork, let activeAt { model.seen.markSeen(slot, at: activeAt) }
+    }
+
+    private var following: WhileInWindow {
+        let sync = model.sync
+        let screen = screen
+        return WhileInWindow(id: slot, came: { sync.follow($0, screen: screen) }, left: { sync.unfollow($0, screen: screen) })
     }
 }
 
