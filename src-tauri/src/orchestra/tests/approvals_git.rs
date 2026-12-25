@@ -160,3 +160,45 @@ fn a_link_does_not_take_git_to_a_repository_that_was_never_looked_at() {
     // git walks up from the real folder, so it would find the nested repository, not the worktree.
     r.refuses(&["cd {wt}/link && git log -p", "cd {wt}/link && git status", "cd {wt}/link && git add x", "cd {wt}/link && git commit -m x"]);
 }
+
+/// A repository of its own at `dep` in the worktree, with a commit and a file monitor of its own.
+#[cfg(unix)]
+fn nested(r: &Repo) {
+    let dep = r.wt.join("dep");
+    std::fs::create_dir_all(&dep).unwrap();
+    git(&dep, &["init", "-q"]);
+    git(&dep, &["-c", "user.email=t@example.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&dep, &["config", "core.fsmonitor", "./watch.sh"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_repository_inside_the_worktree_keeps_git_writes_with_the_user() {
+    let r = Repo::new();
+    nested(&r);
+    // Not yet recorded: adding it records a submodule entry, after which `add -A` and `commit -a` run its monitor.
+    r.refuses(WRITES);
+    assert!(r.ask("git -C {wt} add -A").unwrap_err().contains("repository inside"), "{:?}", r.ask("git -C {wt} add -A"));
+    // Reading runs nothing of it while it isn't recorded.
+    r.allows(&["git -C {wt} status", "git -C {wt} diff"]);
+    // And deeper down, in a folder git ignores.
+    std::fs::remove_dir_all(r.wt.join("dep")).unwrap();
+    std::fs::create_dir_all(r.wt.join("target/x/.git")).unwrap();
+    r.refuses(WRITES);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_submodule_entry_keeps_git_writes_and_the_reads_that_would_enter_it_with_the_user() {
+    let r = Repo::new();
+    nested(&r);
+    git(&r.wt, &["-c", "core.fsmonitor=false", "add", "dep"]);
+    r.refuses(&["git -C {wt} status", "git -C {wt} diff", "git -C {wt} diff HEAD", "git -C {wt} status --short", "cd {wt} && git diff --stat", "git -C {wt} diff --ignore-submodules=none", "git -C {wt} diff --ignore-submodules=dirty"]);
+    assert!(r.ask("git -C {wt} status").unwrap_err().contains("--ignore-submodules=all"));
+    // Told not to look into them, git runs nothing there; the other reads never do.
+    r.allows(&["git -C {wt} status --ignore-submodules=all", "git -C {wt} diff --stat --ignore-submodules=all", "git -C {wt} log --oneline", "git -C {wt} show HEAD"]);
+    // The entry alone, with no repository on disk any more, still keeps writes with the user.
+    std::fs::remove_dir_all(r.wt.join("dep/.git")).unwrap();
+    r.refuses(WRITES);
+    assert!(r.ask("git -C {wt} add -A").unwrap_err().contains("submodule"));
+}

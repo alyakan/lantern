@@ -141,8 +141,8 @@ fn digits(w: &str) -> bool {
 /// `-O`), writes a file (`--output`), reads outside the repository (`--no-index`) or points git somewhere else.
 fn git_flag(sub: &str, flag: &str) -> bool {
     let flags: &[&str] = match sub {
-        "status" => &["-s", "--short", "-b", "--branch", "--porcelain", "--porcelain=v1", "--porcelain=v2"],
-        "diff" => &["--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--cached", "--staged", "--no-color", "--summary", "--patch", "-p", "--no-patch", "-w", "--ignore-all-space"],
+        "status" => &["-s", "--short", "-b", "--branch", "--porcelain", "--porcelain=v1", "--porcelain=v2", "--ignore-submodules=all"],
+        "diff" => &["--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--cached", "--staged", "--no-color", "--summary", "--patch", "-p", "--no-patch", "-w", "--ignore-all-space", "--ignore-submodules=all"],
         "log" => &["--oneline", "--graph", "--decorate", "--stat", "--name-only", "--name-status", "--no-color", "-p", "--patch", "--all", "--merges", "--no-merges", "--first-parent", "--abbrev-commit"],
         "show" => &["--stat", "--name-only", "--name-status", "--no-color", "--oneline", "-s", "--no-patch", "--summary", "-p", "--patch"],
         "blame" => &["-w", "-s", "-e", "-l"],

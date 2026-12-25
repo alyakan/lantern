@@ -3,7 +3,7 @@
 //! repository's config (a filter, a file monitor), which a thread can write to. No `-c`, no rewriting, nothing that reaches out.
 
 use super::commands::At;
-use super::{git_dir_ok, git_ok, within};
+use super::{git_dir_ok, git_ok, pointed_at, read_text, within};
 use std::path::{Path, PathBuf};
 
 const FORMS: &str = "only `git status`, `diff`, `log`, `show`, `blame`, `rev-parse` and `branch --list`, and in the thread's own worktree `add`, `commit -m|-F`, `switch -c <new>`, `checkout -b <new>` and `restore --staged`";
@@ -13,6 +13,10 @@ const HOOK: &str = "the repository has a git hook, which would run code: the use
 const RUNS: &str = "the repository's config has git run a program (a file monitor, a filter or a hook): the user's to allow";
 const SIGNS: &str = "this repository signs commits, which runs a signing program: add `--no-gpg-sign`";
 const UNREADABLE: &str = "what git would run here can't be read";
+const NESTED: &str = "there is a repository inside the thread's folder, and git may run the programs its config names: the user's to allow";
+const SUBMODULE: &str = "the repository has a submodule entry, and git may run the programs that submodule's config names: the user's to allow";
+const ENTERS: &str = "this repository has a submodule entry, which `status` and `diff` would look into: add `--ignore-submodules=all`";
+const TOO_LARGE: &str = "the thread's folder is too large to check for repositories inside it: the user's to allow";
 const PATHS: &str = "name files by their plain paths inside the thread's folder (no patterns, no `..`, no `:`)";
 
 pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
@@ -34,7 +38,15 @@ pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
     if ["status", "diff", "log", "show", "blame", "rev-parse", "branch"].contains(&sub) {
         let mut full = vec!["-C", repo_text.as_str(), sub];
         full.extend_from_slice(rest);
-        return if git_ok(&full, at.folder, at.repo) { Ok(()) } else { Err(FORMS) };
+        if !git_ok(&full, at.folder, at.repo) {
+            return Err(FORMS);
+        }
+        // Looking into a submodule, git runs what that repository's config names, which the thread may have written.
+        let told_not_to = rest.iter().take_while(|a| **a != "--").any(|a| *a == "--ignore-submodules=all");
+        if matches!(sub, "status" | "diff") && !told_not_to && has_submodule(&repo)? {
+            return Err(ENTERS);
+        }
+        return Ok(());
     }
     if !["add", "commit", "switch", "checkout", "restore"].contains(&sub) {
         return Err(FORMS);
@@ -43,6 +55,10 @@ pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
     let own = std::fs::canonicalize(&repo).ok().is_some_and(|r| Some(r) == std::fs::canonicalize(at.folder).ok());
     if !own || !std::fs::symlink_metadata(repo.join(".git")).is_ok_and(|m| m.is_file()) || !git_dir_ok(at.folder, &repo_text, at.repo) {
         return Err(NOT_THE_THREADS);
+    }
+    nothing_nested(&repo)?;
+    if has_submodule(&repo)? {
+        return Err(SUBMODULE);
     }
     let signs = runs_nothing(&repo, at.repo.ok_or(NOT_THE_THREADS)?)?;
     let file = |name: &str| path_ok(at.folder, &dir, name);
@@ -53,6 +69,48 @@ pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
         "checkout" => branch(rest, &["-b"]),
         _ => restore(rest, file),
     }
+}
+
+/// How many entries of a worktree are looked at for a repository inside it: more than `no_link_out`'s, since only names are
+/// read, and what is built or installed there counts too (git looks there when told to add it).
+const NESTED_WALK: usize = 400_000;
+
+/// Whether no folder below the worktree's root has a `.git` of its own, anywhere, ignored or not.
+fn nothing_nested(root: &Path) -> Result<(), &'static str> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|_| UNREADABLE)? {
+            seen += 1;
+            if seen > NESTED_WALK {
+                return Err(TOO_LARGE);
+            }
+            let entry = entry.map_err(|_| UNREADABLE)?;
+            if entry.file_name().eq_ignore_ascii_case(".git") {
+                if dir != root {
+                    return Err(NESTED);
+                }
+            } else if entry.file_type().map_err(|_| UNREADABLE)?.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the index records a submodule (mode 160000). Listing it runs nothing (Lantern's own git has no file monitor).
+fn has_submodule(repo: &Path) -> Result<bool, &'static str> {
+    // With no index there is nothing recorded. The pointer in a worktree's .git was checked before this is asked.
+    let dot_git = repo.join(".git");
+    let git_dir = match dot_git.is_dir() {
+        true => dot_git,
+        false => read_text(&dot_git).ok().flatten().and_then(|text| pointed_at(&text, "gitdir: ", repo)).ok_or(UNREADABLE)?,
+    };
+    if std::fs::symlink_metadata(git_dir.join("index")).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(false);
+    }
+    let listed = crate::git::run_raw(repo, &["ls-files", "-s", "-z"], None).map_err(|_| UNREADABLE)?;
+    Ok(listed.split('\0').any(|entry| entry.starts_with("160000 ")))
 }
 
 /// The repository git finds from `dir`: the first folder up with a `.git`, inside the thread's folder. A folder on the way that
