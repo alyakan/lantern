@@ -36,3 +36,11 @@ fn a_simulator_is_never_made_erased_or_deleted_and_nothing_is_written_outside_th
         d.refuses(&["xcrun simctl io booted screenshot {f}/link/x.png", "xcrun simctl io booted screenshot {f}/shot.png"]);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_screenshot_is_not_written_through_a_link_onto_another_file() {
+    let d = app();
+    std::os::unix::fs::symlink(format!("{}/src/main.rs", d.f), d.path().join("shot.png")).unwrap();
+    d.refuses(&["xcrun simctl io booted screenshot {f}/shot.png"]);
+}

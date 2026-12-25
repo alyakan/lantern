@@ -153,3 +153,33 @@ fn a_dependency_written_to_slip_past_is_still_seen() {
     write(&d, "App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", "{}");
     d.refuses(&[XCODE]);
 }
+
+#[cfg(unix)]
+#[test]
+fn after_a_cd_through_a_link_the_tool_is_the_one_the_real_folder_finds() {
+    let d = project();
+    std::fs::create_dir_all(d.path().join("other/sub")).unwrap();
+    std::fs::create_dir_all(d.path().join("other/node_modules/.bin")).unwrap();
+    std::os::unix::fs::symlink(format!("{}/secret", d.o), d.path().join("other/node_modules/.bin/vitest")).unwrap();
+    std::os::unix::fs::symlink(d.path().join("other/sub"), d.path().join("link")).unwrap();
+    d.refuses(&["cd {f}/link && npx --no-install vitest run"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_is_not_reached_through_a_link() {
+    let d = project();
+    let package = "{ isa = XCLocalSwiftPackageReference; relativePath = out; }";
+    // From where the project is written `out` is nothing; from where it really is, it leads out of the folder.
+    write(&d, "deep/er/App.xcodeproj/project.pbxproj", package);
+    std::os::unix::fs::symlink(&d.o, d.path().join("deep/er/out")).unwrap();
+    std::os::unix::fs::symlink(d.path().join("deep/er/App.xcodeproj"), d.path().join("Q.xcodeproj")).unwrap();
+    // And the other way round: nothing from where it really is, out of the folder from where it is written.
+    write(&d, "real/App.xcodeproj/project.pbxproj", package);
+    std::fs::create_dir_all(d.path().join("a/b")).unwrap();
+    std::os::unix::fs::symlink(&d.o, d.path().join("a/b/out")).unwrap();
+    std::os::unix::fs::symlink(d.path().join("real/App.xcodeproj"), d.path().join("a/b/P.xcodeproj")).unwrap();
+    for project in ["a/b/P.xcodeproj", "Q.xcodeproj"] {
+        d.refuses(&[&XCODE.replace("App.xcodeproj", project)]);
+    }
+}

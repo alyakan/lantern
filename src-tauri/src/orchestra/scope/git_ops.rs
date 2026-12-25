@@ -16,13 +16,14 @@ const UNREADABLE: &str = "what git would run here can't be read";
 const PATHS: &str = "name files by their plain paths inside the thread's folder (no patterns, no `..`, no `:`)";
 
 pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
+    // The folder git starts in, as where it really is: git walks up from there.
     let (dir, sub, rest) = match args {
-        ["-C", dir, sub, rest @ ..] => (PathBuf::from(dir), *sub, rest),
-        [sub, rest @ ..] if !sub.starts_with('-') => (PathBuf::from(at.cwd.as_ref().ok_or(WHERE)?), *sub, rest),
+        ["-C", dir, sub, rest @ ..] if dir.starts_with('/') => (at.path(dir), *sub, rest),
+        [sub, rest @ ..] if !sub.starts_with('-') => (at.dir(), *sub, rest),
         _ => return Err(FORMS),
     };
-    let dir_text = dir.to_string_lossy().into_owned();
-    if !within(at.folder, &dir_text) || !dir.is_dir() {
+    let dir = PathBuf::from(dir.map_err(|_| WHERE)?);
+    if !dir.is_dir() {
         return Err(WHERE);
     }
     let repo = match args.first() {
@@ -109,7 +110,8 @@ fn runs_nothing(repo: &Path, common: &Path) -> Result<bool, &'static str> {
             None => repo.join(path),
         },
     };
-    let real = std::fs::canonicalize(&hooks).unwrap_or_else(|_| hooks.clone());
+    // Where it really is, though it may not be there yet.
+    let real = crate::permission::rules::resolve(&hooks).ok_or(UNREADABLE)?;
     let inside = std::fs::canonicalize(repo).is_ok_and(|r| real.starts_with(r)) || hooks.starts_with(repo);
     if inside {
         return Err("the repository's git hooks are kept in the thread's own folder, where the thread writes them: a hook would run code, the user's to allow");

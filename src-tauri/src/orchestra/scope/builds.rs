@@ -493,7 +493,7 @@ pub(super) fn xcodebuild(args: &[&str], at: &At) -> Result<(), &'static str> {
         let fine = match arg {
             "-project" => {
                 let name = value()?;
-                let path = at.path(name).map_err(|_| ONLY)?;
+                let path = at.straight(name).map_err(|_| "name the project by a path inside the thread's folder with no link on the way")?;
                 name.trim_end_matches('/').ends_with(".xcodeproj") && project.replace(path).is_none()
             }
             "-scheme" | "-configuration" => {

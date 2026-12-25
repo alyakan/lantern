@@ -39,8 +39,11 @@ fn built_app(at: &At, name: &str) -> bool {
 
 /// Where a picture may be written: a new or plain .png or .jpg inside the folder, not in a place that matters.
 fn picture(at: &At, name: &str) -> bool {
-    let kind = Path::new(name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-    matches!(kind.as_deref(), Some("png" | "jpg" | "jpeg")) && at.path(name).is_ok_and(|p| !rules::sensitive_file(Path::new(&p)))
+    at.path(name).is_ok_and(|p| {
+        let path = Path::new(&p);
+        let kind = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+        matches!(kind.as_deref(), Some("png" | "jpg" | "jpeg")) && !rules::sensitive_file(path)
+    })
 }
 
 pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {

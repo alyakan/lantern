@@ -2,6 +2,7 @@
 
 use super::shell::{self, Join, Word};
 use super::{no_link_out, tree_ok, within};
+use crate::permission::rules;
 use std::path::{Path, PathBuf};
 
 pub(super) const NOT_LISTED: &str = "not a program a coordinator may allow";
@@ -22,23 +23,36 @@ pub(super) struct At<'a> {
 }
 
 impl At<'_> {
-    /// `word` as a path inside the folder: absolute, or under the directory the line went to.
-    pub fn path(&self, word: &str) -> Result<String, &'static str> {
-        let full = if word.starts_with('/') {
-            PathBuf::from(word)
+    /// `word` as written, made absolute: under the directory the line went to when it is relative.
+    fn written(&self, word: &str) -> Result<PathBuf, &'static str> {
+        if word.starts_with('/') {
+            Ok(PathBuf::from(word))
         } else if word.is_empty() || word == "-" || word.starts_with('~') {
-            return Err(OUTSIDE);
+            Err(OUTSIDE)
         } else {
-            self.cwd.as_ref().ok_or(NO_CWD)?.join(word)
-        };
-        let full = full.to_string_lossy().into_owned();
-        if within(self.folder, &full) { Ok(full) } else { Err(OUTSIDE) }
+            Ok(self.cwd.as_ref().ok_or(NO_CWD)?.join(word))
+        }
+    }
+
+    /// `word` as a path inside the folder, given as where it really is, whatever links it is written through: a program that
+    /// looks around a path (up it, beside it) looks around that place, so it is the one that has to be judged.
+    pub fn path(&self, word: &str) -> Result<String, &'static str> {
+        real(self.folder, &self.written(word)?)
+    }
+
+    /// Like `path`, for a program that may read what is around the path as it is written or as it really is: no link is on the
+    /// way to it, so the two are the same place.
+    pub fn straight(&self, word: &str) -> Result<String, &'static str> {
+        let path = self.path(word)?;
+        let written = self.written(word)?;
+        let root = std::fs::canonicalize(self.folder).map_err(|_| OUTSIDE)?;
+        let linked = written.ancestors().take_while(|up| *up != self.folder && *up != root).any(|up| std::fs::symlink_metadata(up).is_ok_and(|m| m.is_symlink()));
+        if linked { Err(OUTSIDE) } else { Ok(path) }
     }
 
     /// The directory the line went to.
     pub fn dir(&self) -> Result<String, &'static str> {
-        let cwd = self.cwd.as_ref().ok_or(NO_CWD)?.to_string_lossy().into_owned();
-        if within(self.folder, &cwd) { Ok(cwd) } else { Err(OUTSIDE) }
+        real(self.folder, self.cwd.as_ref().ok_or(NO_CWD)?)
     }
 
     /// A file whose contents are read, or a folder whose every file may be.
@@ -59,6 +73,15 @@ impl At<'_> {
     }
 }
 
+/// Where `path` really is, when that is inside the folder.
+fn real(folder: &Path, path: &Path) -> Result<String, &'static str> {
+    let written = path.to_str().ok_or(OUTSIDE)?;
+    if !within(folder, written) {
+        return Err(OUTSIDE);
+    }
+    rules::resolve(path).and_then(|real| real.into_os_string().into_string().ok()).ok_or(OUTSIDE)
+}
+
 /// `cd <absolute folder inside the thread's>` as the first command, with everything after it run only if it worked (`&&`, and
 /// the pipes of those commands): then, and only then, is it known where relative paths are read from.
 fn cd(rest: &[Word], later: &[shell::Command], folder: &Path) -> Result<PathBuf, &'static str> {
@@ -70,7 +93,8 @@ fn cd(rest: &[Word], later: &[shell::Command], folder: &Path) -> Result<PathBuf,
     if later.first().is_some_and(|c| c.join != Join::And) || later.iter().any(|c| !matches!(c.join, Join::And | Join::Pipe)) {
         return Err("after `cd` join the commands with `&&` (and pipes), so that none runs if the `cd` failed");
     }
-    Ok(PathBuf::from(text))
+    // The shell goes where the links lead, and so does every program it runs from there.
+    real(folder, Path::new(text)).map(PathBuf::from)
 }
 
 /// Whether every command of `line` may be allowed, and which part may not and why. The part is named by its number and, when it

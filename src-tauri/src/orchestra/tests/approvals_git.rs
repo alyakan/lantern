@@ -148,3 +148,15 @@ fn a_second_name_for_a_file_outside_is_not_staged_by_name() {
     std::os::unix::fs::symlink(outside.path(), r.wt.join("link")).unwrap();
     r.refuses(&["git -C {wt} add stolen", "git -C {wt} add link/secret", "cd {wt} && git commit -F stolen", "cd {wt} && git commit -F link/secret"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_take_git_to_a_repository_that_was_never_looked_at() {
+    let r = Repo::new();
+    // A repository of its own inside the worktree, and a link into a folder of it.
+    std::fs::create_dir_all(r.wt.join("nested/sub")).unwrap();
+    git(&r.wt.join("nested"), &["init", "-q"]);
+    std::os::unix::fs::symlink(r.wt.join("nested/sub"), r.wt.join("link")).unwrap();
+    // git walks up from the real folder, so it would find the nested repository, not the worktree.
+    r.refuses(&["cd {wt}/link && git log -p", "cd {wt}/link && git status", "cd {wt}/link && git add x", "cd {wt}/link && git commit -m x"]);
+}
