@@ -80,17 +80,63 @@ pub(super) fn cargo(args: &[&str], at: &At) -> Result<(), &'static str> {
     if fmt && !check {
         return Err("only `cargo fmt --check`: formatting can rewrite files outside the folder");
     }
+    // rustup downloads the toolchain such a file names before cargo sees `--offline`, and reads it from wherever the shell is.
+    if (build || fmt) && !none_of(at.folder, |name, _| matches!(name, "rust-toolchain" | "rust-toolchain.toml")) {
+        return Err("the folder pins a Rust toolchain, which building may download: the user's to allow");
+    }
     Ok(())
 }
 
 /// Folders whose manifests are not the project's own.
 const BUILT: [&str; 5] = [".git", "node_modules", "target", ".build", "DerivedData"];
 
+/// A Swift manifest without its comments, so one written between the parts of a name doesn't hide it. None for a kind of string
+/// this doesn't read.
+fn code(text: &str) -> Option<String> {
+    if ["\"\"\"", "#\"", "#/"].iter().any(|kind| text.contains(kind)) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    let (mut string, mut line, mut block) = (false, false, 0usize);
+    while let Some(c) = chars.next() {
+        let next = chars.peek().copied();
+        if line {
+            line = c != '\n';
+        } else if block > 0 {
+            // Swift's block comments nest.
+            if c == '*' && next == Some('/') {
+                chars.next();
+                block -= 1;
+            } else if c == '/' && next == Some('*') {
+                chars.next();
+                block += 1;
+            }
+        } else if string {
+            out.push(c);
+            if c == '\\' {
+                out.extend(chars.next());
+            } else {
+                string = c != '"';
+            }
+        } else if c == '/' && next == Some('/') {
+            line = true;
+        } else if c == '/' && next == Some('*') {
+            chars.next();
+            block = 1;
+        } else {
+            string = c == '"';
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
 /// Whether a Swift manifest names anything that comes from somewhere else.
 fn fetches(manifest: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(manifest) else { return true };
-    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    [".package(", "Package.Dependency", "binaryTarget", "url:"].iter().any(|sign| text.contains(sign))
+    let Some(text) = std::fs::read_to_string(manifest).ok().and_then(|t| code(&t)) else { return true };
+    let text: String = text.chars().filter(|c| !c.is_whitespace() && *c != '`').collect();
+    [".package", "Package.Dependency", "binaryTarget", "url:"].iter().any(|sign| text.contains(sign))
 }
 
 fn is_manifest(name: &str) -> bool {
@@ -108,8 +154,8 @@ fn package_fetches_nothing(dir: &str) -> bool {
         })
 }
 
-/// Whether no Swift package anywhere in the folder needs anything from elsewhere.
-fn packages_fetch_nothing(folder: &Path) -> bool {
+/// Whether no file of the folder (what is built aside) is one `found` says, and the folder is small enough to tell.
+fn none_of(folder: &Path, found: impl Fn(&str, &Path) -> bool) -> bool {
     let mut pending = vec![folder.to_path_buf()];
     let mut seen = 0usize;
     while let Some(dir) = pending.pop() {
@@ -123,12 +169,17 @@ fn packages_fetch_nothing(folder: &Path) -> bool {
                 if !BUILT.contains(&name.as_str()) {
                     pending.push(entry.path());
                 }
-            } else if is_manifest(&name) && fetches(&entry.path()) {
+            } else if found(&name, &entry.path()) {
                 return false;
             }
         }
     }
     true
+}
+
+/// Whether no Swift package anywhere in the folder needs anything from elsewhere.
+fn packages_fetch_nothing(folder: &Path) -> bool {
+    none_of(folder, |name, path| is_manifest(name) && fetches(path))
 }
 
 /// `swift test` as before, and `swift build` of a package that needs nothing from elsewhere.
@@ -236,9 +287,14 @@ fn sources_stay_inside(folder: &Path, dir: &str) -> bool {
     true
 }
 
-/// A file or folder a linter or formatter is given.
+/// A file or folder a linter or formatter is given, there under that very name: they expand any other themselves.
 fn source(at: &At, name: &str) -> bool {
-    at.path(name).is_ok_and(|p| !Path::new(&p).is_dir() || sources_stay_inside(at.folder, &p))
+    !name.contains(['{', '}', '(', ')', '|']) && !name.starts_with('!') && at.path(name).is_ok_and(|p| Path::new(&p).exists() && (!Path::new(&p).is_dir() || sources_stay_inside(at.folder, &p)))
+}
+
+/// A pattern of names and `*` alone, from the directory the line went to and never up or out of it.
+fn pattern(at: &At, name: &str) -> bool {
+    name.contains('*') && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || "._-/*".contains(c)) && at.dir().is_ok_and(|dir| super::glob_ok(at.folder, &dir, name) && sources_stay_inside(at.folder, &dir))
 }
 
 /// `npx --no-install <tsc|vitest|eslint|prettier>` where the tool is installed in the folder. Only `--no-install`: npx reads
@@ -327,9 +383,7 @@ fn prettier(args: &[&str], at: &At) -> Result<(), &'static str> {
         if ["--check", "-c", "--write", "-w", "--list-different", "-l"].contains(arg) {
             continue;
         }
-        // A pattern prettier expands itself: from the directory, never up or out of it.
-        let fine = if arg.contains(['*', '?', '[', '{']) { at.dir().is_ok_and(|dir| super::glob_ok(at.folder, &dir, arg) && sources_stay_inside(at.folder, &dir)) } else { !arg.starts_with(['-', '!']) && source(at, arg) };
-        if !fine {
+        if !(!arg.starts_with('-') && source(at, arg)) && !pattern(at, arg) {
             return Err(ONLY);
         }
         names += 1;
@@ -382,7 +436,8 @@ fn destination(spec: &str, unsigned: bool) -> bool {
 fn project_fetches_nothing(folder: &Path, project: &str) -> bool {
     let project = Path::new(project);
     let Ok(text) = std::fs::read_to_string(project.join("project.pbxproj")) else { return false };
-    if ["XCRemoteSwiftPackageReference", "projectReferences", "repositoryURL"].iter().any(|sign| text.contains(sign)) {
+    // `\U0053` spells a letter of a name this looks for; a record of resolved packages says there are some.
+    if ["XCRemoteSwiftPackageReference", "projectReferences", "repositoryURL", "\\U", "\\u"].iter().any(|sign| text.contains(sign)) || project.join("project.xcworkspace/xcshareddata/swiftpm/Package.resolved").exists() {
         return false;
     }
     // A local package is a folder beside the project: it has to be one of the folder's own, which are all looked at.

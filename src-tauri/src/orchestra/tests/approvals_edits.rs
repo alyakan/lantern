@@ -33,6 +33,9 @@ fn a_file_that_decides_what_runs_or_leaves_the_folder_is_the_user_s() {
         ".git/config", ".git/hooks/pre-commit", ".GIT/config", "sub/.git/x", ".claude/settings.json", ".Claude/commands/x.md", ".github/workflows/ci.yml", ".husky/pre-commit", ".githooks/pre-push", ".lantern/dashboards/x.json", ".codex/config.toml", ".vscode/tasks.json",
         "CLAUDE.md", "claude.md", "sub/AGENTS.md", "GEMINI.md", "CLAUDE.local.md", ".mcp.json", "settings.json", "sub/settings.local.json", "hooks/hooks.json", ".env", ".env.local",
         ".gitattributes", ".gitmodules", ".npmrc", ".cargo/config.toml", "package.json", "Cargo.toml", "build.rs", "Makefile", "rust-toolchain", "rust-toolchain.toml", "lefthook.yml", "project.yml", "Package.swift", "App.xcodeproj/project.pbxproj",
+        "AGENTS.override.md", "GNUmakefile", ".gitlab-ci.yml", ".circleci/config.yml", "ci_scripts/ci_post_clone.sh", "src-tauri/tauri.conf.json", "tauri.macos.conf.json", "mise.toml", ".mise.toml", ".tool-versions", "opencode.json", ".cursorrules", "QWEN.md", "justfile",
+        // A space at the end, which the file tools take off before they write.
+        "package.json ", "a.txt\t", "a.txt\u{feff}",
         // A letter that only looks like one, or that the file system may read as one.
         ".hu\u{17f}ky/pre-commit", "src/m\u{430}in.rs", "a\u{200b}.txt",
     ];
@@ -78,4 +81,15 @@ async fn an_edit_is_allowed_only_when_all_it_writes_is_shown() {
         assert!(refused.contains("cut short"), "{refused}");
     }
     assert_eq!(host.allowed.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_path_with_space_around_it_is_not_read_or_searched_either() {
+    let d = Dirs::new();
+    for (tool, key) in [("Read", "file_path"), ("LS", "path"), ("Grep", "path"), ("Glob", "path")] {
+        for path in [format!("{}/.. ", d.f), format!(" {}/a.txt", d.f), format!("{}/a.txt\n", d.f)] {
+            let input = json!({key: path, "pattern": "x"});
+            assert!(scope::allowed(tool, &input, &d.path(), None).is_err(), "{tool} {path:?}");
+        }
+    }
 }

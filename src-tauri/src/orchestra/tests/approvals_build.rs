@@ -107,3 +107,49 @@ fn a_swift_build_that_could_fetch_is_refused() {
     write(&d, "App.xcodeproj/project.pbxproj", "{ isa = XCRemoteSwiftPackageReference; repositoryURL = \"https://example.com/x\"; }");
     d.refuses(&[XCODE]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_name_a_linter_or_formatter_would_expand_itself_does_not_lead_out_of_the_folder() {
+    let d = project();
+    write(&d, "node_modules/prettier/bin.js", "");
+    std::os::unix::fs::symlink("../prettier/bin.js", d.path().join("node_modules/.bin/prettier")).unwrap();
+    write(&d, "src/a b.ts", "");
+    d.allows(&["cd {f} && npx --no-install prettier --check src 'src/**/*.ts' '*.json'", "cd {f} && npx --no-install eslint --fix 'src/a b.ts' src/main.rs"]);
+    // Both expand a name that isn't a file as a pattern: braces and extended patterns reach anywhere.
+    d.refuses(&[
+        "cd {f} && npx --no-install prettier --write '{,x}{o}/**/*.ts'", "cd {f} && npx --no-install prettier --write '.{,x}./x/**/*.js'", "cd {f} && npx --no-install prettier --write '@(..)/x.ts'", "cd {f} && npx --no-install prettier --write 'src/+(..)/x.ts'",
+        "cd {f} && npx --no-install eslint --fix '{,x}{o}/**/*.ts'", "cd {f} && npx --no-install eslint --fix '.{,x}./x.js'", "cd {f} && npx --no-install eslint --fix '@(..)/x.js'", "cd {f} && npx --no-install eslint --fix 'src/**/*.ts'", "cd {f} && npx --no-install eslint nothing-here",
+    ]);
+}
+
+#[test]
+fn a_pinned_toolchain_is_not_built_with_since_rustup_would_download_it() {
+    for file in ["rust-toolchain.toml", "rust-toolchain"] {
+        let d = project();
+        write(&d, file, "[toolchain]\nchannel = \"nightly-2024-01-01\"\n");
+        d.refuses(&["cargo build --manifest-path {f}/Cargo.toml --offline", "cargo check --manifest-path {f}/Cargo.toml --offline", "cargo fmt --manifest-path {f}/Cargo.toml --check", "cd {f} && cargo build --offline"]);
+        d.allows(&["cargo test --manifest-path {f}/Cargo.toml"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dependency_written_to_slip_past_is_still_seen() {
+    let d = project();
+    for manifest in [
+        "let package = Package(name: \"K\", dependencies: [.package/**/(url/**/: \"x\", from: \"1.0.0\")])\n",
+        "let package = Package(name: \"K\", dependencies: [.package//c\n(url//c\n: \"x\", from: \"1.0.0\")])\n",
+        "let package = Package(name: \"K\", dependencies: [.`package`(url/**/: \"x\", from: \"1.0.0\")])\n",
+    ] {
+        write(&d, "pkg/Package.swift", manifest);
+        d.refuses(&["swift build --package-path {f}/pkg --disable-automatic-resolution", XCODE]);
+    }
+    write(&d, "pkg/Package.swift", "let package = Package(name: \"K\")\n");
+    d.allows(&[XCODE]);
+    write(&d, "App.xcodeproj/project.pbxproj", "{ isa = \"XCRemote\\U0053wiftPackageReference\"; }");
+    d.refuses(&[XCODE]);
+    write(&d, "App.xcodeproj/project.pbxproj", "{}");
+    write(&d, "App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", "{}");
+    d.refuses(&[XCODE]);
+}

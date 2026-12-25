@@ -11,7 +11,7 @@ use std::path::{Component, Path};
 /// `.claude`, `.mcp.json`, `.husky`, `.env*`, `package.json`, `Cargo.toml`, `build.rs`, `Makefile` and more): hooks, CI, the
 /// settings and instructions of agents, and the files that say what a build fetches or runs.
 const THE_USERS: &[&str] = &[
-    ".github", ".lantern", ".agents", "claude.md", "claude.local.md", "agents.md", "gemini.md", "settings.json", "settings.local.json", "hooks.json", "rust-toolchain", "rust-toolchain.toml", "lefthook.yml", "lefthook.yaml", "project.yml", "project.yaml", "package.swift", "project.pbxproj",
+    ".github", ".gitlab", ".gitlab-ci.yml", ".circleci", "ci_scripts", ".lantern", ".agents", ".opencode", ".qwen", "claude.md", "claude.local.md", "agents.md", "agents.override.md", "gemini.md", "qwen.md", ".cursorrules", ".windsurfrules", "opencode.json", "settings.json", "settings.local.json", "hooks.json", "rust-toolchain", "rust-toolchain.toml", "mise.toml", ".mise.toml", ".tool-versions", "lefthook.yml", "lefthook.yaml", "gnumakefile", "justfile", ".justfile", "tauri.conf.json", "project.yml", "project.yaml", "package.swift", "project.pbxproj",
 ];
 
 const OUTSIDE: &str = "it writes a file that isn't inside the thread's own folder";
@@ -24,7 +24,7 @@ fn ordinary(below: &Path) -> bool {
         Component::CurDir => true,
         Component::Normal(name) => name.to_str().is_some_and(|n| {
             let n = n.to_ascii_lowercase();
-            n.chars().all(|c| c.is_ascii() && !c.is_ascii_control()) && !THE_USERS.contains(&n.as_str()) && !n.starts_with("package@swift") && !n.ends_with(".xcscheme") && !n.ends_with(".xcconfig")
+            n.chars().all(|c| c.is_ascii() && !c.is_ascii_control()) && !THE_USERS.contains(&n.as_str()) && !n.starts_with("package@swift") && !(n.starts_with("tauri.") && n.ends_with(".conf.json")) && !n.ends_with(".xcscheme") && !n.ends_with(".xcconfig")
         }),
         _ => false,
     })

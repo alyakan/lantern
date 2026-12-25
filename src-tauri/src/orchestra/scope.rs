@@ -45,7 +45,9 @@ fn plain_entry(meta: &std::fs::Metadata) -> bool {
 /// `~`, and where it really is (a link inside the folder to somewhere else is not inside it) when it exists, and then a plain
 /// file or a directory (see `plain_entry`).
 fn within(folder: &Path, path: &str) -> bool {
-    if path.is_empty() || path.starts_with('~') || path.contains('\0') {
+    // Claude Code's file tools take space off a path's ends before they use it: `.. ` would pass as a name and be read as up.
+    let trimmed = path.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if path.is_empty() || path != trimmed || path.starts_with('~') || path.contains('\0') {
         return false;
     }
     let full = Path::new(path);
