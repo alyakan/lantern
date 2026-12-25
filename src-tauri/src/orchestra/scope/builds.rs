@@ -303,7 +303,7 @@ fn pattern(at: &At, name: &str) -> bool {
 /// `npx --no-install <tsc|vitest|eslint|prettier>` where the tool is installed in the folder. Only `--no-install`: npx reads
 /// the word after `--no` as that option's value, and then takes the tool's own options for itself (`tsc` would write files).
 pub(super) fn npx(args: &[&str], at: &At) -> Result<(), &'static str> {
-    const ONLY: &str = "only `npx --no-install` with tsc --noEmit, vitest run, eslint or prettier, after a `cd` into the folder that has them in node_modules";
+    const ONLY: &str = "only `npx --no-install` with tsc --noEmit --incremental false, vitest run, eslint or prettier, after a `cd` into the folder that has them in node_modules";
     let ["--no-install", tool, rest @ ..] = args else { return Err(ONLY) };
     let dir = at.dir().map_err(|_| ONLY)?;
     if !["tsc", "vitest", "eslint", "prettier"].contains(tool) {
@@ -320,13 +320,22 @@ pub(super) fn npx(args: &[&str], at: &At) -> Result<(), &'static str> {
     }
 }
 
+/// `--incremental false` too: with incremental on, `--noEmit` still writes the file a tsconfig's `tsBuildInfoFile` names,
+/// wherever that is.
 fn tsc(args: &[&str], at: &At) -> Result<(), &'static str> {
-    const ONLY: &str = "only `tsc --noEmit`, with -p, --pretty, --skipLibCheck or --strict";
-    let (mut quiet, mut i) = (false, 0);
+    const ONLY: &str = "only `tsc --noEmit --incremental false`, with -p, --pretty, --skipLibCheck or --strict";
+    let (mut quiet, mut whole, mut i) = (false, false, 0);
     while i < args.len() {
         i += 1;
         match args[i - 1] {
             "--noEmit" => quiet = true,
+            "--incremental" => {
+                if args.get(i) != Some(&"false") {
+                    return Err(ONLY);
+                }
+                whole = true;
+                i += 1;
+            }
             "--pretty" | "--skipLibCheck" | "--strict" => {}
             "-p" | "--project" => {
                 at.path(args.get(i).ok_or(ONLY)?)?;
@@ -335,7 +344,7 @@ fn tsc(args: &[&str], at: &At) -> Result<(), &'static str> {
             _ => return Err(ONLY),
         }
     }
-    if quiet { Ok(()) } else { Err(ONLY) }
+    if quiet && whole { Ok(()) } else { Err(ONLY) }
 }
 
 fn vitest(args: &[&str], at: &At) -> Result<(), &'static str> {
