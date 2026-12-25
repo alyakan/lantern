@@ -2694,7 +2694,9 @@ impl Orchestra {
                 // beside that line (see `exact_block`).
                 let exact = exact_block(input);
                 let shown_whole = !withheld && !masked && known_input(tool_name, input) && exact.is_some();
-                w.request = Some(Request { id: request_id.clone(), tool: tool_name.clone(), input: input.clone(), shown_whole, exact: exact.filter(|_| cut && shown_whole) });
+                // What an edit writes is always given line by line: that is what the coordinator has to read.
+                let writes = ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(&tool_name.as_str());
+                w.request = Some(Request { id: request_id.clone(), tool: tool_name.clone(), input: input.clone(), shown_whole, exact: exact.filter(|_| (cut || writes) && shown_whole) });
                 w.waiting_since = Some(Instant::now());
                 w.wait_seq += 1;
                 let (seq, this, delay) = (w.wait_seq, self.clone(), self.wait_notice);
@@ -3019,10 +3021,10 @@ impl Request {
     }
 }
 
-/// The tools a coordinator may allow for its threads: Claude Code's own reading, searching and shell ones, whose input is all the
-/// request there is (what a Write or Edit would put in a file, or what another provider's approval card names, may not be in what
-/// is shown). Which of their requests, is decided in code: see `text::known_input` and `scope::allowed`.
-const ALLOWABLE_TOOLS: &[&str] = &["Bash", "Read", "Grep", "Glob", "LS"];
+/// The tools a coordinator may allow for its threads: Claude Code's own reading, searching, shell and editing ones, whose input is
+/// all the request there is (what another provider's approval card names may not be in what is shown). Which of their requests,
+/// is decided in code: see `text::known_input` and `scope::allowed`.
+const ALLOWABLE_TOOLS: &[&str] = &["Bash", "Read", "Grep", "Glob", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit"];
 
 /// AskUserQuestion: the tool a question card is raised as, by Claude and (see acp_question) the other agents alike.
 const QUESTION_TOOL: &str = crate::provider::acp_question::QUESTION_TOOL;

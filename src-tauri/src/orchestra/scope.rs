@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
 mod commands;
+mod edits;
 mod reads;
 mod shell;
 
@@ -331,6 +332,9 @@ pub(super) fn allowed(tool: &str, input: &Value, folder: &Path, repo: Option<&Pa
     if tool == "Bash" {
         let Some(command) = text("command") else { return Err("there is no command".into()) };
         return commands::line_ok(command, folder, repo);
+    }
+    if ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(&tool) {
+        return edits::ok(tool, input, folder).map_err(str::to_string);
     }
     let ok = match tool {
         "Read" => text("file_path").is_some_and(|p| within(folder, p)),

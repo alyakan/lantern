@@ -3867,14 +3867,14 @@ async fn a_request_with_a_private_word_hidden_in_it_is_not_allowed_for_what_is_s
 }
 
 #[tokio::test]
-async fn only_reading_searching_and_the_shell_are_allowed_whatever_else_a_thread_asks_for() {
+async fn only_reading_searching_the_shell_and_edits_are_allowed_whatever_else_a_thread_asks_for() {
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
-    for tool in ["Write", "Edit", "WebFetch", "FileChange", "execute", "mcp__github__create_issue"] {
+    for tool in ["WebFetch", "FileChange", "execute", "mcp__github__create_issue"] {
         o.observe("w1", &asks("p1", tool, json!({"path": "notes.md"})));
         let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
-        assert!(refused.contains("doesn't allow") && refused.contains("Bash, Read, Grep, Glob, LS"), "{tool}: {refused}");
+        assert!(refused.contains("doesn't allow") && refused.contains("Bash, Read, Grep, Glob, LS, Edit, Write, MultiEdit, NotebookEdit"), "{tool}: {refused}");
     }
     assert!(host.allowed.lock().unwrap().is_empty());
     for tool in ["Bash", "Read", "Grep", "Glob", "LS"] {
@@ -3904,7 +3904,10 @@ fn only_the_settings_a_coordinator_is_shown_and_can_judge_make_a_request_judgeab
         ("Grep", json!({"pattern": "x", "path": "src", "-i": true, "output_mode": "content"}), true),
         ("Glob", json!({"pattern": "*.rs"}), true),
         ("LS", json!({"path": "src"}), true),
-        ("Write", json!({"file_path": "a", "content": "b"}), false),
+        ("Write", json!({"file_path": "a", "content": "b"}), true),
+        ("Write", json!({"file_path": "a", "content": "b", "mode": "x"}), false),
+        ("Edit", json!({"file_path": "a", "old_string": "b", "new_string": "c", "replace_all": true}), true),
+        ("WebFetch", json!({"url": "a"}), false),
         ("Bash", json!("ls"), false),
         ("Bash", Value::Null, false),
     ] {
@@ -4374,6 +4377,8 @@ async fn the_coordinator_is_told_why_when_what_a_thread_asks_leaves_its_folder_o
 }
 
 mod approvals;
+
+mod approvals_edits;
 
 mod approvals_reads;
 
