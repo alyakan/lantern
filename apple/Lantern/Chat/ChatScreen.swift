@@ -11,6 +11,11 @@ struct ChatScreen: View {
     var switchTo: (String) -> Void = { _ in }
     /// Opens one of this chat's threads on top of it.
     var openThread: (String) -> Void = { _ in }
+    /// Opens its Threads page, which grows out of the button in the bar.
+    var openThreads: () -> Void = {}
+    /// Goes from a thread to the chat that started it, where that isn't the page before.
+    var toParent: (() -> Void)?
+    var threadsZoom: Namespace.ID?
     /// Opens New chat in a project (nil: there is no way to it from where this chat is shown).
     var startNew: ((String?) -> Void)?
     @Environment(AppModel.self) private var model
@@ -372,15 +377,12 @@ struct ChatScreen: View {
                 ? answering.flatMap { threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: $0) }.flatMap { $0.prompt.id == answeringId ? $0 : nil }
                 : threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot))
             : nil
-        // The threads' button: worked out once, for the button and for the animation that brings it in and out.
         let now = Int(Date().timeIntervalSince1970 * 1000)
         let sync = model.sync.state
-        let others = otherChatsOf(sync.chats, coordinator: slot, now: now, workingSince: sync.workingSince)
-        let threadsButton = threadsButtonOf(threads: threadsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince), others: others)
         // What needs you, as cards over the box (none while a prompt is open there, or a question is being answered).
         let asks = docked == nil && threadAsk == nil && threadPillsShown ? threadAsksOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting) : []
         VStack(alignment: .leading, spacing: 0) {
-            // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
+            // What a coordinator suggests stays over whatever holds the box.
             SuggestedCard(slot: slot)
             // The one thing that needs you, or the few, stacked: a question, a merge, a thread that stopped on an error.
             if !asks.isEmpty {
@@ -388,7 +390,7 @@ struct ChatScreen: View {
                 // The deck as a whole comes up from the box and settles; goes back down into it. Reduce Motion: a cross-fade.
                 .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.97, anchor: .bottom)), removal: .move(edge: .bottom).combined(with: .opacity)))
             }
-            // The checklist: one quiet line across the full width, over the box and the threads button alike.
+            // The checklist: one quiet line across the full width, over the box.
             if docked == nil, threadAsk == nil, chat?.status != .asleep {
                 PlanCard(todos: view?.todos ?? [])
                     .transition(.slides(from: .bottom))
@@ -401,57 +403,44 @@ struct ChatScreen: View {
                     .id(pinned.id)
                     .transition(.slides(from: .bottom))
             }
-            // No shared GlassEffectContainer: inside one, iOS draws the glass as a layer over the shapes' own content, and the
-            // threads' count (which hangs off its circle) went under it. Each shape is its own glass.
-            HStack(alignment: .bottom, spacing: 0) {
-                Group {
-                    if let docked {
-                        DecisionDock(item: docked, limit: dockLimit, answer: { allow, answers, message in
-                            await answerKeeping(AllowedDock(prompt: docked, thread: nil, known: Set(view?.openPrompts.map(\.id) ?? [])), allow: allow, answers: answers, message: message)
-                        }, details: {
-                            decide = DecideRequest(slot: slot, requestId: docked.id)
-                        })
-                        .id(docked.id)
-                        .transition(.slides(from: .bottom))
-                    } else if let threadAsk {
-                        DecisionDock(item: threadAsk.prompt, limit: dockLimit.map { max(120, $0 - (pinned == nil ? 0 : pinnedHeight)) }, answer: { allow, answers, message in
-                            await answerKeeping(AllowedDock(prompt: threadAsk.prompt, thread: threadAsk), allow: allow, answers: answers, message: message)
-                        }, details: {
-                            decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
-                        }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
-                        .id("\(threadAsk.slot):\(threadAsk.prompt.id)")
-                        .transition(.slides(from: .bottom))
-                    } else if chat?.status == .asleep {
-                        WakeBar(slot: slot)
-                            .transition(.opacity)
-                    } else {
-                        VStack(spacing: 0) {
-                            // Paused after its cap of automatic turns: Continue sends its threads' notes (writing to it does too).
-                            if let line = autoPausedLine(chat, features: pausable) {
-                                AutoPausedBar(slot: slot, text: line)
-                                    .transition(.opacity)
-                            }
-                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: threadsButton != nil ? 8 : 12, typeNow: typeNow,
-                                     dropping: dropping, dropped: $dropped)
-                                .onAppear { boxShown = true }
-                                .onDisappear { boxShown = false }
-                        }
-                        .animation(.calm(.smooth(duration: 0.3)), value: planOf(view?.todos ?? []).shows)
+            Group {
+                if let docked {
+                    DecisionDock(item: docked, limit: dockLimit, answer: { allow, answers, message in
+                        await answerKeeping(AllowedDock(prompt: docked, thread: nil, known: Set(view?.openPrompts.map(\.id) ?? [])), allow: allow, answers: answers, message: message)
+                    }, details: {
+                        decide = DecideRequest(slot: slot, requestId: docked.id)
+                    })
+                    .id(docked.id)
+                    .transition(.slides(from: .bottom))
+                } else if let threadAsk {
+                    DecisionDock(item: threadAsk.prompt, limit: dockLimit.map { max(120, $0 - (pinned == nil ? 0 : pinnedHeight)) }, answer: { allow, answers, message in
+                        await answerKeeping(AllowedDock(prompt: threadAsk.prompt, thread: threadAsk), allow: allow, answers: answers, message: message)
+                    }, details: {
+                        decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
+                    }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
+                    .id("\(threadAsk.slot):\(threadAsk.prompt.id)")
+                    .transition(.slides(from: .bottom))
+                } else if chat?.status == .asleep {
+                    WakeBar(slot: slot)
                         .transition(.opacity)
+                } else {
+                    VStack(spacing: 0) {
+                        // Paused after its cap of automatic turns: Continue sends its threads' notes (writing to it does too).
+                        if let line = autoPausedLine(chat, features: pausable) {
+                            AutoPausedBar(slot: slot, text: line)
+                                .transition(.opacity)
+                        }
+                        Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: 12, typeNow: typeNow,
+                                 dropping: dropping, dropped: $dropped)
+                            .onAppear { boxShown = true }
+                            .onDisappear { boxShown = false }
                     }
+                    .animation(.calm(.smooth(duration: 0.3)), value: planOf(view?.todos ?? []).shows)
+                    .transition(.opacity)
                 }
-                .animation(.calm(.smooth(duration: 0.35)), value: docked?.id ?? threadAsk?.prompt.id)
-                .frame(maxWidth: .infinity)
-                // A docked card has the whole width and the row to itself: the threads button waits until it is answered (the card has
-                // its own way to open the thread).
-                // Beside the box, its circle stands on the words' line, as the box's own buttons do.
-                ThreadsButton(slot: slot, openThread: openThread, state: docked == nil && threadAsk == nil ? threadsButton : nil, hasOthers: !others.isEmpty, bottom: 0)
-                    .modifier(OnWordsLine(terminal: isTerminal(draft, canRun: canRun), on: docked == nil && threadAsk == nil && chat?.status != .asleep && threadsButton != nil))
-                    .padding(.bottom, 8)
-                    // (A command's line sits elsewhere: the circle glides there with the box's own buttons.)
-                    .animation(.calm(.smooth(duration: 0.25)), value: isTerminal(draft, canRun: canRun))
             }
-            .animation(.calm(.smooth(duration: 0.3)), value: threadsButton != nil)
+            .animation(.calm(.smooth(duration: 0.35)), value: docked?.id ?? threadAsk?.prompt.id)
+            .frame(maxWidth: .infinity)
         }
         .withinTheWidth()
         .frame(maxWidth: 760)
@@ -527,7 +516,7 @@ struct ChatScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let story = storyContext(chat) {
-                    ThreadStoryHeader(slot: slot, refresh: story.refresh, parentTitle: story.parent, back: { dismiss() })
+                    ThreadStoryHeader(slot: slot, refresh: story.refresh, parentTitle: story.parent, back: toParent ?? { dismiss() })
                 }
                 if let view, view.hidden > 0 {
                     let fetching = model.sync.loadingEarlier.contains(slot)
@@ -671,16 +660,32 @@ struct ChatScreen: View {
             ChatTitleButton(title: chat.title ?? "Chat", mark: mark, live: live.shown, resting: under) { highlights = true }
                 .matchedTransitionSource(id: "highlights", in: zoom)
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                openChanges()
-            } label: {
-                Image(systemName: "plus.forwardslash.minus")
+        let threads = threadsState
+        // On a phone, a chat with threads has them where Changes is otherwise, which is then first in More: a third button would
+        // leave the title too little room.
+        let changesInMore = threads != nil && widthClass != .regular
+        if !changesInMore {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    openChanges()
+                } label: {
+                    Image(systemName: "plus.forwardslash.minus")
+                }
+                .accessibilityLabel(count == 0 ? "Changes" : "Changes, \(count) file\(count == 1 ? "" : "s")")
             }
-            .accessibilityLabel(count == 0 ? "Changes" : "Changes, \(count) file\(count == 1 ? "" : "s")")
+        }
+        if let threads {
+            ToolbarItem(placement: .topBarTrailing) {
+                ThreadsButton(state: threads, open: openThreads)
+            }
+            // On the bar's item, not the picture in it: the page then grows from the button's glass, where it is on the screen.
+            .matchedTransitionSource(id: ThreadsPage.source(slot), in: threadsZoom ?? zoom)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
+                if changesInMore {
+                    Button(count == 0 ? "Changes" : "Changes · \(count) file\(count == 1 ? "" : "s")", systemImage: "plus.forwardslash.minus") { openChanges() }
+                }
                 if canFiles {
                     Button("Files", systemImage: "doc.text.magnifyingglass") { files = true }
                 }
@@ -693,6 +698,14 @@ struct ChatScreen: View {
             }
             .accessibilityLabel("More")
         }
+    }
+
+    /// How this chat's threads stand, for their button: nil for a chat with none (and no chats beside it).
+    private var threadsState: ThreadsButtonState? {
+        let s = model.sync.state
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        return threadsButtonOf(threads: threadsOf(s.chats, lead: slot, now: now, workingSince: s.workingSince),
+                               others: otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince))
     }
 
     @ViewBuilder
@@ -1206,8 +1219,8 @@ private struct FollowsWords: ViewModifier {
     }
 }
 
-/// The highlights over the chat: the whole screen on a phone, a tall card on an iPad.
-private struct GrownOutOfBar<Page: View>: ViewModifier {
+/// A page over the chat (its highlights, its threads): the whole screen on a phone, a tall card on an iPad.
+struct GrownOutOfBar<Page: View>: ViewModifier {
     @Binding var shown: Bool
     let closed: () -> Void
     @ViewBuilder var page: () -> Page

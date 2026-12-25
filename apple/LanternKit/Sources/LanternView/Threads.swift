@@ -27,12 +27,77 @@ public struct ThreadEntry: Equatable, Identifiable, Sendable {
     public var asks: String? = nil
     /// Its session ended on its own with an error (the Mac says so), and it isn't resolved.
     public var failed: Bool = false
+    /// How far its own checklist has got, when it has one.
+    public var steps: ThreadSteps? = nil
+    /// How long it has worked, or how long ago it last did something, in the fewest letters ("12m", "3d"); nil while it waits on
+    /// you, and when that isn't known.
+    public var last: String? = nil
+    /// It has gone on since this phone last showed it.
+    public var unread: Bool = false
+
+    /// The mark before its name: the group it is listed under, in the same order of what matters (see `threadsOf`).
+    public var mark: ThreadMark {
+        if status == .needsYou { return .waiting }
+        if resolved { return .resolved }
+        if readyToMerge { return .ready }
+        if status == .working { return .working(steps?.fraction) }
+        return failed ? .failed : .idle
+    }
+
+    /// What hangs under its row, at most one thing: what you can do about it, else how far it has got.
+    public var tag: ThreadTag? {
+        switch mark {
+        case .waiting: .answer
+        case .ready: .merge
+        case .working: steps.map { .steps("\($0.done) of \($0.total) \($0.total == 1 ? "step" : "steps")") }
+        // Marked done with its merge still open: that is yours to answer all the same.
+        case .resolved: readyToMerge ? .merge : nil
+        case .failed, .idle: nil
+        }
+    }
+}
+
+/// A thread's checklist, counted.
+public struct ThreadSteps: Equatable, Sendable {
+    public let done: Int
+    public let total: Int
+
+    /// Nil for a checklist with nothing on it.
+    init?(_ p: RemoteThreadProgress?) {
+        guard let p, p.total > 0 else { return nil }
+        total = p.total
+        done = min(max(p.done, 0), p.total)
+    }
+
+    public var fraction: Double { Double(done) / Double(total) }
+}
+
+/// How a thread stands, as the mark before its name draws it.
+public enum ThreadMark: Equatable, Sendable {
+    case waiting
+    case ready
+    /// How much of its checklist is done; nil without one.
+    case working(Double?)
+    case failed
+    case idle
+    case resolved
+}
+
+public enum ThreadTag: Equatable, Sendable {
+    case answer
+    case merge
+    case steps(String)
 }
 
 public struct ThreadGroup: Equatable, Identifiable, Sendable {
     public var id: String { title }
     public let title: String
     public let rows: [ThreadEntry]
+
+    public init(title: String, rows: [ThreadEntry]) {
+        self.title = title
+        self.rows = rows
+    }
 }
 
 public struct ChatThreads: Equatable, Sendable {
@@ -57,7 +122,7 @@ func asksOf(_ slot: String, waiting: [Waiting]) -> String? {
     return promptView(w.toolName, w.input).title
 }
 
-private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int], waiting: [Waiting] = []) -> ThreadEntry {
+private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int], waiting: [Waiting] = [], seen: [String: Int]? = nil) -> ThreadEntry {
     let label = switch c.status {
     case .needsYou: "Needs you"
     case .working: "Working"
@@ -69,18 +134,21 @@ private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int],
     return ThreadEntry(slot: c.slot, title: clean(c.title) ?? "A thread", status: c.status, label: label,
                        line: plainStatus(c), when: spent == "now" ? nil : spent, resolved: c.resolved == true, readyToMerge: c.readyToMerge == true,
                        asks: c.status == .needsYou ? asksOf(c.slot, waiting: waiting) : nil,
-                       failed: c.failed == true && c.resolved != true && c.status == .ended)
+                       failed: c.failed == true && c.resolved != true && c.status == .ended,
+                       steps: ThreadSteps(c.progress),
+                       last: c.status == .working ? (spent == "now" ? nil : short(spent)) : c.status == .needsYou || c.activeAt <= 0 ? nil : short(ago(c.activeAt, now: now)),
+                       unread: c.resolved != true && isUnread(c, seen: seen))
 }
 
 /// The threads of chat `lead`, grouped; nil when it has none (or is a thread itself, which has none). A thread the user marked
 /// resolved leaves the groups (and the line's count) for `resolved`. A thread whose merge proposal is open is Ready to merge,
-/// whether or not the Mac also marks it as needing you, unless it is still working.
-public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSince: [String: Int] = [:], waiting: [Waiting] = []) -> ChatThreads? {
+/// even while it goes on working, unless it asks you something.
+public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSince: [String: Int] = [:], waiting: [Waiting] = [], seen: [String: Int]? = nil) -> ChatThreads? {
     guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return nil }
     // Oldest first, always: a row moves only when its group changes, never because its thread did something.
     let mine = chats.filter { $0.lead == lead && $0.slot != lead }.sorted(by: startedBefore)
     guard !mine.isEmpty else { return nil }
-    func entry(_ c: RemoteChat) -> ThreadEntry { threadEntry(c, now: now, workingSince: workingSince, waiting: waiting) }
+    func entry(_ c: RemoteChat) -> ThreadEntry { threadEntry(c, now: now, workingSince: workingSince, waiting: waiting, seen: seen) }
     // As the Mac groups them: needing you beats everything (a resolved thread that needs you isn't folded away), then a merge
     // to approve, then working, then idle.
     let waitingChats = mine.filter { $0.status == .needsYou }
@@ -100,7 +168,16 @@ public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSinc
                        needsYou: waiting.count, ready: owed, failed: stopped)
 }
 
-/// How the round Threads button beside the message box stands: the colour it takes and the count on its corner.
+/// The threads a search finds, by name or by what their row says, in the order they are listed; everything for an empty search.
+public func threadsMatching(_ query: String, in rows: [ThreadEntry]) -> [ThreadEntry] {
+    let words = query.split(whereSeparator: \.isWhitespace)
+    return words.isEmpty ? rows : rows.filter { row in
+        let text = [row.title, row.asks, row.line].compactMap(\.self).joined(separator: " ")
+        return words.allSatisfy { text.localizedStandardContains($0) }
+    }
+}
+
+/// How the Threads button in a chat's bar stands: the colour of its dot, and the line it is named after.
 public enum ThreadsTint: Equatable, Sendable {
     /// A thread waits on you: saffron.
     case needsYou
@@ -111,12 +188,12 @@ public enum ThreadsTint: Equatable, Sendable {
 }
 
 public struct ThreadsButtonState: Equatable, Sendable {
-    /// The open threads (or, for a chat with only other chats beside it, those chats). The badge shows it, hidden at 0.
+    /// The open threads (or, for a chat with only other chats beside it, those chats).
     public let count: Int
     public let tint: ThreadsTint
     /// The line the button is named after: "3 threads · 1 needs you · 2 working".
     public let line: String
-    /// A thread is at work: the button's thin ring turns.
+    /// A thread is at work.
     public let working: Bool
 
     public init(count: Int, tint: ThreadsTint, line: String, working: Bool = false) {
@@ -127,7 +204,7 @@ public struct ThreadsButtonState: Equatable, Sendable {
     }
 }
 
-/// The button over a chat's box: nil when it has neither threads nor other chats. The count is the threads still open (the rows of
+/// The button in a chat's bar: nil when it has neither threads nor other chats. The count is the threads still open (the rows of
 /// the groups, not the resolved); tint comes from the same threads, so the other chats of a coordinator's project only count when
 /// there are no threads, and then stay muted.
 public func threadsButtonOf(threads: ChatThreads?, others: [ThreadEntry]) -> ThreadsButtonState? {
@@ -178,14 +255,14 @@ public func hasCoordinator(_ chats: [RemoteChat], project: String) -> Bool {
 /// The chats that sit beside a coordinator in its project without being its threads (a routine's chat, say): the project's page
 /// is gone, so the coordinator's Threads sheet lists them. Empty for a chat that isn't a coordinator. Needing you first, then
 /// working, then the rest, each oldest first (a row moves only when its chat changes group).
-public func otherChatsOf(_ chats: [RemoteChat], coordinator: String, now: Int, workingSince: [String: Int] = [:]) -> [ThreadEntry] {
+public func otherChatsOf(_ chats: [RemoteChat], coordinator: String, now: Int, workingSince: [String: Int] = [:], seen: [String: Int]? = nil) -> [ThreadEntry] {
     guard let owner = chats.first(where: { $0.slot == coordinator }), owner.coordinator == true, owner.lead == nil else { return [] }
     let project = owner.project ?? ""
     func rank(_ c: RemoteChat) -> Int { c.status == .needsYou ? 0 : c.status == .working ? 1 : 2 }
     return chats
         .filter { $0.slot != coordinator && $0.lead == nil && ($0.project ?? "") == project }
         .sorted { rank($0) != rank($1) ? rank($0) < rank($1) : startedBefore($0, $1) }
-        .map { threadEntry($0, now: now, workingSince: workingSince) }
+        .map { threadEntry($0, now: now, workingSince: workingSince, seen: seen) }
 }
 
 /// "2 other chats", for the line over a coordinator's box when it has no threads yet.

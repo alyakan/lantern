@@ -260,7 +260,7 @@ struct ApprovalsSwitchTests {
     }
 }
 
-@Suite("The round Threads button beside a chat's message box")
+@Suite("The Threads button in a chat's bar")
 struct ThreadsButtonTests {
     let now = 100 * 60000
 
@@ -301,5 +301,98 @@ struct ThreadsButtonTests {
         let b = threadsButtonOf(threads: threadsOf(list, lead: "main", now: now), others: [])
         #expect(b?.count == 0)
         #expect(b?.tint == .idle)
+    }
+}
+
+@Suite("A row of the Threads page")
+struct ThreadRowTests {
+    let now = 10 * 24 * 60 * 60000
+
+    private func entry(_ status: ChatStatus, ago: Int = 0, progress: RemoteThreadProgress? = nil, resolved: Bool? = nil, ready: Bool? = nil, failed: Bool? = nil, seen: [String: Int]? = nil) throws -> ThreadEntry {
+        var c = chat("w1", status: status, lead: "main", resolved: resolved)
+        c.activeAt = now - ago
+        c.progress = progress
+        c.readyToMerge = ready
+        c.failed = failed
+        let threads = try #require(threadsOf([chat("main"), c], lead: "main", now: now, seen: seen))
+        return try #require(threads.groups.flatMap(\.rows).first ?? threads.resolved.first)
+    }
+
+    @Test func aWorkingThreadShowsHowFarItsChecklistHasGot() throws {
+        let e = try entry(.working, progress: RemoteThreadProgress(done: 2, total: 5))
+        #expect(e.mark == .working(0.4))
+        #expect(e.tag == .steps("2 of 5 steps"))
+        #expect(e.last == nil)
+    }
+
+    @Test func aWorkingThreadWithoutAChecklistHasNothingUnderIt() throws {
+        #expect(try entry(.working).mark == .working(nil))
+        #expect(try entry(.working).tag == nil)
+        #expect(try entry(.working, progress: RemoteThreadProgress(done: 0, total: 0)).tag == nil)
+    }
+
+    @Test func whatYouCanDoAboutItHangsUnderItsRow() throws {
+        #expect(try entry(.needsYou, progress: RemoteThreadProgress(done: 1, total: 3)).tag == .answer)
+        #expect(try entry(.idle, ready: true).tag == .merge)
+        #expect(try entry(.idle, ready: true).mark == .ready)
+        // Its question comes before its merge.
+        #expect(try entry(.needsYou, ready: true).tag == .answer)
+    }
+
+    @Test func itsMarkAndWhatHangsUnderItAgreeWithItsGroup() throws {
+        func listed(_ status: ChatStatus, resolved: Bool? = nil, ready: Bool? = nil) throws -> (String?, ThreadEntry) {
+            var c = chat("w1", status: status, lead: "main", resolved: resolved)
+            c.readyToMerge = ready
+            c.progress = RemoteThreadProgress(done: 1, total: 2)
+            let threads = try #require(threadsOf([chat("main"), c], lead: "main", now: now))
+            return (threads.groups.first?.title, try #require(threads.groups.first?.rows.first ?? threads.resolved.first))
+        }
+        // Still working with its merge proposed: under Ready to merge, with Merge.
+        let (group, merging) = try listed(.working, ready: true)
+        #expect(group == "Ready to merge" && merging.mark == .ready && merging.tag == .merge)
+        // Marked done, then it asked something: under Waiting on you, with Answer.
+        let (waiting, asking) = try listed(.needsYou, resolved: true)
+        #expect(waiting == "Waiting on you" && asking.mark == .waiting && asking.tag == .answer)
+        // Marked done with its merge open: folded under Resolved, still with Merge.
+        let (none, done) = try listed(.idle, resolved: true, ready: true)
+        #expect(none == nil && done.mark == .resolved && done.tag == .merge)
+    }
+
+    @Test func aRestingThreadSaysWhenItLastDidSomethingInTheFewestLetters() throws {
+        #expect(try entry(.idle, ago: 12 * 60000).last == "12m")
+        #expect(try entry(.asleep, ago: 3 * 24 * 60 * 60000).last == "3d")
+        #expect(try entry(.idle, ago: 12 * 60000).tag == nil)
+        #expect(try entry(.working, ago: 6 * 60000).last == "6m")
+        // The Mac doesn't know (it sends 0).
+        #expect(try entry(.asleep, ago: now).last == nil)
+    }
+
+    @Test func aThreadThatStoppedOnAnErrorOrIsDoneHasItsOwnMark() throws {
+        #expect(try entry(.ended, failed: true).mark == .failed)
+        #expect(try entry(.ended).mark == .idle)
+        #expect(try entry(.idle, resolved: true).mark == .resolved)
+    }
+
+    @Test func itIsUnreadOnceItHasGoneOnSinceItWasShownAndAResolvedOneNever() throws {
+        #expect(try entry(.idle, ago: 60000, seen: ["w1": now - 5 * 60000]).unread)
+        #expect(try !entry(.idle, ago: 60000, seen: ["w1": now - 60000]).unread)
+        #expect(try !entry(.idle, ago: 60000, resolved: true, seen: [:]).unread)
+        #expect(try !entry(.idle, ago: 60000).unread)
+    }
+
+    @Test func aSearchFindsThreadsByNameOrByWhatTheyAreDoing() {
+        func row(_ slot: String, _ title: String, _ line: String?) -> RemoteChat {
+            var c = chat(slot, status: .idle, lead: "main")
+            c.title = title
+            c.preview = line
+            return c
+        }
+        let list = [chat("main"), row("a", "Login form", "Tests pass"), row("b", "Sync layer", nil), row("c", "Café menu", "Checked the login page")]
+        let rows = threadsOf(list, lead: "main", now: now)?.groups.flatMap(\.rows) ?? []
+        #expect(threadsMatching("login", in: rows).map(\.slot) == ["a", "c"])
+        #expect(threadsMatching("page LOGIN", in: rows).map(\.slot) == ["c"])
+        #expect(threadsMatching("cafe", in: rows).map(\.slot) == ["c"])
+        #expect(threadsMatching("  ", in: rows).count == 3)
+        #expect(threadsMatching("nothing", in: rows).isEmpty)
     }
 }

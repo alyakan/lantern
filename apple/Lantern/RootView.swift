@@ -339,7 +339,7 @@ struct ChatsView: View {
                         projectChat(project, coordinator: coordinator)
                     } else {
                         // On an iPad the chat opens beside its threads, and the chats beside it.
-                        ThreadsSheet(slot: coordinator, column: project) { open = $0 }
+                        ThreadsList(slot: coordinator, column: project) { open = $0 }
                             .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 440)
                     }
                 } else {
@@ -360,7 +360,7 @@ extension ChatsView {
     /// The sidebar's page for a project on an iPad: its threads (a project with a coordinator), else its inbox.
     @ViewBuilder func sidebarProject(_ project: String) -> some View {
         if let coordinator = coordinatorOf(model.sync.state.chats, project: project) {
-            ThreadsSheet(slot: coordinator, column: project) { self.open = $0 }
+            ThreadsList(slot: coordinator, column: project) { self.open = $0 }
         } else {
             ProjectInboxView(project: project, open: $open, sideBySide: true)
         }

@@ -499,13 +499,11 @@ struct Composer: View {
 struct OnWordsLine: ViewModifier {
     /// The box's words are a terminal's: smaller, and monospaced.
     let terminal: Bool
-    /// Off where no box is beside the control.
-    var on = true
     @Environment(\.dynamicTypeSize) private var size
 
     func body(content: Content) -> some View {
         ZStack(alignment: Alignment(horizontal: .center, vertical: .wordsMiddle)) {
-            if on { ruler }
+            ruler
             content
         }
     }

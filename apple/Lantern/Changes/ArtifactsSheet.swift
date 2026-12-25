@@ -1,5 +1,6 @@
 import LanternDesign
 import LanternStore
+import LanternSync
 import LanternView
 import SwiftUI
 import WebKit
@@ -34,15 +35,7 @@ struct ArtifactsSheet: View {
                 ArtifactView(slot: slot, artifact: a)
             }
         }
-        .task(id: "\(edits)|\(asks)") { await load() }
-    }
-
-    /// Claude writing a page is an edit of a file in the artifacts folder: the list is read again when those change.
-    private var edits: String {
-        changedFiles(model.sync.state.views[slot]?.items ?? [])
-            .filter { $0.path.contains("/.lantern/artifacts/") }
-            .map { "\($0.path):\($0.added):\($0.removed)" }
-            .joined(separator: "|")
+        .task(id: "\(artifactEdits(model.sync.state.views[slot]))|\(asks)") { await load() }
     }
 
     @ViewBuilder
@@ -161,7 +154,7 @@ extension ArtifactKind {
 }
 
 /// One artifact, read from the Mac when it opens (and again when Claude writes it again).
-private struct ArtifactView: View {
+struct ArtifactView: View {
     let slot: String
     let artifact: Artifact
     @Environment(AppModel.self) private var model
@@ -240,10 +233,12 @@ private struct ArtifactView: View {
 
 /// A page drawn with scripts off, in a store that keeps nothing, where nothing but the page itself may load: a link tapped in it
 /// goes nowhere. The page's own policy says the same (artifactPolicy), so it holds even if one of these were missed.
-private struct ArtifactPage: UIViewRepresentable {
+struct ArtifactPage: UIViewRepresentable {
     let html: String
+    /// Called once with a picture of the page's top, when the page is only drawn to be photographed (a card in the Threads page).
+    var pictured: ((UIImage) -> Void)?
 
-    func makeCoordinator() -> Guard { Guard() }
+    func makeCoordinator() -> Guard { Guard(pictured: pictured) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -268,9 +263,44 @@ private struct ArtifactPage: UIViewRepresentable {
 
     final class Guard: NSObject, WKNavigationDelegate {
         var shown: String?
+        private let pictured: ((UIImage) -> Void)?
+
+        init(pictured: ((UIImage) -> Void)?) {
+            self.pictured = pictured
+        }
+
+        func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
+            guard let pictured else { return }
+            Task { @MainActor [weak webView] in
+                // Loaded isn't drawn yet: an empty picture, or none, is taken again a moment later, and a longer one each time (ten
+                // seconds in all, for a busy phone).
+                for turn in 1 ... 11 {
+                    try? await Task.sleep(for: .milliseconds(150 * turn))
+                    guard let webView else { return }
+                    if let image = try? await webView.takeSnapshot(configuration: nil), Self.hasInk(image) { return pictured(image) }
+                }
+            }
+        }
+
+        /// Whether anything is drawn in a picture of a page (a page has no background of its own, so an empty one is clear).
+        private static func hasInk(_ image: UIImage) -> Bool {
+            let side = 24
+            var alpha = [UInt8](repeating: 0, count: side * side)
+            guard let cg = image.cgImage, let small = CGContext(data: &alpha, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+            small.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return alpha.contains { $0 > 0 }
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             isOwnPage(action.request.url?.absoluteString ?? "") ? .allow : .cancel
         }
     }
+}
+
+/// Claude writing a page is an edit of a file in the artifacts folder: the list is read again when those change.
+func artifactEdits(_ view: ChatView?) -> String {
+    changedFiles(view?.items ?? [])
+        .filter { $0.path.contains("/.lantern/artifacts/") }
+        .map { "\($0.path):\($0.added):\($0.removed)" }
+        .joined(separator: "|")
 }
