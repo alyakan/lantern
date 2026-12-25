@@ -408,7 +408,7 @@ fn prettier(args: &[&str], at: &At) -> Result<(), &'static str> {
 
 /// `xcodegen generate` of a spec inside the folder, writing inside it.
 pub(super) fn xcodegen(args: &[&str], at: &At) -> Result<(), &'static str> {
-    const ONLY: &str = "only `xcodegen generate` with --spec and --project inside the thread's folder, or after a `cd` to the folder of its project.yml";
+    const ONLY: &str = "only `xcodegen generate` with --spec (a project.yml) and --project inside the thread's folder, or after a `cd` to the folder of its project.yml";
     let ["generate", rest @ ..] = args else { return Err(ONLY) };
     let (mut spec, mut i) = (false, 0);
     while i < rest.len() {
@@ -417,7 +417,11 @@ pub(super) fn xcodegen(args: &[&str], at: &At) -> Result<(), &'static str> {
         match arg {
             "--quiet" | "-q" => {}
             "--spec" | "-s" => {
-                file(at, rest.get(i).ok_or(ONLY)?).ok_or(ONLY)?;
+                // By the names whose edits are the user's (see `edits`): a spec says what is run before and after it is read.
+                let path = file(at, rest.get(i).ok_or(ONLY)?).ok_or(ONLY)?;
+                if !Path::new(&path).file_name().is_some_and(|n| n == "project.yml" || n == "project.yaml") {
+                    return Err(ONLY);
+                }
                 i += 1;
                 spec = true;
             }

@@ -34,6 +34,8 @@ fn a_file_that_decides_what_runs_or_leaves_the_folder_is_the_user_s() {
         "CLAUDE.md", "claude.md", "sub/AGENTS.md", "GEMINI.md", "CLAUDE.local.md", ".mcp.json", "settings.json", "sub/settings.local.json", "hooks/hooks.json", ".env", ".env.local",
         ".gitattributes", ".gitmodules", ".npmrc", ".cargo/config.toml", "package.json", "Cargo.toml", "build.rs", "Makefile", "rust-toolchain", "rust-toolchain.toml", "lefthook.yml", "project.yml", "Package.swift", "App.xcodeproj/project.pbxproj",
         "AGENTS.override.md", "GNUmakefile", ".gitlab-ci.yml", ".circleci/config.yml", "ci_scripts/ci_post_clone.sh", "src-tauri/tauri.conf.json", "tauri.macos.conf.json", "mise.toml", ".mise.toml", ".tool-versions", "opencode.json", ".cursorrules", "QWEN.md", "justfile",
+        // The same names in another case: they are the same files on this Mac.
+        ".MCP.json", "PACKAGE.JSON", "src-tauri/cargo.toml", "BUILD.RS", "makefile", ".Husky/pre-push", ".ENV",
         // A space at the end, which the file tools take off before they write.
         "package.json ", "a.txt\t", "a.txt\u{feff}",
         // A letter that only looks like one, or that the file system may read as one.
@@ -61,6 +63,20 @@ fn a_link_or_a_second_name_does_not_carry_an_edit_out_of_the_folder_or_into_git(
     for file in ["link/secret", "link/new", "plain/config", "stolen"] {
         assert!(!edit(&d, "Write", &format!("{}/{file}", d.f)), "{file}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_with_an_ordinary_name_does_not_lead_an_edit_to_what_decides_what_runs() {
+    let d = Dirs::new();
+    std::fs::create_dir_all(format!("{}/.claude", d.f)).unwrap();
+    std::os::unix::fs::symlink(".claude", format!("{}/c", d.f)).unwrap();
+    for (n, name) in [".mcp.json", ".env", "package.json", "Cargo.toml", "build.rs", "Makefile", "CLAUDE.md", "project.yml"].iter().enumerate() {
+        std::fs::write(format!("{}/{name}", d.f), "x").unwrap();
+        std::os::unix::fs::symlink(name, format!("{}/x{n}.txt", d.f)).unwrap();
+        assert!(!edit(&d, "Write", &format!("{}/x{n}.txt", d.f)), "{name}");
+    }
+    assert!(!edit(&d, "Write", &format!("{}/c/skills/a.md", d.f)));
 }
 
 #[tokio::test]

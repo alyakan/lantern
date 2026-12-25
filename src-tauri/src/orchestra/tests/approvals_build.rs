@@ -52,6 +52,9 @@ fn builds_and_checks_pinned_to_the_folder_are_allowed() {
 #[test]
 fn what_would_fetch_install_publish_sign_or_write_elsewhere_is_refused() {
     let d = project();
+    // A spec under a name an edit may write.
+    std::fs::write(d.path().join("other.yml"), "name: App").unwrap();
+    d.refuses(&["xcodegen generate --spec {f}/other.yml", "cd {f} && xcodegen generate --spec other.yml"]);
     d.refuses(&[
         "cargo build --manifest-path {f}/Cargo.toml", "cargo check --manifest-path {f}/Cargo.toml --locked", "cargo build --offline", "cargo build --manifest-path {o}/Cargo.toml --offline", "cd {f}/src && cargo build --offline", "cargo build --manifest-path {f}/Cargo.toml --offline --target-dir /tmp/x", "cargo build --manifest-path {f}/Cargo.toml --offline --config x", "cargo +nightly build --manifest-path {f}/Cargo.toml --offline", "cargo run --manifest-path {f}/Cargo.toml --offline", "cargo install --path {f} --offline", "cargo add serde", "cargo publish --manifest-path {f}/Cargo.toml", "cargo update --manifest-path {f}/Cargo.toml --offline", "cargo vendor --manifest-path {f}/Cargo.toml", "cargo fmt --manifest-path {f}/Cargo.toml", "cargo fmt --manifest-path {f}/Cargo.toml --check --all", "cargo fmt --manifest-path {f}/Cargo.toml -- --emit files", "cargo fmt",
         "swift build --package-path {f}/pkg", "swift build --disable-automatic-resolution", "swift build --package-path {f} --disable-automatic-resolution", "swift build --package-path {o} --disable-automatic-resolution", "swift build --package-path {f}/pkg --disable-automatic-resolution --scratch-path /tmp/x", "swift build --package-path {f}/pkg --disable-automatic-resolution -Xswiftc -x", "swift package --package-path {f}/pkg resolve", "swift run --package-path {f}/pkg", "swiftc x.swift",
