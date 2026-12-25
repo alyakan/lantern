@@ -19,6 +19,8 @@
             if requested == .starting { return startTag("s1") }
             // `-at asleep`: the chat the Mac let go to sleep, with its wake button.
             if requested == .chat, at == "asleep" { return "f" }
+            // `-fixture settings -at asleep`: that chat's settings, while it is being woken for them.
+            if requested == .settings, at == "asleep" { return "f" }
             // `-at thread`: a thread of chat "b", on top of it (`-at threads`: "b" with its Threads line).
             if requested == .chat, at == "thread" { return "t1" }
             // `-at thread-story`: thread "Chat rows" of chat "b", with its story header (`thread-merge`: "Home screen", its Ready to merge

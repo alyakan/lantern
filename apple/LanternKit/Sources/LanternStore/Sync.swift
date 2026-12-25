@@ -1278,6 +1278,19 @@ public final class Sync {
         _ = try await ask(.wake(.init(slot: slot)))
     }
 
+    /// Wakes a chat and waits until the Mac lists it as awake. False when it hasn't been by `wait`: its agent didn't start.
+    public func wakeUp(_ slot: String, wait: Duration) async throws -> Bool {
+        let asleep = { self.state.chats.first { $0.slot == slot }?.status == .asleep }
+        guard asleep() else { return true }
+        try await wake(slot)
+        let end = ContinuousClock.now + wait
+        while asleep() {
+            guard ContinuousClock.now < end else { return false }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return true
+    }
+
     /// The projects a chat may be started in from this phone (those the user already works in on the Mac).
     public func projects() async throws -> [RemoteProject] {
         try await ask(.projects, as: [RemoteProject].self)

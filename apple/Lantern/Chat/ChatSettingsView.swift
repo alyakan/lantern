@@ -18,6 +18,8 @@ struct ChatSettingsView: View {
     @State private var configuration: ConversationConfiguration?
     /// The provider's settings are still being asked of the Mac: their rows are held.
     @State private var configuring = false
+    /// The chat was asleep when this opened, and is being woken so that it can be changed.
+    @State private var waking = false
     @State private var switching: SettingSwitch?
     @State private var problem: String?
     /// A change to a working chat, waiting on "now or when it finishes".
@@ -102,7 +104,7 @@ struct ChatSettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 head(chat, sheet: sheet)
                 if let note = sheet.pendingNote { noteCard(note, alert: false) }
-                if let why = problem ?? sheet.off { noteCard(why, alert: problem != nil) }
+                if let why = problem ?? (waking ? "Waking this chat so you can change it…" : sheet.off) { noteCard(why, alert: problem != nil) }
                 if !loaded {
                     ProgressView().tint(theme.muted).frame(maxWidth: .infinity).padding(.vertical, 16)
                 } else {
@@ -340,15 +342,31 @@ struct ChatSettingsView: View {
         #if DEBUG
             if Fixture.requested != nil {
                 controls = Fixture.controls
-                configuration = Fixture.configuration
                 loaded = true
+                // `-at asleep`: held while the chat wakes.
+                if Fixture.at == "asleep" { (waking, configuring) = (true, true) } else { configuration = Fixture.configuration }
                 return
             }
         #endif
         do { controls = try await model.sync.controls() } catch { problem = error.localizedDescription }
         loaded = true
-        guard features.contains("conversation") else { return }
-        configuring = true
+        let known = features.contains("conversation")
+        configuring = known
+        // Asleep, it has no agent to change: it is woken first, as it is on the Mac when it is looked at.
+        if model.sync.state.chats.first(where: { $0.slot == slot })?.status == .asleep {
+            waking = true
+            defer { waking = false }
+            do {
+                guard try await model.sync.wakeUp(slot, wait: .milliseconds(wakeWaitMs)) else {
+                    (problem, configuring) = ("This chat didn't wake up. Look at Lantern on your Mac.", false)
+                    return
+                }
+            } catch {
+                (problem, configuring) = (error.localizedDescription, false)
+                return
+            }
+        }
+        guard known else { return }
         do { configuration = try await model.sync.conversationSettings(slot) } catch {
             // The rows go, and the sheet says why rather than leaving them out without a word.
             problem = "Couldn't get the provider and model: \(error.localizedDescription)"
