@@ -16,6 +16,7 @@ mod edits;
 mod git_ops;
 mod reads;
 mod shell;
+mod sim;
 
 /// Whether a file system entry is something a reader can't get stuck on or be fooled by: a directory, or a regular file with one
 /// name. A FIFO blocks a reader for ever; a second name (a hard link) can lead to a file outside the folder, which canonicalising

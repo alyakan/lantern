@@ -107,7 +107,7 @@ pub(super) fn line_ok(line: &str, folder: &Path, repo: Option<&Path>) -> Result<
 }
 
 /// The programs a line may name.
-const PROGRAMS: &[&str] = &["cd", "pwd", "echo", "which", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "sed", "sort", "uniq", "cut", "tr", "diff", "stat", "du", "file", "git", "cargo", "npm", "npx", "swift", "xcodegen", "xcodebuild"];
+const PROGRAMS: &[&str] = &["cd", "pwd", "echo", "which", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "sed", "sort", "uniq", "cut", "tr", "diff", "stat", "du", "file", "git", "cargo", "npm", "npx", "swift", "xcodegen", "xcodebuild", "xcrun"];
 
 fn program_ok(name: &str, args: &[&str], at: &At) -> Result<(), &'static str> {
     match name {
@@ -118,6 +118,7 @@ fn program_ok(name: &str, args: &[&str], at: &At) -> Result<(), &'static str> {
         "swift" => super::builds::swift(args, at),
         "xcodegen" => super::builds::xcodegen(args, at),
         "xcodebuild" => super::builds::xcodebuild(args, at),
+        "xcrun" => super::sim::ok(args, at),
         other => super::reads::ok(other, args, at),
     }
 }

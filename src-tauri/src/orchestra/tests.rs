@@ -4387,6 +4387,8 @@ mod approvals_git;
 
 mod approvals_reads;
 
+mod approvals_sim;
+
 mod pings;
 
 mod rest;
