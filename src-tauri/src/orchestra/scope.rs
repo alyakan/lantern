@@ -1,17 +1,31 @@
 //! What a coordinator may allow for a thread (`allow_thread_request`), decided in code and not left to the coordinator's judgment:
-//! reading and searching files inside the thread's own folder, a few plain shell commands that print files, read-only git on a
-//! repository inside the folder, and the project's test runs pinned to the folder. Nothing here installs, publishes, builds, writes
-//! on purpose, reaches the network or leaves the folder; the rest is the user's to allow.
+//! ordinary development work inside the thread's own folder, and nothing beyond it. It is an allow list: a tool, a program and
+//! each of its options is named here or in a module below, and what isn't is the user's.
 //!
-//! What is allowed is allowed with its eyes open: a test run runs code the thread wrote, git runs the filters and monitors a
-//! repository's config names (the thread may have set them), and a file is read whatever it holds (`.env` too). The user chose that
-//! for the switch; what stays out is whatever leaves the folder or changes the machine.
+//! - reading and searching (Read, LS, Grep, Glob; `reads` for the shell's programs);
+//! - editing a file that doesn't decide what runs (`edits`);
+//! - git: reading, and staging, committing and unstaging in the thread's own worktree (`git_ops`);
+//! - builds and checks, in the form that fetches nothing where the tool has one; tests may download what a project names (`builds`);
+//! - a simulator: looking, booting, running the thread's own app and photographing it (`sim`).
+//!
+//! A shell command is read as a shell reads it (`shell`) and judged command by command (`commands`); a path must be inside the
+//! folder, links and second names followed.
+//!
+//! What is allowed is allowed with its eyes open. Builds, tests and package scripts run code the thread wrote, with whatever
+//! network and files the thread's shell has: Lantern puts no sandbox round it. git reading runs the filters and monitors a
+//! repository's config names, and a file is read whatever it holds (`.env` too). The user chose that for the switch; what stays
+//! out is a command that itself reaches out of the folder or changes the machine.
 
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
-/// Shell commands that read files and print them, and take paths.
-const SHELL_READ: &[&str] = &["ls", "cat", "head", "tail", "wc"];
+mod builds;
+mod commands;
+mod edits;
+mod git_ops;
+mod reads;
+mod shell;
+mod sim;
 
 /// Whether a file system entry is something a reader can't get stuck on or be fooled by: a directory, or a regular file with one
 /// name. A FIFO blocks a reader for ever; a second name (a hard link) can lead to a file outside the folder, which canonicalising
@@ -31,7 +45,9 @@ fn plain_entry(meta: &std::fs::Metadata) -> bool {
 /// `~`, and where it really is (a link inside the folder to somewhere else is not inside it) when it exists, and then a plain
 /// file or a directory (see `plain_entry`).
 fn within(folder: &Path, path: &str) -> bool {
-    if path.is_empty() || path.starts_with('~') || path.contains('\0') {
+    // Claude Code's file tools take space off a path's ends before they use it: `.. ` would pass as a name and be read as up.
+    let trimmed = path.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if path.is_empty() || path != trimmed || path.starts_with('~') || path.contains('\0') {
         return false;
     }
     let full = Path::new(path);
@@ -61,6 +77,11 @@ const WALK_LIMIT: usize = 20_000;
 /// then read what is outside), a file with a second name or a FIFO (see `plain_entry`). Links are not followed, only checked; too
 /// large a tree to check counts as not checked.
 fn no_link_out(folder: &Path, dir: &str) -> bool {
+    tree_ok(folder, dir, true)
+}
+
+/// `no_link_out`, or with `links` false a tree that holds no link at all.
+fn tree_ok(folder: &Path, dir: &str, links: bool) -> bool {
     let Ok(root) = std::fs::canonicalize(folder) else { return false };
     let mut pending = vec![PathBuf::from(dir)];
     let mut seen = 0usize;
@@ -74,8 +95,9 @@ fn no_link_out(folder: &Path, dir: &str) -> bool {
                 return false;
             }
             if meta.is_symlink() {
+                // Where it lands is inside, and is itself something a reader may open (not a file with a second name).
                 match std::fs::canonicalize(entry.path()) {
-                    Ok(real) if real.starts_with(&root) => {}
+                    Ok(real) if links && real.starts_with(&root) && std::fs::metadata(&real).is_ok_and(|m| plain_entry(&m)) => {}
                     _ => return false,
                 }
             } else if !plain_entry(&meta) {
@@ -106,19 +128,6 @@ fn search_ok(folder: &Path, path: Option<&str>) -> bool {
     path.is_some_and(|p| within(folder, p) && no_link_out(folder, p))
 }
 
-/// The options of each read-only command that only change what it prints: none that follows a link (`ls -L`, `-H`), recurses
-/// (`ls -R`) or follows a file (`tail -f`).
-fn shell_flag(program: &str, arg: &str) -> bool {
-    let letters = match program {
-        "ls" => "alhdtSrA1",
-        "cat" => "nbs",
-        "head" | "tail" => "ncq",
-        "wc" => "lwcm",
-        _ => "",
-    };
-    arg.len() > 1 && arg.starts_with('-') && arg[1..].chars().all(|c| letters.contains(c))
-}
-
 /// A word of a test name filter: letters, digits, underscore and colon (`orchestra::tests::a_name`).
 fn filter_word(w: &str) -> bool {
     !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':')
@@ -132,10 +141,10 @@ fn digits(w: &str) -> bool {
 /// `-O`), writes a file (`--output`), reads outside the repository (`--no-index`) or points git somewhere else.
 fn git_flag(sub: &str, flag: &str) -> bool {
     let flags: &[&str] = match sub {
-        "status" => &["-s", "--short", "-b", "--branch", "--porcelain", "--porcelain=v1", "--porcelain=v2"],
-        "diff" => &["--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--cached", "--staged", "--no-color", "--summary", "--patch", "-p", "--no-patch", "-w", "--ignore-all-space"],
-        "log" => &["--oneline", "--graph", "--decorate", "--stat", "--name-only", "--name-status", "--no-color", "-p", "--patch", "--all", "--merges", "--no-merges", "--first-parent", "--abbrev-commit"],
-        "show" => &["--stat", "--name-only", "--name-status", "--no-color", "--oneline", "-s", "--no-patch", "--summary", "-p", "--patch"],
+        "status" => &["-s", "--short", "-b", "--branch", "--porcelain", "--porcelain=v1", "--porcelain=v2", "--ignore-submodules=all"],
+        "diff" => &["--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--cached", "--staged", "--no-color", "--summary", "--patch", "-p", "--no-patch", "-w", "--ignore-all-space", "--ignore-submodules=all"],
+        "log" => &["--oneline", "--graph", "--decorate", "--stat", "--name-only", "--name-status", "--no-color", "-p", "--patch", "--all", "--merges", "--no-merges", "--first-parent", "--abbrev-commit", "--ignore-submodules=all"],
+        "show" => &["--stat", "--name-only", "--name-status", "--no-color", "--oneline", "-s", "--no-patch", "--summary", "-p", "--patch", "--ignore-submodules=all"],
         "blame" => &["-w", "-s", "-e", "-l"],
         "rev-parse" => &["--short", "--abbrev-ref", "--verify", "--show-toplevel", "--is-inside-work-tree", "--symbolic-full-name", "--quiet"],
         "branch" => &["--list", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose"],
@@ -262,99 +271,6 @@ fn git_ok(args: &[&str], folder: &Path, common: Option<&Path>) -> bool {
     !count && (*sub != "branch" || list)
 }
 
-/// `cargo test|clippy --manifest-path <Cargo.toml inside the folder>`, with a few options and, for a test, name filters and the
-/// test program's own few options after `--`.
-fn cargo_ok(args: &[&str], folder: &Path) -> bool {
-    let Some((sub, rest)) = args.split_first() else { return false };
-    if !["test", "clippy"].contains(sub) {
-        return false;
-    }
-    let (mut manifest, mut after, mut i) = (false, false, 0);
-    while i < rest.len() {
-        let arg = rest[i];
-        i += 1;
-        if after {
-            let fine = if *sub == "test" {
-                ["--nocapture", "--exact", "--ignored", "--show-output"].contains(&arg) || arg.strip_prefix("--test-threads=").is_some_and(digits) || filter_word(arg)
-            } else {
-                matches!(arg, "-D" | "warnings")
-            };
-            if !fine {
-                return false;
-            }
-        } else if arg == "--" {
-            after = true;
-        } else if arg == "--manifest-path" {
-            let Some(path) = rest.get(i) else { return false };
-            i += 1;
-            if manifest || !path.ends_with("/Cargo.toml") || !within(folder, path) {
-                return false;
-            }
-            manifest = true;
-        } else if !(["--lib", "--bins", "--all-targets"].contains(&arg) || (*sub == "test" && (arg == "--no-fail-fast" || filter_word(arg)))) {
-            return false;
-        }
-    }
-    manifest
-}
-
-/// `npm --prefix <folder> test` or `run test`: the folder's own test script.
-fn npm_ok(args: &[&str], folder: &Path) -> bool {
-    matches!(args, ["--prefix", dir, "test"] | ["--prefix", dir, "run", "test"] if within(folder, dir))
-}
-
-/// `swift test --package-path <folder>` and a test filter.
-fn swift_ok(args: &[&str], folder: &Path) -> bool {
-    match args {
-        ["test", "--package-path", dir] => within(folder, dir),
-        ["test", "--package-path", dir, "--filter", name] => within(folder, dir) && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "_:./".contains(c)) && !name.contains(".."),
-        _ => false,
-    }
-}
-
-/// A command a coordinator may allow: plain words only (no quote, expansion, redirection, pipe, list, glob, comment or line
-/// break, which is what a shell does more than the words say), the program first (no variable set before it), and one of the
-/// commands above, on paths inside the folder.
-fn command_ok(command: &str, folder: &Path, common: Option<&Path>) -> bool {
-    if !command.chars().all(|c| c.is_ascii_alphanumeric() || " _./=:@%+,~-".contains(c)) {
-        return false;
-    }
-    let words: Vec<&str> = command.split(' ').collect();
-    if words.iter().any(|w| w.is_empty() || w.starts_with('~')) {
-        return false;
-    }
-    let (program, args) = (words[0], &words[1..]);
-    match program {
-        "pwd" => args.is_empty(),
-        "git" => git_ok(args, folder, common),
-        "cargo" => cargo_ok(args, folder),
-        "npm" => npm_ok(args, folder),
-        "swift" => swift_ok(args, folder),
-        p if SHELL_READ.contains(&p) => {
-            let (mut files, mut after_count) = (0, false);
-            for arg in args {
-                if arg.starts_with('-') {
-                    // A count follows `-n` and `-c` (`head -n 5`).
-                    after_count = p != "ls" && matches!(*arg, "-n" | "-c");
-                    if !shell_flag(p, arg) {
-                        return false;
-                    }
-                } else if after_count && arg.chars().all(|c| c.is_ascii_digit()) {
-                    after_count = false;
-                } else if within(folder, arg) {
-                    (files, after_count) = (files + 1, false);
-                } else {
-                    return false;
-                }
-            }
-            // `ls` with no path lists the shell's current directory, and `cat`, `head`, `tail` and `wc` with no file read what is
-            // typed at them: not the folder, as far as anyone can tell from the words.
-            files > 0
-        }
-        _ => false,
-    }
-}
-
 /// The git common directory of the repository the folder `start` (or a folder above it) belongs to, as a real path: where its
 /// worktrees' git directories live. Read from the files, never by running git, which would run what the repository's config names.
 /// Taken from the coordinator's own folder, which is the user's, to say which repository a thread's worktree must belong to.
@@ -377,8 +293,14 @@ pub(super) fn common_dir(start: &Path) -> Option<PathBuf> {
 /// when it isn't (a sentence for the coordinator).
 pub(super) fn allowed(tool: &str, input: &Value, folder: &Path, repo: Option<&Path>) -> Result<(), String> {
     let text = |k: &str| input[k].as_str();
+    if tool == "Bash" {
+        let Some(command) = text("command") else { return Err("there is no command".into()) };
+        return commands::line_ok(command, folder, repo);
+    }
+    if ["Edit", "Write", "MultiEdit", "NotebookEdit"].contains(&tool) {
+        return edits::ok(tool, input, folder).map_err(str::to_string);
+    }
     let ok = match tool {
-        "Bash" => text("command").is_some_and(|c| command_ok(c, folder, repo)),
         "Read" => text("file_path").is_some_and(|p| within(folder, p)),
         "LS" => text("path").is_some_and(|p| within(folder, p)),
         "Grep" => search_ok(folder, text("path")) && text("glob").is_none_or(|g| glob_ok(folder, text("path").unwrap_or_default(), g)),
@@ -388,6 +310,6 @@ pub(super) fn allowed(tool: &str, input: &Value, folder: &Path, repo: Option<&Pa
     if ok {
         Ok(())
     } else {
-        Err("a coordinator allows only: reading and searching files inside the thread's own folder, by absolute path (Grep and Glob with their `path` set); ls, cat, head, tail, wc and pwd in plain words on such files; read-only git as `git -C <the thread's own checkout of this project's repository>` with status, diff, log, show, blame, rev-parse or branch --list; and test runs pinned to the folder (`cargo test` or `cargo clippy` with `--manifest-path <folder>/.../Cargo.toml`, `npm --prefix <folder> test`, `swift test --package-path <folder>/...`). Never an install, a publish, a build, a write, anything that reaches the network or leaves the folder".into())
+        Err("it isn't one of the tools or paths a coordinator may allow: a file or folder inside the thread's own folder, by absolute path (Grep and Glob with their `path` set)".into())
     }
 }

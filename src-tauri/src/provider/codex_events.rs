@@ -649,7 +649,7 @@ pub fn visible(text: &str, lines: bool) -> String {
 
 /// A character that prints as nothing, or as a gap, or changes how the text around it is laid out. (Plain space stays; a
 /// tab and a line break stay where a card allows them, see `visible`.)
-fn unseen(c: char) -> bool {
+pub(crate) fn unseen(c: char) -> bool {
     matches!(c,
         '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
         | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'

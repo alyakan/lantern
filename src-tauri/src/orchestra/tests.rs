@@ -3727,13 +3727,20 @@ async fn every_way_a_wait_ends_forgets_the_request() {
 }
 
 #[tokio::test]
-async fn a_command_shown_cut_short_is_not_allowed_for_its_tail_was_never_seen() {
+async fn a_command_s_tail_is_never_unseen_it_is_shown_beside_the_cut_line_or_the_request_is_the_users() {
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
+    // Cut in the one line, but all of it is given: the tail is judged.
     let long = format!("echo {} && rm -rf ~", "a".repeat(200));
     o.observe("w1", &asks("p1", "Bash", json!({"command": long})));
+    assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("&& rm -rf ~"));
     let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
+    assert!(refused.contains("keeps to themselves"), "{refused}");
+    // Longer than is given at all.
+    let long = format!("echo {} && rm -rf ~", "a".repeat(5000));
+    o.observe("w1", &asks("p2", "Bash", json!({"command": long})));
+    let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p2", "reason": "harmless"})).await.unwrap_err();
     assert!(refused.contains("cut short"), "{refused}");
     assert!(host.allowed.lock().unwrap().is_empty());
 }
@@ -3808,7 +3815,7 @@ async fn everything_a_request_carries_is_shown_or_it_is_not_allowed() {
 }
 
 #[tokio::test]
-async fn a_command_shown_rewritten_is_not_allowed_for_it_isnt_the_command_that_would_run() {
+async fn a_command_the_one_line_rewrites_is_shown_exactly_beside_it_and_still_judged_by_what_it_does() {
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
@@ -3816,7 +3823,8 @@ async fn a_command_shown_rewritten_is_not_allowed_for_it_isnt_the_command_that_w
     // Shown as typed: allowed to be judged.
     o.observe("w1", &asks("p0", "Bash", json!({"command": "cargo test --lib -- orchestra"})));
     assert_eq!(plain(&o, "p0"), Some(true));
-    // Each of these reads differently from what a shell runs of it once quotes, brackets and line breaks are made plain.
+    // Each of these reads differently from what a shell runs of it once quotes, brackets and line breaks are made plain: the
+    // coordinator is given the bytes too, and what they would do is still the allow list's to judge.
     for (n, command) in [
         ("a line break is a second command", "ls\nrm -rf ~"),
         ("a tab", "ls\t-la"),
@@ -3825,9 +3833,16 @@ async fn a_command_shown_rewritten_is_not_allowed_for_it_isnt_the_command_that_w
         ("braces", "rm -rf /tmp/{a,b}"),
         ("brackets", "[ -f x ] && ls"),
         ("two spaces", "ls  -la"),
-        ("an invisible character", "ls\u{200b} -la"),
-        ("a right-to-left mark", "echo \u{202e}txt.sh"),
     ] {
+        o.observe("w1", &asks("p1", "Bash", json!({"command": command})));
+        assert_eq!(plain(&o, "p1"), Some(true), "{n}");
+        let listed = call(&o, "list_threads", json!({})).await.unwrap();
+        assert!(command.split('\n').all(|line| listed.contains(&format!("  │ {line}"))), "{n}: {listed}");
+        let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
+        assert!(refused.contains("keeps to themselves"), "{n}: {refused}");
+    }
+    // What can't be seen can't be shown.
+    for (n, command) in [("an invisible character", "ls\u{200b} -la"), ("a right-to-left mark", "echo \u{202e}txt.sh")] {
         o.observe("w1", &asks("p1", "Bash", json!({"command": command})));
         assert_eq!(plain(&o, "p1"), Some(false), "{n}");
         let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
@@ -3852,14 +3867,14 @@ async fn a_request_with_a_private_word_hidden_in_it_is_not_allowed_for_what_is_s
 }
 
 #[tokio::test]
-async fn only_reading_searching_and_the_shell_are_allowed_whatever_else_a_thread_asks_for() {
+async fn only_reading_searching_the_shell_and_edits_are_allowed_whatever_else_a_thread_asks_for() {
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
-    for tool in ["Write", "Edit", "WebFetch", "FileChange", "execute", "mcp__github__create_issue"] {
+    for tool in ["WebFetch", "FileChange", "execute", "mcp__github__create_issue"] {
         o.observe("w1", &asks("p1", tool, json!({"path": "notes.md"})));
         let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
-        assert!(refused.contains("doesn't allow") && refused.contains("Bash, Read, Grep, Glob, LS"), "{tool}: {refused}");
+        assert!(refused.contains("doesn't allow") && refused.contains("Bash, Read, Grep, Glob, LS, Edit, Write, MultiEdit, NotebookEdit"), "{tool}: {refused}");
     }
     assert!(host.allowed.lock().unwrap().is_empty());
     for tool in ["Bash", "Read", "Grep", "Glob", "LS"] {
@@ -3889,7 +3904,10 @@ fn only_the_settings_a_coordinator_is_shown_and_can_judge_make_a_request_judgeab
         ("Grep", json!({"pattern": "x", "path": "src", "-i": true, "output_mode": "content"}), true),
         ("Glob", json!({"pattern": "*.rs"}), true),
         ("LS", json!({"path": "src"}), true),
-        ("Write", json!({"file_path": "a", "content": "b"}), false),
+        ("Write", json!({"file_path": "a", "content": "b"}), true),
+        ("Write", json!({"file_path": "a", "content": "b", "mode": "x"}), false),
+        ("Edit", json!({"file_path": "a", "old_string": "b", "new_string": "c", "replace_all": true}), true),
+        ("WebFetch", json!({"url": "a"}), false),
         ("Bash", json!("ls"), false),
         ("Bash", Value::Null, false),
     ] {
@@ -3991,7 +4009,7 @@ fn a_coordinator_allows_only_plain_reads_inside_the_threads_own_folder() {
         "git commit -m x", "git push", "git checkout main", "git reset --hard", "git branch x", "git config core.pager sh", "git clone x",
         "git -c core.pager=sh status", "git -C ../elsewhere status", "git diff --output=out.txt", "git diff --ext-diff", "git log --textconv", "git diff --no-index a b",
         "git status; ls", "git status && ls", "git status | sh", "ls > x", "cat < x", "cat $HOME/x", "cat `id`", "ls $(id)", "cat *", "cat x?", "ls \"src\"", "ls 'src'", "cat a\nrm b",
-        "cat ../x", "cat /etc/passwd", "cat ~/x", "cat ~root/x", "ls ..", "ls /", "ls link", "cat", "head", "tail -f src/x", "tail -F src/x", "rm -rf x", "curl x", "env", "echo hi", "find . -delete", "sed -i x src/a", "tee x", "xargs ls", "git", "", " git status", "git  status",
+        "cat ../x", "cat /etc/passwd", "cat ~/x", "cat ~root/x", "ls ..", "ls /", "ls link", "cat", "head", "tail -f src/x", "tail -F src/x", "rm -rf x", "curl x", "env", "find . -delete", "sed -i x src/a", "tee x", "xargs ls", "git", "", " git status", "git  status",
     ] {
         assert!(!ok("Bash", json!({"command": command})), "{command:?}");
     }
@@ -4099,6 +4117,8 @@ fn a_coordinator_allows_read_only_git_pinned_to_a_repository_inside_the_threads_
     assert!(ok(format!("git -C {f} status")));
     std::fs::remove_file(format!("{f}/.git/config.worktree")).unwrap();
     assert!(ok(format!("git -C {f} blame {f}/src/main.rs")));
+    // Spacing and quoting that a shell reads as the same words.
+    assert!(ok(format!(" git  -C {f} show 'HEAD'")));
     for command in [
         "git status".to_string(), format!("git -C {f}"), format!("git -C {f} status extra/../x"), "git -C ../x status".to_string(), "git -C /etc status".to_string(), "git -C / status".to_string(),
         format!("git -C {f}/src status"), format!("git -C {f}/nope status"), format!("git -C {f}/sub status"), format!("git -C {f}/../ status"),
@@ -4113,8 +4133,8 @@ fn a_coordinator_allows_read_only_git_pinned_to_a_repository_inside_the_threads_
         format!("git -C {f} branch x"), format!("git -C {f} branch"), format!("git -C {f} branch -d x"), format!("git -C {f} branch -D x"), format!("git -C {f} branch --list -D x"), format!("git -C {f} branch --list -m a b"), format!("git -C {f} branch --list --set-upstream-to=x"),
         format!("git -C {f} diff HEAD^"), format!("git -C {f} show :/x"), format!("git -C {f} diff :(top)x"), format!("git -C {f} diff -- ../x"), format!("git -C {f} diff ../x"), format!("git -C {f} diff -- /etc/passwd"), format!("git -C {f} diff /etc/passwd"),
         format!("git -C {f} log -p -- /etc"), format!("git -C {f} blame /etc/passwd"), format!("git -C {f} diff HEAD -- .."), format!("git -C {f} diff HEAD -- ~/x"), format!("git -C {f} diff ~/x"),
-        format!("git -C {f} status; ls"), format!("git -C {f} status | sh"), format!("git -C {f} status > x"), format!("git -C {f} show $(id)"), format!("git -C {f} show 'HEAD'"),
-        format!("GIT_PAGER=sh git -C {f} status"), format!("env git -C {f} status"), format!(" git -C {f} status"), format!("git  -C {f} status"), format!("/usr/bin/git -C {f} status"), format!("git -C {f} rev-parse --git-dir"),
+        format!("git -C {f} status; ls"), format!("git -C {f} status | sh"), format!("git -C {f} status > x"), format!("git -C {f} show $(id)"), format!("git -C {f} show \"$(id)\""),
+        format!("GIT_PAGER=sh git -C {f} status"), format!("env git -C {f} status"), format!("/usr/bin/git -C {f} status"), format!("git -C {f} rev-parse --git-dir"),
     ] {
         assert!(!ok(command.clone()), "{command}");
     }
@@ -4341,14 +4361,33 @@ async fn the_coordinator_is_told_why_when_what_a_thread_asks_leaves_its_folder_o
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
-    for (n, tool, input) in [("a test run on no folder", "Bash", json!({"command": "npm test"})), ("git on no folder", "Bash", json!({"command": "git status"})), ("an install", "Bash", json!({"command": "npm ci"})), ("a file outside", "Read", json!({"file_path": "/etc/passwd"})), ("a pipe", "Bash", json!({"command": "ls | sh"}))] {
+    for (n, tool, input, why) in [
+        ("a test run on no folder", "Bash", json!({"command": "npm test"}), "`npm`: only `npm test`"),
+        ("git on no folder", "Bash", json!({"command": "git status"}), "git -C"),
+        ("an install", "Bash", json!({"command": "npm ci"}), "`npm`: only `npm test`"),
+        ("a file outside", "Read", json!({"file_path": "/etc/passwd"}), "thread's own folder"),
+        ("a pipe", "Bash", json!({"command": "ls | sh"}), "cd <absolute folder"),
+    ] {
         o.observe("w1", &asks("p1", tool, input));
         let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
-        assert!(refused.contains("keeps to themselves") && refused.contains("install") && refused.contains("git -C") && refused.contains("--manifest-path"), "{n}: {refused}");
+        assert!(refused.contains("keeps to themselves") && refused.contains(why), "{n}: {refused}");
     }
     assert!(host.allowed.lock().unwrap().is_empty());
     assert!(told_in_chat(&host, "w1").is_empty());
 }
+
+mod approvals;
+
+mod approvals_build;
+
+mod approvals_edits;
+
+#[cfg(unix)]
+mod approvals_git;
+
+mod approvals_reads;
+
+mod approvals_sim;
 
 mod pings;
 

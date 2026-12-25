@@ -252,10 +252,10 @@ struct ApprovalsSwitchTests {
 
     @Test func theShortLineSaysWhatItMayAllowWhileOnAuto() {
         let auto = approvalsSwitchOf([chat("c", coordinator: true, on: true, permissions: .auto)], slot: "c", macHas: true)
-        #expect(auto?.short == "Reads, read-only git and tests. Only on Auto.")
+        #expect(auto?.short == "Work inside a thread's folder. Only on Auto.")
         #expect(auto?.warns == false)
         let off = approvalsSwitchOf([chat("c", coordinator: true, permissions: .ask)], slot: "c", macHas: true)
-        #expect(off?.short == "Reads, read-only git and tests. Only on Auto.")
+        #expect(off?.short == "Work inside a thread's folder. Only on Auto.")
         #expect(off?.warns == false)
     }
 }
