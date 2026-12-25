@@ -10,6 +10,8 @@
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
+mod shell;
+
 /// Shell commands that read files and print them, and take paths.
 const SHELL_READ: &[&str] = &["ls", "cat", "head", "tail", "wc"];
 
@@ -312,18 +314,24 @@ fn swift_ok(args: &[&str], folder: &Path) -> bool {
     }
 }
 
-/// A command a coordinator may allow: plain words only (no quote, expansion, redirection, pipe, list, glob, comment or line
-/// break, which is what a shell does more than the words say), the program first (no variable set before it), and one of the
-/// commands above, on paths inside the folder.
+/// A command line a coordinator may allow: every command of it (see `shell::parse`) is one that may be allowed by itself.
 fn command_ok(command: &str, folder: &Path, common: Option<&Path>) -> bool {
-    if !command.chars().all(|c| c.is_ascii_alphanumeric() || " _./=:@%+,~-".contains(c)) {
+    shell::parse(command).is_ok_and(|commands| commands.iter().all(|c| one_ok(&c.words, folder, common)))
+}
+
+/// One command: the program first, written plainly (no variable set before it), and one of the commands below, on paths inside
+/// the folder.
+fn one_ok(words: &[shell::Word], folder: &Path, common: Option<&Path>) -> bool {
+    let Some((program, rest)) = words.split_first() else { return false };
+    let program = match program.bare {
+        true => program.text.as_str(),
+        false => return false,
+    };
+    if program != "git" && rest.iter().any(|w| w.tilde) {
         return false;
     }
-    let words: Vec<&str> = command.split(' ').collect();
-    if words.iter().any(|w| w.is_empty() || w.starts_with('~')) {
-        return false;
-    }
-    let (program, args) = (words[0], &words[1..]);
+    let args: Vec<&str> = rest.iter().map(|w| w.text.as_str()).collect();
+    let args = args.as_slice();
     match program {
         "pwd" => args.is_empty(),
         "git" => git_ok(args, folder, common),

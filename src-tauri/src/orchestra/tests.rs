@@ -4114,6 +4114,8 @@ fn a_coordinator_allows_read_only_git_pinned_to_a_repository_inside_the_threads_
     assert!(ok(format!("git -C {f} status")));
     std::fs::remove_file(format!("{f}/.git/config.worktree")).unwrap();
     assert!(ok(format!("git -C {f} blame {f}/src/main.rs")));
+    // Spacing and quoting that a shell reads as the same words.
+    assert!(ok(format!(" git  -C {f} show 'HEAD'")));
     for command in [
         "git status".to_string(), format!("git -C {f}"), format!("git -C {f} status extra/../x"), "git -C ../x status".to_string(), "git -C /etc status".to_string(), "git -C / status".to_string(),
         format!("git -C {f}/src status"), format!("git -C {f}/nope status"), format!("git -C {f}/sub status"), format!("git -C {f}/../ status"),
@@ -4128,8 +4130,8 @@ fn a_coordinator_allows_read_only_git_pinned_to_a_repository_inside_the_threads_
         format!("git -C {f} branch x"), format!("git -C {f} branch"), format!("git -C {f} branch -d x"), format!("git -C {f} branch -D x"), format!("git -C {f} branch --list -D x"), format!("git -C {f} branch --list -m a b"), format!("git -C {f} branch --list --set-upstream-to=x"),
         format!("git -C {f} diff HEAD^"), format!("git -C {f} show :/x"), format!("git -C {f} diff :(top)x"), format!("git -C {f} diff -- ../x"), format!("git -C {f} diff ../x"), format!("git -C {f} diff -- /etc/passwd"), format!("git -C {f} diff /etc/passwd"),
         format!("git -C {f} log -p -- /etc"), format!("git -C {f} blame /etc/passwd"), format!("git -C {f} diff HEAD -- .."), format!("git -C {f} diff HEAD -- ~/x"), format!("git -C {f} diff ~/x"),
-        format!("git -C {f} status; ls"), format!("git -C {f} status | sh"), format!("git -C {f} status > x"), format!("git -C {f} show $(id)"), format!("git -C {f} show 'HEAD'"),
-        format!("GIT_PAGER=sh git -C {f} status"), format!("env git -C {f} status"), format!(" git -C {f} status"), format!("git  -C {f} status"), format!("/usr/bin/git -C {f} status"), format!("git -C {f} rev-parse --git-dir"),
+        format!("git -C {f} status; ls"), format!("git -C {f} status | sh"), format!("git -C {f} status > x"), format!("git -C {f} show $(id)"), format!("git -C {f} show \"$(id)\""),
+        format!("GIT_PAGER=sh git -C {f} status"), format!("env git -C {f} status"), format!("/usr/bin/git -C {f} status"), format!("git -C {f} rev-parse --git-dir"),
     ] {
         assert!(!ok(command.clone()), "{command}");
     }
