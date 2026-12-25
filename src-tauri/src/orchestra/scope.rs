@@ -4,9 +4,9 @@
 //!
 //! - reading and searching (Read, LS, Grep, Glob; `reads` for the shell's programs);
 //! - editing a file that doesn't decide what runs (`edits`);
-//! - git: reading, and staging, committing, a new branch and unstaging in the thread's own worktree (`git_ops`);
-//! - builds and checks, in the form that fetches nothing where the tool has one (`builds`);
-//! - a simulator: looking, booting, running the thread's app and photographing it (`sim`).
+//! - git: reading, and staging, committing and unstaging in the thread's own worktree (`git_ops`);
+//! - builds and checks, in the form that fetches nothing where the tool has one; tests may download what a project names (`builds`);
+//! - a simulator: looking, booting, running the thread's own app and photographing it (`sim`).
 //!
 //! A shell command is read as a shell reads it (`shell`) and judged command by command (`commands`); a path must be inside the
 //! folder, links and second names followed.

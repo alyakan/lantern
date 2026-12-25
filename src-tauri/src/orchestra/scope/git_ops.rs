@@ -1,6 +1,6 @@
 //! The git a coordinator may allow. Reading is as `git_ok` says. Writing is staging, committing and unstaging, in
-//! the thread's own linked worktree, and only where git itself would run nothing: no hook, and no program named by the
-//! repository's config (a filter, a file monitor), which a thread can write to. No `-c`, no rewriting, nothing that reaches out,
+//! the thread's own linked worktree, and only where git would run nothing the thread could have written: no hook, no repository
+//! inside the folder, and no program named by the repository's config (a filter, a file monitor), which a thread can write to. No `-c`, no rewriting, nothing that reaches out,
 //! and no new branch: Lantern merges the one it made the worktree with.
 
 use super::commands::At;
@@ -127,10 +127,6 @@ fn repository(folder: &Path, dir: &Path) -> Result<PathBuf, &'static str> {
         }
     }
     Err(WHERE)
-}
-
-fn truthy(value: &str) -> bool {
-    !["false", "no", "off", "0", ""].contains(&value.to_ascii_lowercase().as_str())
 }
 
 /// What the config the thread's git reads says it would run.
