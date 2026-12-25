@@ -54,6 +54,33 @@ struct DockTests {
         #expect(!docksInPlaceOfBox(prompt(approvalTool, .object(["title": .string("Merge it?"), "body": .string("PR")]))))
     }
 
+    @Test func anApprovalIsPinnedWhateverComesAfterIt() {
+        var view = ChatView()
+        let ask = prompt(approvalTool, .object(["action": .string("Push")]))
+        view.items = [.prompt(ask), .user(UserItem(id: "u", text: "and tell me when it is done", at: 2, sentBy: nil))]
+        #expect(pinnedApproval(view, waiting: [], slot: "a") == ask)
+    }
+
+    @Test func anApprovalTheChatLostIsPinnedFromTheMacsList() {
+        let input = JSONValue.object(["action": .string("Push")])
+        let listed = [Waiting(at: 1, input: input, requestId: "r1", slot: "a", toolName: approvalTool),
+                      Waiting(at: 2, input: input, requestId: "r2", slot: "b", toolName: approvalTool),
+                      Waiting(at: 3, input: .object(["command": .string("ls")]), requestId: "r3", slot: "a", toolName: "Bash")]
+        #expect(pinnedApproval(ChatView(), waiting: listed, slot: "a")?.id == "r1")
+        #expect(pinnedApproval(nil, waiting: listed, slot: "a")?.id == "r1")
+        #expect(pinnedApproval(ChatView(), waiting: listed, slot: "c") == nil)
+    }
+
+    @Test func anAnsweredApprovalIsNotPinnedAgainWhileTheListCatchesUp() {
+        let input = JSONValue.object(["action": .string("Push")])
+        let listed = [Waiting(at: 1, input: input, requestId: "r1", slot: "a", toolName: approvalTool)]
+        for allowed in [true, false] {
+            var view = ChatView()
+            view.items = [.prompt(PromptItem(id: "r1", toolName: approvalTool, input: input, state: allowed ? .allowed : .denied, by: nil))]
+            #expect(pinnedApproval(view, waiting: listed, slot: "a") == nil)
+        }
+    }
+
     @Test func anAnsweredPromptDoesntDock() {
         #expect(!docksInPlaceOfBox(prompt("Bash", .object(["command": .string("ls")]), state: .allowed)))
     }

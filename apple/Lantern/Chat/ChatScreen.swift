@@ -117,7 +117,16 @@ struct ChatScreen: View {
     private func dockedPrompt(in view: ChatView?) -> PromptItem? {
         let open = view?.openPrompts.last(where: docksInPlaceOfBox)
         // An ask that was already open when the swipe was made (waiting under it) doesn't cut the check short; a new one does.
-        if let held = allowed, held.thread == nil, open == nil || open?.id == held.prompt.id || held.known.contains(open?.id ?? "") { return held.prompt }
+        if let held = allowed, held.thread == nil, !held.named, open == nil || open?.id == held.prompt.id || held.known.contains(open?.id ?? "") { return held.prompt }
+        return open
+    }
+
+    /// The approval pinned over the message box: the one that waits, or the one just approved while its check plays. None while
+    /// another ask has the box's place: it is in the chat then.
+    private func pinnedAsk(in view: ChatView?) -> PromptItem? {
+        guard dockedPrompt(in: view) == nil else { return nil }
+        let open = pinnedApproval(view, waiting: model.sync.state.waiting, slot: slot)
+        if let held = allowed, held.thread == nil, held.named, open == nil || open?.id == held.prompt.id || held.known.contains(open?.id ?? "") { return held.prompt }
         return open
     }
 
@@ -127,14 +136,16 @@ struct ChatScreen: View {
         let thread: ThreadQuestion?
         /// The ids of what was open in this chat when it was allowed.
         var known: Set<String> = []
+        /// An approval asked for by name: it was pinned over the box, not in its place.
+        var named: Bool { approvalOf(prompt.toolName, prompt.input) != nil }
     }
 
     var body: some View {
         let chat = model.sync.state.chats.first { $0.slot == slot }
         let view = model.sync.state.views[slot]
         let working = chat?.status == .working
-        // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
-        let docked = dockedPrompt(in: view)
+        // A prompt that docks where the message box is, or is pinned over it, isn't drawn in the chat as well.
+        let elsewhere = [dockedPrompt(in: view)?.id, pinnedAsk(in: view)?.id]
         // Under Work's page the bar isn't this chat's to fill.
         let barChat = underWork ? nil : chat
         let barTitle: String = underWork ? "" : chat?.title ?? "Chat"
@@ -143,7 +154,7 @@ struct ChatScreen: View {
             let _ = stallTick
             let items = view.map { drawn.hold.items($0, now: Int(Date().timeIntervalSince1970 * 1000)) } ?? []
             let rows = timeline(items, now: now, working: working).filter { row in
-                if case let .prompt(p) = row, p.id == docked?.id { return false }
+                if case let .prompt(p) = row, elsewhere.contains(p.id) { return false }
                 return true
             }
             chatList(rows: rows, now: now)
@@ -341,9 +352,11 @@ struct ChatScreen: View {
         let view = model.sync.state.views[slot]
         let working = chat?.status == .working
         let docked = dockedPrompt(in: view)
+        let pinned = pinnedAsk(in: view)
+        let free = docked == nil && pinned == nil
         // A thread's question docks only once Answer was pressed on its card; until then the card says who asks and what. A Mac that
         // sends no cards docks it at once, as it always did.
-        let threadAsk: ThreadQuestion? = docked == nil
+        let threadAsk: ThreadQuestion? = free
             ? allowed?.thread ?? (threadPillsShown
                 ? answering.flatMap { threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: $0) }.flatMap { $0.prompt.id == answeringId ? $0 : nil }
                 : threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot))
@@ -354,7 +367,7 @@ struct ChatScreen: View {
         let others = otherChatsOf(sync.chats, coordinator: slot, now: now, workingSince: sync.workingSince)
         let threadsButton = threadsButtonOf(threads: threadsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince), others: others)
         // What needs you, as cards over the box (none while a prompt is open there, or a question is being answered).
-        let asks = docked == nil && threadAsk == nil && threadPillsShown ? threadAsksOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting) : []
+        let asks = free && threadAsk == nil && threadPillsShown ? threadAsksOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting) : []
         VStack(alignment: .leading, spacing: 0) {
             // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
             SuggestedCard(slot: slot)
@@ -365,10 +378,16 @@ struct ChatScreen: View {
                 .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.97, anchor: .bottom)), removal: .move(edge: .bottom).combined(with: .opacity)))
             }
             // The checklist: one quiet line across the full width, over the box and the threads button alike.
-            if docked == nil, threadAsk == nil, chat?.status != .asleep {
+            if free, threadAsk == nil, chat?.status != .asleep {
                 PlanCard(todos: view?.todos ?? [])
                     .transition(.slides(from: .bottom))
                     .animation(ThreadsMotion.plan(reduced: reduceMotion), value: planOf(view?.todos ?? []).shows)
+            }
+            // An approval waits over the box, which stays: it can be written in while the approval waits.
+            if let pinned {
+                pinnedCard(pinned, view: view)
+                    .id(pinned.id)
+                    .transition(.slides(from: .bottom))
             }
             // No shared GlassEffectContainer: inside one, iOS draws the glass as a layer over the shapes' own content, and the
             // threads' count (which hangs off its circle) went under it. Each shape is its own glass.
@@ -425,6 +444,7 @@ struct ChatScreen: View {
         .withinTheWidth()
         .frame(maxWidth: 760)
         .animation(ThreadsMotion.card(reduced: reduceMotion), value: asks.map(\.id))
+        .animation(.calm(.smooth(duration: 0.35)), value: pinned?.id)
         .onChange(of: model.sync.state.waiting.map(\.requestId)) {
             // Answered (here, or on the Mac): that very question is gone, so the box comes back and the card with it. A second
             // question of the same thread is a card of its own again, not docked on its own.
@@ -439,6 +459,15 @@ struct ChatScreen: View {
                 .environment(model)
                 .halfOrFullSheet()
         }
+    }
+
+    private func pinnedCard(_ item: PromptItem, view: ChatView?) -> some View {
+        // The box is under it, so it leaves the box's height free as well.
+        DecisionDock(item: item, limit: dockLimit.map { max(120, $0 - 64) }, answer: { allow, answers, message in
+            await answerKeeping(AllowedDock(prompt: item, thread: nil, known: Set(view?.openPrompts.map(\.id) ?? [])), allow: allow, answers: answers, message: message)
+        }, details: {
+            decide = DecideRequest(slot: slot, requestId: item.id)
+        })
     }
 
     /// The tallest a docked card may be: the chat's own area less a strip of it, and never more than the area (see `dockLimit`): past

@@ -126,7 +126,7 @@ struct DecisionDock: View {
                 .foregroundStyle(theme.accentInk)
             // One question is asked once: by the form under the header, and here only while the dock is small.
             if !(single(view) && !small) {
-                let title = view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : view.title
+                let title = view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : action ?? view.title
                 Text(title)
                     .font(.lantern(.body).weight(.semibold))
                     .foregroundStyle(theme.ink)
@@ -142,7 +142,18 @@ struct DecisionDock: View {
     @ViewBuilder
     private func commandBody(_ view: PromptView) -> some View {
         VStack(spacing: 12) {
-            if let preview = diffPreviewOf(item.toolName, item.input) {
+            if named {
+                // An approval's reasons are sentences, not code: the first few here, the rest under Details.
+                if let detail = view.detail {
+                    // Without its empty lines, so the few that show all say something.
+                    Text(detail.split(separator: "\n").joined(separator: "\n"))
+                        .font(.lantern(.callout))
+                        .foregroundStyle(theme.ink2)
+                        .lineLimit(4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .copies([("Copy", detail), ("Copy Card", cardText(item.toolName, item.input, chatProvider: providerAsking(model.sync.state, item.id)))], margin: 10)
+                }
+            } else if let preview = diffPreviewOf(item.toolName, item.input) {
                 PreviewView(preview: preview)
             } else if let detail = view.detail {
                 CommandWell(text: detail, command: view.tag == "Run a command", lines: 5, card: cardText(item.toolName, item.input, chatProvider: providerAsking(model.sync.state, item.id)))
@@ -151,23 +162,39 @@ struct DecisionDock: View {
                 replyBox
             } else {
                 VStack(spacing: 2) {
-                    SwipeToAllow(compact: true) { go(true, answers: nil, message: nil) }
+                    SwipeToAllow(label: named ? "Swipe to approve" : "Swipe to allow", doneLabel: named ? "Approved" : "Allowed", compact: true) { go(true, answers: nil, message: nil) }
                         .id("\(item.id):\(tries)")
                     // Once sent, the row leaves the layout; a denial being sent still says "Denied".
                     if sent != true {
                         HStack(spacing: 18) {
-                            QuietAction(label: sent == false ? (note.isEmpty ? "Denied" : "Replied") : "Deny", disabled: sent != nil) {
+                            QuietAction(label: denyLabel, disabled: sent != nil) {
                                 go(false, answers: nil, message: nil)
                             }
-                            QuietAction(label: "Reply instead", disabled: sent != nil) {
-                                withAnimation(.calm(.smooth(duration: 0.3))) { replying = true }
-                                noteFocused = true
+                            // Under a named approval the message box is still there to write in.
+                            if !named {
+                                QuietAction(label: "Reply instead", disabled: sent != nil) {
+                                    withAnimation(.calm(.smooth(duration: 0.3))) { replying = true }
+                                    noteFocused = true
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    /// An approval Claude asks for by name: pinned over the message box, which stays.
+    private var named: Bool { approvalOf(item.toolName, item.input) != nil }
+
+    /// What it asks to do, as a question: "Push the branch?" (the line above it already says it needs an OK).
+    private var action: String? {
+        approvalOf(item.toolName, item.input).map { $0.action.prefix(1).uppercased() + $0.action.dropFirst() + "?" }
+    }
+
+    private var denyLabel: String {
+        if named { return sent == false ? "Not approved" : "Don't approve" }
+        return sent == false ? (note.isEmpty ? "Denied" : "Replied") : "Deny"
     }
 
     /// "Open thread" for a docked thread's question, "Details" otherwise.

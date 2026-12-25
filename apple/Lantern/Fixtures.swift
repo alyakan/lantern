@@ -481,6 +481,17 @@
             }
         )
 
+        static let longWhy = """
+        WHAT YOU GET
+        - The native app's shell, chat and deciding
+        - A calmer list, with what needs you on top
+
+        CHECKED: every test passes, and the screens were looked at in light and dark.
+        NOT TRIED: a real phone.
+
+        A YES COVERS: pushing the branch and opening one pull request.
+        """
+
         static let sampleDiff = """
         --- a/apple/Lantern/Home/HomeView.swift
         +++ b/apple/Lantern/Home/HomeView.swift
@@ -1117,9 +1128,11 @@
             Fixture.requested == .approval && Fixture.at == "variations"
                 ? .prompt(PromptItem(id: "v1", toolName: variationsTool, input: Fixture.variationsInput, state: .open, by: nil))
                 : Fixture.requested == .approval
-                ? .prompt(PromptItem(id: "q1", toolName: approvalTool, input: .object(["action": .string("Push feat/native-ios and open a pull request"), "details": .string("12 commits: the native app's shell, chat and deciding.")]), state: .open, by: nil))
+                ? .prompt(PromptItem(id: "q1", toolName: approvalTool, input: .object(["action": .string("Push feat/native-ios and open a pull request"), "details": .string(Fixture.at == "late" ? Fixture.longWhy : "12 commits: the native app's shell, chat and deciding.")]), state: .open, by: nil))
                 : .prompt(PromptItem(id: "q1", toolName: "Bash", input: .object(["command": .string("npm test -- mobile"), "description": .string("Run the phone's tests")]), state: .open, by: nil)),
         ]
+        // `-fixture approval -at late`: a long reason, and a message sent while the approval waits.
+        if Fixture.requested == .approval, Fixture.at == "late" { v.items.append(you("u3", "and tell me when it is done", at: now - min)) }
         // `-at two-asks`: a question asked before the approval that docks, so it waits in the chat with its options on it.
         if Fixture.requested == .chat, Fixture.at == "two-asks" {
             v.items.insert(.prompt(PromptItem(id: "q0", toolName: "AskUserQuestion", input: .object(["questions": .array([.object([
