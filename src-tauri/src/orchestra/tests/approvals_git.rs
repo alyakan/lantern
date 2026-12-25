@@ -17,6 +17,8 @@ impl Repo {
     fn new() -> Self {
         let (dir, repo, wt) = real_repo_and_worktree();
         let common = std::fs::canonicalize(repo.join(".git")).unwrap();
+        // The fixture turns signing off to make its commit; these repositories say nothing about it.
+        git(&repo, &["config", "--unset", "commit.gpgsign"]);
         git(&repo, &["config", "core.hooksPath", &common.join("hooks").display().to_string()]);
         std::fs::create_dir_all(wt.join("src")).unwrap();
         std::fs::write(wt.join("src/new.rs"), "x").unwrap();
@@ -130,12 +132,23 @@ fn a_config_that_has_git_run_a_program_keeps_writes_with_the_user() {
 
 #[cfg(unix)]
 #[test]
-fn a_repository_that_signs_commits_is_committed_to_only_unsigned_by_name() {
+fn a_commit_is_signed_as_the_users_own_settings_say() {
     let r = Repo::new();
-    git(&r.repo, &["config", "commit.gpgsign", "true"]);
+    // The repository says nothing about signing, so the user's own settings decide, whatever they are.
+    r.allows(&["git -C {wt} commit -m x"]);
+    // And nothing allowed is quietly left unsigned.
+    r.refuses(&["git -C {wt} commit --no-gpg-sign -m x", "cd {wt} && git commit --no-gpg-sign -am x", "git -C {wt} commit --no-gpg -m x"]);
+    for (key, value) in [("commit.gpgsign", "false"), ("commit.gpgsign", "true"), ("gpg.program", "./sign.sh"), ("gpg.format", "ssh"), ("gpg.ssh.program", "/tmp/sign"), ("user.signingkey", "ABC")] {
+        let r = Repo::new();
+        git(&r.repo, &["config", key, value]);
+        assert!(r.ask("git -C {wt} commit -m x").is_err_and(|why| why.contains("signed")), "{key}={value}: {:?}", r.ask("git -C {wt} commit -m x"));
+        r.allows(&["git -C {wt} add -A"]);
+    }
+    // The worktree's own config too.
+    let r = Repo::new();
+    git(&r.repo, &["config", "extensions.worktreeConfig", "true"]);
+    git(&r.wt, &["config", "--worktree", "user.signingkey", "ABC"]);
     r.refuses(&["git -C {wt} commit -m x"]);
-    assert!(r.ask("git -C {wt} commit -m x").unwrap_err().contains("--no-gpg-sign"));
-    r.allows(&["git -C {wt} commit --no-gpg-sign -m x", "git -C {wt} add -A"]);
 }
 
 #[cfg(unix)]

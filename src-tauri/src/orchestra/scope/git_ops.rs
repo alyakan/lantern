@@ -11,7 +11,7 @@ const WHERE: &str = "say which folder: `git -C <the thread's folder> ...`, or st
 const NOT_THE_THREADS: &str = "git writes only in the thread's own linked worktree, not the project's main checkout or another repository";
 const HOOK: &str = "the repository has a git hook, which would run code: the user's to allow";
 const RUNS: &str = "the repository's config has git run a program (a file monitor, a filter or a hook): the user's to allow";
-const SIGNS: &str = "this repository signs commits, which runs a signing program: add `--no-gpg-sign`";
+const SIGNS: &str = "the repository's own config says how commits are signed, or a signing program is a path into the folder: the user's to allow";
 const UNREADABLE: &str = "what git would run here can't be read";
 const NESTED: &str = "there is a repository inside the thread's folder, and git may run the programs its config names: the user's to allow";
 const SUBMODULE: &str = "the repository has a submodule entry, and git may run the programs that submodule's config names: the user's to allow";
@@ -60,11 +60,11 @@ pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
     if has_submodule(&repo)? {
         return Err(SUBMODULE);
     }
-    let signs = runs_nothing(&repo, at.repo.ok_or(NOT_THE_THREADS)?)?;
+    let signs_here = runs_nothing(&repo, at.repo.ok_or(NOT_THE_THREADS)?)?;
     let file = |name: &str| path_ok(at.folder, &dir, name);
     match sub {
         "add" => add(rest, file),
-        "commit" => commit(rest, signs, &dir, file),
+        "commit" => commit(rest, signs_here, &dir, file),
         "switch" => branch(rest, &["-c", "--create"]),
         "checkout" => branch(rest, &["-b"]),
         _ => restore(rest, file),
@@ -134,11 +134,18 @@ fn truthy(value: &str) -> bool {
     !["false", "no", "off", "0", ""].contains(&value.to_ascii_lowercase().as_str())
 }
 
-/// Whether a commit, a stage or a new branch in `repo` would run nothing but git, read from the config the thread's git reads
-/// and the hooks folder it names. Returns whether commits are signed. Reading the config runs nothing.
-fn runs_nothing(repo: &Path, common: &Path) -> Result<bool, &'static str> {
-    let listed = crate::git::run_with(crate::git::At::Dir(repo), &["config", "--list", "--show-scope", "-z"], None, std::time::Duration::from_secs(10), &[("GIT_CONFIG_NOSYSTEM", "0".as_ref())]).map_err(|_| UNREADABLE)?;
-    let (mut signs, mut hooks) = (false, None::<String>);
+/// What the config the thread's git reads says it would run.
+struct Told {
+    /// Signing is the user's own to set, in their global or the system's config, and then a commit is signed as they say. This
+    /// is true when the repository's or worktree's config, which the thread can write to, says anything about it, or when a
+    /// signing program is named by a path that is read from the folder git runs in.
+    signs_here: bool,
+    hooks: Option<String>,
+}
+
+/// Judges `git config --list --show-scope -z`: `scope NUL key LF value NUL`, over and over.
+fn told(listed: &str) -> Result<Told, &'static str> {
+    let (mut signs_here, mut hooks) = (false, None::<String>);
     let mut parts = listed.split('\0');
     while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
         // What Lantern itself passes with `-c` for its own command is not what the thread's git reads.
@@ -153,12 +160,23 @@ fn runs_nothing(repo: &Path, common: &Path) -> Result<bool, &'static str> {
         if (own && (monitor || filter || key == "gc.recentobjectshook")) || (key.starts_with("hook.") && key.ends_with(".command")) {
             return Err(RUNS);
         }
-        match key.as_str() {
-            "commit.gpgsign" => signs = truthy(value),
-            "core.hookspath" => hooks = Some(value.to_string()),
-            _ => {}
+        let signing = key == "commit.gpgsign" || key == "user.signingkey" || key.starts_with("gpg.");
+        let program = key.starts_with("gpg.") && (key.ends_with("program") || key.ends_with("command"));
+        if (own && signing) || (program && value.contains('/') && !value.starts_with(['/', '~'])) {
+            signs_here = true;
+        }
+        if key == "core.hookspath" {
+            hooks = Some(value.to_string());
         }
     }
+    Ok(Told { signs_here, hooks })
+}
+
+/// Whether a commit or a stage in `repo` would run nothing but git and the user's own signing, read from the config and the
+/// hooks folder it names. Returns whether the repository itself has a say in signing. Reading the config runs nothing.
+fn runs_nothing(repo: &Path, common: &Path) -> Result<bool, &'static str> {
+    let listed = crate::git::run_with(crate::git::At::Dir(repo), &["config", "--list", "--show-scope", "-z"], None, std::time::Duration::from_secs(10), &[("GIT_CONFIG_NOSYSTEM", "0".as_ref())]).map_err(|_| UNREADABLE)?;
+    let Told { signs_here, hooks } = told(&listed)?;
     let hooks = match hooks {
         None => common.join("hooks"),
         Some(path) => match path.strip_prefix("~/") {
@@ -187,7 +205,7 @@ fn runs_nothing(repo: &Path, common: &Path) -> Result<bool, &'static str> {
         Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {}
         Err(_) => return Err(UNREADABLE),
     }
-    Ok(signs)
+    Ok(signs_here)
 }
 
 #[cfg(unix)]
@@ -225,19 +243,15 @@ fn add(args: &[&str], file: impl Fn(&str) -> bool) -> Result<(), &'static str> {
     if all || paths > 0 { Ok(()) } else { Err("say what to add: paths, -A or -u") }
 }
 
-fn commit(args: &[&str], signs: bool, dir: &Path, file: impl Fn(&str) -> bool) -> Result<(), &'static str> {
-    const ONLY: &str = "`git commit` may only have -m <message> or -F <file in the folder>, -a, -q and --no-gpg-sign (no --amend, --no-verify or signing)";
-    let (mut message, mut unsigned, mut i) = (false, false, 0);
+fn commit(args: &[&str], signs_here: bool, dir: &Path, file: impl Fn(&str) -> bool) -> Result<(), &'static str> {
+    const ONLY: &str = "`git commit` may only have -m <message> or -F <file in the folder>, -a and -q (no --amend or --no-verify, and nothing about signing: it is signed as the user's settings say)";
+    let (mut message, mut i) = (false, 0);
     while i < args.len() {
         let arg = args[i];
         i += 1;
         // The flag that takes a value, and the value written against it.
         let (takes, joined) = match arg {
             "-a" | "--all" | "-q" | "--quiet" => continue,
-            "--no-gpg-sign" => {
-                unsigned = true;
-                continue;
-            }
             "--message" => ('m', None),
             "--file" => ('F', None),
             _ if arg.starts_with("--message=") => ('m', Some(&arg["--message=".len()..])),
@@ -269,7 +283,7 @@ fn commit(args: &[&str], signs: bool, dir: &Path, file: impl Fn(&str) -> bool) -
     if !message {
         return Err("give the message with -m or -F: an editor can't be answered");
     }
-    if signs && !unsigned { Err(SIGNS) } else { Ok(()) }
+    if signs_here { Err(SIGNS) } else { Ok(()) }
 }
 
 /// `switch -c <name>` and `checkout -b <name>`: a new branch where the worktree stands, never an existing one or another start.
@@ -290,4 +304,26 @@ fn restore(args: &[&str], file: impl Fn(&str) -> bool) -> Result<(), &'static st
         paths => paths,
     };
     if !paths.is_empty() && paths.iter().all(|p| file(p)) { Ok(()) } else { Err(PATHS) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::told;
+
+    #[test]
+    fn signing_set_by_the_user_stands_and_set_by_the_repository_does_not() {
+        let listed = |scope: &str, entry: &str| told(&format!("{scope}\0{entry}\0")).map(|t| t.signs_here);
+        for entry in ["commit.gpgsign\ntrue", "commit.gpgsign\nfalse", "gpg.program\n/opt/homebrew/bin/gpg", "gpg.format\nssh", "gpg.ssh.program\n~/bin/sign", "gpg.program\ngpg", "user.signingkey\nABC", "gpg.ssh.defaultkeycommand\nssh-add -L"] {
+            for scope in ["global", "system"] {
+                assert_eq!(listed(scope, entry), Ok(false), "{scope} {entry}");
+            }
+            for scope in ["local", "worktree"] {
+                assert_eq!(listed(scope, entry), Ok(true), "{scope} {entry}");
+            }
+        }
+        // A program named by a path that starts in the folder git runs in is the thread's to write, whoever named it.
+        for entry in ["gpg.program\n./sign", "gpg.program\ntools/gpg", "gpg.ssh.defaultkeycommand\n./key.sh"] {
+            assert_eq!(listed("global", entry), Ok(true), "{entry}");
+        }
+    }
 }
