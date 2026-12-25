@@ -8,10 +8,36 @@ on:
 permissions:
   contents: read
 
-# The jobs run on GitHub's runners, never the maintainer's own Mac (that is only for release builds: see release.yml).
 # Each part is a job of its own, so "Re-run failed jobs" repeats only what failed. What needs no Mac runs on Linux: GitHub has
 # few Macs, and a job that waits too long for one is cancelled.
+#
+# For the same reason `rust` runs on the maintainer's own Mac when it can: CI_RUNNER (e.g. ["self-hosted","lantern-mac"]), for
+# runs by someone in CI_RUNNER_USERS (e.g. ["alyakan"]). Both variables must be valid JSON. `pick` asks when the run starts whether
+# that Mac is online and idle (.github/pick-runner.sh, with the repo secret RUNNER_STATUS_TOKEN); if not, `rust` goes to GitHub's.
+# A pull request from a fork is sent to GitHub's, whoever opened it. This only routes ordinary runs: a pull request brings its own
+# copy of this file, so what keeps a stranger's code off that Mac is GitHub's approval of outside contributors' runs.
 jobs:
+  pick:
+    runs-on: ubuntu-latest
+    env:
+      USE_MAC: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(vars.CI_RUNNER_USERS || '[]'), github.event.pull_request.user.login || github.actor) }}
+    outputs:
+      mac: ${{ steps.pick.outputs.mac || 'false' }}
+    steps:
+      # Only for a run that could use the Mac at all.
+      - if: env.USE_MAC == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+
+      - id: pick
+        if: env.USE_MAC == 'true'
+        env:
+          RUNNER_LABELS: ${{ vars.CI_RUNNER }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        run: bash .github/pick-runner.sh
+
   # The window's tests (React and TypeScript), in three parts side by side.
   web:
     runs-on: ubuntu-latest
@@ -34,14 +60,19 @@ jobs:
 
   # The app's Rust side, which only builds on a Mac, and the tests of the release scripts, which run a Mac's own tools.
   rust:
-    runs-on: macos-latest
+    needs: pick
+    runs-on: ${{ needs.pick.outputs.mac == 'true' && fromJSON(vars.CI_RUNNER || '"macos-latest"') || 'macos-latest' }}
+    env:
+      # A self-hosted runner's background service sets no locale.
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          cache: npm
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
 
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
         with:
@@ -49,8 +80,20 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: src-tauri
+
+      # On a self-hosted Mac, checkout wipes everything untracked in the repo, the target folder too: the target lives beside the
+      # checkout instead, and is kept between runs. Without incremental builds (as rust-cache sets on GitHub) it doesn't grow by
+      # GBs a run; the last step removes what the run replaced (see .github/prune-target.mjs).
+      - name: Keep the target folder between runs
+        if: runner.environment == 'self-hosted'
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_WORKSPACE/../cargo-target"
+          echo "CARGO_TARGET_DIR=$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+          echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+          node .github/prune-target.mjs start || echo "::warning::Couldn't check the target folder"
 
       - run: npm ci
 
@@ -71,6 +114,14 @@ jobs:
 
       # Clean today; a new warning in the crate fails the check.
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      # The kept target folder loses the builds this run replaced, failed run or not, and node_modules goes too. Never what fails a run.
+      - name: Clean up after the run
+        if: always() && runner.environment == 'self-hosted' && env.CARGO_TARGET_DIR != ''
+        continue-on-error: true
+        run: |
+          node .github/prune-target.mjs end
+          rm -rf node_modules
 
   # The one check main asks for before a merge: green only when every part above it is. It always runs, since GitHub takes a
   # skipped check for a passed one.
