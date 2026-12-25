@@ -279,11 +279,12 @@ struct ArtifactPage: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
             guard let pictured else { return }
             Task { @MainActor [weak webView] in
-                // Loaded isn't drawn yet: an empty picture is taken again a moment later.
-                for _ in 0 ..< 8 {
-                    try? await Task.sleep(for: .milliseconds(150))
-                    guard let webView, let image = try? await webView.takeSnapshot(configuration: nil) else { return }
-                    if Self.hasInk(image) { return pictured(image) }
+                // Loaded isn't drawn yet: an empty picture, or none, is taken again a moment later, and a longer one each time (ten
+                // seconds in all, for a busy phone).
+                for turn in 1 ... 11 {
+                    try? await Task.sleep(for: .milliseconds(150 * turn))
+                    guard let webView else { return }
+                    if let image = try? await webView.takeSnapshot(configuration: nil), Self.hasInk(image) { return pictured(image) }
                 }
             }
         }

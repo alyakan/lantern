@@ -140,6 +140,8 @@ struct ArtifactTile: View {
                         .transition(.opacity)
                 } else if let words {
                     MarkdownView(text: words)
+                        // A small picture of the page: its own words don't grow with the reader's text size.
+                        .dynamicTypeSize(.large)
                         .frame(width: whole.width - 40, alignment: .topLeading)
                         .padding(20)
                         .fixedSize(horizontal: false, vertical: true)
