@@ -824,6 +824,23 @@ struct ControlsTests {
         #expect(!oldSession.asked.contains { $0.op == "set_account" || $0.op == "new_chat" })
     }
 
+    /// What a sleeping chat runs on can only be read and changed once its agent is up, which the Mac's taking the wake isn't.
+    @Test func wakingAChatWaitsUntilTheMacListsItAsAwake() async throws {
+        let r = Rig()
+        let s = FakeSession(epoch: 1)
+        r.sync.onSession(s)
+        r.sync.onPushed(.chats(.init(chats: [chat("a", status: .asleep)])))
+        #expect(try await r.sync.wakeUp("a", wait: .milliseconds(150)) == false)
+        let woken = Task { try await r.sync.wakeUp("a", wait: .seconds(10)) }
+        await settle()
+        r.sync.onPushed(.chats(.init(chats: [chat("a")])))
+        #expect(try await woken.value)
+        #expect(s.ops("wake").count == 2)
+        // One that is awake is left alone.
+        #expect(try await r.sync.wakeUp("a", wait: .zero))
+        #expect(s.ops("wake").count == 2)
+    }
+
     @Test func neverAsksAMacThatCantSay() async throws {
         let r = Rig()
         let s = FakeSession(epoch: 1)

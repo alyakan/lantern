@@ -244,7 +244,7 @@ fn real_hiding(host: &FakeHost, o: &Arc<Orchestra>, dir: &Path) -> (RealHiding, 
     let auth = Some(dir.join("auth.json"));
     crate::provider_keys::ProviderKeys::new(vault.clone(), auth.clone()).set_endpoint_key(&a, "made-up-key-of-first").unwrap();
     let before = crate::conversations::Store::load(Some(dir.join("chats")));
-    let c = crate::conversations::Conversation { id: "5e55-9".into(), native_id: "5e55-9".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Gateway, endpoint: Some(a), picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
+    let c = crate::conversations::Conversation { id: "5e55-9".into(), native_id: "5e55-9".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Gateway, endpoint: Some(a), picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
     before.attach("old", c);
     before.flush();
     let real = RealHiding {

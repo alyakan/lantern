@@ -422,8 +422,10 @@ impl Log {
             }
             UiEvent::BackgroundTasks { tasks } => self.background = tasks.clone(),
             UiEvent::ThreadParked { parked } => self.parked = *parked,
-            // Said when a claude starts (see launch_held): the one before it took its turn, a stop of it and what it hadn't read.
+            // Said when a claude starts (see launch_held): the one before it took its turn, a stop of it and what it hadn't read. The
+            // chat isn't stopped any more either: this one names its session only once it has a message to answer.
             UiEvent::ProviderChanged { .. } => {
+                (self.ended, self.failed) = (false, false);
                 (self.commands, self.context, self.window) = (None, None, None);
                 (self.working, self.stopping, self.unread) = (false, false, false);
             }
@@ -1379,6 +1381,23 @@ mod tests {
         assert_eq!(background(&hub), Some(R::Background { tasks: vec![] }), "a sleeping chat's claude runs nothing");
         feed(&hub, "a", vec![UiEvent::AgentAsleep { asleep: false }, UiEvent::BackgroundTasks { tasks: vec![task("x")] }, UiEvent::SessionEnded { code: Some(0), stderr_tail: String::new() }]);
         assert_eq!(background(&hub), Some(R::Background { tasks: vec![] }), "nor does one that ended");
+    }
+
+    /// Woken with no message sent yet, a chat whose agent had died is idle: only an idle chat can be moved to another provider.
+    #[test]
+    fn a_chat_that_died_is_idle_once_its_agent_starts_again() {
+        let hub = hub();
+        let starts = || UiEvent::ProviderChanged { provider: crate::provider::ProviderId::Claude.info(), key: "claude".into() };
+        feed(&hub, "a", vec![starts(), UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);
+        let now = |hub: &SessionHub| hub.chat("a").map(|c| (c.status, c.failed)).unwrap();
+        assert_eq!(now(&hub), (ChatStatus::Ended, true));
+        hub.asleep("a", "/p", None, Some("s1".into()));
+        feed(&hub, "a", vec![starts()]);
+        hub.awake("a");
+        assert_eq!(now(&hub), (ChatStatus::Idle, false));
+        // It dies again: said again.
+        feed(&hub, "a", vec![UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }]);
+        assert_eq!(now(&hub), (ChatStatus::Ended, true));
     }
 
     #[test]

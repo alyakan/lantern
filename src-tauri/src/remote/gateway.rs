@@ -5491,7 +5491,7 @@ pub(crate) mod tests {
     /// The chat as saved after `events`, as the phone's history is read from it.
     fn saved(events: &[UiEvent]) -> Vec<UiEvent> {
         let store = crate::conversations::Store::load(None);
-        store.attach("a", crate::conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: crate::provider::ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        store.attach("a", crate::conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: crate::provider::ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         for e in events {
             store.observe("a", &mut e.clone());
         }

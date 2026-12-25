@@ -733,7 +733,7 @@ async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, c
         // Its claude restarts on Ask: it hears so with its next message, as a chat whose user switched does.
         let note = args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper());
         let claude = cfg.provider == ProviderId::Claude;
-        launch_held(app, worker, s, session, cfg, false).await?;
+        launch_held(app, worker, s, session, cfg, Start::Again).await?;
         if claude {
             *s.settings_note.lock().unwrap() = Some(note);
         }
@@ -2029,7 +2029,7 @@ impl orchestra::Host for AppHost {
                 told_ask(&self.app, &req.slot);
             }
             let words = threads_words(&state.endpoints, [(cfg.endpoint.clone(), vec![])]);
-            launch(&self.app, &req.slot, &s, cfg, true).await.map_err(|e| endpoints::hide(e, &words))?;
+            launch(&self.app, &req.slot, &s, cfg, Start::New).await.map_err(|e| endpoints::hide(e, &words))?;
             // The main agent's mode may have been lowered while this one started (the mode it was given was read before):
             // checked again now that it runs, so a restart that missed it can't leave it freer than its main agent.
             lower_worker(&self.app, &state, &req.slot, main_ceiling(&state, &parent_slot)).await;
@@ -2070,8 +2070,11 @@ impl orchestra::Host for AppHost {
             let mut cfg = s.config.lock().unwrap().clone().ok_or("No folder is open")?;
             // What `stop` left, or (a claude that had to be killed leaves nothing) what the agent said it was: the conversation to
             // carry on. A chat with none has nothing to wake to.
-            cfg.resume = cfg.resume.or_else(|| state.orchestra.session_of(slot));
-            if cfg.resume.is_none() {
+            // One moved to another provider and not written to since has only what it said before, which it was handed: the session it
+            // was on is that provider's.
+            let afresh = state.conversations.started_afresh(slot);
+            cfg.resume = cfg.resume.or_else(|| state.orchestra.session_of(slot).filter(|_| !afresh));
+            if cfg.resume.is_none() && !afresh {
                 return Err("It has no conversation to carry on.".into());
             }
             // Its endpoint as it is saved now: one that was removed, or switched off for other chats, doesn't start again, here or
@@ -2085,7 +2088,7 @@ impl orchestra::Host for AppHost {
             cfg.path_env = login_path(&state).await;
             // No freer than its main agent is now.
             let lowered = cap_mode(&mut cfg, worker_ceiling(&state, slot));
-            launch(&self.app, slot, &s, cfg, false).await?;
+            launch(&self.app, slot, &s, cfg, Start::Again).await?;
             if lowered {
                 told_ask(&self.app, slot);
             }
@@ -2144,7 +2147,7 @@ impl orchestra::Host for AppHost {
                     cfg.helper = helper_again(&s, &cfg, cfg.helper.role.clone())?;
                     cfg.path_env = path_env;
                     let note = lowered.then(|| args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper()));
-                    launch_held(&self.app, slot, &s, session, *cfg, false).await?;
+                    launch_held(&self.app, slot, &s, session, *cfg, Start::Again).await?;
                     if let Some(note) = note {
                         *s.settings_note.lock().unwrap() = Some(note);
                         told_ask(&self.app, slot);
@@ -3077,14 +3080,26 @@ fn resting(hub: &remote::hub::SessionHub, id: &str, slot: &Slot) -> bool {
     at_rest(slot.checkpoints.in_turn(), hub.chat(id).map(|c| c.status), hub.has_background(id))
 }
 
+/// What starting a chat's agent does to the conversation in its slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    /// The same conversation goes on: a new mode, another provider, a wake.
+    Again,
+    /// A past conversation is opened in the slot: its own changes and rules, not those of what was there before. It keeps what was
+    /// said even when its agent starts afresh (see `Conversation::session_here`).
+    Reopened,
+    /// A new conversation: whatever was in the slot lets go of it.
+    New,
+}
+
 /// Stops the slot's running session (denying its pending prompts) and starts `cfg` in it.
-async fn launch(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, clear_changes: bool) -> Result<(), String> {
+async fn launch(app: &AppHandle, id: &str, slot: &Slot, mut cfg: SessionConfig, start: Start) -> Result<(), String> {
     // Told to the main agent as it starts (and again whenever it restarts, which is when a CLI installed since shows up).
     if cfg.helper.role == Role::Main {
         cfg.helper.providers = available_providers(cfg.provider).await;
     }
     let session = slot.session.lock().await;
-    launch_held(app, id, slot, session, cfg, clear_changes).await
+    launch_held(app, id, slot, session, cfg, start).await
 }
 
 /// Whether a chat has an agent running: not one that exited by itself, though a crash leaves its session in the slot.
@@ -3095,7 +3110,7 @@ fn is_running(session: Option<&Session>) -> bool {
 /// `launch`, by a caller that holds the chat's `session` already: from when it took it, no message reaches the chat's claude until
 /// the new one is up (it waits, and goes to that one), so what the caller saw under it is still true. A main agent's `cfg` has its
 /// `helper.providers`.
-async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio::sync::MutexGuard<'_, Option<Session>>, mut cfg: SessionConfig, clear_changes: bool) -> Result<(), String> {
+async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio::sync::MutexGuard<'_, Option<Session>>, mut cfg: SessionConfig, start: Start) -> Result<(), String> {
     if let Some(state) = app.try_state::<AppState>() {
         // Every start of a thread that isn't running, whoever asks for it, needs its endpoint's switch. One that is running is
         // only started again (to lower its mode, say), which must never fail for this and leave the old claude going.
@@ -3162,7 +3177,7 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
     slot.bridge.set_read_git(read_git_scope(&cfg));
     // The provider's own Auto, when Lantern runs it (a gateway chat's): set or cleared the same way.
     slot.bridge.set_auto_judge(cfg.provider.provider().auto_judge(&cfg));
-    if clear_changes {
+    if start != Start::Again {
         // A new conversation in this chat: the rules it made for its old one go. (A restart keeps them.)
         slot.bridge.clear_chat_rules();
         let folder = cfg.folder.clone();
@@ -3176,7 +3191,7 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
     }
     slot.checkpoints.turn_ended();
     if let Some(state) = app.try_state::<AppState>() {
-        if clear_changes && cfg.resume.is_none() {
+        if start == Start::New {
             state.conversations.detach(id);
             publish(app, id, ui_event::UiEvent::ConversationReset);
         }
@@ -3815,7 +3830,7 @@ async fn start_agent(app: &AppHandle, state: &State<'_, AppState>, slot: &str, c
     enroll(state, &slot, &s, &cfg.helper.role);
     let provider = chat_info(&cfg);
     let lowered = cfg.mode != asked;
-    launch(&app, &slot, &s, cfg, true).await?;
+    launch(&app, &slot, &s, cfg, Start::New).await?;
     // A new conversation: its first message carries the pre-hook (see hooks.rs).
     s.hooks.arm_pre();
     if lowered {
@@ -3928,7 +3943,7 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             }
             state.conversations.attach(slot, chat);
             on_leads_account(&state, slot, &mut cfg);
-            if let Err(e) = launch_held(app, slot, &s, session, cfg.clone(), false).await { state.conversations.attach(slot, previous_chat); return Err(e); }
+            if let Err(e) = launch_held(app, slot, &s, session, cfg.clone(), Start::Again).await { state.conversations.attach(slot, previous_chat); return Err(e); }
             if let Some(ahead) = ahead {
                 ahead.keep();
                 // Once more, over every thread it has now: one that started or woke while it switched, or that the list above
@@ -3951,7 +3966,7 @@ async fn conversation_settings_inner(app: &AppHandle, slot: &str, change: Option
             if !in_band && capabilities_of(cfg.provider).supports_effort {
                 cfg.resume = s.session.lock().await.as_ref().and_then(|s| s.session_id());
                 on_leads_account(&state, slot, &mut cfg);
-                launch(app, slot, &s, cfg.clone(), false).await?;
+                launch(app, slot, &s, cfg.clone(), Start::Again).await?;
             }
         }
         *s.config.lock().unwrap() = Some(cfg.clone());
@@ -3991,7 +4006,7 @@ async fn conversation_in(state: &AppState, session: &mut Option<Session>, cfg: &
         let path = history::transcript_path_with_aliases(&root, &cfg.folder, &aliases_for(state, &cfg.folder.to_string_lossy()), &native)?;
         history::replay(&path).events
     };
-    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
+    Ok(conversations::Conversation { id: conversation_id, native_id: native, model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e| e.id.clone()), picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: events.iter().map(conversations::encode).collect() })
 }
 
 /// Continues a long chat in a fresh session of the same provider, with only the words of the conversation carried over (as a
@@ -4025,9 +4040,10 @@ async fn continue_fresh(app: AppHandle, state: State<'_, AppState>, slot: String
     cfg.resume = None;
     cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
     chat.handoff = Some(handoff);
+    chat.afresh = true;
     state.conversations.attach(&slot, chat);
     on_leads_account(&state, &slot, &mut cfg);
-    if let Err(e) = launch(&app, &slot, &s, cfg.clone(), false).await {
+    if let Err(e) = launch(&app, &slot, &s, cfg.clone(), Start::Again).await {
         state.conversations.attach(&slot, previous_chat);
         return Err(e);
     }
@@ -4072,7 +4088,7 @@ async fn conversation_action_inner(app: &AppHandle, slot: &str, action: &str, ty
             if !running {
                 on_saved_endpoint(&state, &mut cfg).await?;
             }
-            launch(app, slot, &s, cfg, true).await?;
+            launch(app, slot, &s, cfg, Start::New).await?;
             state.conversations.set_handoff(slot, None);
             s.hooks.arm_pre();
             Ok(())
@@ -4151,7 +4167,7 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
     // What it ran with before, to tell Claude when that changed (see args::settings_note).
     let before = s.config.lock().unwrap().as_ref().map(|c| (c.mode, args::is_auto(c.mode, c.auto_approve), c.helper.role.clone()));
     let note = settings_changed(before, &cfg).then(|| args::settings_note(cfg.mode, cfg.auto_approve, &cfg.launch_helper()));
-    launch(&app, &slot, &s, cfg, false).await?;
+    launch(&app, &slot, &s, cfg, Start::Again).await?;
     if note.is_some() {
         *s.settings_note.lock().unwrap() = note;
     }
@@ -4210,7 +4226,7 @@ async fn set_account(app: AppHandle, state: State<'_, AppState>, slot: String, a
         cfg.helper.providers = providers;
     }
     cfg.path_env = path_env;
-    launch_held(&app, &slot, &s, session, cfg, false).await
+    launch_held(&app, &slot, &s, session, cfg, Start::Again).await
 }
 
 /// Restarts a chat's claude on the same session with another preset: main model and effort, advisor, subagents' model.
@@ -4232,7 +4248,7 @@ async fn apply_preset(app: AppHandle, state: State<'_, AppState>, slot: String, 
     cfg.helper = helper_again(&s, &cfg, cfg.helper.role.clone())?;
     cfg.path_env = login_path(&state).await;
     let lowered = cap_mode(&mut cfg, worker_ceiling(&state, &slot));
-    launch(&app, &slot, &s, cfg, false).await?;
+    launch(&app, &slot, &s, cfg, Start::Again).await?;
     if lowered {
         told_ask(&app, &slot);
     }
@@ -6563,12 +6579,23 @@ async fn open_session(
     let parent_slot = settings.worker.as_ref().map(|w| w.parent.clone());
     let asked = (settings.mode, settings.auto_approve);
     let worker = settings.worker.clone();
-    let native_id = archived.as_ref().map(|c| c.native_id.clone()).unwrap_or_else(||session_id.clone());
+    // None: its agent was started afresh (a move, Continue fresh) and not written to since, so it is again, from the handoff below.
+    let resume = match &archived { Some(chat) => chat.session_here().map(str::to_string), None => Some(session_id.clone()) };
     let binary = if archived.is_some() { settings.provider.provider().locate(None).map(|p|p.display().to_string()).unwrap_or(claude_path) } else { claude_path };
-    let mut cfg = new_config(&state, &s, binary, folder, settings, Some(native_id)).await?;
+    let mut cfg = new_config(&state, &s, binary, folder, settings, resume).await?;
     let lowered = parent_slot.is_some() && (cfg.mode, cfg.auto_approve) != asked;
     // A conversation that went on from a handoff (a provider switch, Continue fresh) needs it again: its session started from it.
-    if let Some(handoff) = archived.as_ref().and_then(|c| c.handoff.as_deref()) {
+    let handoff = match &archived {
+        // Moved before handoffs were kept with the chat: made again as the move made it, or its agent would know nothing of what is on
+        // screen. One whose endpoint's key can't be read isn't handed on.
+        Some(chat) if cfg.resume.is_none() && chat.handoff.is_none() => {
+            let private = private_of(&state.endpoints, &state.provider_keys, cfg.endpoint.clone(), &chat.ran_on).await?;
+            Some(conversations::handoff_note(&handoff_lead(""), &chat.handoff(handoff_room(&cfg), &private)))
+        }
+        Some(chat) => chat.handoff.clone(),
+        None => None,
+    };
+    if let Some(handoff) = &handoff {
         cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(handoff));
     }
     // Before a coordinator can read it as its thread.
@@ -6576,18 +6603,19 @@ async fn open_session(
     enroll(&state, &slot, &s, &cfg.helper.role);
     let provider = chat_info(&cfg);
     if let Some(mut chat) = archived {
+        chat.handoff = handoff;
         let native_import = chat.provider.reads_transcript_from_agent() && chat.events.iter().all(|e|matches!(e["kind"].as_str(), Some("user_text" | "assistant_text")));
         if let Some(w) = &worker {
             state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref()).await?;
             if w.adopted { state.orchestra.mark_adopted(&slot); }
         }
         state.conversations.attach(&slot, chat.clone());
-        if let Err(e) = launch(&app, &slot, &s, cfg, true).await { state.orchestra.forget(&slot); return Err(e); }
+        if let Err(e) = launch(&app, &slot, &s, cfg, Start::Reopened).await { state.orchestra.forget(&slot); return Err(e); }
         if native_import {
             let events = s.session.lock().await.as_mut().ok_or("The session did not start")?.transcript().await?;
             if !events.is_empty() { chat.events = events.iter().map(conversations::encode).collect(); }
             // Preserve the newly opened native id even if the adapter had to start again.
-            if let Some(current) = state.conversations.get(&chat.id) { chat.native_id = current.native_id; }
+            if let Some(current) = state.conversations.get(&chat.id) { (chat.native_id, chat.afresh) = (current.native_id, current.afresh); }
             state.conversations.attach(&slot, chat.clone());
         }
         let page = history::page(replayed_with_ids(&state, &chat).await, None, history::PAGE_TURNS);
@@ -6603,7 +6631,7 @@ async fn open_session(
         return Ok(OpenedSession { events: page.events, earlier: page.hidden, moved_from: None, read_only: None, provider, auto_paused: auto.paused(), waiting: auto.shown() });
     }
     if cfg.provider.reads_transcript_from_agent() {
-        launch(&app, &slot, &s, cfg, true).await?;
+        launch(&app, &slot, &s, cfg, Start::Reopened).await?;
         let events = s.session.lock().await.as_mut().ok_or("The session did not start")?.transcript().await?;
         return Ok(OpenedSession { events, earlier: 0, moved_from: None, read_only: None, provider, auto_paused: false, waiting: vec![] });
     }
@@ -6629,7 +6657,7 @@ async fn open_session(
         relocate::Ready::Resumable(path) => {
             let mut replayed = tauri::async_runtime::spawn_blocking(move || history::replay(&path)).await.map_err(|e| e.to_string())?;
             // The window gets the last turns; the change tracker below is filled from every edit of the session, shown or not.
-            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, ran_on: carried, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
+            state.conversations.attach(&slot, conversations::Conversation { id: cfg.resume.clone().unwrap_or_default(), native_id: cfg.resume.clone().unwrap_or_default(), model: cfg.model.clone(), effort: cfg.effort.clone(), folder: cfg.folder.display().to_string(), provider: cfg.provider, endpoint: cfg.endpoint.as_ref().map(|e|e.id.clone()), picked: false, ran_on: carried, past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: remote::now_ms(), events: replayed.events.iter().map(conversations::encode).collect() });
             let page = history::page(std::mem::take(&mut replayed.events), None, history::PAGE_TURNS);
             // Registered before it starts, so its first events are seen, and unregistered if it never does.
             if let Some(w) = worker {
@@ -6638,7 +6666,7 @@ async fn open_session(
                     state.orchestra.mark_adopted(&slot);
                 }
             }
-            if let Err(e) = launch(&app, &slot, &s, cfg, true).await {
+            if let Err(e) = launch(&app, &slot, &s, cfg, Start::Reopened).await {
                 state.orchestra.forget(&slot);
                 return Err(e);
             }
@@ -7946,7 +7974,7 @@ mod tests {
         keys.set_endpoint_key(&a, "made-up-key-of-a").unwrap();
         keys.set_endpoint_key(&b, "made-up-key-of-b").unwrap();
 
-        chats.attach("w1", conversations::Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        chats.attach("w1", conversations::Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         for to in [Some(&a), None, Some(&b)] {
             let mut cfg = thread_config();
             if let Some(id) = to {
@@ -8076,7 +8104,7 @@ mod tests {
         vault.locked.store(true, SeqCst);
         let keys = Arc::new(provider_keys::ProviderKeys::new(vault.clone(), None));
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
-        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
+        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
         chats.attach("s1", chat("aaaa-1", "aaaa-n1", vec![]));
         chats.attach("s2", chat("bbbb-1", "bbbb-n1", vec![ids[0].clone(), "removed-before-launch".into()]));
         chats.flush();
@@ -8158,7 +8186,7 @@ mod tests {
         let ids: Vec<String> = store.replace(vec![saved("First"), saved("Second")]).unwrap().into_iter().map(|e| e.id).collect();
         store.note_seen("removed-1", "https://removed.test", None);
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
-        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
+        let chat = |id: &str, native: &str, ran_on: Vec<String>| conversations::Conversation { id: id.into(), native_id: native.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on, past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": "hi"})] };
         chats.attach("open", chat("aaaa-1", "aaaa-n1", vec![ids[0].clone()]));
         chats.flush();
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
@@ -8193,7 +8221,7 @@ mod tests {
         let old = title_words_in(&store, &keys, &chats, "bbbb-history", false).await;
         assert_eq!(title_prompt("a message", &old).as_deref(), Some("a message"), "{:?}", old.as_ref().err());
         // A chat that ran on it is still held back by it.
-        chats.attach("s9", conversations::Conversation { id: "cccc-1".into(), native_id: "cccc-1".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec!["removed-before-launch".into()], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        chats.attach("s9", conversations::Conversation { id: "cccc-1".into(), native_id: "cccc-1".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec!["removed-before-launch".into()], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         assert!(title_words_in(&store, &keys, &chats, "cccc-1", false).await.is_err());
     }
 
@@ -8244,7 +8272,7 @@ mod tests {
         let c = desk::Candidate { id: "a".into(), title: name, project: "p".into(), workflow: "chat".into(), status: "idle".into(), last };
         let shown = told_candidate(&c, &words);
         assert!(!shown.title.contains("sk-ma") && !shown.last.contains("sk-ma"), "{shown:?}");
-        let past = conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": format!("{}{KEY}", "x".repeat(70))})] };
+        let past = conversations::Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![serde_json::json!({"kind": "user_text", "text": format!("{}{KEY}", "x".repeat(70))})] };
         let title = told(past.title(), &words);
         assert!(title.ends_with('…') && !title.contains("sk-ma"), "{title}");
     }
