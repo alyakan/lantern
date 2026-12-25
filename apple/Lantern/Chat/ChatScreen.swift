@@ -1161,7 +1161,7 @@ private struct GrownOutOfBar<Page: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
-            content.sheet(isPresented: $shown, onDismiss: closed) { page().presentationSizing(TallCard()) }
+            content.sheet(isPresented: $shown, onDismiss: closed) { page().environment(\.overApp, true).presentationSizing(TallCard()) }
         } else {
             content.fullScreenCover(isPresented: $shown, onDismiss: closed) { page() }
         }

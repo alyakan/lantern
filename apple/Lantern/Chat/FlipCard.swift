@@ -61,11 +61,12 @@ private struct FlipSides<Front: View, Back: View>: View, Animatable {
 /// What both sides are made of.
 struct FlipFace: ViewModifier {
     @Environment(\.theme) private var theme
+    @Environment(\.overApp) private var overApp
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         content
-            .background(theme.surface)
+            .background(theme.card(overApp: overApp))
             .clipShape(shape)
             .overlay(shape.strokeBorder(theme.line, lineWidth: 1))
     }

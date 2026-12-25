@@ -17,6 +17,7 @@ struct HighlightsPage: View {
     let openFile: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @Environment(\.overApp) private var overApp
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceSetting
     @Environment(\.verticalSizeClass) private var height
@@ -69,7 +70,7 @@ struct HighlightsPage: View {
                 if height != .compact { foot(ask) }
             }
         }
-        .background(theme.ground)
+        .background(theme.page(overApp: overApp))
         .environment(\.openURL, OpenURLAction { url in
             guard let path = FileLink.path(of: url) else { return .systemAction }
             openFile(path)
