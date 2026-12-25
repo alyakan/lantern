@@ -564,3 +564,97 @@ describe("the other scripts a run uses", () => {
     expect(built.stdout).toContain("draft=true");
   });
 });
+
+describe("stage-mac.sh", () => {
+  // Fake tools, each steered by an FAKE_* variable passed to p.run: gh downloads an empty dmg
+  // into the --dir (unless FAKE_GH_DOWNLOAD=0), hdiutil records that it was called, ditto makes
+  // the app's folder, and codesign, spctl and xcrun stand in for the real checks.
+  const fakeTools = (p) => {
+    p.write("gh", `while [ $# -gt 0 ]; do
+  if [ "$1" = "--dir" ]; then
+    shift
+    if [ "\${FAKE_GH_DOWNLOAD:-1}" = "1" ]; then : > "$1/Lantern_aarch64.dmg"; fi
+  fi
+  shift
+done`);
+    p.write("hdiutil", `echo "hdiutil $*" >> "\${FAKE_HDIUTIL_LOG}"`);
+    p.write("ditto", `mkdir -p "$2"`);
+    p.write("defaults", `echo 0.0.0-fake`);
+    p.write("codesign", `case "$1" in
+  --verify) exit "\${FAKE_CODESIGN_VERIFY:-0}" ;;
+  -dv) printf 'Authority=Developer ID Application: Aly Yakan (ABCDE12345)\\nTeamIdentifier=ABCDE12345\\n' ;;
+esac
+exit 0`);
+    p.write("spctl", `if [ "\${FAKE_SPCTL_RC:-0}" = "0" ]; then echo "Lantern.app: accepted"; else echo "Lantern.app: rejected"; fi
+echo "source=\${FAKE_SPCTL_SOURCE:-Notarized Developer ID}"
+exit "\${FAKE_SPCTL_RC:-0}"`);
+    p.write("xcrun", `case "$1" in
+  stapler)
+    case "$3" in
+      *.app) echo "Lantern.app: does not have a ticket stapled to it"; exit 65 ;;
+      *.dmg) if [ "\${FAKE_STAPLER_DMG_RC:-0}" = "0" ]; then echo "The ticket (stapled) is valid."; else echo "The ticket is not valid."; fi; exit "\${FAKE_STAPLER_DMG_RC:-0}" ;;
+    esac
+    ;;
+esac
+exit 0`);
+  };
+
+  let stageCount = 0;
+  // A version unique to this test, and never a real one: the script's /tmp folders are removed after each run.
+  const stage = (p, extra = {}) => {
+    const v = `0.0.0-test-${process.pid}-${++stageCount}`;
+    try {
+      return p.run("stage-mac.sh", [v], { FAKE_HDIUTIL_LOG: path.join(p.base, "hdiutil.log"), ...extra });
+    } finally {
+      for (const kind of ["dl", "mount", "install"]) fs.rmSync(`/tmp/lantern-${kind}-${v}`, { recursive: true, force: true });
+    }
+  };
+
+  it("passes a good release", () => {
+    const p = project();
+    fakeTools(p);
+    const r = stage(p);
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(r.stdout).toContain("codesign: ok");
+    expect(r.stdout).toContain("The ticket (stapled) is valid.");
+  });
+
+  it("FAILS on a bad ticket on the dmg, before the dmg is attached", () => {
+    const p = project();
+    fakeTools(p);
+    const r = stage(p, { FAKE_STAPLER_DMG_RC: "1" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("stapler: the dmg's ticket is not valid");
+    expect(fs.existsSync(path.join(p.base, "hdiutil.log")), "hdiutil was not called").toBe(false);
+  });
+
+  it("FAILS when the signature is broken (a failed codesign --verify used to go unnoticed)", () => {
+    const p = project();
+    fakeTools(p);
+    const r = stage(p, { FAKE_CODESIGN_VERIFY: "1" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("signature is not valid");
+  });
+
+  it("FAILS when spctl rejects the app", () => {
+    const p = project();
+    fakeTools(p);
+    const r = stage(p, { FAKE_SPCTL_RC: "1" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("not notarized");
+  });
+
+  it("FAILS when spctl exits 0 but the app has no Notarized Developer ID source", () => {
+    const p = project();
+    fakeTools(p);
+    const r = stage(p, { FAKE_SPCTL_SOURCE: "Developer ID" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("no source=Notarized Developer ID");
+  });
+
+  it("FAILS when the download leaves no dmg", () => {
+    const p = project();
+    fakeTools(p);
+    expect(stage(p, { FAKE_GH_DOWNLOAD: "0" }).status).not.toBe(0);
+  });
+});
