@@ -1,12 +1,13 @@
-//! The git a coordinator may allow. Reading is as `git_ok` says. Writing is staging, committing, a new branch and unstaging, in
+//! The git a coordinator may allow. Reading is as `git_ok` says. Writing is staging, committing and unstaging, in
 //! the thread's own linked worktree, and only where git itself would run nothing: no hook, and no program named by the
-//! repository's config (a filter, a file monitor), which a thread can write to. No `-c`, no rewriting, nothing that reaches out.
+//! repository's config (a filter, a file monitor), which a thread can write to. No `-c`, no rewriting, nothing that reaches out,
+//! and no new branch: Lantern merges the one it made the worktree with.
 
 use super::commands::At;
 use super::{git_dir_ok, git_ok, pointed_at, read_text, within};
 use std::path::{Path, PathBuf};
 
-const FORMS: &str = "only `git status`, `diff`, `log`, `show`, `blame`, `rev-parse` and `branch --list`, and in the thread's own worktree `add`, `commit -m|-F`, `switch -c <new>`, `checkout -b <new>` and `restore --staged`";
+const FORMS: &str = "only `git status`, `diff`, `log`, `show`, `blame`, `rev-parse` and `branch --list`, and in the thread's own worktree `add`, `commit -m|-F` and `restore --staged`";
 const WHERE: &str = "say which folder: `git -C <the thread's folder> ...`, or start the line with `cd <that folder> &&`";
 const NOT_THE_THREADS: &str = "git writes only in the thread's own linked worktree, not the project's main checkout or another repository";
 const HOOK: &str = "the repository has a git hook, which would run code: the user's to allow";
@@ -48,7 +49,7 @@ pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
         }
         return Ok(());
     }
-    if !["add", "commit", "switch", "checkout", "restore"].contains(&sub) {
+    if !["add", "commit", "restore"].contains(&sub) {
         return Err(FORMS);
     }
     // The thread's own worktree: its folder, whose `.git` is the pointer file of a linked worktree of this project's repository.
@@ -65,8 +66,6 @@ pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
     match sub {
         "add" => add(rest, file),
         "commit" => commit(rest, signs_here, &dir, file),
-        "switch" => branch(rest, &["-c", "--create"]),
-        "checkout" => branch(rest, &["-b"]),
         _ => restore(rest, file),
     }
 }
@@ -284,14 +283,6 @@ fn commit(args: &[&str], signs_here: bool, dir: &Path, file: impl Fn(&str) -> bo
         return Err("give the message with -m or -F: an editor can't be answered");
     }
     if signs_here { Err(SIGNS) } else { Ok(()) }
-}
-
-/// `switch -c <name>` and `checkout -b <name>`: a new branch where the worktree stands, never an existing one or another start.
-fn branch(args: &[&str], flags: &[&str]) -> Result<(), &'static str> {
-    const ONLY: &str = "only a new branch where the worktree stands: `git switch -c <name>` or `git checkout -b <name>`, with a plain name and no start point";
-    let [flag, name] = args else { return Err(ONLY) };
-    let plain = !name.starts_with(['-', '/', '.']) && !name.ends_with(['/', '.']) && !name.contains("..") && !name.contains("//") && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c));
-    if flags.contains(flag) && plain { Ok(()) } else { Err(ONLY) }
 }
 
 /// `restore --staged <paths>`: takes them out of the index; the files stay as they are.

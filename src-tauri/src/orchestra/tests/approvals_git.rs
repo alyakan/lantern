@@ -59,15 +59,13 @@ const WRITES: &[&str] = &[
     "git -C {wt} commit -a -q -m x",
     "git -C {wt} commit -F {wt}/msg.txt",
     "cd {wt} && git add -A && git commit -F msg.txt && git status --short",
-    "git -C {wt} switch -c feature/x",
-    "git -C {wt} checkout -b lantern/next-step",
     "git -C {wt} restore --staged a.txt",
     "cd {wt} && git restore --staged -- a.txt src",
 ];
 
 #[cfg(unix)]
 #[test]
-fn a_thread_may_stage_commit_branch_and_unstage_in_its_own_worktree() {
+fn a_thread_may_stage_commit_and_unstage_in_its_own_worktree() {
     let r = Repo::new();
     r.allows(WRITES);
     r.allows(&["cd {wt} && git status && git diff --stat && git log --oneline -n 5", "cd {wt}/src && git diff -- new.rs", "git -C {wt} log --oneline | head -n 5"]);
@@ -85,6 +83,13 @@ fn nothing_that_rewrites_reaches_out_or_configures_git_is_allowed() {
         "git -C {wt} restore a.txt", "git -C {wt} restore --staged --worktree a.txt", "git -C {wt} restore --source=HEAD --staged a.txt", "git -C {wt} restore --staged", "git -C {wt} restore --staged /etc/passwd", "git -C {wt} rm a.txt", "git -C {wt} mv a.txt b.txt", "git -C {wt} branch -D x",
         "GIT_DIR=/tmp git -C {wt} commit -m x", "env git -C {wt} commit -m x", "git --git-dir=/tmp -C {wt} commit -m x", "git -C {wt} --exec-path=/tmp commit -m x", "git -C {wt} commit -m \"$(cat msg.txt)\"",
     ]);
+}
+
+#[cfg(unix)]
+#[test]
+fn moving_the_worktree_off_the_branch_lantern_made_is_the_users() {
+    // Lantern's Merge takes the branch it made the worktree with.
+    Repo::new().refuses(&["git -C {wt} switch -c feature/x", "git -C {wt} switch --create x", "git -C {wt} checkout -b lantern/next-step", "cd {wt} && git switch -c x", "cd {wt} && git checkout -b x && git add -A"]);
 }
 
 #[cfg(unix)]
