@@ -334,8 +334,6 @@ struct ShipConfirm: View {
                 }
                 .padding(20)
             }
-            // What scrolls up stops at Cancel instead of running under it.
-            .scrollEdgeEffectStyle(.hard, for: .top)
             .background(theme.ground)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }

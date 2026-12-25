@@ -82,7 +82,6 @@ struct WorkDetailsSheet: View {
         }
         // Its next step stays at the foot, in reach on the half-height sheet too: what it sends, and the one big button.
         // A system bar, not a bare inset: text that scrolls under it fades out instead of running through the caption.
-        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if !beside {
                 step(item)

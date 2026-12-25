@@ -583,8 +583,6 @@ struct ChatScreen: View {
             .animation(Motion.arrival(reduce: reduce), value: working)
         }
         .scrollPosition($position)
-        // The transcript passes under the bar's title: a hard edge hides it there, so words never run through the chat's name.
-        .scrollEdgeEffectStyle(.hard, for: .top)
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
@@ -598,6 +596,7 @@ struct ChatScreen: View {
                 .background { BarBackdrop() }
                 .measuring(foot)
         }
+        .overlay(alignment: .top) { TopBarBackdrop() }
         // The room the chat has, measured outside the inset: a docked card may take all of it but a strip of the chat.
         .measuringRoom { visibleHeight = $0 }
         .jumpToLatest(foot) {

@@ -11,19 +11,53 @@ struct BarBackdrop: View {
     private static let above: CGFloat = 16
     private static let into: CGFloat = 12
 
+    /// What the page is drawn on, when that isn't the chat's background.
+    var ground: Color?
+
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
+        let ground = ground ?? theme.ground
         VStack(spacing: 0) {
             if !solid {
-                LinearGradient(colors: [theme.ground.opacity(0), theme.ground], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [ground.opacity(0), ground], startPoint: .top, endPoint: .bottom)
                     .frame(height: Self.above + Self.into)
             }
-            theme.ground
+            ground
         }
         .padding(.top, solid ? 0 : -Self.above)
         .ignoresSafeArea(edges: .bottom)
         .allowsHitTesting(false)
+    }
+}
+
+/// The same under the chat's top bar: words scrolling up fade out just below the title and the buttons, so none show between
+/// them, and no line marks where the bar begins.
+struct TopBarBackdrop: View {
+    /// The fade is done this far above the bar's foot (under the buttons' lower edge) and starts this far below it (the room over
+    /// the first message, so at the top nothing is dimmed).
+    private static let into: CGFloat = 12
+    private static let below: CGFloat = 8
+
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    var body: some View {
+        // No height of its own: it hangs from the bar's foot, and its colour runs up under the bar.
+        Color.clear
+            .frame(height: 0)
+            .background(alignment: .bottom) {
+                theme.ground.frame(height: 200).offset(y: solid ? 0 : -Self.into)
+            }
+            .overlay(alignment: .top) {
+                if !solid {
+                    LinearGradient(colors: [theme.ground, theme.ground.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Self.into + Self.below)
+                        .offset(y: -Self.into)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
