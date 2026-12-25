@@ -104,9 +104,9 @@ struct ProjectInboxView: View {
             }
         }
         .listStyle(.plain)
-        // The project's name large above its chats, as a mail app names a mailbox.
+        // In the bar: a large title kept its room but never drew here, so the page opened on a blank strip.
         .navigationTitle(project.isEmpty ? "No project" : project)
-        .toolbarTitleDisplayMode(.large)
+        .toolbarTitleDisplayMode(.inline)
         .scrollContentBackground(.hidden)
         .background(theme.ground)
         .overlay {

@@ -39,8 +39,9 @@ struct HomeView: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             list(now: Int(context.date.timeIntervalSince1970 * 1000))
         }
-        .navigationTitle("Chats")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        // On an iPad the bar holds the switch between Chats and Work, which names the page.
+        .navigationTitle(sideBySide ? "" : "Chats")
+        .toolbarTitleDisplayMode(sideBySide ? .inline : .inlineLarge)
         .toolbar { toolbar }
         // The head's buttons are the ink: saffron is for what you act on.
         .tint(theme.ink)
@@ -284,8 +285,9 @@ struct HomeView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        // The limit nearest its end, across the providers: a ring and its share, a tap from the rest of them.
-        if let t = tightest(plan: model.sync.state.plan, providers: model.sync.state.providerUsage, now: Int(Date().timeIntervalSince1970 * 1000)) {
+        // The limit nearest its end, across the providers: a ring and its share, a tap from the rest of them. (An iPad has it, and
+        // Settings, at the foot of its sidebar: see SidebarFoot.)
+        if !sideBySide, let t = tightest(plan: model.sync.state.plan, providers: model.sync.state.providerUsage, now: Int(Date().timeIntervalSince1970 * 1000)) {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { usage = true } label: { UsagePill(t: t) }
             }
@@ -301,12 +303,14 @@ struct HomeView: View {
             .keyboardShortcut("f", modifiers: .command)
             .accessibilityLabel("Search chats")
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { settings = true } label: {
-                Image(systemName: "gearshape")
+        if !sideBySide {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { settings = true } label: {
+                    Image(systemName: "gearshape")
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                .accessibilityLabel("Settings")
             }
-            .keyboardShortcut(",", modifiers: .command)
-            .accessibilityLabel("Settings")
         }
     }
 }

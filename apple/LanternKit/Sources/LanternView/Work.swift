@@ -251,6 +251,25 @@ public struct WorkBoard: Equatable, Sendable {
     public let stands: String
 }
 
+/// The piece an iPad shows beside its Work list: the one picked while it is still listed, else the first on the page.
+public func workShown(_ board: WorkBoard, picked: String?) -> String? {
+    let entries = board.yourMove + board.waiting
+    let first = entries.first.map { entry in
+        switch entry {
+        case let .item(item): item.key
+        case let .stack(_, items): stackLead(items).key
+        }
+    }
+    let listed = entries.flatMap { entry in
+        switch entry {
+        case let .item(item): [item.key]
+        case let .stack(_, items): items.map(\.key)
+        }
+    } + (board.ready.flatMap(\.items) + board.done).map(\.key)
+    if let picked, listed.contains(picked) { return picked }
+    return first ?? listed.first
+}
+
 public func workBoard(_ work: RemoteWork, only chosen: String?) -> WorkBoard {
     let items = work.items
     let listed = standing(items)

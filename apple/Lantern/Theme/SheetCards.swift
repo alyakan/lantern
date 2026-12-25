@@ -6,12 +6,13 @@ struct SheetCard: ViewModifier {
     var radius: CGFloat = 18
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.onPage) private var onPage
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            .background(theme.sheetCard, in: shape)
+            .background(theme.card(onPage: onPage), in: shape)
             .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.08) : theme.line, lineWidth: dark ? 0.5 : 1))
             .shadow(color: dark ? .black.opacity(0.4) : Color(hex: "#1a1712").opacity(0.06), radius: dark ? 4 : 5, y: 3)
     }

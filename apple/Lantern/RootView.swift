@@ -103,6 +103,9 @@ struct ChatsView: View {
     @State private var columnsBeforePanel: NavigationSplitViewVisibility?
     /// The chat an iPad reopens at its next launch, saved when one is opened.
     @AppStorage("lastOpenChat") private var lastOpenChat = ""
+    /// The piece of work an iPad shows beside the list, and what became of the steps asked for (the row and the page both say it).
+    @State private var workPicked: String?
+    @State private var workSteps = WorkSteps()
     /// Whether this launch has tried to reopen the last chat, so a later deliberate close isn't undone.
     @State private var reopened = false
 
@@ -178,11 +181,7 @@ struct ChatsView: View {
                 chats
             }
             Tab("Work", systemImage: "arrow.triangle.branch", value: AppTab.work) {
-                // A piece of work's chat opens on Chats, in its project.
-                WorkView { slot in
-                    open = slot
-                    tab = .chats
-                }
+                WorkView(openChat: openFromWork)
             }
             Tab("New chat", systemImage: "plus", value: AppTab.new, role: Self.newChatRole) {
                 Color.clear
@@ -194,23 +193,14 @@ struct ChatsView: View {
     private var iPad: some View {
         NavigationSplitView(columnVisibility: $columns) {
             NavigationStack {
-                VStack(spacing: 0) {
-                    Picker("Show", selection: $tab) {
-                        Text("Chats").tag(AppTab.chats)
-                        Text("Work").tag(AppTab.work)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                Group {
                     if tab == .work {
-                        WorkView { slot in
-                            open = slot
-                            tab = .chats
-                        }
+                        WorkView(openChat: openFromWork, beside: WorkBeside(picked: $workPicked, steps: workSteps))
                     } else {
                         HomeView(project: $project, open: $open, sideBySide: true, startNew: { newChat = NewChatDraft() })
                     }
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) { SidebarFoot { newChat = NewChatDraft() } }
                 // One surface for the whole column: iOS's grey sidebar colour would show behind the picker and the bar.
                 .background(theme.ground.ignoresSafeArea())
                 .toolbarBackground(theme.ground, for: .navigationBar)
@@ -218,25 +208,41 @@ struct ChatsView: View {
                 // Tapping a project shows its page in the sidebar; Back returns to the projects.
                 .navigationDestination(item: $project) { p in
                     sidebarProject(p)
+                        .toolbarTitleDisplayMode(.inline)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { SidebarFoot { newChat = NewChatDraft(project: p) } }
                         .background(theme.ground.ignoresSafeArea())
                         .toolbarBackground(theme.ground, for: .navigationBar)
                         .toolbarBackground(.visible, for: .navigationBar)
                 }
+                // The switch is the bar's title: it already says which of the two you are on.
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { newChat = NewChatDraft(project: project) } label: { Image(systemName: "plus") }
-                            .keyboardShortcut("n", modifiers: .command)
-                            .accessibilityLabel("New chat")
+                    ToolbarItem(placement: .principal) {
+                        Picker("Show", selection: $tab) {
+                            Text("Chats").tag(AppTab.chats)
+                            Text("Work").tag(AppTab.work)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 168)
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
+            .navigationSplitViewColumnWidth(min: 300, ideal: 320, max: 400)
         } detail: {
-            detail
-                .environment(\.panelOpened) { open in panelChanged(open) }
+            if tab == .work {
+                WorkBesidePage(picked: workPicked, steps: workSteps, openChat: openFromWork)
+            } else {
+                detail
+                    .environment(\.panelOpened) { open in panelChanged(open) }
+            }
         }
         .navigationSplitViewStyle(.balanced)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { windowWidth = $0 }
+    }
+
+    /// A piece of work's chat opens on Chats, in its project.
+    private func openFromWork(_ slot: String) {
+        open = slot
+        tab = .chats
     }
 
     /// A chat's panel opening in a window too narrow for sidebar, chat and panel: the sidebar slides away, and comes back

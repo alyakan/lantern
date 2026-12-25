@@ -180,7 +180,6 @@ struct ThreadsSheet: View {
             }
             .background(theme.ground)
             .navigationTitle(column)
-            .toolbarTitleDisplayMode(.large)
         } else {
             NavigationStack {
                 TimelineView(.periodic(from: .now, by: 30)) { context in

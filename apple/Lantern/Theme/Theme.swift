@@ -33,6 +33,10 @@ struct Theme: Equatable {
     /// A page, and a card on it: a page over the app stands a step up from the ground in the dark, or its edge is lost in it.
     func page(overApp: Bool) -> Color { overApp && palette == .dark ? surface : ground }
     func card(overApp: Bool) -> Color { overApp && palette == .dark ? raised : surface }
+    /// A sheet's content standing as a page of its own (Work's details beside its list), and the cards on it: there is no glass under
+    /// it, so the page is the ground in the dark and grey in the light, as iOS draws a page of grouped cards.
+    var pageOfCards: Color { palette == .dark ? ground : surface }
+    func card(onPage: Bool) -> Color { onPage && palette == .dark ? surface : sheetCard }
 }
 
 extension Theme {
@@ -53,6 +57,8 @@ extension EnvironmentValues {
     @Entry var theme = Theme.for(.light)
     /// This page is a card over the app (an iPad's), not the whole screen: in the dark it is lifted off the black behind it.
     @Entry var overApp = false
+    /// A sheet's content stands as a page of its own (see `Theme.pageOfCards`).
+    @Entry var onPage = false
     /// Tells the iPad's layout that a chat's panel opened or closed, so the sidebar can give way while it is open.
     @Entry var panelOpened: (Bool) -> Void = { _ in }
 }
