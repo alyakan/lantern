@@ -112,6 +112,9 @@ struct ChatScreen: View {
     /// How tall the chat's own area is (under the bar, over the keyboard), for a docked card not to outgrow it.
     @State private var visibleHeight: CGFloat = 0
 
+    /// How tall the approval pinned over the box is: what is docked under it gets the rest.
+    @State private var pinnedHeight: CGFloat = 0
+
     /// The ask docked where this chat's box is: the last open one that docks, or the one just allowed while its check plays, as
     /// long as nothing else is open. A newer ask (a run of approvals asks again within the hold) takes the dock at once.
     private func dockedPrompt(in view: ChatView?) -> PromptItem? {
@@ -257,6 +260,15 @@ struct ChatScreen: View {
                         closeHighlights(.type)
                     }
                 }
+                // `-answering`: its thread's question is docked, as a tap on Answer would.
+                if CommandLine.arguments.contains("-answering") {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1))
+                        let sync = model.sync.state
+                        guard let ask = threadQuestionOf(sync.chats, waiting: sync.waiting, lead: slot) else { return }
+                        (answering, answeringId) = (ask.slot, ask.prompt.id)
+                    }
+                }
                 // `-at panel` opens the Changes panel a moment after launch, as a tap would (an iPad's sidebar slides away for it).
                 if Fixture.at == "panel" {
                     Task { @MainActor in
@@ -385,6 +397,7 @@ struct ChatScreen: View {
             // An approval waits over the box, which stays: it can be written in while the approval waits.
             if let pinned {
                 pinnedCard(pinned, view: view, folded: threadAsk != nil)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pinnedHeight = $0 }
                     .id(pinned.id)
                     .transition(.slides(from: .bottom))
             }
@@ -401,7 +414,7 @@ struct ChatScreen: View {
                         .id(docked.id)
                         .transition(.slides(from: .bottom))
                     } else if let threadAsk {
-                        DecisionDock(item: threadAsk.prompt, limit: dockLimit, answer: { allow, answers, message in
+                        DecisionDock(item: threadAsk.prompt, limit: dockLimit.map { max(120, $0 - (pinned == nil ? 0 : pinnedHeight)) }, answer: { allow, answers, message in
                             await answerKeeping(AllowedDock(prompt: threadAsk.prompt, thread: threadAsk), allow: allow, answers: answers, message: message)
                         }, details: {
                             decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
