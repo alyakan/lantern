@@ -196,6 +196,7 @@ struct QuestionForm: View {
             .sensoryFeedback(.selection, trigger: sending) { _, now in now }
         }
         .coordinateSpace(.named(Self.space))
+        .keyboardAfterTurn($focused, down: nil)
         .onChange(of: typedField) { _, now in typing?(now) }
         .onDisappear { typing?(nil) }
     }

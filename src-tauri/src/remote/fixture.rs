@@ -293,6 +293,10 @@ impl Host for FixtureHost {
         Ok(())
     }
 
+    fn set_highlights(&self, _slot: &str, _on: bool) -> Result<(), String> {
+        Ok(())
+    }
+
     fn new_chat(&self, folder: String, text: String, by: String, permissions: super::protocol::RemotePermissions, preset: Option<String>, workflow: super::protocol::RemoteWorkflow, provider: Option<String>, images: Vec<super::protocol::RemoteImage>, _model: super::gateway::NewChatModel) -> BoxFut<Result<String, String>> {
         let slot = format!("new{}", self.started.fetch_add(1, Ordering::SeqCst) + 1);
         self.hub.opened(&slot, &folder);

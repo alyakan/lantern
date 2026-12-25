@@ -9,6 +9,9 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
     case thinking
     case textDelta(TextDelta)
     case assistantText(AssistantText)
+    /// The card of the highlights block Claude wrote at the top of the reply `block_id`. A reply's text comes without the
+    /// block; AssistantText leaves a reply with no card until this follows it.
+    case highlights(HighlightsPayload)
     case toolStarted(ToolStarted)
     /// The step ended; its output isn't sent with it (the phone shows steps as a line each): only a few kinds of step's output
     /// is sent, and only when asked for (Request::StepOutput).
@@ -153,6 +156,33 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(blockId, forKey: .blockId)
             try c.encode(text, forKey: .text)
+        }
+    }
+
+    public struct HighlightsPayload: Codable, Sendable, Hashable {
+        public var blockId: String
+        public var card: Highlights
+
+        public init(blockId: String, card: Highlights) {
+            self.blockId = blockId
+            self.card = card
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case blockId = "block_id"
+            case card
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            blockId = try c.decode(String.self, forKey: .blockId)
+            card = try c.decode(Highlights.self, forKey: .card)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(blockId, forKey: .blockId)
+            try c.encode(card, forKey: .card)
         }
     }
 
@@ -757,6 +787,7 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
         case "thinking": self = .thinking
         case "text_delta": self = .textDelta(try TextDelta(from: decoder))
         case "assistant_text": self = .assistantText(try AssistantText(from: decoder))
+        case "highlights": self = .highlights(try HighlightsPayload(from: decoder))
         case "tool_started": self = .toolStarted(try ToolStarted(from: decoder))
         case "tool_finished": self = .toolFinished(try ToolFinished(from: decoder))
         case "file_edited": self = .fileEdited(try FileEdited(from: decoder))
@@ -799,6 +830,9 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .assistantText(payload):
             try c.encode("assistant_text", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .highlights(payload):
+            try c.encode("highlights", forKey: .tag)
             try payload.encode(to: encoder)
         case let .toolStarted(payload):
             try c.encode("tool_started", forKey: .tag)

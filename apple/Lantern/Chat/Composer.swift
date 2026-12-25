@@ -27,6 +27,8 @@ struct Composer: View {
     let stop: () -> Void
     /// The room on the right: less where the threads' circle sits beside the bar.
     var trailing: CGFloat = 12
+    /// Bumped by the screen to put the keyboard up.
+    var typeNow = 0
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
     @FocusState private var focused: Bool
@@ -68,6 +70,8 @@ struct Composer: View {
 
     var body: some View {
         field
+        .keyboardAfterTurn($focused, down: false)
+        .onChange(of: typeNow) { focused = true }
         // A field keeps its old face while it has the keyboard, so "!" left a command in the words' face until the box was
         // left: the mode's own goes on its view at once.
         .onChange(of: terminal) { _, now in textView?.font = OnWordsLine.face(terminal: now, size: textSize) }

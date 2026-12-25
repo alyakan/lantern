@@ -970,3 +970,46 @@ struct ParityTests {
         #expect(rows(s) == ["one", "> Answer one.", "end", "two"])
     }
 }
+
+@Suite("A reply's highlights card")
+struct HighlightsCardTests {
+    private static func card(_ headline: String) -> Highlights { Highlights(headline: headline, lines: [], more: 0) }
+    private static func shown(_ id: String, _ headline: String) -> RemoteEvent { .highlights(.init(blockId: id, card: card(headline))) }
+    private static func piece(_ id: String, _ text: String) -> RemoteEvent { .textDelta(.init(blockId: id, text: text)) }
+    private static func said(_ id: String, _ text: String) -> RemoteEvent { .assistantText(.init(blockId: id, text: text)) }
+
+    private func replies(_ events: [RemoteEvent]) -> [AssistantItem] {
+        let s = run(events.enumerated().map { event("a", $0.offset + 1, $0.element) })
+        return (s.views["a"]?.items ?? []).compactMap { if case let .assistant(a) = $0 { a } else { nil } }
+    }
+
+    /// The card is the first of the reply to come, its words follow, and the whole text keeps it.
+    @Test func comesAheadOfTheWordsAndStaysWithThem() {
+        let card = Self.card("Built.")
+        #expect(replies([Self.shown("b", "Built.")]) == [AssistantItem(id: "b", text: "", streaming: true, highlights: card)])
+        #expect(replies([Self.shown("b", "Built."), Self.piece("b", "The "), Self.piece("b", "rest")]) == [AssistantItem(id: "b", text: "The rest", streaming: true, highlights: card)])
+        let ended = [Self.shown("b", "Built."), Self.piece("b", "The rest"), Self.shown("b", "Built."), Self.said("b", "The rest.")]
+        #expect(replies(ended) == [AssistantItem(id: "b", text: "The rest.", streaming: false, highlights: card)])
+    }
+
+    /// A chat opened again has the card and the whole text, no pieces.
+    @Test func isThereWhenTheChatIsOpenedAgain() {
+        #expect(replies([Self.shown("b", "Built."), Self.said("b", "The rest.")]) == [AssistantItem(id: "b", text: "The rest.", streaming: false, highlights: Self.card("Built."))])
+    }
+
+    @Test func aMacThatSendsNoneLeavesTheReplyWhole() {
+        #expect(replies([Self.piece("b", "Yes"), Self.said("b", "Yes.")]) == [AssistantItem(id: "b", text: "Yes.", streaming: false)])
+    }
+
+    /// A block's id may be used again by a later reply, which has not the earlier one's card.
+    @Test func isNotCarriedToAnotherReplyUnderTheSameId() {
+        let events = [Self.shown("b", "Built."), Self.said("b", "The rest."), Self.said("b", "Something else.")]
+        #expect(replies(events) == [AssistantItem(id: "b", text: "Something else.", streaming: false)])
+    }
+
+    @Test func itsFirstPieceSetsTheChatAtWork() {
+        let s = run([event("a", 1, .thinking), event("a", 2, Self.shown("b", "Built."))])
+        #expect(s.views["a"]?.running == true)
+        #expect(s.views["a"]?.thinking == false)
+    }
+}

@@ -15,6 +15,8 @@ pub struct StreamParser {
     /// parent_tool_use_id → (message id, blocks of it seen so far), across lines: a transcript has no stream
     /// events, and writes each block of a message on a line of its own.
     block_positions: HashMap<Option<String>, (String, u64)>,
+    /// block id → whose it is, and what is taking the highlights block out of its text as it streams.
+    live: HashMap<String, (Option<String>, crate::highlights::Filter)>,
     /// tool_use_id → tool name
     tools: HashMap<String, String>,
     /// tool_use_id → a Bash step's whole command (the summary is cut short)
@@ -197,11 +199,16 @@ impl StreamParser {
             "content_block_delta" if ev["delta"]["type"] == "text_delta" => {
                 let idx = ev["index"].as_u64().unwrap_or(0);
                 let msg = self.current_message.get(&parent).map(|m| m.0.clone()).unwrap_or_default();
-                vec![UiEvent::TextDelta {
-                    parent,
-                    block_id: format!("{msg}:{idx}"),
-                    text: ev["delta"]["text"].as_str().unwrap_or("").to_string(),
-                }]
+                let block_id = format!("{msg}:{idx}");
+                let text = ev["delta"]["text"].as_str().unwrap_or("");
+                // Only the main thread was asked for highlights, but a forked helper has read the note too: no one's block is shown.
+                let (said, card) = self.live.entry(block_id.clone()).or_insert_with(|| (parent.clone(), Default::default())).1.push(text);
+                let card = card.filter(|_| parent.is_none());
+                let mut out: Vec<UiEvent> = card.map(|card| UiEvent::Highlights { block_id: block_id.clone(), card }).into_iter().collect();
+                if !said.is_empty() {
+                    out.push(UiEvent::TextDelta { parent, block_id, text: said });
+                }
+                out
             }
             _ => vec![],
         }
@@ -259,11 +266,14 @@ impl StreamParser {
             match block["type"].as_str().unwrap_or("") {
                 "text" => {
                     let idx = self.text_block_index(&parent, &msg_id, position);
-                    out.push(UiEvent::AssistantText {
-                        parent: parent.clone(),
-                        block_id: format!("{msg_id}:{idx}"),
-                        text: block["text"].as_str().unwrap_or("").to_string(),
-                    });
+                    let block_id = format!("{msg_id}:{idx}");
+                    let text = block["text"].as_str().unwrap_or("");
+                    self.live.remove(&block_id);
+                    let (card, text) = crate::highlights::split(text);
+                    // The card goes first: a log that drops its oldest events never keeps a card without its reply.
+                    let card = card.filter(|_| parent.is_none());
+                    out.extend(card.map(|card| UiEvent::Highlights { block_id: block_id.clone(), card }));
+                    out.push(UiEvent::AssistantText { parent: parent.clone(), block_id, text });
                 }
                 "tool_use" => {
                     let id = block["id"].as_str().unwrap_or("").to_string();
@@ -357,6 +367,18 @@ impl StreamParser {
         out
     }
 
+    /// What is still held of text whose whole message never came: the turn ended, or claude did.
+    pub fn flush(&mut self) -> Vec<UiEvent> {
+        let mut live: Vec<_> = self.live.drain().collect();
+        live.sort_by(|a, b| a.0.cmp(&b.0));
+        live.into_iter()
+            .filter_map(|(block_id, (parent, mut filter))| {
+                let text = filter.finish();
+                (!text.is_empty()).then_some(UiEvent::TextDelta { parent, block_id, text })
+            })
+            .collect()
+    }
+
     /// A turn's end: what it cost per model (the share since the last result of this process), then the turn itself.
     fn result(&mut self, v: &Value) -> Vec<UiEvent> {
         let now = Totals::of(v);
@@ -364,7 +386,9 @@ impl StreamParser {
         let models = turn.as_ref().map(|t| t.models.clone()).unwrap_or_default();
         let done = result_event(v, turn.as_ref(), &now, self.models.get("").map(String::as_str));
         self.totals = Some(now);
-        vec![UiEvent::ModelUsage { models }, done]
+        let mut out = self.flush();
+        out.extend([UiEvent::ModelUsage { models }, done]);
+        out
     }
 
     /// The position of the next block of `message_id` under `parent`, counting the blocks of earlier lines too.
@@ -435,7 +459,8 @@ pub const KEY_REFUSED: &str = "authentication_failed";
 
 fn result_event(v: &Value, turn: Option<&Turn>, session: &Totals, main_model: Option<&str>) -> UiEvent {
     let is_error = v["is_error"].as_bool().unwrap_or(false);
-    let result = v["result"].as_str().map(String::from);
+    // The reply's words again, so without its highlights block here too.
+    let result = v["result"].as_str().map(|r| crate::highlights::split(r).1);
     let lower = result.as_deref().unwrap_or("").to_lowercase();
     let auth_status = matches!(v["api_error_status"].as_u64(), Some(401) | Some(403));
     UiEvent::TurnDone {
@@ -840,6 +865,68 @@ mod tests {
                     }],
                     original: Some("hi\n".into()),
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_replys_highlights_block_is_taken_out_and_sent_as_its_card() {
+        use serde_json::json;
+        let block = "<highlights>\nheadline: Built.\nask: Push it?\n</highlights>\n\nThe export is built.";
+        let delta = |parent: Option<&str>, text: &str| json!({"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}}).to_string();
+        let whole = |parent: Option<&str>, id: &str, text: &str| json!({"type": "assistant", "parent_tool_use_id": parent, "message": {"id": id, "content": [{"type": "text", "text": text}]}}).to_string();
+        let mut p = StreamParser::default();
+        p.parse_line(&json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "m1"}}}).to_string());
+        let texts = |events: &[UiEvent]| events.iter().filter_map(|e| match e {
+            UiEvent::TextDelta { text, .. } => Some(format!("delta {text}")),
+            UiEvent::AssistantText { text, .. } => Some(format!("whole {text}")),
+            UiEvent::Highlights { block_id, card } => Some(format!("card {block_id} {}", card.headline)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        // Nothing to show while the block is still being written.
+        assert!(p.parse_line(&delta(None, &block[..30])).is_empty());
+        assert_eq!(texts(&p.parse_line(&delta(None, &block[30..]))), ["card m1:0 Built.", "delta The export is built."]);
+        // The card comes again with the whole text, ahead of it.
+        assert_eq!(texts(&p.parse_line(&whole(None, "m1", block))), ["card m1:0 Built.", "whole The export is built."]);
+        // A replayed chat has no deltas, and gets the same.
+        assert_eq!(texts(&StreamParser::default().parse_line(&whole(None, "m2", block))), ["card m2:0 Built.", "whole The export is built."]);
+        // A helper was never asked for one: it has no card, and a mark it writes all the same is not shown.
+        assert_eq!(texts(&p.parse_line(&whole(Some("t1"), "m3", block))), ["whole The export is built."]);
+        let mut helper = StreamParser::default();
+        helper.parse_line(&json!({"type": "stream_event", "parent_tool_use_id": "t1", "event": {"type": "message_start", "message": {"id": "h1"}}}).to_string());
+        assert_eq!(texts(&helper.parse_line(&delta(Some("t1"), block))), ["delta The export is built."]);
+        // What is held back when the block ends is not lost.
+        let mut q = StreamParser::default();
+        q.parse_line(&json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "m4"}}}).to_string());
+        assert_eq!(texts(&q.parse_line(&delta(None, "<hi"))), Vec::<String>::new());
+        assert_eq!(texts(&q.parse_line(&delta(None, "gh five"))), ["delta <high five"]);
+        let done = p.parse_line(&json!({"type": "result", "result": block}).to_string());
+        assert!(matches!(done.last(), Some(UiEvent::TurnDone { result: Some(r), .. }) if r == "The export is built."), "{done:?}");
+    }
+
+    #[test]
+    fn what_is_still_held_when_a_turn_or_claude_ends_is_shown() {
+        use serde_json::json;
+        let start = |parent: Option<&str>, id: &str| json!({"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "message_start", "message": {"id": id}}}).to_string();
+        let delta = |parent: Option<&str>, text: &str| json!({"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}}).to_string();
+        let mut p = StreamParser::default();
+        p.parse_line(&start(None, "m1"));
+        assert!(p.parse_line(&delta(None, "<highlights>\nheadline: Built.\nask: Push")).is_empty());
+        // Stopped or failed: the turn ends with no whole message.
+        let done = p.parse_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#);
+        assert_eq!(done[0], UiEvent::TextDelta { parent: None, block_id: "m1:0".into(), text: "Built.\n\nPush".into() }, "{done:?}");
+        assert!(matches!(done.last(), Some(UiEvent::TurnDone { .. })));
+        assert!(p.flush().is_empty());
+        // Claude went away mid-block, a helper's too; a good block with nothing under it is words.
+        p.parse_line(&start(None, "m2"));
+        p.parse_line(&delta(None, "<highlights>\nheadline: All done.\n</highlights>\n"));
+        p.parse_line(&start(Some("t1"), "h1"));
+        p.parse_line(&delta(Some("t1"), "<highlights>\nto"));
+        assert_eq!(
+            p.flush(),
+            [
+                UiEvent::TextDelta { parent: Some("t1".into()), block_id: "h1:0".into(), text: "to".into() },
+                UiEvent::TextDelta { parent: None, block_id: "m2:0".into(), text: "All done.\n\n".into() },
             ]
         );
     }

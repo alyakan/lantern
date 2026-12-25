@@ -27,6 +27,116 @@ struct SyncTests {
         #expect(prompt(r.items().first)?.state == .withdrawn)
     }
 
+    @Test func asksTheMacForHighlightsWhenAPageIsOpenedAndAgainEachTimeTheChatIsFollowed() async {
+        let r = Rig()
+        let first = FakeSession(epoch: 7, features: ["highlights"])
+        r.sync.onSession(first)
+        r.sync.highlighted = ["a"]
+        await settle()
+        #expect(first.ops("set_highlights") == [.setHighlights(.init(on: true, slot: "a"))])
+        r.sync.follow("a")
+        r.sync.follow("b")
+        await settle()
+        // Again when followed, for the Mac may have started again; nothing about a chat whose page was never opened.
+        #expect(first.ops("set_highlights") == Array(repeating: .setHighlights(.init(on: true, slot: "a")), count: 2))
+    }
+
+    /// An older Mac ends the connection at a request it doesn't know; updated, it is asked then.
+    @Test func asksNothingOfAMacWithoutHighlightsUntilItHasThem() async {
+        let r = Rig()
+        let older = FakeSession(epoch: 7, answers: ["list_waiting": .array([])])
+        r.sync.onSession(older)
+        r.sync.highlighted = ["a"]
+        r.sync.follow("a")
+        await settle()
+        r.sync.onPushed(.chats(.init(chats: [chat("a")])))
+        r.sync.onPushed(delta(12, "hi"))
+        r.sync.onHeartbeat(older)
+        await settle()
+        #expect(older.ops("set_highlights").isEmpty)
+        let updated = FakeSession(epoch: 8, features: ["highlights"])
+        r.sync.onSession(updated)
+        await settle()
+        #expect(updated.ops("set_highlights") == [.setHighlights(.init(on: true, slot: "a"))])
+    }
+
+    /// A follow asked before a restarted Mac lists its chats is refused, and the beat that follows the chat again says it then:
+    /// the first asking was refused too.
+    @Test func tellsTheMacAgainOnceABeatFollowsAChatAgain() async {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7, features: ["highlights"]))
+        r.sync.highlighted = ["a"]
+        r.sync.follow("a")
+        await settle()
+        r.sync.onPushed(history(seq: 40, done: true))
+        r.frame()
+        let restarted = FakeSession(epoch: 8, answers: ["list_waiting": .array([])], features: ["highlights"])
+        let refused = LinkError.mac("That chat isn\u{2019}t open on your Mac.")
+        restarted.failOnce = ["subscribe": refused, "set_highlights": refused]
+        r.sync.onSession(restarted)
+        await settle()
+        r.frame()
+        let before = restarted.ops("set_highlights").count
+        restarted.failOnce = ["subscribe": refused]
+        r.sync.onHeartbeat(restarted)
+        await settle()
+        #expect(restarted.ops("set_highlights").count == before, "not while the chat can\u{2019}t be followed")
+        r.sync.onHeartbeat(restarted)
+        await settle()
+        #expect(restarted.ops("set_highlights").count == before + 1)
+    }
+
+    @Test func tellsTheMacAgainOnEachBeatThatAsksAfterAChat() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])], features: ["highlights"])
+        r.sync.onSession(s)
+        r.sync.highlighted = ["a"]
+        r.sync.follow("a")
+        r.sync.follow("b")
+        await settle()
+        // Loaded, so the beat asks after it (one not loaded is followed again instead).
+        r.sync.onPushed(history(seq: 40, done: true))
+        r.frame()
+        let before = s.ops("set_highlights").count
+        s.silent = ["subscribe"]
+        r.sync.onHeartbeat(s)
+        await settle()
+        #expect(s.ops("subscribe").contains(subscribe("a", after: 40, epoch: 7)))
+        #expect(s.ops("set_highlights").count == before + 1)
+        #expect(s.ops("set_highlights").last == .setHighlights(.init(on: true, slot: "a")))
+    }
+
+    /// A chat that is listed for the first time, or has woken, may have a claude starting that hasn\u{2019}t been told: nothing
+    /// else says so for a chat that isn\u{2019}t on screen.
+    @Test func tellsTheMacOfAChatNewlyListedOrWoken() async {
+        let r = Rig()
+        let s = FakeSession(epoch: 7, answers: ["list_waiting": .array([])], features: ["highlights"])
+        r.sync.onSession(s)
+        r.sync.highlighted = ["a", "c"]
+        await settle()
+        var told = s.ops("set_highlights").count
+        let listed = { (statuses: [(String, ChatStatus)]) -> [Request] in
+            r.sync.onPushed(.chats(.init(chats: statuses.map { chat($0.0, status: $0.1) })))
+            await settle()
+            defer { told = s.ops("set_highlights").count }
+            return Array(s.ops("set_highlights").dropFirst(told))
+        }
+        let a = Request.setHighlights(.init(on: true, slot: "a"))
+        #expect(await listed([("a", .asleep), ("b", .idle)]) == [a])
+        #expect(await listed([("a", .asleep), ("b", .idle)]).isEmpty)
+        #expect(await listed([("a", .idle), ("b", .idle)]) == [a])
+        #expect(await listed([("a", .working), ("b", .idle)]).isEmpty)
+        // The Mac started again: its chats are new to it, whatever the phone last saw of them.
+        let again = FakeSession(epoch: 8, answers: ["list_waiting": .array([])], features: ["highlights"])
+        r.sync.onSession(again)
+        await settle()
+        told = 0
+        let before = again.ops("set_highlights").count
+        r.sync.onPushed(.chats(.init(chats: [chat("a", status: .working)])))
+        await settle()
+        #expect(again.ops("set_highlights").count == before + 1)
+    }
+
     @Test func appliesStreamedPiecesOnceAFrameNotOneRedrawEach() {
         let r = Rig()
         let before = r.sync.revision

@@ -168,7 +168,8 @@ fn mid_turn_prompt(r: &Value) -> Option<Value> {
 fn without_lantern_note(text: &str) -> &str {
     let mut rest = text;
     loop {
-        let after = if rest.starts_with(crate::args::SETTINGS_NOTE_START) {
+        let long = [crate::args::SETTINGS_NOTE_START, crate::highlights::NOTE_ON_START, crate::highlights::NOTE_OFF_START];
+        let after = if long.iter().any(|start| rest.starts_with(start)) {
             rest.split_once(crate::args::NOTE_END).map(|(_, after)| after.trim_start())
         } else if rest.starts_with("[Lantern note:") {
             rest.split_once("\n\n").map(|(_, after)| after)
@@ -1396,6 +1397,25 @@ mod tests {
         assert_eq!(typed("[Lantern note: this project moved from /a to /b. Paths in earlier messages are the old ones.]\n\nwhy?"), Some("why?".into()));
         assert_eq!(typed("[Lantern note: since your last message the user reverted these files.]\n- /p/a.ts: put back.\n\nwhy?"), Some("why?".into()));
         assert_eq!(typed("[Lantern note: only a note]"), Some("[Lantern note: only a note]".into()));
+        // Words that only start like a Highlights note, with no end of it, are the user's own.
+        let unended = format!("{} and this is mine", crate::highlights::NOTE_ON_START);
+        assert_eq!(typed(&unended), Some(unended.clone()));
+        // The Highlights notes have blank lines of their own, and both can stand before one message.
+        let mut told = crate::highlights::Told::default();
+        told.switch(true);
+        let on = told.note().unwrap();
+        told.heard(&on);
+        told.switch(false);
+        let off = told.note().unwrap();
+        assert_eq!(typed(&format!("{on}\n\nwhy?")), Some("why?".into()));
+        assert_eq!(typed(&format!("{off}\n\n[Lantern note: moved]\n\nwhy?")), Some("why?".into()));
+        assert_eq!(crate::remote::hub::without_notes(&format!("{on}\n\nwhy?")), "why?");
+        // Everything Lantern can put in front of one message, in the order it does: cleared build output, Highlights, settings.
+        let cleared = "[Lantern note: while this thread was asleep, Lantern cleared build output.]";
+        let switched = crate::args::settings_note(crate::args::Mode::Steps, false, &crate::args::HelperConfig { exe: "/x".into(), socket: "/s".into(), role: crate::args::Role::Normal, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false });
+        let all = format!("{cleared}\n\n{on}\n\n{switched}\n\nwhy?");
+        assert_eq!(typed(&all), Some("why?".into()));
+        assert_eq!(crate::remote::hub::without_notes(&all), "why?");
         // The moved note and a revert note can both come first.
         assert_eq!(typed("[Lantern note: this project moved from /a to /b.]\n\n[Lantern note: since your last message.]\n- /p/a.ts: put back.\n\nwhy?"), Some("why?".into()));
         // A Workflow switch's note repeats the whole prompt, blank lines and all: the title is still what was typed.

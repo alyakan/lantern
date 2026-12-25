@@ -259,7 +259,7 @@ fn message_of(r: &Value) -> Option<(bool, String)> {
     if r["type"] != "assistant" || !in_conversation(r) {
         return None;
     }
-    let texts: Vec<&str> = r["message"]["content"].as_array()?.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect();
+    let texts: Vec<String> = r["message"]["content"].as_array()?.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).map(|t| crate::highlights::split(t).1).collect();
     let text = texts.join("\n");
     let text = text.trim();
     (!text.is_empty()).then(|| (false, text.to_string()))

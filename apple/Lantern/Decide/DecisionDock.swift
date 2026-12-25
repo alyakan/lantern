@@ -91,6 +91,7 @@ struct DecisionDock: View {
         // ...and, unseen, it takes no taps either.
         .allowsHitTesting(cardHeight > 0)
         .animation(.smooth(duration: 0.3), value: cardHeight)
+        .keyboardAfterTurn($noteFocused, down: false)
     }
 
     @ViewBuilder

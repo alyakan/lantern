@@ -15,7 +15,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP, MESSAGE_PICTURES];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP, MESSAGE_PICTURES, HIGHLIGHTS];
 
 /// A phone may ask for the pictures of a sent message (Request::MessagePicture), by the `record` its UserText carries.
 pub const MESSAGE_PICTURES: &str = "messagepictures";
@@ -238,6 +238,9 @@ pub const PHONE_SINGLE: &str = "single";
 /// for them (Request::WebCards), and Run or Decline one (Request::WebRun).
 pub const PHONE_WEB: &str = "webclaude";
 
+/// A Mac that has Claude write the highlights a phone's page lists a long reply by (Request::SetHighlights, RemoteEvent::Highlights).
+pub const HIGHLIGHTS: &str = "highlights";
+
 /// A slash command or skill the chat's claude offers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -287,6 +290,9 @@ pub enum RemoteEvent {
     Thinking,
     TextDelta { block_id: String, text: String },
     AssistantText { block_id: String, text: String },
+    /// The card of the highlights block Claude wrote at the top of the reply `block_id`. A reply's text comes without the
+    /// block; AssistantText leaves a reply with no card until this follows it.
+    Highlights { block_id: String, card: crate::highlights::Highlights },
     ToolStarted { tool_use_id: String, name: String, summary: String },
     /// The step ended; its output isn't sent with it (the phone shows steps as a line each): only a few kinds of step's output
     /// is sent, and only when asked for (Request::StepOutput).
@@ -404,6 +410,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         U::Thinking { parent: None } => R::Thinking,
         U::TextDelta { parent: None, block_id, text } => R::TextDelta { block_id: block_id.clone(), text: text.clone() },
         U::AssistantText { parent: None, block_id, text } => R::AssistantText { block_id: block_id.clone(), text: text.clone() },
+        U::Highlights { block_id, card } => R::Highlights { block_id: block_id.clone(), card: card.clone() },
         U::ToolStarted { parent: None, tool_use_id, name, summary } => R::ToolStarted { tool_use_id: tool_use_id.clone(), name: name.clone(), summary: summary.clone() },
         U::ToolFinished { parent: None, tool_use_id, is_error, output } => R::ToolFinished { tool_use_id: tool_use_id.clone(), is_error: *is_error, blocked: *is_error && crate::ui_event::is_refusal(output) },
         U::EditApplied { parent: None, tool_use_id, path, created, hunks, .. } => {
@@ -1955,6 +1962,9 @@ pub enum Request {
     /// Continue for a chat paused after its cap of automatic turns (RemoteChat::auto_paused): it counts again, and the notes
     /// that waited go to it, once and in order. Only sent to a Mac whose Welcome lists "autoturns".
     ContinueAutoTurns { slot: String },
+    /// A phone wants highlights for this chat, or no longer does (no phone asks for that yet). Claude is told with the next
+    /// message, so nothing restarts; only a Claude chat is. Only sent to a Mac whose Welcome lists "highlights".
+    SetHighlights { slot: String, on: bool },
     /// Puts a chat on Chat or Step by step (its claude restarts on the same session), under the same conditions. Not a team's
     /// Lead, and not onto Team: a team is started and left on the Mac. Only sent to a Mac whose Welcome lists "workflow".
     SetWorkflow {

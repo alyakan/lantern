@@ -885,6 +885,8 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
    title bar's larger capsules. */
 .pane-tabs-track { position: relative; min-width: 0; overflow: hidden; display: inline-flex; gap: 2px; height: 32px; align-items: center; padding: 0 3px; border-radius: var(--radius-pill); background: var(--glass); border: 0.5px solid var(--glass-line); }
 .pane-tabs-track button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; height: 26px; padding: 0 10px; border: none; border-radius: var(--radius-pill); background: none; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); white-space: nowrap; }
+/* A little closer together in a pane that isn't wide, so more of the pinned ones fit. */
+@container (max-width: 780px) { .pane-tabs-track button { padding: 0 7px; } }
 /* A tab that doesn't fit is in the ⋯ menu: out of the line, still measured. */
 .pane-tabs-track button.overflowed { position: absolute; visibility: hidden; }
 /* The name keeps room for its bold self, so the picked tab is no wider than it was. */

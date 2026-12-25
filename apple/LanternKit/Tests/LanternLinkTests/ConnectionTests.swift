@@ -361,9 +361,10 @@ struct ConnectionTroubleTests {
         #expect(r.mac.opened.count == 1)
         #expect(r.mac.requests.contains(.listWaiting))
         r.mac.silent = true
-        await sleep(80)
-        r.mac.silent = false
+        // It stays silent until the phone has dialled again: a slow machine once let it answer before a check had run out.
         #expect(await until { r.mac.opened.count >= 2 })
+        r.mac.silent = false
+        #expect(await until { r.last?.kind == "connected" })
         r.conn.watch(inFront: false)
         r.conn.stop()
     }

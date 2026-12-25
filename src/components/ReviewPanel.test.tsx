@@ -84,10 +84,13 @@ describe("ReviewPanel's header", () => {
       );
       const away = () => [...screen.getByRole("tablist").querySelectorAll(".overflowed")].map((t) => t.textContent);
       // Room for two: the coordinator opens on Threads, and Suggested stays beside it.
-      expect(away()).toEqual(["Changes2", "Pull requests"]);
+      expect(away()).toEqual(["Changes2", "Files", "Plan", "Pull requests"]);
       fireEvent.click(screen.getByRole("button", { name: /^More tabs/ }));
       fireEvent.click(within(screen.getByRole("menu", { name: "Side panel tabs" })).getByRole("menuitem", { name: /^Pull requests/ }));
-      expect(away()).toEqual(["Suggested", "Changes2"]);
+      expect(away()).toEqual(["Suggested", "Changes2", "Files", "Plan"]);
+      // Back on a tab that shows beside it, it stays: only opening one that is away moves anything.
+      fireEvent.click(screen.getByRole("tab", { name: "Threads" }));
+      expect(away()).toEqual(["Suggested", "Changes2", "Files", "Plan"]);
       // One of the coordinator's own tabs that went away is in the menu too.
       fireEvent.click(screen.getByRole("button", { name: /^More tabs/ }));
       fireEvent.click(within(screen.getByRole("menu", { name: "Side panel tabs" })).getByRole("menuitem", { name: "Suggested" }));
@@ -96,6 +99,24 @@ describe("ReviewPanel's header", () => {
       widths.mockRestore();
       room.mockRestore();
     }
+  });
+});
+
+describe("ReviewPanel's tabs in a coordinator", () => {
+  it("are its own two, then the pinned ones, and a pinned tab stays when another is opened", () => {
+    localStorage.clear();
+    localStorage.setItem("review.tabs", JSON.stringify(["changes", "artifacts"]));
+    render(
+      <NodeActionsContext.Provider value={{} as NodeActions}>
+        <ReviewPanel {...base} selected={null} follow coordinator={{ lead: "lead", view: null, suggestions: [], onOpen: () => {}, onResolve: () => {} }} />
+      </NodeActionsContext.Provider>,
+    );
+    const row = () => screen.getAllByRole("tab").map((t) => t.textContent);
+    expect(row()).toEqual(["Threads", "Suggested", "Changes2", "Artifacts"]);
+    fireEvent.click(screen.getByRole("tab", { name: "Artifacts" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Changes/ }));
+    expect(row()).toEqual(["Threads", "Suggested", "Changes2", "Artifacts"]);
+    localStorage.clear();
   });
 });
 

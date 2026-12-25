@@ -159,6 +159,51 @@ public final class Pins {
     }
 }
 
+/// The chats whose highlights page has been opened on this phone: highlights stay on for each. The Mac is told
+/// (`Sync.highlighted`), so that Claude writes their cards.
+public final class HighlightChats {
+    static let key = "lantern.highlight-chats"
+    /// How many chats are remembered (the newest): the stored value stays small.
+    public static let kept = 60
+
+    private var slots: [String] {
+        didSet { if slots != oldValue { changed?() } }
+    }
+    private let store: any SecretStore
+    /// Called when a chat is added or forgotten.
+    var changed: (() -> Void)?
+
+    public var all: Set<String> { Set(slots) }
+
+    public init(store: any SecretStore = ExpoKeychain.app) {
+        self.store = store
+        slots = Array(((readJSON(store, Self.key) as? [Any]) ?? []).compactMap { $0 as? String }.suffix(Self.kept))
+    }
+
+    public func has(_ slot: String) -> Bool { slots.contains(slot) }
+
+    /// The chat's highlights page is being shown: call it as often as that happens.
+    public func open(_ slot: String) {
+        guard !has(slot) else { return }
+        slots = Array((slots + [slot]).suffix(Self.kept))
+        writeJSON(store, Self.key, slots)
+    }
+
+    /// The chats the Mac lists now: one that is gone is forgotten.
+    public func settle(_ listed: [String]) {
+        guard !listed.isEmpty else { return }
+        let keep = slots.filter { listed.contains($0) }
+        guard keep.count != slots.count else { return }
+        slots = keep
+        writeJSON(store, Self.key, slots)
+    }
+
+    public func forget() {
+        slots = []
+        try? store.delete(Self.key)
+    }
+}
+
 /// How Home lists the chats, chosen in Home's settings menu (no control on the page itself): the most recent first, or under
 /// their projects. Kept where the React Native app kept it.
 @Observable
