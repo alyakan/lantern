@@ -24,7 +24,8 @@ public func swipeAllows(_ dx: Double, track: Double) -> Bool {
 private let staysInChat = ["ExitPlanMode"]
 
 /// Whether a waiting prompt is asked where the message box is: a question, and a tool Claude wants to run whose whole input can be
-/// read in the dock. A plan, an approval asked for by name, and a change too long to read there stay in the chat as cards.
+/// read in the dock. An approval asked for by name is pinned over the box instead (`pinnedApproval`); a plan and a change too long
+/// to read there stay in the chat as cards.
 public func docksInPlaceOfBox(_ item: PromptItem) -> Bool {
     guard item.state == .open else { return false }
     if item.toolName == "AskUserQuestion" { return true }
@@ -33,6 +34,17 @@ public func docksInPlaceOfBox(_ item: PromptItem) -> Bool {
     guard promptView(item.toolName, item.input).kind == .allow else { return false }
     guard let preview = diffPreviewOf(item.toolName, item.input) else { return true }
     return fitsInline(preview)
+}
+
+/// The approval asked for by name that waits in chat `slot`: the newest. It is pinned over the message box until it is answered, so
+/// neither what comes after it nor the chat being loaded again can carry it away, and the box stays, since an approval can wait for
+/// hours. The Mac's list of what waits is believed when the chat has lost it: Home shows that list, and the chat must show the same.
+public func pinnedApproval(_ view: ChatView?, waiting: [Waiting], slot: String) -> PromptItem? {
+    if let open = view?.openPrompts.last(where: { approvalOf($0.toolName, $0.input) != nil }) { return open }
+    // One answered here stays on the list until the Mac has taken the answer.
+    let answered = Set((view?.items ?? []).compactMap { if case let .prompt(p) = $0, p.state == .allowed || p.state == .denied { p.id } else { nil } })
+    let listed = waiting.last { $0.slot == slot && approvalOf($0.toolName, $0.input) != nil && !answered.contains($0.requestId) }
+    return listed.map { PromptItem(id: $0.requestId, toolName: $0.toolName, input: $0.input, state: .open, by: nil) }
 }
 
 /// What a decision came to. `elsewhere`: it left the Mac's list without this screen's answer coming back (`ours`: this phone had
