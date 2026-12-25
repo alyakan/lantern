@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 mod commands;
 mod edits;
+mod git_ops;
 mod reads;
 mod shell;
 

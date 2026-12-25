@@ -112,7 +112,7 @@ const PROGRAMS: &[&str] = &["cd", "pwd", "echo", "which", "ls", "cat", "head", "
 fn program_ok(name: &str, args: &[&str], at: &At) -> Result<(), &'static str> {
     let pinned = |ok: bool| if ok { Ok(()) } else { Err("not one of the pinned forms: name the thread's folder by absolute path") };
     match name {
-        "git" => super::git_ok(args, at.folder, at.repo).then_some(()).ok_or("only read-only git, as `git -C <the thread's checkout>` with status, diff, log, show, blame, rev-parse or branch --list"),
+        "git" => super::git_ops::ok(args, at),
         "cargo" => pinned(super::cargo_ok(args, at.folder)),
         "npm" => pinned(super::npm_ok(args, at.folder)),
         "swift" => pinned(super::swift_ok(args, at.folder)),

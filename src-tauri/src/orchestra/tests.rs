@@ -4380,6 +4380,9 @@ mod approvals;
 
 mod approvals_edits;
 
+#[cfg(unix)]
+mod approvals_git;
+
 mod approvals_reads;
 
 mod pings;

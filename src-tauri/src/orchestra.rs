@@ -1948,7 +1948,9 @@ impl Orchestra {
         }
         // What it asks is checked here, in code: inside the thread's own folder, and only reading (see `scope`).
         let repo = self.host.main_folder(main).ok().and_then(|f| scope::common_dir(&f));
-        if let Err(why) = scope::allowed(&request.tool, &request.input, &folder, repo.as_deref()) {
+        let (tool, input) = (request.tool.clone(), request.input.clone());
+        let judged = tokio::task::spawn_blocking(move || scope::allowed(&tool, &input, &folder, repo.as_deref())).await.unwrap_or_else(|_| Err("it couldn't be checked".into()));
+        if let Err(why) = judged {
             return Err(format!("Thread {id} (\"{name}\") asks for something the user keeps to themselves: {why}. Leave it for them."));
         }
         if let Err(e) = self.host.allow_request(&id, &request.id).await {
