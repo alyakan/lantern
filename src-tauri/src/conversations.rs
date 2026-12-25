@@ -79,6 +79,16 @@ impl Conversation {
             self.ran_on.push(id.clone());
         }
     }
+    /// Every endpoint it is known to have run on: `ran_on`, and those its events name (it may be from before `ran_on` was kept).
+    pub fn endpoints_seen(&self) -> Vec<String> {
+        let mut ids = self.ran_on.clone();
+        for id in self.events.iter().filter(|e| e["kind"] == "provider_changed").filter_map(|e| e["key"].as_str()?.strip_prefix("gateway:")) {
+            if !ids.iter().any(|known| known == id) {
+                ids.push(id.into());
+            }
+        }
+        ids
+    }
     /// The user moved it to `provider`, on `endpoint` when that is one. That is their own choice: a thread there starts again
     /// without the endpoint's "chats may start threads here".
     pub fn moved_to(&mut self, provider: ProviderId, endpoint: Option<String>) {
@@ -87,6 +97,23 @@ impl Conversation {
         self.picked = endpoint.is_some();
         self.endpoint = endpoint;
         self.note_endpoint();
+    }
+    /// The session its agent goes on from when the chat is opened again. None when it was moved to another provider and hasn't
+    /// been written to there: an agent names its session only once it has a message to answer, so `native_id` is still the last
+    /// provider's, which this one can't open (and must not, when that one was an endpoint: see `ran_on`). It starts afresh from
+    /// its `handoff`, as the move started it. Told from what was saved, so a chat saved before this was asked is right too.
+    pub fn session_here(&self) -> Option<&str> {
+        let here = self.endpoint.as_ref().map_or_else(|| self.provider.name().to_string(), |id| format!("gateway:{id}"));
+        // What it ran on when its last session started, where that was saved.
+        let (mut on, mut last) = (None, None);
+        for e in &self.events {
+            match e["kind"].as_str() {
+                Some("provider_changed") => on = e["key"].as_str(),
+                Some("session_started") => last = on,
+                _ => {}
+            }
+        }
+        (!self.native_id.is_empty() && last.is_none_or(|on| on == here)).then_some(self.native_id.as_str())
     }
     pub fn edits(&self) -> (Vec<(String, Option<String>)>, usize) {
         let mut edits = Vec::new();
@@ -279,6 +306,11 @@ impl Store {
     /// The session the conversation in `slot` is on.
     pub fn native_id_in(&self, slot: &str) -> Option<String> {
         self.data.lock().unwrap().slots.get(slot).map(|c| c.native_id.clone()).filter(|id| !id.is_empty())
+    }
+    /// Whether the conversation in `slot` was moved to another provider and hasn't been written to there (see
+    /// `Conversation::session_here`): it has no session to go on from, and starts from its handoff.
+    pub fn just_moved(&self, slot: &str) -> bool {
+        self.data.lock().unwrap().slots.get(slot).is_some_and(|c| !c.native_id.is_empty() && c.session_here().is_none())
     }
     /// The sessions the conversation in `slot` was on before this one (see `Conversation::past_ids`).
     pub fn past_ids_in(&self, slot: &str) -> Vec<String> {
@@ -952,6 +984,79 @@ mod regression_tests {
         other.endpoint = Some("c".into());
         again.attach("w1", other);
         assert_eq!(again.ran_on_in("w1", Some("aaaa")), ["a", "b", "c"]);
+    }
+
+    /// Moved from Codex to an endpoint and never written to there, then opened again after a restart: Claude Code was asked to go
+    /// on from Codex's session ("No conversation found with session ID"), so the chat died each time it woke and, being stopped,
+    /// couldn't be moved off that endpoint either.
+    #[test]
+    fn a_chat_moved_and_not_written_to_since_has_no_session_to_go_on_from() {
+        use crate::endpoints::GatewayLaunch;
+        let dir = tempfile::tempdir().unwrap();
+        let on = |id: &str| crate::session::SessionConfig {
+            provider: ProviderId::Gateway,
+            endpoint: Some(GatewayLaunch { id: id.into(), url: "https://pc.test".into(), key: None, auto_mode: false, context_tokens: None, lean: false }),
+            ..crate::tests::thread_config()
+        };
+        let runs_on = |key: &str| {
+            let provider = if key == "codex" { ProviderId::Codex } else { ProviderId::Claude };
+            UiEvent::ProviderChanged { provider: provider.info(), key: key.into() }
+        };
+        let started = |id: &str| UiEvent::SessionStarted { session_id: id.into(), model: "m".into(), cwd: "/p".into(), permission_mode: "default".into(), claude_version: "1".into() };
+        let said = || UiEvent::UserText { text: "Ship it".into(), at: None, sent_by: None, images: 0, record: None };
+        let see = |store: &Store, events: Vec<UiEvent>| events.into_iter().for_each(|mut e| store.observe("s1", &mut e));
+        let moved = |store: &Store, provider, endpoint: Option<&str>| {
+            let mut c = store.get("aaaa").unwrap();
+            c.handoff = Some("what was said".into());
+            c.moved_to(provider, endpoint.map(String::from));
+            store.attach("s1", c);
+        };
+        // What was saved when Lantern closed, opened again.
+        let reopened = |store: &Store| {
+            store.flush();
+            let again = Store::load(Some(dir.path().into()));
+            again.attach("s1", again.get("aaaa").unwrap());
+            again
+        };
+
+        let store = Store::load(Some(dir.path().into()));
+        store.attach("s1", chat("aaaa"));
+        // One with nothing saved of what it ran on goes on from the id it has, as before.
+        assert_eq!(store.get("aaaa").unwrap().session_here(), Some("aaaa"));
+        see(&store, vec![runs_on("codex"), said(), started("codex-1")]);
+        assert_eq!(store.get("aaaa").unwrap().session_here(), Some("codex-1"));
+        assert!(!store.just_moved("s1"));
+
+        moved(&store, ProviderId::Gateway, Some("pc"));
+        store.configure("s1", &on("pc"));
+        assert!(store.just_moved("s1"), "before the new agent has said anything");
+        see(&store, vec![runs_on("gateway:pc")]);
+        let store = reopened(&store);
+        let c = store.get("aaaa").unwrap();
+        assert_eq!((c.session_here(), c.handoff.as_deref(), c.has_user_messages()), (None, Some("what was said"), true));
+        // As such a chat was saved by the wakes that failed: still nothing to go on from.
+        see(&store, vec![runs_on("gateway:pc"), UiEvent::SessionEnded { code: Some(1), stderr_tail: "No conversation found".into() }]);
+        let store = reopened(&store);
+        assert!(store.just_moved("s1"));
+
+        // Written to there: its own session from then on, also after another restart of the same agent.
+        see(&store, vec![runs_on("gateway:pc"), said(), started("pc-1"), runs_on("gateway:pc")]);
+        let store = reopened(&store);
+        assert_eq!(store.get("aaaa").unwrap().session_here(), Some("pc-1"));
+        assert!(!store.just_moved("s1") && !store.just_moved("no chat"));
+
+        // From one endpoint to another, or to Claude, all of them Claude Code: what was said on one isn't opened on the next.
+        moved(&store, ProviderId::Gateway, Some("other"));
+        assert!(store.just_moved("s1"));
+        moved(&store, ProviderId::Claude, None);
+        assert!(store.just_moved("s1"));
+        // Moved back before it said a word anywhere else: its last session there is still where it left off.
+        moved(&store, ProviderId::Gateway, Some("pc"));
+        assert_eq!(store.get("aaaa").unwrap().session_here(), Some("pc-1"));
+        // The endpoints its events name are known even to one saved before they were kept.
+        let old = Conversation { ran_on: vec!["pc".into(), "lab".into()], ..store.get("aaaa").unwrap() };
+        assert_eq!(old.endpoints_seen(), ["pc", "lab"]);
+        assert_eq!(Conversation { ran_on: vec![], ..old }.endpoints_seen(), ["pc"]);
     }
 
     #[test]
