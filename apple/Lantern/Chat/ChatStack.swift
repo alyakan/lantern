@@ -62,8 +62,15 @@ struct ChatStack: View {
                 guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
                 page = true
                 guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
-                pagePath = model.sync.state.chats.first { $0.lead == root }.map { [.chat($0.slot)] } ?? []
-                guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+                // `threads-five-other-tap`: a chat beside the coordinator, that chat's own Threads page, a thread there, and back to its chat.
+                let other = "d"
+                let walk: [() -> Void] = Fixture.at == "threads-five-other-tap"
+                    ? [{ pick(other) }, { pagePath.append(.threads(other)) }, { pagePath.append(.chat("o1")) }, { toParent(of: "o1") }]
+                    : [{ pick("w1") }]
+                for step in walk {
+                    step()
+                    guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+                }
                 pagePath = []
                 guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
                 page = false
@@ -90,14 +97,7 @@ struct ChatStack: View {
 
     private var threadsPage: some View {
         NavigationStack(path: $pagePath) {
-            ThreadsPage(slot: pageOf) { thread in
-                if UIDevice.current.userInterfaceIdiom == .pad {
-                    path = under(pageOf) + [thread]
-                    page = false
-                } else {
-                    pagePath = [.chat(thread)]
-                }
-            }
+            ThreadsPage(slot: pageOf, pick: pick)
             .navigationDestination(for: Stop.self) { stop in
                 switch stop {
                 case let .chat(slot):
@@ -115,6 +115,15 @@ struct ChatStack: View {
         .themed()
         .environment(model)
         .modifier(ZoomOutOfButton(id: ThreadsPage.source(pageOf), namespace: zoom, reduced: Motion.reduced(reduceMotion)))
+    }
+
+    private func pick(_ thread: String) {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            path = under(pageOf) + [thread]
+            page = false
+        } else {
+            pagePath = [.chat(thread)]
+        }
     }
 
     /// From a thread on the page to the chat that started it: the one under the page, or one further down on it.

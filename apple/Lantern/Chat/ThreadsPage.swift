@@ -655,7 +655,7 @@ struct ThreadMarkView: View {
 }
 
 /// The line from a row's mark down to what hangs under the row, round at its corner.
-private struct Branch: Shape {
+private nonisolated struct Branch: Shape {
     let x: CGFloat
     let top: CGFloat
     let end: CGFloat

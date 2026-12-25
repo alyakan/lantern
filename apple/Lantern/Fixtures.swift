@@ -733,6 +733,7 @@
                 m.sync.flush()
                 m.sync.pretend(chatView(), for: "b")
                 if Fixture.at == "thread" { m.sync.pretend(chatView(), for: "t1") }
+                if Fixture.at?.hasPrefix("threads-five") == true { for slot in ["w1", "d", "o1"] { m.sync.pretend(threadView(), for: slot) } }
                 if Fixture.at?.hasPrefix("thread-") == true {
                     m.sync.pretend(threadView(), for: "t2")
                     m.sync.pretend(threadView(), for: "t3")
@@ -797,6 +798,12 @@
                 ]
                 list[1].progress = RemoteThreadProgress(done: 2, step: "Recording the iPhone demo", total: 5)
                 list[3].progress = RemoteThreadProgress(done: 1, step: "Send a message while Claude is working", total: 4)
+                // `threads-five-other-tap`: the chat beside the coordinator has a thread of its own.
+                if Fixture.at == "threads-five-other-tap" {
+                    var own = thread("o1", "Check the draft", .working, ago: 2 * min, preview: "Reading the notes")
+                    own.lead = "d"
+                    list.append(own)
+                }
                 return list
             }()
             let threads = five ? fiveThreads : lining && Fixture.at != "line-none" ? lineThreads : coordinating ? [
