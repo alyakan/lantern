@@ -49,7 +49,7 @@ struct DockTests {
         #expect(!docksInPlaceOfBox(prompt("Write", .object(["file_path": .string("/x"), "content": .string(long)]))))
     }
 
-    @Test func aPlanAndAnApprovalByNameStayInTheChat() {
+    @Test func aPlanAndAnApprovalByNameLeaveTheBoxItsPlace() {
         #expect(!docksInPlaceOfBox(prompt("ExitPlanMode", .object(["plan": .string("Do it")]))))
         #expect(!docksInPlaceOfBox(prompt(approvalTool, .object(["title": .string("Merge it?"), "body": .string("PR")]))))
     }
@@ -79,6 +79,51 @@ struct DockTests {
             view.items = [.prompt(PromptItem(id: "r1", toolName: approvalTool, input: input, state: allowed ? .allowed : .denied, by: nil))]
             #expect(pinnedApproval(view, waiting: listed, slot: "a") == nil)
         }
+    }
+
+    /// What happened on a phone on 2026-12-25: an approval was asked beside another step, a message was sent from the phone while it
+    /// waited, and the chat was followed again and loaded again. It must be there after every one of these.
+    @Test func anApprovalIsThereAfterEverythingThatCanHappenWhileItWaits() {
+        let input = JSONValue.object(["action": .string("Install it")])
+        let asked = RemoteEvent.permissionRequested(.init(input: input, requestId: "r1", toolName: approvalTool))
+        let listed = [Waiting(at: 5, input: input, requestId: "r1", slot: "a", toolName: approvalTool)]
+        let mine = RemoteEvent.userText(.init(at: 9, sentBy: "phone:c1", text: "install it"))
+        let steps: [RemoteEvent] = [
+            .userText(.init(at: 1, sentBy: "desktop", text: "carry on")),
+            .toolStarted(.init(name: "Bash", summary: "gh run list", toolUseId: "t1")),
+            .toolStarted(.init(name: "mcp__lantern__request_approval", summary: "Install it", toolUseId: "t2")),
+        ]
+        func event(_ seq: Int, _ e: RemoteEvent) -> SyncAction { .pushed(.event(.init(event: e, seq: seq, slot: "a"))) }
+        func reset(_ seq: Int, _ events: [RemoteEvent], page: Int = 0, done: Bool = true) -> SyncAction {
+            .pushed(.reset(.init(done: done, events: events, hidden: 0, page: page, seq: seq, slot: "a")))
+        }
+        var s = [reset(3, steps), event(4, asked)].reduce(SyncState()) { reduce($0, $1) }
+        let after: [(String, SyncAction)] = [
+            ("the step beside it ended", event(5, .toolFinished(.init(isError: false, toolUseId: "t1")))),
+            ("the Mac listed it", .waiting(listed, observed: ["a": ["r1"]])),
+            ("a message is on its way", .sending(slot: "a", clientId: "c1", text: "install it", at: 9, thumbs: [], opening: false)),
+            ("the Mac took the message", event(6, mine)),
+            ("the send was answered", .sent(slot: "a", clientId: "c1", since: 9)),
+            ("the chat was loaded again without it, first page", reset(6, steps, done: false)),
+            ("and its last page", reset(6, [mine], page: 1)),
+            ("a claude started, which withdraws what was open", event(7, .sessionStarted(.init(sessionId: "s")))),
+            ("the Mac listed it once more", .waiting(listed, observed: ["a": ["r1"]])),
+            ("the chat was let go of", .forget(slot: "a")),
+        ]
+        for (what, action) in after {
+            s = reduce(s, action)
+            // A withdrawal takes it off this phone's list too, until the Mac lists it again.
+            if what.hasPrefix("a claude started") { continue }
+            #expect(pinnedApproval(s.views["a"], waiting: s.waiting, slot: "a")?.id == "r1", Comment(rawValue: what))
+        }
+    }
+
+    @Test func aPromptWithdrawnHereButStillOnTheMacsListIsPinned() {
+        let input = JSONValue.object(["action": .string("Push")])
+        var view = ChatView()
+        view.items = [.prompt(PromptItem(id: "r1", toolName: approvalTool, input: input, state: .withdrawn, by: nil))]
+        let listed = [Waiting(at: 1, input: input, requestId: "r1", slot: "a", toolName: approvalTool)]
+        #expect(pinnedApproval(view, waiting: listed, slot: "a")?.state == .open)
     }
 
     @Test func anAnsweredPromptDoesntDock() {

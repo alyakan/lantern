@@ -1145,7 +1145,7 @@
         }
         // `-at thread-ask`: nothing of its own open, so its thread's question docks where the box is.
         // `-at paused`: nothing open either, so the paused bar shows over the box.
-        if Fixture.at == "thread-ask" || Fixture.at == "paused" || Fixture.at?.hasPrefix("line-") == true || Fixture.at?.hasPrefix("threads-five") == true || Fixture.at?.hasPrefix("motion") == true {
+        if Fixture.requested != .approval, Fixture.at == "thread-ask" || Fixture.at == "paused" || Fixture.at?.hasPrefix("line-") == true || Fixture.at?.hasPrefix("threads-five") == true || Fixture.at?.hasPrefix("motion") == true {
             v.items.removeLast()
         }
         // `-at plan` (or `plan-open`): no question open, and the plan card over the message box.

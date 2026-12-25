@@ -353,10 +353,9 @@ struct ChatScreen: View {
         let working = chat?.status == .working
         let docked = dockedPrompt(in: view)
         let pinned = pinnedAsk(in: view)
-        let free = docked == nil && pinned == nil
         // A thread's question docks only once Answer was pressed on its card; until then the card says who asks and what. A Mac that
         // sends no cards docks it at once, as it always did.
-        let threadAsk: ThreadQuestion? = free
+        let threadAsk: ThreadQuestion? = docked == nil
             ? allowed?.thread ?? (threadPillsShown
                 ? answering.flatMap { threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot, only: $0) }.flatMap { $0.prompt.id == answeringId ? $0 : nil }
                 : threadQuestionOf(model.sync.state.chats, waiting: model.sync.state.waiting, lead: slot))
@@ -367,7 +366,7 @@ struct ChatScreen: View {
         let others = otherChatsOf(sync.chats, coordinator: slot, now: now, workingSince: sync.workingSince)
         let threadsButton = threadsButtonOf(threads: threadsOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince), others: others)
         // What needs you, as cards over the box (none while a prompt is open there, or a question is being answered).
-        let asks = free && threadAsk == nil && threadPillsShown ? threadAsksOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting) : []
+        let asks = docked == nil && threadAsk == nil && threadPillsShown ? threadAsksOf(sync.chats, lead: slot, now: now, workingSince: sync.workingSince, waiting: sync.waiting) : []
         VStack(alignment: .leading, spacing: 0) {
             // What a coordinator suggests stays over whatever holds the box; its threads' button sits beside it.
             SuggestedCard(slot: slot)
@@ -378,14 +377,14 @@ struct ChatScreen: View {
                 .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.97, anchor: .bottom)), removal: .move(edge: .bottom).combined(with: .opacity)))
             }
             // The checklist: one quiet line across the full width, over the box and the threads button alike.
-            if free, threadAsk == nil, chat?.status != .asleep {
+            if docked == nil, threadAsk == nil, chat?.status != .asleep {
                 PlanCard(todos: view?.todos ?? [])
                     .transition(.slides(from: .bottom))
                     .animation(ThreadsMotion.plan(reduced: reduceMotion), value: planOf(view?.todos ?? []).shows)
             }
             // An approval waits over the box, which stays: it can be written in while the approval waits.
             if let pinned {
-                pinnedCard(pinned, view: view)
+                pinnedCard(pinned, view: view, folded: threadAsk != nil)
                     .id(pinned.id)
                     .transition(.slides(from: .bottom))
             }
@@ -461,13 +460,14 @@ struct ChatScreen: View {
         }
     }
 
-    private func pinnedCard(_ item: PromptItem, view: ChatView?) -> some View {
+    /// `folded`: one of its threads' questions is being answered in the box's place, so the approval keeps to one line meanwhile.
+    private func pinnedCard(_ item: PromptItem, view: ChatView?, folded: Bool) -> some View {
         // The box is under it, so it leaves the box's height free as well.
         DecisionDock(item: item, limit: dockLimit.map { max(120, $0 - 64) }, answer: { allow, answers, message in
             await answerKeeping(AllowedDock(prompt: item, thread: nil, known: Set(view?.openPrompts.map(\.id) ?? [])), allow: allow, answers: answers, message: message)
         }, details: {
             decide = DecideRequest(slot: slot, requestId: item.id)
-        })
+        }, folded: folded)
     }
 
     /// The tallest a docked card may be: the chat's own area less a strip of it, and never more than the area (see `dockLimit`): past

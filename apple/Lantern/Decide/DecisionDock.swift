@@ -19,7 +19,10 @@ struct DecisionDock: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var small = false
+    /// Kept to its one line, with no way to open it: another ask is being answered under it.
+    var folded = false
+    @State private var madeSmall = false
+    private var small: Bool { madeSmall || folded }
     @State private var replying = false
     @State private var note = ""
     @State private var sent: Bool?
@@ -102,7 +105,7 @@ struct DecisionDock: View {
                 HStack(spacing: 14) {
                     Spacer(minLength: 4)
                     actionButton
-                    collapseButton
+                    if !folded { collapseButton }
                 }
                 texts(view)
             }
@@ -111,7 +114,7 @@ struct DecisionDock: View {
                 texts(view)
                 Spacer(minLength: 4)
                 actionButton
-                collapseButton
+                if !folded { collapseButton }
             }
         }
     }
@@ -212,7 +215,7 @@ struct DecisionDock: View {
     /// The button that makes the decision small, and back.
     private var collapseButton: some View {
         roundButton(small ? "chevron.up" : "chevron.down", small ? "Show the decision again" : "Make the decision small") {
-            small.toggle()
+            madeSmall.toggle()
         }
     }
 
