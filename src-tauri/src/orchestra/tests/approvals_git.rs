@@ -1,4 +1,4 @@
-//! The git a coordinator may allow that writes: staging, committing, a new branch and unstaging, in the thread's own linked
+//! The git a coordinator may allow that writes: staging, committing and unstaging, in the thread's own linked
 //! worktree, and only where nothing but git itself would run.
 
 use super::super::scope;

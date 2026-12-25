@@ -58,6 +58,10 @@ fn a_screenshot_is_not_written_through_a_link_onto_another_file() {
 fn only_an_app_built_from_the_worktree_is_launched_or_stopped() {
     let d = app();
     d.allows(&["xcrun simctl launch booted com.example.app", "xcrun simctl terminate booted com.example.app"]);
+    // A build leaves its Info.plist in the binary form.
+    let binary = std::process::Command::new("/usr/bin/plutil").args(["-convert", "binary1"]).arg(d.path().join("build/App.app/Info.plist")).status();
+    assert!(binary.unwrap().success() && std::fs::read(d.path().join("build/App.app/Info.plist")).unwrap().starts_with(b"bplist"));
+    d.allows(&["xcrun simctl launch booted com.example.app"]);
     let others = ["xcrun simctl launch booted com.example.other", "xcrun simctl terminate booted com.example.other", "xcrun simctl launch booted com.google.Maps"];
     d.refuses(&others);
     // A name written down with no program built beside it, or with words for a program, is not an app that was built.
