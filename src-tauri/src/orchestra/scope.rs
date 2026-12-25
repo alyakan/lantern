@@ -10,10 +10,9 @@
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
+mod commands;
+mod reads;
 mod shell;
-
-/// Shell commands that read files and print them, and take paths.
-const SHELL_READ: &[&str] = &["ls", "cat", "head", "tail", "wc"];
 
 /// Whether a file system entry is something a reader can't get stuck on or be fooled by: a directory, or a regular file with one
 /// name. A FIFO blocks a reader for ever; a second name (a hard link) can lead to a file outside the folder, which canonicalising
@@ -63,6 +62,11 @@ const WALK_LIMIT: usize = 20_000;
 /// then read what is outside), a file with a second name or a FIFO (see `plain_entry`). Links are not followed, only checked; too
 /// large a tree to check counts as not checked.
 fn no_link_out(folder: &Path, dir: &str) -> bool {
+    tree_ok(folder, dir, true)
+}
+
+/// `no_link_out`, or with `links` false a tree that holds no link at all.
+fn tree_ok(folder: &Path, dir: &str, links: bool) -> bool {
     let Ok(root) = std::fs::canonicalize(folder) else { return false };
     let mut pending = vec![PathBuf::from(dir)];
     let mut seen = 0usize;
@@ -76,8 +80,9 @@ fn no_link_out(folder: &Path, dir: &str) -> bool {
                 return false;
             }
             if meta.is_symlink() {
+                // Where it lands is inside, and is itself something a reader may open (not a file with a second name).
                 match std::fs::canonicalize(entry.path()) {
-                    Ok(real) if real.starts_with(&root) => {}
+                    Ok(real) if links && real.starts_with(&root) && std::fs::metadata(&real).is_ok_and(|m| plain_entry(&m)) => {}
                     _ => return false,
                 }
             } else if !plain_entry(&meta) {
@@ -106,19 +111,6 @@ pub(super) fn glob_ok(folder: &Path, base: &str, pattern: &str) -> bool {
 /// A search (Grep, Glob) from the absolute directory `path`: inside the folder and holding no link that leads out of it.
 fn search_ok(folder: &Path, path: Option<&str>) -> bool {
     path.is_some_and(|p| within(folder, p) && no_link_out(folder, p))
-}
-
-/// The options of each read-only command that only change what it prints: none that follows a link (`ls -L`, `-H`), recurses
-/// (`ls -R`) or follows a file (`tail -f`).
-fn shell_flag(program: &str, arg: &str) -> bool {
-    let letters = match program {
-        "ls" => "alhdtSrA1",
-        "cat" => "nbs",
-        "head" | "tail" => "ncq",
-        "wc" => "lwcm",
-        _ => "",
-    };
-    arg.len() > 1 && arg.starts_with('-') && arg[1..].chars().all(|c| letters.contains(c))
 }
 
 /// A word of a test name filter: letters, digits, underscore and colon (`orchestra::tests::a_name`).
@@ -314,55 +306,6 @@ fn swift_ok(args: &[&str], folder: &Path) -> bool {
     }
 }
 
-/// A command line a coordinator may allow: every command of it (see `shell::parse`) is one that may be allowed by itself.
-fn command_ok(command: &str, folder: &Path, common: Option<&Path>) -> bool {
-    shell::parse(command).is_ok_and(|commands| commands.iter().all(|c| one_ok(&c.words, folder, common)))
-}
-
-/// One command: the program first, written plainly (no variable set before it), and one of the commands below, on paths inside
-/// the folder.
-fn one_ok(words: &[shell::Word], folder: &Path, common: Option<&Path>) -> bool {
-    let Some((program, rest)) = words.split_first() else { return false };
-    let program = match program.bare {
-        true => program.text.as_str(),
-        false => return false,
-    };
-    if program != "git" && rest.iter().any(|w| w.tilde) {
-        return false;
-    }
-    let args: Vec<&str> = rest.iter().map(|w| w.text.as_str()).collect();
-    let args = args.as_slice();
-    match program {
-        "pwd" => args.is_empty(),
-        "git" => git_ok(args, folder, common),
-        "cargo" => cargo_ok(args, folder),
-        "npm" => npm_ok(args, folder),
-        "swift" => swift_ok(args, folder),
-        p if SHELL_READ.contains(&p) => {
-            let (mut files, mut after_count) = (0, false);
-            for arg in args {
-                if arg.starts_with('-') {
-                    // A count follows `-n` and `-c` (`head -n 5`).
-                    after_count = p != "ls" && matches!(*arg, "-n" | "-c");
-                    if !shell_flag(p, arg) {
-                        return false;
-                    }
-                } else if after_count && arg.chars().all(|c| c.is_ascii_digit()) {
-                    after_count = false;
-                } else if within(folder, arg) {
-                    (files, after_count) = (files + 1, false);
-                } else {
-                    return false;
-                }
-            }
-            // `ls` with no path lists the shell's current directory, and `cat`, `head`, `tail` and `wc` with no file read what is
-            // typed at them: not the folder, as far as anyone can tell from the words.
-            files > 0
-        }
-        _ => false,
-    }
-}
-
 /// The git common directory of the repository the folder `start` (or a folder above it) belongs to, as a real path: where its
 /// worktrees' git directories live. Read from the files, never by running git, which would run what the repository's config names.
 /// Taken from the coordinator's own folder, which is the user's, to say which repository a thread's worktree must belong to.
@@ -385,8 +328,11 @@ pub(super) fn common_dir(start: &Path) -> Option<PathBuf> {
 /// when it isn't (a sentence for the coordinator).
 pub(super) fn allowed(tool: &str, input: &Value, folder: &Path, repo: Option<&Path>) -> Result<(), String> {
     let text = |k: &str| input[k].as_str();
+    if tool == "Bash" {
+        let Some(command) = text("command") else { return Err("there is no command".into()) };
+        return commands::line_ok(command, folder, repo);
+    }
     let ok = match tool {
-        "Bash" => text("command").is_some_and(|c| command_ok(c, folder, repo)),
         "Read" => text("file_path").is_some_and(|p| within(folder, p)),
         "LS" => text("path").is_some_and(|p| within(folder, p)),
         "Grep" => search_ok(folder, text("path")) && text("glob").is_none_or(|g| glob_ok(folder, text("path").unwrap_or_default(), g)),

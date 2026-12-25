@@ -4006,7 +4006,7 @@ fn a_coordinator_allows_only_plain_reads_inside_the_threads_own_folder() {
         "git commit -m x", "git push", "git checkout main", "git reset --hard", "git branch x", "git config core.pager sh", "git clone x",
         "git -c core.pager=sh status", "git -C ../elsewhere status", "git diff --output=out.txt", "git diff --ext-diff", "git log --textconv", "git diff --no-index a b",
         "git status; ls", "git status && ls", "git status | sh", "ls > x", "cat < x", "cat $HOME/x", "cat `id`", "ls $(id)", "cat *", "cat x?", "ls \"src\"", "ls 'src'", "cat a\nrm b",
-        "cat ../x", "cat /etc/passwd", "cat ~/x", "cat ~root/x", "ls ..", "ls /", "ls link", "cat", "head", "tail -f src/x", "tail -F src/x", "rm -rf x", "curl x", "env", "echo hi", "find . -delete", "sed -i x src/a", "tee x", "xargs ls", "git", "", " git status", "git  status",
+        "cat ../x", "cat /etc/passwd", "cat ~/x", "cat ~root/x", "ls ..", "ls /", "ls link", "cat", "head", "tail -f src/x", "tail -F src/x", "rm -rf x", "curl x", "env", "find . -delete", "sed -i x src/a", "tee x", "xargs ls", "git", "", " git status", "git  status",
     ] {
         assert!(!ok("Bash", json!({"command": command})), "{command:?}");
     }
@@ -4358,16 +4358,24 @@ async fn the_coordinator_is_told_why_when_what_a_thread_asks_leaves_its_folder_o
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
-    for (n, tool, input) in [("a test run on no folder", "Bash", json!({"command": "npm test"})), ("git on no folder", "Bash", json!({"command": "git status"})), ("an install", "Bash", json!({"command": "npm ci"})), ("a file outside", "Read", json!({"file_path": "/etc/passwd"})), ("a pipe", "Bash", json!({"command": "ls | sh"}))] {
+    for (n, tool, input, why) in [
+        ("a test run on no folder", "Bash", json!({"command": "npm test"}), "`npm`: not one of the pinned forms"),
+        ("git on no folder", "Bash", json!({"command": "git status"}), "git -C"),
+        ("an install", "Bash", json!({"command": "npm ci"}), "`npm`: not one of the pinned forms"),
+        ("a file outside", "Read", json!({"file_path": "/etc/passwd"}), "thread's own folder"),
+        ("a pipe", "Bash", json!({"command": "ls | sh"}), "cd <absolute folder"),
+    ] {
         o.observe("w1", &asks("p1", tool, input));
         let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
-        assert!(refused.contains("keeps to themselves") && refused.contains("install") && refused.contains("git -C") && refused.contains("--manifest-path"), "{n}: {refused}");
+        assert!(refused.contains("keeps to themselves") && refused.contains(why), "{n}: {refused}");
     }
     assert!(host.allowed.lock().unwrap().is_empty());
     assert!(told_in_chat(&host, "w1").is_empty());
 }
 
 mod approvals;
+
+mod approvals_reads;
 
 mod pings;
 
