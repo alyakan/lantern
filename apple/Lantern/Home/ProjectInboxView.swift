@@ -64,14 +64,14 @@ struct ProjectInboxView: View {
                 }
                 .id(hero.requestId)
                 .onAppear { hold.drop(unless: hero.requestId) }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .transition(.grows(from: 0.97))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
                 .selectionDisabled()
             } else if !mine.isEmpty {
                 CalmCard(calm: calmOf(mine, in: project, elsewhere: elsewhere), now: now) { slot in open = slot }
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .transition(.grows(from: 0.97))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
@@ -79,7 +79,7 @@ struct ProjectInboxView: View {
             }
             if offerCoordinator {
                 StartCoordinatorRow(busy: startingCoordinator) { confirmingCoordinator = true }
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .transition(.grows(from: 0.97))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
@@ -87,7 +87,7 @@ struct ProjectInboxView: View {
             }
             if mayShip, !project.isEmpty {
                 ShipRow(name: project) { ShipCenter.shared.open(project: project, model: model) }
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .transition(.grows(from: 0.97))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
@@ -104,9 +104,9 @@ struct ProjectInboxView: View {
             }
         }
         .listStyle(.plain)
-        // The project's name large above its chats, as a mail app names a mailbox.
+        // In the bar: a large title kept its room but never drew here, so the page opened on a blank strip.
         .navigationTitle(project.isEmpty ? "No project" : project)
-        .toolbarTitleDisplayMode(.large)
+        .toolbarTitleDisplayMode(.inline)
         .scrollContentBackground(.hidden)
         .background(theme.ground)
         .overlay {
@@ -115,9 +115,9 @@ struct ProjectInboxView: View {
                                        description: Text("Chats in \(project.isEmpty ? "no project" : project) show up here."))
             }
         }
-        .animation(.smooth(duration: 0.3), value: mine.map(\.slot))
-        .animation(.smooth(duration: 0.3), value: starts.map(\.id))
-        .animation(.smooth(duration: 0.35), value: hero?.requestId)
+        .animation(.calm(.smooth(duration: 0.3)), value: mine.map(\.slot))
+        .animation(.calm(.smooth(duration: 0.3)), value: starts.map(\.id))
+        .animation(.calm(.smooth(duration: 0.35)), value: hero?.requestId)
     }
 
     private func actions(_ content: some View, _ row: Row) -> some View {

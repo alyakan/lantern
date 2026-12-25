@@ -47,6 +47,34 @@ enum Motion {
     static let rise: CGFloat = 36
 }
 
+// MARK: Reduce Motion, for every screen
+
+// What moves asks here, so no screen has to remember the setting: with Reduce Motion on, a change takes a short fade's time, and
+// what would slide or grow in fades where it stands.
+
+@MainActor extension Motion {
+    static var isReduced: Bool { reduced(UIAccessibility.isReduceMotionEnabled) }
+}
+
+@MainActor extension Animation {
+    /// `animation`, or a short fade under Reduce Motion.
+    static func calm(_ animation: Animation) -> Animation {
+        Motion.isReduced ? .easeInOut(duration: 0.2) : animation
+    }
+}
+
+@MainActor extension AnyTransition {
+    /// Slides in from `edge` as it fades, and out the same way; only fades under Reduce Motion.
+    static func slides(from edge: Edge) -> AnyTransition {
+        Motion.isReduced ? .opacity : .move(edge: edge).combined(with: .opacity)
+    }
+
+    /// Grows in from `scale` as it fades; only fades under Reduce Motion.
+    static func grows(from scale: CGFloat, anchor: UnitPoint = .center) -> AnyTransition {
+        Motion.isReduced ? .opacity : .scale(scale: scale, anchor: anchor).combined(with: .opacity)
+    }
+}
+
 // MARK: How a row comes in
 
 /// Offset, scale and opacity in one: the shape of an arrival, for a transition to take from and to.

@@ -80,14 +80,14 @@ struct SwipeToAllow: View {
                 if swipeAllows(Double(g.translation.width), track: Double(room)) {
                     allow()
                 } else {
-                    withAnimation(.spring(duration: 0.35, bounce: 0.3)) { dx = 0 }
+                    withAnimation(Motion.arrival(reduce: Motion.isReduced)) { dx = 0 }
                 }
             }
     }
 
     private func allow() {
         guard !allowed else { return }
-        withAnimation(.smooth(duration: 0.25)) { allowed = true }
+        withAnimation(.calm(.smooth(duration: 0.25))) { allowed = true }
         onAllow()
     }
 }

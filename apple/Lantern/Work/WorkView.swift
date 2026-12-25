@@ -42,6 +42,8 @@ final class WorkSteps {
 struct WorkView: View {
     /// Opens a chat (an item's details offer the one on its branch).
     var openChat: (String) -> Void = { _ in }
+    /// On an iPad: the page beside the list, which shows what is picked here.
+    var beside: WorkBeside?
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @State private var only: String?
@@ -54,37 +56,50 @@ struct WorkView: View {
         @State private var detail: WorkDetailKey?
         @State private var openStacks: Set<String> = []
     #endif
-    @State private var steps = WorkSteps()
+    @State private var ownSteps = WorkSteps()
+    private var steps: WorkSteps { beside?.steps ?? ownSteps }
     @State private var refreshing = false
 
     var body: some View {
-        NavigationStack {
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                page(now: Int(context.date.timeIntervalSince1970 * 1000))
+        if beside != nil {
+            framed.navigationBarTitleDisplayMode(.inline)
+        } else {
+            NavigationStack {
+                framed.navigationTitle("Work").toolbarTitleDisplayMode(.inlineLarge)
             }
-            .navigationTitle("Work")
-            .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { Task { await refresh() } } label: {
-                        if refreshing { ProgressView() } else { Image(systemName: "arrow.clockwise") }
-                    }
-                    .accessibilityLabel("Refresh")
-                    .disabled(refreshing)
+            .sheet(item: $detail) { key in
+                WorkDetailsSheet(key: key.id, steps: steps) { slot in
+                    detail = nil
+                    openChat(slot)
                 }
+                .themed()
+                .environment(model)
+                .halfOrFullSheet()
             }
-            .tint(theme.ink)
-            .background(theme.ground)
         }
-        .sheet(item: $detail) { key in
-            WorkDetailsSheet(key: key.id, steps: steps) { slot in
-                detail = nil
-                openChat(slot)
+    }
+
+    /// The page with its Refresh, in whatever bar it stands under.
+    private var framed: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            page(now: Int(context.date.timeIntervalSince1970 * 1000))
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { Task { await refresh() } } label: {
+                    if refreshing { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+                }
+                .accessibilityLabel("Refresh")
+                .disabled(refreshing)
             }
-            .themed()
-            .environment(model)
-            .halfOrFullSheet()
         }
+        .tint(theme.ink)
+        .background(theme.ground)
+    }
+
+    /// Opens a piece's details: beside the list on an iPad, else over it.
+    private func show(_ key: String) {
+        if let beside { beside.picked.wrappedValue = key } else { detail = WorkDetailKey(id: key) }
     }
 
     /// Asks the Mac to look at git, GitHub and Linear again; what it finds comes in as Work changes.
@@ -142,9 +157,10 @@ struct WorkView: View {
             .background(theme.ground)
             .refreshable { await refresh() }
             .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
-            .animation(.smooth(duration: 0.3), value: board)
-            .animation(.smooth(duration: 0.3), value: showShipped)
-            .animation(.smooth(duration: 0.3), value: openStacks)
+            .environment(\.workPicked, beside.flatMap { workShown(workBoard(work, only: nil), picked: $0.picked.wrappedValue) })
+            .animation(.calm(.smooth(duration: 0.3)), value: board)
+            .animation(.calm(.smooth(duration: 0.3)), value: showShipped)
+            .animation(.calm(.smooth(duration: 0.3)), value: openStacks)
             .sensoryFeedback(.selection, trigger: only)
         } else if case let .offline(reason, _) = model.state {
             OfflineView(reason: reason)
@@ -233,7 +249,7 @@ struct WorkView: View {
             if showShipped {
                 WorkCard {
                     ForEach(board.done, id: \.key) { i in
-                        WorkRow(item: i, only: board.only, issues: issues, now: now, withStep: false, steps: steps, open: { detail = WorkDetailKey(id: $0) })
+                        WorkRow(item: i, only: board.only, issues: issues, now: now, withStep: false, steps: steps, open: show)
                     }
                 }
                 .transition(.opacity)
@@ -253,9 +269,9 @@ struct WorkView: View {
                         .font(.lantern(.callout))
                         .foregroundStyle(theme.ink2)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(r.items.count) merged in \(r.repo), waiting for a release: \(r.items.map(\.title).joined(separator: ", "))")
-                Spacer(minLength: 0)
                 if let release = r.release { StepButton(item: release, steps: steps) }
             }
             if let release = r.release { OutcomeLine(item: release, steps: steps) }
@@ -270,13 +286,13 @@ struct WorkView: View {
         ForEach(list) { entry in
             switch entry {
             case let .item(i):
-                WorkRow(item: i, only: board.only, issues: issues, now: now, withStep: withStep(i), steps: steps, open: { detail = WorkDetailKey(id: $0) })
+                WorkRow(item: i, only: board.only, issues: issues, now: now, withStep: withStep(i), steps: steps, open: show)
             case let .stack(key, items):
                 let lead = stackLead(items)
-                WorkRow(item: lead, only: board.only, issues: issues, now: now, withStep: withStep(lead), steps: steps, open: { detail = WorkDetailKey(id: $0) }) {
+                WorkRow(item: lead, only: board.only, issues: issues, now: now, withStep: withStep(lead), steps: steps, open: show) {
                     StackLines(items: items, lead: lead, open: Binding(get: { openStacks.contains(key) }, set: { on in
                         if on { openStacks.insert(key) } else { openStacks.remove(key) }
-                    }), openItem: { detail = WorkDetailKey(id: $0) })
+                    }), openItem: show)
                 }
             }
         }
@@ -301,7 +317,8 @@ struct WorkCard<Content: View>: View {
                     rows[i]
                 }
             }
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }
 }
@@ -318,6 +335,7 @@ struct WorkRow<Under: View>: View {
     let open: (String) -> Void
     @ViewBuilder var under: Under
     @Environment(\.theme) private var theme
+    @Environment(\.workPicked) private var picked
 
     var body: some View {
         let attn = workBucket(item) == .attn
@@ -336,7 +354,7 @@ struct WorkRow<Under: View>: View {
                                 Text(item.title)
                                     .font(.lantern(.body).weight(.semibold))
                                     .foregroundStyle(theme.ink)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
                                 (Text(item.word).foregroundStyle(attn ? theme.words(item) : theme.ink2).fontWeight(attn ? .semibold : .regular)
                                     + Text(said.isEmpty ? "" : " · \(said)").foregroundStyle(theme.ink2))
                                     .font(.lantern(.callout))
@@ -350,10 +368,12 @@ struct WorkRow<Under: View>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .rowHover()
                     .accessibilityLabel("\(item.number.map { "#\($0) " } ?? "")\(item.title), \(item.word)\(said.isEmpty ? "" : ", \(said)")")
                     .accessibilityHint("Opens its details")
                 }
-                if withStep { StepButton(item: item, steps: steps) }
+                // The piece shown beside the list has its step there: one button for it on the screen.
+                if withStep, picked != item.key { StepButton(item: item, steps: steps) }
             }
             // A stack's pill and lines take the row's whole width, under its button.
             under
@@ -361,6 +381,8 @@ struct WorkRow<Under: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        .background(picked == item.key ? theme.raised : .clear)
+        .accessibilityAddTraits(picked == item.key ? .isSelected : [])
     }
 }
 

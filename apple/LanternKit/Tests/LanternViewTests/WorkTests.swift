@@ -139,6 +139,21 @@ struct WorkBoardTests {
         RemoteWork(blind: [], issues: issues, items: items, looked: looked)
     }
 
+    @Test func thePageBesideTheListShowsWhatIsPickedElseTheFirstThatIsYourMove() {
+        let all = [item("moving", tone: "wait"), item("mine", tone: "you"), item("done", stage: "release", tone: "done")]
+        let board = workBoard(work(all), only: nil)
+        #expect(workShown(board, picked: nil) == "mine")
+        #expect(workShown(board, picked: "moving") == "moving")
+        #expect(workShown(board, picked: "done") == "done")
+        // Gone from the list: back to the first.
+        #expect(workShown(board, picked: "merged-away") == "mine")
+        #expect(workShown(workBoard(work([]), only: nil), picked: "x") == nil)
+        // A stack is led by the one that needs you, and any of it can be picked.
+        let stack = workBoard(work([item("a", tone: "wait", stack: .init(id: 7, of: 2, pos: 1)), item("b", stack: .init(id: 7, of: 2, pos: 2))]), only: nil)
+        #expect(workShown(stack, picked: nil) == "b")
+        #expect(workShown(stack, picked: "a") == "a")
+    }
+
     @Test func splitsWhatIsOpenIntoYourMoveAndWaitingAndShippedIntoReadyAndDone() {
         let board = workBoard(work([item("bad"), item("wait", tone: "wait"), item("todo", tone: "todo"), item("ready", tone: "ready"),
                                     item("done", tone: "done", fold: "done")]), only: nil)

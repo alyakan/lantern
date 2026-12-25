@@ -231,14 +231,14 @@ struct DeckScreen: View {
     /// The sheet (iPhone): a card at a time in a pager, the buttons in a bar under it.
     private func sheetBody(_ row: DeckRow, deck: Deck, marks: Marks, canMark: Bool) -> some View {
         VStack(spacing: 12) {
-            DeckSegments(deck: deck, marks: marks, at: at) { i in withAnimation(.smooth) { at = i } }
+            DeckSegments(deck: deck, marks: marks, at: at) { i in withAnimation(.calm(.smooth(duration: 0.3))) { at = i } }
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
             TabView(selection: $at) {
                 ForEach(Array(deck.cards.enumerated()), id: \.element.key) { i, card in
                     ScrollView {
                         CardFace(deck: deck, card: card, mark: marks[card.key], canMark: canMark, back: flipped == card.key, asks: row.state.asks[card.key] ?? [],
-                                 flip: { withAnimation(.smooth(duration: 0.3)) { flipped = flipped == card.key ? nil : card.key } },
+                                 flip: { withAnimation(.calm(.smooth(duration: 0.3))) { flipped = flipped == card.key ? nil : card.key } },
                                  pick: { letter in mark(row, card, .pick(letter), advance: false) },
                                  ask: canMark ? { q in send(askText(card, q)) } : nil)
                             .padding(.horizontal, 20)
@@ -250,7 +250,7 @@ struct DeckScreen: View {
                     Recap(deck: deck, marks: marks, sent: row.state.sent != nil, canMark: canMark, draft: drafts.draft(id, carried: row.state.carried),
                           pace: { p in drafts.set(id, carried: row.state.carried) { $0.pace = p } },
                           note: { n in drafts.set(id, carried: row.state.carried) { $0.note = n } },
-                          go: { i in withAnimation(.smooth) { at = i } })
+                          go: { i in withAnimation(.calm(.smooth(duration: 0.3))) { at = i } })
                         .padding(.horizontal, 20)
                         .padding(.bottom, 24)
                 }
@@ -266,21 +266,21 @@ struct DeckScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 14) {
-                    DeckSegments(deck: deck, marks: marks, at: at) { i in withAnimation(.smooth) { at = i } }
+                    DeckSegments(deck: deck, marks: marks, at: at) { i in withAnimation(.calm(.smooth(duration: 0.3))) { at = i } }
                         .padding(.top, 4)
                         .id("top")
                     if at < deck.cards.count {
                         let card = deck.cards[at]
                         CardFace(deck: deck, card: card, mark: marks[card.key], canMark: canMark, back: flipped == card.key, asks: row.state.asks[card.key] ?? [],
                                  minHeight: 0,
-                                 flip: { withAnimation(.smooth(duration: 0.3)) { flipped = flipped == card.key ? nil : card.key } },
+                                 flip: { withAnimation(.calm(.smooth(duration: 0.3))) { flipped = flipped == card.key ? nil : card.key } },
                                  pick: { letter in mark(row, card, .pick(letter), advance: false) },
                                  ask: canMark ? { q in send(askText(card, q)) } : nil)
                     } else {
                         Recap(deck: deck, marks: marks, sent: row.state.sent != nil, canMark: canMark, draft: drafts.draft(id, carried: row.state.carried),
                               pace: { p in drafts.set(id, carried: row.state.carried) { $0.pace = p } },
                               note: { n in drafts.set(id, carried: row.state.carried) { $0.note = n } },
-                              go: { i in withAnimation(.smooth) { at = i } })
+                              go: { i in withAnimation(.calm(.smooth(duration: 0.3))) { at = i } })
                     }
                     bar(row, deck: deck, marks: marks, canMark: canMark, padded: false)
                     let others = otherCardsOf(deck, at: at)
@@ -298,12 +298,12 @@ struct DeckScreen: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
-            .onChange(of: at) { withAnimation(.smooth) { proxy.scrollTo("top", anchor: .top) } }
+            .onChange(of: at) { withAnimation(.calm(.smooth(duration: 0.3))) { proxy.scrollTo("top", anchor: .top) } }
         }
     }
 
     private func otherCardRow(_ card: DeckCard, _ i: Int, marks: Marks) -> some View {
-        Button { withAnimation(.smooth) { at = i } } label: {
+        Button { withAnimation(.calm(.smooth(duration: 0.3))) { at = i } } label: {
             HStack(spacing: 10) {
                 Circle()
                     .fill(markTone(marks[card.key], card)?.color(theme) ?? theme.line)
@@ -375,7 +375,7 @@ struct DeckScreen: View {
     }
 
     private func next(_ deck: Deck) {
-        withAnimation(.smooth) { at = min(at + 1, deck.cards.count) }
+        withAnimation(.calm(.smooth(duration: 0.3))) { at = min(at + 1, deck.cards.count) }
     }
 
     /// Puts a mark on a card and, for a mark that ends with the card, moves on to the next card without one (or the end).
@@ -386,7 +386,7 @@ struct DeckScreen: View {
         let marks = row.state.marks(id)
         let ahead = deck.cards.indices.first { $0 > at && marks[deck.cards[$0].key] == nil }
         let anywhere = deck.cards.indices.first { marks[deck.cards[$0].key] == nil }
-        withAnimation(.smooth) { at = ahead ?? anywhere ?? deck.cards.count }
+        withAnimation(.calm(.smooth(duration: 0.3))) { at = ahead ?? anywhere ?? deck.cards.count }
     }
 }
 

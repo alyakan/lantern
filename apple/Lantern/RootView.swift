@@ -30,7 +30,7 @@ struct RootView: View {
             #endif
         }
         .tint(theme.ink)
-        .animation(.smooth(duration: 0.35), value: model.state == .unpaired)
+        .animation(.calm(.smooth(duration: 0.35)), value: model.state == .unpaired)
         // The Ship card's Publish on the lock screen is a link to here: it opens a screen that asks again (with Face ID after).
         .onOpenURL { url in
             guard model.state != .unpaired else { return }
@@ -103,6 +103,11 @@ struct ChatsView: View {
     @State private var columnsBeforePanel: NavigationSplitViewVisibility?
     /// The chat an iPad reopens at its next launch, saved when one is opened.
     @AppStorage("lastOpenChat") private var lastOpenChat = ""
+    /// The project whose page was open in an iPad's sidebar when it went to Work, to come back to.
+    @State private var projectBeforeWork: String?
+    /// The piece of work an iPad shows beside the list, and what became of the steps asked for (the row and the page both say it).
+    @State private var workPicked: String?
+    @State private var workSteps = WorkSteps()
     /// Whether this launch has tried to reopen the last chat, so a later deliberate close isn't undone.
     @State private var reopened = false
 
@@ -148,6 +153,7 @@ struct ChatsView: View {
         .task(id: push.opening) {
             guard let slot = push.opening else { return }
             newChat = nil
+            tab = .chats
             open = slot
             push.opening = nil
         }
@@ -178,11 +184,7 @@ struct ChatsView: View {
                 chats
             }
             Tab("Work", systemImage: "arrow.triangle.branch", value: AppTab.work) {
-                // A piece of work's chat opens on Chats, in its project.
-                WorkView { slot in
-                    open = slot
-                    tab = .chats
-                }
+                WorkView(openChat: openFromWork)
             }
             Tab("New chat", systemImage: "plus", value: AppTab.new, role: Self.newChatRole) {
                 Color.clear
@@ -194,23 +196,14 @@ struct ChatsView: View {
     private var iPad: some View {
         NavigationSplitView(columnVisibility: $columns) {
             NavigationStack {
-                VStack(spacing: 0) {
-                    Picker("Show", selection: $tab) {
-                        Text("Chats").tag(AppTab.chats)
-                        Text("Work").tag(AppTab.work)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                Group {
                     if tab == .work {
-                        WorkView { slot in
-                            open = slot
-                            tab = .chats
-                        }
+                        WorkView(openChat: openFromWork, beside: WorkBeside(picked: $workPicked, steps: workSteps))
                     } else {
                         HomeView(project: $project, open: $open, sideBySide: true, startNew: { newChat = NewChatDraft() })
                     }
                 }
+                .safeAreaInset(edge: .bottom, spacing: 0) { SidebarFoot { newChat = NewChatDraft() } }
                 // One surface for the whole column: iOS's grey sidebar colour would show behind the picker and the bar.
                 .background(theme.ground.ignoresSafeArea())
                 .toolbarBackground(theme.ground, for: .navigationBar)
@@ -218,25 +211,87 @@ struct ChatsView: View {
                 // Tapping a project shows its page in the sidebar; Back returns to the projects.
                 .navigationDestination(item: $project) { p in
                     sidebarProject(p)
+                        .toolbarTitleDisplayMode(.inline)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { SidebarFoot { newChat = NewChatDraft(project: p) } }
                         .background(theme.ground.ignoresSafeArea())
                         .toolbarBackground(theme.ground, for: .navigationBar)
                         .toolbarBackground(.visible, for: .navigationBar)
                 }
+                // The switch is the bar's title: it already says which of the two you are on.
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { newChat = NewChatDraft(project: project) } label: { Image(systemName: "plus") }
-                            .keyboardShortcut("n", modifiers: .command)
-                            .accessibilityLabel("New chat")
+                    ToolbarItem(placement: .principal) {
+                        Picker("Show", selection: $tab) {
+                            Text("Chats").tag(AppTab.chats)
+                            Text("Work").tag(AppTab.work)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 168)
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
+            .navigationSplitViewColumnWidth(min: 300, ideal: 320, max: 400)
         } detail: {
+            // The chat stays where it was under Work, so coming back finds it as it was left. Nothing in it answers a key or a drop there.
             detail
                 .environment(\.panelOpened) { open in panelChanged(open) }
+                .environment(\.underWork, tab == .work)
+                .disabled(tab == .work)
+                .accessibilityHidden(tab == .work)
+                .overlay {
+                    if tab == .work {
+                        WorkBesidePage(picked: workPicked, steps: workSteps, openChat: openFromWork)
+                    }
+                }
+        }
+        #if DEBUG
+            // `-fixture chat -at towork`: goes to Work a moment after launch, as Command 2 would; `towork-back` comes back after,
+            // `towork-hidden` then hides the list.
+            .task {
+                guard let at = Fixture.at, at.hasPrefix("towork") else { return }
+                try? await Task.sleep(for: .seconds(1))
+                tab = .work
+                try? await Task.sleep(for: .seconds(1))
+                if at == "towork-back" { tab = .chats }
+                if at == "towork-hidden" { columns = .detailOnly }
+            }
+        #endif
+        // Work's list needs the sidebar, and its root: a project's page over it, or a chat's panel in its place, waits for Chats.
+        .onChange(of: tab) { _, now in
+            if now == .work {
+                projectBeforeWork = project
+                project = nil
+                columns = .all
+            } else {
+                if project == nil { project = projectBeforeWork }
+                projectBeforeWork = nil
+                if columnsBeforePanel != nil { columns = .detailOnly }
+            }
+        }
+        .onAppear {
+            // A window grown from the phone's layout on its Work tab.
+            guard tab == .work, project != nil else { return }
+            projectBeforeWork = project
+            project = nil
         }
         .navigationSplitViewStyle(.balanced)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { windowWidth = $0 }
+        .background { keys }
+    }
+
+    /// Command 1 and Command 2 go to Chats and Work, with the sidebar shown or not. Holding Command lists them by name.
+    private var keys: some View {
+        Group {
+            Button("Chats") { tab = .chats }.keyboardShortcut("1", modifiers: .command)
+            Button("Work") { tab = .work }.keyboardShortcut("2", modifiers: .command)
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    /// A piece of work's chat opens on Chats, in its project.
+    private func openFromWork(_ slot: String) {
+        open = slot
+        tab = .chats
     }
 
     /// A chat's panel opening in a window too narrow for sidebar, chat and panel: the sidebar slides away, and comes back
@@ -244,10 +299,10 @@ struct ChatsView: View {
     private func panelChanged(_ open: Bool) {
         if hidesSidebar(panelOpen: open, windowWidth: windowWidth), columnsBeforePanel == nil {
             columnsBeforePanel = columns
-            withAnimation(.smooth(duration: 0.3)) { columns = .detailOnly }
+            withAnimation(.calm(.smooth(duration: 0.3))) { columns = .detailOnly }
         }
         if !open, let before = columnsBeforePanel {
-            withAnimation(.smooth(duration: 0.3)) { columns = before }
+            withAnimation(.calm(.smooth(duration: 0.3))) { columns = before }
             columnsBeforePanel = nil
         }
     }
@@ -336,7 +391,9 @@ extension ChatsView {
         guard let open else { return }
         let s = model.sync.state
         let home = startIdOf(open).flatMap { id in s.starts.first { $0.id == id }?.projectName } ?? s.chats.first { $0.slot == open }.map { $0.project ?? "" }
-        if let home, home != project { project = home }
+        guard let home, home != project else { return }
+        // An iPad's sidebar is on Work: the project's page waits for Chats.
+        if tab == .work, width == .regular { projectBeforeWork = home } else { project = home }
     }
 }
 

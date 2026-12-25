@@ -132,7 +132,7 @@ struct UserBubble: View {
                     .frame(maxWidth: .infinity)
                     // What goes with the bubble (its time, its caption) comes in as the flight ends, not before.
                     .opacity(flying ? 0 : 1)
-                    .animation(.smooth(duration: 0.25), value: flying)
+                    .animation(.calm(.smooth(duration: 0.25)), value: flying)
             }
             // Its photos, above the words: a tile each, there before the pictures are.
             if let room {
@@ -182,7 +182,7 @@ struct UserBubble: View {
                     .font(.lantern(.footnote))
                     .foregroundStyle(theme.muted)
                     .opacity(flying ? 0 : 1)
-                    .animation(.smooth(duration: 0.25), value: flying)
+                    .animation(.calm(.smooth(duration: 0.25)), value: flying)
             } else if room == nil, item.images > 0 {
                 Label(photosLabel(item.images), systemImage: "photo")
                     .font(.lantern(.footnote))
@@ -220,7 +220,7 @@ struct UserBubble: View {
                 // Selectable where it is, as a reply is (see SelectableText).
                 PlainBubble(text: item.text)
                     .opacity(flying ? 0 : faint ? 0.6 : 1)
-                    .animation(.smooth(duration: 0.3), value: faint)
+                    .animation(.calm(.smooth(duration: 0.3)), value: faint)
                     .flightTarget(flights, row: "u-\(item.id)", flying: flying, dim: faint ? 0.6 : 1)
             }
         }
@@ -245,7 +245,7 @@ struct UserBubble: View {
                 }
             }
         }
-        .animation(.smooth(duration: 0.3), value: faint)
+        .animation(.calm(.smooth(duration: 0.3)), value: faint)
         .padding(.leading, 48)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -448,7 +448,7 @@ private struct StepsLine: View {
                     .lineLimit(1)
                     // The line counts up as steps run ("Read 3 files" to "Read 4"): the words change in place.
                     .contentTransition(.numericText())
-                    .animation(.smooth(duration: 0.3), value: line.text)
+                    .animation(.calm(.smooth(duration: 0.3)), value: line.text)
                 if !row.notes.isEmpty {
                     Text("· \(row.notes.count == 1 ? "1 note" : "\(row.notes.count) notes")")
                         .font(.lantern(.footnote))
@@ -620,7 +620,7 @@ private struct PromptCard: View {
         let view = promptView(item.toolName, item.input)
         if item.state == .open || holding {
             open(view)
-                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                .transition(.grows(from: 0.98, anchor: .top))
         } else {
             decided(view)
                 .transition(.opacity)

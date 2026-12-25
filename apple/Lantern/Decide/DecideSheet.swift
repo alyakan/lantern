@@ -67,7 +67,7 @@ struct DecideSheet: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
-                .animation(.smooth(duration: 0.3), value: outcome)
+                .animation(.calm(.smooth(duration: 0.3)), value: outcome)
             }
             .scrollBounceBehavior(.basedOnSize)
             .navigationBarTitleDisplayMode(.inline)
@@ -301,7 +301,7 @@ struct DecideSheet: View {
                         }
                         if approval == nil, !telling {
                             QuietAction(label: "Deny and say why", disabled: outcome == .sending) {
-                                withAnimation(.smooth) { telling = true }
+                                withAnimation(.calm(.smooth(duration: 0.3))) { telling = true }
                             }
                         }
                     }

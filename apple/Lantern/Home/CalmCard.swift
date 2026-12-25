@@ -99,8 +99,8 @@ struct DecideSheetModifier: ViewModifier {
             if let current = deciding {
                 DecideSheet(request: $deciding, current: current)
                     .id(current.requestId)
-                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
-                    .animation(.smooth(duration: 0.35), value: current.requestId)
+                    .transition(.asymmetric(insertion: .slides(from: .trailing), removal: .slides(from: .leading)))
+                    .animation(.calm(.smooth(duration: 0.35)), value: current.requestId)
                     .themed()
                     .environment(model)
                     .presentationDragIndicator(.visible)

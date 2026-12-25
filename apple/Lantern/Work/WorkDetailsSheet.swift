@@ -10,10 +10,13 @@ struct WorkDetailsSheet: View {
     let key: String
     let steps: WorkSteps
     let openChat: (String) -> Void
+    /// It stands beside the list (an iPad), so there is nothing to close.
+    var beside = false
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.onPage) private var onPage
 
     var body: some View {
         let work = model.sync.state.work
@@ -26,8 +29,10 @@ struct WorkDetailsSheet: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                if !beside {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
                 }
             }
             .tint(theme.ink)
@@ -56,6 +61,8 @@ struct WorkDetailsSheet: View {
                 }
                 WorkTrack(item: item, issues: issues, named: true)
                 facts(item, meta: meta)
+                // On a page with room to spare the step stands with the rest; on a sheet it stays at the foot (below).
+                if beside { step(item) }
                 if links.github != nil || links.linear != nil {
                     HStack(spacing: 10) {
                         if let github = links.github, let url = URL(string: github) {
@@ -70,28 +77,37 @@ struct WorkDetailsSheet: View {
             .padding(.horizontal, 18)
             .padding(.top, 4)
             .padding(.bottom, 24)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
         }
         // Its next step stays at the foot, in reach on the half-height sheet too: what it sends, and the one big button.
         // A system bar, not a bare inset: text that scrolls under it fades out instead of running through the caption.
         .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom, spacing: 0) {
-            if let next = item.next {
-                let named = "\(next.what) \(item.number.map { "#\($0)" } ?? item.title)"
-                VStack(spacing: 8) {
-                    Text(next.yours ? "\(named): a chat gets it ready and asks you first" : "Sends “\(named.prefix(1).lowercased() + named.dropFirst())” to its chat on the Mac")
-                        .font(.lantern(.footnote))
-                        .foregroundStyle(theme.ink2)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                    OutcomeLine(item: item, steps: steps)
-                    StepButton(item: item, steps: steps, big: true)
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+            if !beside {
+                step(item)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
             }
         }
-        .animation(.smooth(duration: 0.3), value: steps.outcome(item))
+        .animation(.calm(.smooth(duration: 0.3)), value: steps.outcome(item))
+    }
+
+    /// Its next step: what it sends, and the one big button.
+    @ViewBuilder private func step(_ item: RemoteWorkItem) -> some View {
+        if let next = item.next {
+            let named = "\(next.what) \(item.number.map { "#\($0)" } ?? item.title)"
+            VStack(spacing: 8) {
+                Text(next.yours ? "\(named): a chat gets it ready and asks you first" : "Sends “\(named.prefix(1).lowercased() + named.dropFirst())” to its chat on the Mac")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.ink2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                OutcomeLine(item: item, steps: steps)
+                StepButton(item: item, steps: steps, big: true)
+            }
+        }
     }
 
     /// Its facts as rows on a card: branch, stack, feature, the Mac's line, and its chat, which opens.
@@ -146,7 +162,7 @@ struct WorkDetailsSheet: View {
                 .font(.lantern(.callout).weight(.semibold))
                 .foregroundStyle(theme.ink)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(theme.sheetCard, in: Capsule())
+                .background(theme.card(onPage: onPage), in: Capsule())
                 .overlay(Capsule().strokeBorder(theme.line, lineWidth: 0.5))
                 .contentShape(Capsule())
         }

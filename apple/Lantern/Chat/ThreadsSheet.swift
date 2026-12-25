@@ -73,7 +73,7 @@ struct ThreadsButton: View {
                 // Level with the bar: its shapes are 46pt tall and sit 8pt up from the edge.
                 .padding(.trailing, 12)
                 .padding(.bottom, bottom)
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                .transition(.grows(from: 0.6))
         }
     }
 
@@ -180,7 +180,6 @@ struct ThreadsSheet: View {
             }
             .background(theme.ground)
             .navigationTitle(column)
-            .toolbarTitleDisplayMode(.large)
         } else {
             NavigationStack {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -267,9 +266,9 @@ struct ThreadsSheet: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .listSectionSpacing(14)
-        .animation(.smooth(duration: 0.35), value: threads)
-        .animation(.smooth(duration: 0.35), value: others)
-        .animation(.smooth(duration: 0.3), value: showResolved)
+        .animation(.calm(.smooth(duration: 0.35)), value: threads)
+        .animation(.calm(.smooth(duration: 0.35)), value: others)
+        .animation(.calm(.smooth(duration: 0.3)), value: showResolved)
     }
 
     /// "Answer its threads' approvals": a switch in the last section, its one line of what it may allow under it, and the whole note
@@ -289,7 +288,7 @@ struct ThreadsSheet: View {
                     .foregroundStyle(a.warns && !showApprovalsNote ? theme.accentInk : theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(showApprovalsNote ? "Less" : "What it may allow") {
-                    withAnimation(.smooth(duration: 0.25)) { showApprovalsNote.toggle() }
+                    withAnimation(.calm(.smooth(duration: 0.25))) { showApprovalsNote.toggle() }
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(theme.accentInk)

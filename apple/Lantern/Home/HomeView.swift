@@ -39,8 +39,9 @@ struct HomeView: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             list(now: Int(context.date.timeIntervalSince1970 * 1000))
         }
-        .navigationTitle("Chats")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        // On an iPad the bar holds the switch between Chats and Work, which names the page.
+        .navigationTitle(sideBySide ? "" : "Chats")
+        .toolbarTitleDisplayMode(sideBySide ? .inline : .inlineLarge)
         .toolbar { toolbar }
         // The head's buttons are the ink: saffron is for what you act on.
         .tint(theme.ink)
@@ -94,7 +95,7 @@ struct HomeView: View {
                 }
                 .id(hero.requestId)
                 .onAppear { hold.drop(unless: hero.requestId) }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .transition(.grows(from: 0.97))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 0, trailing: 16))
@@ -105,7 +106,7 @@ struct HomeView: View {
                     project = all.first { $0.slot == slot }?.project ?? project
                     open = slot
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .transition(.grows(from: 0.97))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 0, trailing: 16))
@@ -221,12 +222,12 @@ struct HomeView: View {
                 if searching { searchField }
             }
         }
-        .animation(.smooth(duration: 0.3), value: searching)
-        .animation(.smooth(duration: 0.35), value: hero?.requestId)
-        .animation(.smooth(duration: 0.3), value: found.map(\.slot))
-        .animation(.smooth(duration: 0.3), value: s.starts.map(\.id))
-        .animation(.smooth(duration: 0.3), value: s.webCards.map(\.id))
-        .animation(.smooth(duration: 0.3), value: model.sync.notSent.map(\.clientId))
+        .animation(.calm(.smooth(duration: 0.3)), value: searching)
+        .animation(.calm(.smooth(duration: 0.35)), value: hero?.requestId)
+        .animation(.calm(.smooth(duration: 0.3)), value: found.map(\.slot))
+        .animation(.calm(.smooth(duration: 0.3)), value: s.starts.map(\.id))
+        .animation(.calm(.smooth(duration: 0.3)), value: s.webCards.map(\.id))
+        .animation(.calm(.smooth(duration: 0.3)), value: model.sync.notSent.map(\.clientId))
     }
 
     @ViewBuilder
@@ -279,13 +280,14 @@ struct HomeView: View {
         .glassEffect(.regular, in: Capsule())
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .transition(.slides(from: .top))
         .onAppear { searchFocused = true }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        // The limit nearest its end, across the providers: a ring and its share, a tap from the rest of them.
-        if let t = tightest(plan: model.sync.state.plan, providers: model.sync.state.providerUsage, now: Int(Date().timeIntervalSince1970 * 1000)) {
+        // The limit nearest its end, across the providers: a ring and its share, a tap from the rest of them. (An iPad has it, and
+        // Settings, at the foot of its sidebar: see SidebarFoot.)
+        if !sideBySide, let t = tightest(plan: model.sync.state.plan, providers: model.sync.state.providerUsage, now: Int(Date().timeIntervalSince1970 * 1000)) {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { usage = true } label: { UsagePill(t: t) }
             }
@@ -301,12 +303,14 @@ struct HomeView: View {
             .keyboardShortcut("f", modifiers: .command)
             .accessibilityLabel("Search chats")
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { settings = true } label: {
-                Image(systemName: "gearshape")
+        if !sideBySide {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { settings = true } label: {
+                    Image(systemName: "gearshape")
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                .accessibilityLabel("Settings")
             }
-            .keyboardShortcut(",", modifiers: .command)
-            .accessibilityLabel("Settings")
         }
     }
 }
@@ -340,7 +344,7 @@ struct ConnectionBanner: View {
                 EmptyView()
             }
         }
-        .animation(.smooth(duration: 0.3), value: model.state)
+        .animation(.calm(.smooth(duration: 0.3)), value: model.state)
     }
 
     private func pill(icon: String?, text: String, action: String?, run: @escaping () -> Void) -> some View {
@@ -358,7 +362,7 @@ struct ConnectionBanner: View {
         .padding(.vertical, 8)
         .glassEffect(.regular, in: Capsule())
         .padding(.vertical, 6)
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .transition(.slides(from: .top))
     }
 }
 

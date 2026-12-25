@@ -34,6 +34,9 @@ struct LanternApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                #if DEBUG
+                .modifier(WidePreview())
+                #endif
                 .themed()
                 .environment(model)
                 .environment(PushCenter.shared)
@@ -86,3 +89,23 @@ struct LanternApp: App {
         }
     }
 }
+
+#if DEBUG
+    /// `-wide`: an iPad held upright draws the app as wide and as short as it is on its side, scaled to fit, so a script can
+    /// photograph that layout (the simulator can only be turned by hand). Sheets still come at the upright size.
+    private struct WidePreview: ViewModifier {
+        func body(content: Content) -> some View {
+            if CommandLine.arguments.contains("-wide") {
+                GeometryReader { window in
+                    let scale = window.size.width / window.size.height
+                    content
+                        .frame(width: window.size.height, height: window.size.width)
+                        .scaleEffect(scale, anchor: .topLeading)
+                }
+                .ignoresSafeArea()
+            } else {
+                content
+            }
+        }
+    }
+#endif

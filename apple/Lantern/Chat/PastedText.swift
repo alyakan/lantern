@@ -94,7 +94,7 @@ struct HeldCards: View {
                 }
                 .padding(.horizontal, inset)
                 .padding(.top, 10)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(.slides(from: .bottom))
             }
             if !pasteHeld.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -109,7 +109,7 @@ struct HeldCards: View {
                     .padding(.horizontal, inset)
                     .padding(.top, 10)
                 }
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(.slides(from: .bottom))
             }
         }
         .sheet(item: $reading) { read in

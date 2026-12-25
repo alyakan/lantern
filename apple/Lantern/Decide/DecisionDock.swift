@@ -67,9 +67,9 @@ struct DecisionDock: View {
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
-        .animation(.smooth(duration: 0.3), value: small)
-        .animation(.smooth(duration: 0.3), value: replying)
-        .animation(.smooth(duration: 0.3), value: sent)
+        .animation(.calm(.smooth(duration: 0.3)), value: small)
+        .animation(.calm(.smooth(duration: 0.3)), value: replying)
+        .animation(.calm(.smooth(duration: 0.3)), value: sent)
         // Whole when it fits; when it doesn't (a tall question, a big keyboard, a small or sideways phone, large type) it scrolls
         // inside itself, so no part of it is ever under the bar or out of reach. The card's own height is measured and the scroll
         // view is as tall as it, up to the limit (a ViewThatFits would build the card twice and never settle).
@@ -90,7 +90,7 @@ struct DecisionDock: View {
         .opacity(cardHeight > 0 ? 1 : 0)
         // ...and, unseen, it takes no taps either.
         .allowsHitTesting(cardHeight > 0)
-        .animation(.smooth(duration: 0.3), value: cardHeight)
+        .animation(.calm(.smooth(duration: 0.3)), value: cardHeight)
         .keyboardAfterTurn($noteFocused, down: false)
     }
 
@@ -160,7 +160,7 @@ struct DecisionDock: View {
                                 go(false, answers: nil, message: nil)
                             }
                             QuietAction(label: "Reply instead", disabled: sent != nil) {
-                                withAnimation(.smooth) { replying = true }
+                                withAnimation(.calm(.smooth(duration: 0.3))) { replying = true }
                                 noteFocused = true
                             }
                         }
@@ -232,7 +232,7 @@ struct DecisionDock: View {
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(note.isEmpty ? .clear : theme.accent, lineWidth: 1.5))
             HStack(spacing: 18) {
-                QuietAction(label: "Back") { withAnimation(.smooth) { replying = false } }
+                QuietAction(label: "Back") { withAnimation(.calm(.smooth(duration: 0.3))) { replying = false } }
                 Button {
                     go(false, answers: nil, message: note.trimmingCharacters(in: .whitespacesAndNewlines))
                 } label: {

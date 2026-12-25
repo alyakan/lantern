@@ -101,7 +101,7 @@ struct CloseChatSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .presentationDetents([.height(height)])
-        .animation(.smooth(duration: 0.25), value: check)
+        .animation(.calm(.smooth(duration: 0.25)), value: check)
         .task { await load() }
     }
 

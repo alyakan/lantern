@@ -2,6 +2,7 @@ import LanternStore
 import LanternView
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The message bar at the foot of a chat: one Liquid Glass box across it, with nothing behind. It holds the plus at its left
 /// end and at its right end one button: the microphone until there is something to send, then Send; while Claude works with
@@ -29,6 +30,10 @@ struct Composer: View {
     var trailing: CGFloat = 12
     /// Bumped by the screen to put the keyboard up.
     var typeNow = 0
+    /// Pictures are being held over the chat: the box says it takes them.
+    var dropping = false
+    /// The pictures let go over the chat, which the box takes as it does picked ones.
+    var dropped: Binding<[NSItemProvider]> = .constant([])
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
     @FocusState private var focused: Bool
@@ -78,17 +83,17 @@ struct Composer: View {
         .padding(.leading, 12)
         .padding(.trailing, trailing)
         .padding(.bottom, 8)
-        .animation(.snappy(duration: 0.22), value: ready)
-        .animation(.snappy(duration: 0.22), value: working)
-        .animation(.smooth(duration: 0.25), value: terminal)
-        .animation(.smooth(duration: 0.25), value: attached.map(\.id))
-        .animation(.smooth(duration: 0.25), value: held)
+        .animation(.calm(.snappy(duration: 0.22)), value: ready)
+        .animation(.calm(.snappy(duration: 0.22)), value: working)
+        .animation(.calm(.smooth(duration: 0.25)), value: terminal)
+        .animation(.calm(.smooth(duration: 0.25)), value: attached.map(\.id))
+        .animation(.calm(.smooth(duration: 0.25)), value: held)
         .sheet(item: $addingCode) { source in
             AddCodeSheet(files: files, add: { held.append($0) }, source: source)
                 .themed()
                 .presentationDetents([.large])
         }
-        .animation(.snappy(duration: 0.22), value: dictation.listening)
+        .animation(.calm(.snappy(duration: 0.22)), value: dictation.listening)
         // What a change to the box becomes (see boxChange): a long paste held as a card, a list rule, or nothing. Only the
         // person's own change counts, with the field focused: a draft put back is neither a paste nor typed. Typing by hand
         // ends dictation; so does a "!".
@@ -117,6 +122,11 @@ struct Composer: View {
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
+            Task { await take(items) }
+        }
+        .onChange(of: dropped.wrappedValue, initial: true) { _, items in
+            guard !items.isEmpty else { return }
+            dropped.wrappedValue = []
             Task { await take(items) }
         }
         .fullScreenCover(isPresented: $camera) {
@@ -275,6 +285,17 @@ struct Composer: View {
         await add(images, failed: images.count < items.count)
     }
 
+    private func take(_ items: [NSItemProvider]) async {
+        // No more are read than the message has room for.
+        let wanted = items.prefix(photoRoom(attached: attached.count))
+        var images: [UIImage] = []
+        preparing = true
+        for item in wanted {
+            if let data = await item.imageData(), let image = UIImage(data: data) { images.append(image) }
+        }
+        await add(images, failed: images.count < wanted.count)
+    }
+
     private func add(_ images: [UIImage], failed: Bool = false) async {
         preparing = true
         photoProblem = nil
@@ -356,7 +377,7 @@ struct Composer: View {
         .keyboardShortcut(mode == .send ? KeyboardShortcut(.return, modifiers: .command) : mode == .stop ? KeyboardShortcut(".", modifiers: .command) : nil)
         .accessibilityLabel(mode == .listening ? "Stop dictation" : mode == .mic ? "Dictate" : mode == .stop ? "Stop" : terminal ? "Run" : working ? "Send after this turn" : "Send")
         .sensoryFeedback(.impact(weight: .light), trigger: ready)
-        .animation(.snappy(duration: 0.22), value: mode)
+        .animation(.calm(.snappy(duration: 0.22)), value: mode)
     }
 
     /// The mic is a bare glyph in the field; Send and Stop are saffron circles (Send grey until it can go); listening is red.
@@ -383,7 +404,7 @@ struct Composer: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Stop dictation")
         .padding(6)
-        .transition(.scale(scale: 0.6).combined(with: .opacity))
+        .transition(.grows(from: 0.6))
     }
 
     /// The box: what is held above the words (the terminal line, pastes, photos) and the words, growing upward as lines are
@@ -397,14 +418,14 @@ struct Composer: View {
                     .foregroundStyle(theme.accentInk)
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(.slides(from: .bottom))
             }
             if !terminal {
                 HeldCards(held: $held, inset: 12)
             }
             if !attached.isEmpty || preparing {
                 thumbnails
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(.slides(from: .bottom))
             }
             if let problem = photoProblem ?? dictation.problem {
                 Text(problem)
@@ -417,9 +438,9 @@ struct Composer: View {
                 if !terminal {
                     plus
                         .modifier(OnWordsLine(terminal: false))
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .transition(.grows(from: 0.6))
                 }
-                let prompt = dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude")
+                let prompt = dropping ? "Drop to add to your message" : dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude")
                 // The placeholder is drawn here, not by the field, so it can stay away while a message flies out of the box: the box is
                 // empty the moment the bubble lifts, and the words come back only once the bubble has gone.
                 let flying = flights?.inAir == true
@@ -459,7 +480,8 @@ struct Composer: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(dictation.listening ? .regular.tint(theme.del.opacity(0.22)) : theme.overChat, in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous).strokeBorder(terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous).strokeBorder(dropping ? theme.accent : terminal ? theme.accent.opacity(0.6) : .clear, lineWidth: 1.5))
+        .animation(.easeInOut(duration: 0.15), value: dropping)
         // Where the words are typed, for a sent message to fly from: the bubble's own margin before them, not the plus (kept in
         // a plain property: nothing redraws for it).
         .onGeometryChange(for: CGRect.self) { [lead = wordsInset - Self.inset] proxy in
@@ -569,4 +591,27 @@ extension UIResponder {
     }
 
     @objc private func reportFirst() { UIResponder.found = self }
+}
+
+/// Pictures dragged from another app may be let go anywhere on the chat, while it has a box to put them in.
+struct TakesPictures: ViewModifier {
+    let on: Bool
+    @Binding var over: Bool
+    @Binding var taken: [NSItemProvider]
+
+    func body(content: Content) -> some View {
+        content.onDrop(of: on ? [.image] : [], isTargeted: $over) { items in
+            taken = items
+            return !items.isEmpty
+        }
+    }
+}
+
+private extension NSItemProvider {
+    /// The picture it holds, as it was given.
+    func imageData() async -> Data? {
+        await withCheckedContinuation { done in
+            _ = loadDataRepresentation(for: .image) { data, _ in done.resume(returning: data) }
+        }
+    }
 }
