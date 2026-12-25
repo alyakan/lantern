@@ -9,8 +9,31 @@ permissions:
   contents: read
 
 # The jobs run on GitHub's runners, never the maintainer's own Mac (that is only for release builds: see release.yml).
+# Each part is a job of its own, so "Re-run failed jobs" repeats only what failed. What needs no Mac runs on Linux: GitHub has
+# few Macs, and a job that waits too long for one is cancelled.
 jobs:
-  test:
+  # The window's tests (React and TypeScript), in three parts side by side.
+  web:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      # Every test but the release scripts', which run on the Mac below. By what is left out, so a test in a new folder is run.
+      - run: npm test -- --exclude 'scripts/**' --shard=${{ matrix.part }}/3
+
+  # The app's Rust side, which only builds on a Mac, and the tests of the release scripts, which run a Mac's own tools.
+  rust:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +54,7 @@ jobs:
 
       - run: npm ci
 
-      - run: npm test
+      - run: npm test -- --dir scripts
 
       # Type-checks and builds dist/, which the Rust crate embeds and needs in order to compile.
       - run: npm run build
@@ -48,6 +71,21 @@ jobs:
 
       # Clean today; a new warning in the crate fails the check.
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+  # The one check main asks for before a merge: green only when every part above it is. It always runs, since GitHub takes a
+  # skipped check for a passed one.
+  test:
+    if: always()
+    needs: [web, rust]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part passed
+        env:
+          WEB: ${{ needs.web.result }}
+          RUST: ${{ needs.rust.result }}
+        run: |
+          echo "web: $WEB, rust: $RUST"
+          test "$WEB" = success && test "$RUST" = success
 
   # The native app (apple/): its Swift package's tests (the protocol types, the tokens, and later the link and the sync) on
   # the Mac, then the app and its tests on an iPhone simulator.
