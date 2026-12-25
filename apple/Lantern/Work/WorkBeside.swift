@@ -34,6 +34,6 @@ struct WorkBesidePage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.pageOfCards.ignoresSafeArea())
-        .animation(.smooth(duration: 0.2), value: picked)
+        .animation(.calm(.smooth(duration: 0.2)), value: picked)
     }
 }

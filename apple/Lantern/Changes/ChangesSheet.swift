@@ -93,7 +93,7 @@ struct ChangesSheet: View {
                     Button("Done") { if let close { close() } else { dismiss() } }
                 }
             }
-            .animation(.smooth(duration: 0.25), value: files.map(\.path))
+            .animation(.calm(.smooth(duration: 0.25)), value: files.map(\.path))
         }
         // Asked again when the chat edits something, which changes the other views too.
         .task(id: "\(scope.rawValue):\(local.count):\(local.reduce(0) { $0 + $1.added + $1.removed }):\(asks)") { await fetch() }

@@ -30,7 +30,7 @@ struct RootView: View {
             #endif
         }
         .tint(theme.ink)
-        .animation(.smooth(duration: 0.35), value: model.state == .unpaired)
+        .animation(.calm(.smooth(duration: 0.35)), value: model.state == .unpaired)
         // The Ship card's Publish on the lock screen is a link to here: it opens a screen that asks again (with Face ID after).
         .onOpenURL { url in
             guard model.state != .unpaired else { return }
@@ -237,6 +237,17 @@ struct ChatsView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { windowWidth = $0 }
+        .background { keys }
+    }
+
+    /// Command 1 and Command 2 go to Chats and Work, with the sidebar shown or not. Holding Command lists them by name.
+    private var keys: some View {
+        Group {
+            Button("Chats") { tab = .chats }.keyboardShortcut("1", modifiers: .command)
+            Button("Work") { tab = .work }.keyboardShortcut("2", modifiers: .command)
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 
     /// A piece of work's chat opens on Chats, in its project.
@@ -250,10 +261,10 @@ struct ChatsView: View {
     private func panelChanged(_ open: Bool) {
         if hidesSidebar(panelOpen: open, windowWidth: windowWidth), columnsBeforePanel == nil {
             columnsBeforePanel = columns
-            withAnimation(.smooth(duration: 0.3)) { columns = .detailOnly }
+            withAnimation(.calm(.smooth(duration: 0.3))) { columns = .detailOnly }
         }
         if !open, let before = columnsBeforePanel {
-            withAnimation(.smooth(duration: 0.3)) { columns = before }
+            withAnimation(.calm(.smooth(duration: 0.3))) { columns = before }
             columnsBeforePanel = nil
         }
     }

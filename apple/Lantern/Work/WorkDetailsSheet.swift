@@ -91,7 +91,7 @@ struct WorkDetailsSheet: View {
                     .padding(.bottom, 8)
             }
         }
-        .animation(.smooth(duration: 0.3), value: steps.outcome(item))
+        .animation(.calm(.smooth(duration: 0.3)), value: steps.outcome(item))
     }
 
     /// Its next step: what it sends, and the one big button.

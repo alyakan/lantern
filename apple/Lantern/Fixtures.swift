@@ -34,7 +34,7 @@
             // a long block (cut, with Show all) under a long stretch of words. `-at listmsg`: messages of yours with lists.
             if requested == .chat, at == "codemsg" || at == "codelong" || at == "listmsg" || at == "listdraft" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
-            if requested == .chat, at == "quiet" { return "a" }
+            if requested == .chat, at == "quiet" || at == "dropping" { return "a" }
             // `-at addcode` (`addcode-file`): the same quiet chat, with its Add code sheet open on Paste (From a file).
             if requested == .chat, at == "addcode" || at == "addcode-file" { return "a" }
             // `-at typing`: a quiet chat with a line typed in its box (Send shows); `-at draft3`: three lines typed.

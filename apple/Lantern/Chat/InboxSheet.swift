@@ -96,7 +96,7 @@ struct InboxSheet: View {
                 .padding(.top, 4)
                 .padding(.bottom, 24)
             }
-            .animation(.smooth(duration: 0.3), value: inbox)
+            .animation(.calm(.smooth(duration: 0.3)), value: inbox)
         }
     }
 

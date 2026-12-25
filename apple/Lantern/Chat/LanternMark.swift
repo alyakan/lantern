@@ -57,7 +57,7 @@ struct LanternMark: View {
                     .overlay(Circle().stroke(theme.ground, lineWidth: max(1.5, s * 0.06)))
                     .frame(width: s * 0.32, height: s * 0.32)
                     .offset(x: s * 0.06, y: s * 0.02)
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(.grows(from: 0))
             }
         }
         .onAppear { burn(mark.working) }
@@ -74,7 +74,7 @@ struct LanternMark: View {
             lean = -1
             withAnimation(.easeInOut(duration: Self.breath * 1.37 * Motion.slow).repeatForever(autoreverses: true)) { lean = 1 }
         } else {
-            withAnimation(.smooth(duration: 0.7 * Motion.slow)) { (flame, lean) = (0, 0) }
+            withAnimation(.calm(.smooth(duration: 0.7 * Motion.slow))) { (flame, lean) = (0, 0) }
         }
     }
 }

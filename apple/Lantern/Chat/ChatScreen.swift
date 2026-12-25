@@ -46,6 +46,14 @@ struct ChatScreen: View {
     @State private var rawShown = false
     /// Photos attached to the next message.
     @State private var photos: [PickedImage] = []
+    /// Pictures held over the chat, and those let go there, for its box to take.
+    #if DEBUG
+        // `-fixture chat -at dropping`: the box as it is while pictures are held over the chat.
+        @State private var dropping = Fixture.at == "dropping"
+    #else
+        @State private var dropping = false
+    #endif
+    @State private var dropped: [NSItemProvider] = []
     /// Long pastes taken out of the box and held above it, not sent yet.
     @State private var held: [String] = []
     #if DEBUG
@@ -122,10 +130,10 @@ struct ChatScreen: View {
         let chat = model.sync.state.chats.first { $0.slot == slot }
         let view = model.sync.state.views[slot]
         let working = chat?.status == .working
+        // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
+        let docked = dockedPrompt(in: view)
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = Int(context.date.timeIntervalSince1970 * 1000)
-            // A prompt that docks is asked where the message box is, so it isn't drawn in the chat as well.
-            let docked = dockedPrompt(in: view)
             let _ = stallTick
             let items = view.map { drawn.hold.items($0, now: Int(Date().timeIntervalSince1970 * 1000)) } ?? []
             let rows = timeline(items, now: now, working: working).filter { row in
@@ -138,6 +146,7 @@ struct ChatScreen: View {
         }
         .background(theme.ground)
         .chatMotion(flights)
+        .modifier(TakesPictures(on: canPhoto && docked == nil && chat?.status != .asleep, over: $dropping, taken: $dropped))
         .overlay { loading(view, held: drawn.hold.holding && drawn.nothing) }
         .navigationTitle(chat?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
@@ -361,7 +370,7 @@ struct ChatScreen: View {
             // The checklist: one quiet line across the full width, over the box and the threads button alike.
             if docked == nil, threadAsk == nil, chat?.status != .asleep {
                 PlanCard(todos: view?.todos ?? [])
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(.slides(from: .bottom))
                     .animation(ThreadsMotion.plan(reduced: reduceMotion), value: planOf(view?.todos ?? []).shows)
             }
             // No shared GlassEffectContainer: inside one, iOS draws the glass as a layer over the shapes' own content, and the
@@ -375,7 +384,7 @@ struct ChatScreen: View {
                             decide = DecideRequest(slot: slot, requestId: docked.id)
                         })
                         .id(docked.id)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.slides(from: .bottom))
                     } else if let threadAsk {
                         DecisionDock(item: threadAsk.prompt, limit: dockLimit, answer: { allow, answers, message in
                             await answerKeeping(AllowedDock(prompt: threadAsk.prompt, thread: threadAsk), allow: allow, answers: answers, message: message)
@@ -383,7 +392,7 @@ struct ChatScreen: View {
                             decide = DecideRequest(slot: threadAsk.slot, requestId: threadAsk.prompt.id)
                         }, from: (title: threadAsk.title, open: { openThread(threadAsk.slot) }))
                         .id("\(threadAsk.slot):\(threadAsk.prompt.id)")
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.slides(from: .bottom))
                     } else if chat?.status == .asleep {
                         WakeBar(slot: slot)
                             .transition(.opacity)
@@ -394,13 +403,14 @@ struct ChatScreen: View {
                                 AutoPausedBar(slot: slot, text: line)
                                     .transition(.opacity)
                             }
-                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: threadsButton != nil ? 8 : 12, typeNow: typeNow)
+                            Composer(text: $draft, working: working, canRun: canRun, photos: canPhoto ? $photos : nil, held: $held, files: codeFiles, send: send, stop: stop, trailing: threadsButton != nil ? 8 : 12, typeNow: typeNow,
+                                     dropping: dropping, dropped: $dropped)
                         }
-                        .animation(.smooth(duration: 0.3), value: planOf(view?.todos ?? []).shows)
+                        .animation(.calm(.smooth(duration: 0.3)), value: planOf(view?.todos ?? []).shows)
                         .transition(.opacity)
                     }
                 }
-                .animation(.smooth(duration: 0.35), value: docked?.id ?? threadAsk?.prompt.id)
+                .animation(.calm(.smooth(duration: 0.35)), value: docked?.id ?? threadAsk?.prompt.id)
                 .frame(maxWidth: .infinity)
                 // A docked card has the whole width and the row to itself: the threads button waits until it is answered (the card has
                 // its own way to open the thread).
@@ -409,9 +419,9 @@ struct ChatScreen: View {
                     .modifier(OnWordsLine(terminal: isTerminal(draft, canRun: canRun), on: docked == nil && threadAsk == nil && chat?.status != .asleep && threadsButton != nil))
                     .padding(.bottom, 8)
                     // (A command's line sits elsewhere: the circle glides there with the box's own buttons.)
-                    .animation(.smooth(duration: 0.25), value: isTerminal(draft, canRun: canRun))
+                    .animation(.calm(.smooth(duration: 0.25)), value: isTerminal(draft, canRun: canRun))
             }
-            .animation(.smooth(duration: 0.3), value: threadsButton != nil)
+            .animation(.calm(.smooth(duration: 0.3)), value: threadsButton != nil)
         }
         .withinTheWidth()
         .frame(maxWidth: 760)
@@ -954,7 +964,7 @@ private struct CatchingUpLine: View {
         }
         .task {
             try? await Task.sleep(for: .milliseconds(400))
-            withAnimation(.smooth(duration: 0.25)) { shown = true }
+            withAnimation(.calm(.smooth(duration: 0.25))) { shown = true }
         }
     }
 }
@@ -1161,7 +1171,7 @@ private struct GrownOutOfBar<Page: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
-            content.sheet(isPresented: $shown, onDismiss: closed) { page().environment(\.overApp, true).presentationSizing(TallCard()) }
+            content.sheet(isPresented: $shown, onDismiss: closed) { page().environment(\.overApp, true).presentationSizing(TallCard(tallest: 780)) }
         } else {
             content.fullScreenCover(isPresented: $shown, onDismiss: closed) { page() }
         }

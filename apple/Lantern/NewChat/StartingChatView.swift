@@ -51,7 +51,7 @@ struct StartingChatView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .animation(.smooth(duration: 0.3), value: start)
+            .animation(.calm(.smooth(duration: 0.3)), value: start)
         }
         .background(theme.ground)
         .navigationBarTitleDisplayMode(.inline)

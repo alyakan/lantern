@@ -131,7 +131,7 @@ struct ChatSettingsView: View {
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
-        .animation(.smooth(duration: 0.25), value: loaded)
+        .animation(.calm(.smooth(duration: 0.25)), value: loaded)
     }
 
     /// A note over the settings (a change waiting, a refusal, why nothing can change now): a quiet card, red for a refusal.

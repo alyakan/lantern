@@ -70,7 +70,7 @@ struct NeedsYouHero: View {
             LinearGradient(colors: [theme.accentSoft, theme.surface], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.75)),
             in: RoundedRectangle(cornerRadius: 26, style: .continuous)
         )
-        .animation(.smooth(duration: 0.25), value: problem)
+        .animation(.calm(.smooth(duration: 0.25)), value: problem)
     }
 
     /// What waits, as plain text ("" once the Mac has stopped listing it: the card is only showing its check).

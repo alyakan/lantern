@@ -288,7 +288,7 @@ struct NewChatSheet: View {
         .keyboardShortcut(.return, modifiers: .command)
         .accessibilityLabel("Start the chat")
         .sensoryFeedback(.impact(weight: .light), trigger: ready)
-        .animation(.snappy(duration: 0.22), value: ready)
+        .animation(.calm(.snappy(duration: 0.22)), value: ready)
     }
 
     private func colorOf(_ name: String) -> Color? {
@@ -300,7 +300,7 @@ struct NewChatSheet: View {
     private func settle(_ words: String, _ projects: [ProjectChoice]) {
         guard let guess = guessProject(words, projects, last: model.newChat.lastProject) else { return }
         if guess.project != project || guess.guessed != guessed {
-            withAnimation(.smooth(duration: 0.2)) {
+            withAnimation(.calm(.smooth(duration: 0.2))) {
                 project = guess.project
                 guessed = guess.guessed
             }

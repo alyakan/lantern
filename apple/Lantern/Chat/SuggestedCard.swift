@@ -194,7 +194,7 @@ struct SuggestedCard: View {
                 .allowsHitTesting(r.phase == .resting)
         }
         .opacity(r.choice == .dismiss ? 0.45 : 1)
-        .animation(.smooth(duration: 0.2), value: r.phase)
+        .animation(.calm(.smooth(duration: 0.2)), value: r.phase)
         .accessibilityElement(children: .combine)
         .accessibilityFocused($focus, equals: s.id)
     }

@@ -191,6 +191,7 @@ private struct Sheen: View {
                 .frame(width: geo.size.width * 0.7)
                 .offset(x: across ? geo.size.width : -geo.size.width * 0.7)
                 .onAppear {
+                    guard !Motion.isReduced else { return }
                     withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: false)) { across = true }
                 }
         }

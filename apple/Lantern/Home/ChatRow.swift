@@ -2,6 +2,14 @@ import LanternDesign
 import LanternView
 import SwiftUI
 
+extension View {
+    /// A row lights up under a pointer, a little wider than its words.
+    func rowHover() -> some View {
+        contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous).inset(by: -8))
+            .hoverEffect(.highlight)
+    }
+}
+
 /// A chat in a project's inbox, as a mail app lists a message: a dot when there is something to see (saffron needs you, cyan
 /// working, ink new), the title (bold while it holds something for you), when at the right, and what it last said in two grey
 /// lines under it. A search across projects puts the project's name, in its colour, before what it said.
@@ -40,6 +48,7 @@ struct InboxRow: View {
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
+        .rowHover()
         .accessibilityElement(children: .combine)
         .accessibilityValue(accessibilityStatus)
     }

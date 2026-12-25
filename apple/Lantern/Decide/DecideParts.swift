@@ -213,7 +213,7 @@ struct QuestionForm: View {
         let dimmed = holding.contains(q.question) && !picked
         return Button {
             if isFolded {
-                withAnimation(.smooth(duration: 0.35)) { _ = folded.remove(q.question) }
+                withAnimation(.calm(.smooth(duration: 0.35))) { _ = folded.remove(q.question) }
                 return
             }
             var now = chosen
@@ -222,7 +222,7 @@ struct QuestionForm: View {
             } else {
                 now = picked ? [] : [option.label]
             }
-            withAnimation(.smooth(duration: 0.2)) {
+            withAnimation(.calm(.smooth(duration: 0.2))) {
                 picks[q.question] = now
                 if !q.multiSelect, !now.isEmpty { holding.insert(q.question) } else { holding.remove(q.question) }
             }
@@ -230,7 +230,7 @@ struct QuestionForm: View {
             Task {
                 try? await Task.sleep(for: .milliseconds(Self.holdMs))
                 guard picks[q.question] == now else { return }
-                withAnimation(.smooth(duration: 0.35)) {
+                withAnimation(.calm(.smooth(duration: 0.35))) {
                     holding.remove(q.question)
                     folded.insert(q.question)
                     // Words typed would be sent in place of the pick: folded, the pick is the answer.

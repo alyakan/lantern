@@ -158,9 +158,9 @@ struct WorkView: View {
             .refreshable { await refresh() }
             .safeAreaInset(edge: .top, spacing: 0) { ConnectionBanner() }
             .environment(\.workPicked, beside.flatMap { workShown(workBoard(work, only: nil), picked: $0.picked.wrappedValue) })
-            .animation(.smooth(duration: 0.3), value: board)
-            .animation(.smooth(duration: 0.3), value: showShipped)
-            .animation(.smooth(duration: 0.3), value: openStacks)
+            .animation(.calm(.smooth(duration: 0.3)), value: board)
+            .animation(.calm(.smooth(duration: 0.3)), value: showShipped)
+            .animation(.calm(.smooth(duration: 0.3)), value: openStacks)
             .sensoryFeedback(.selection, trigger: only)
         } else if case let .offline(reason, _) = model.state {
             OfflineView(reason: reason)
@@ -368,6 +368,7 @@ struct WorkRow<Under: View>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .rowHover()
                     .accessibilityLabel("\(item.number.map { "#\($0) " } ?? "")\(item.title), \(item.word)\(said.isEmpty ? "" : ", \(said)")")
                     .accessibilityHint("Opens its details")
                 }

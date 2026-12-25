@@ -42,7 +42,7 @@ struct WebCardView: View {
             }
 
             Button {
-                withAnimation(.smooth(duration: 0.3)) { open.toggle() }
+                withAnimation(.calm(.smooth(duration: 0.3))) { open.toggle() }
             } label: {
                 Text(card.message)
                     .font(.lantern(.callout))

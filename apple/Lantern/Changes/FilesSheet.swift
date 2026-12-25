@@ -198,7 +198,7 @@ struct FileReadView: View {
                 Text(range.count == 1 ? "Line \(range.lowerBound)" : "Lines \(range.lowerBound)–\(range.upperBound)")
                     .font(.lantern(.callout).weight(.semibold))
                     .foregroundStyle(theme.ink)
-                Button("Clear") { withAnimation(.smooth(duration: 0.2)) { first = nil; last = nil } }
+                Button("Clear") { withAnimation(.calm(.smooth(duration: 0.2))) { first = nil; last = nil } }
                     .font(.lantern(.callout))
                     .foregroundStyle(theme.muted)
                 Spacer()
@@ -219,7 +219,7 @@ struct FileReadView: View {
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(.slides(from: .bottom))
         } else if text != nil {
             Text("Tap a line, then the last line, to add them to your message.")
                 .font(.lantern(.footnote))
@@ -230,7 +230,7 @@ struct FileReadView: View {
 
     /// The first tap picks a line; the next one ends the run there; a tap after that starts again.
     private func pick(_ n: Int) {
-        withAnimation(.smooth(duration: 0.2)) {
+        withAnimation(.calm(.smooth(duration: 0.2))) {
             if first == nil || last != nil {
                 first = n
                 last = nil
