@@ -84,15 +84,13 @@ impl Conversation {
             self.ran_on.push(id.clone());
         }
     }
-    /// Every endpoint it is known to have run on: `ran_on`, and those its events name (it may be from before `ran_on` was kept).
-    pub fn endpoints_seen(&self) -> Vec<String> {
-        let mut ids = self.ran_on.clone();
+    /// The endpoints its events name are ones it ran on: remembered, for a conversation from before `ran_on` was kept.
+    fn note_endpoints_seen(&mut self) {
         for id in self.events.iter().filter(|e| e["kind"] == "provider_changed").filter_map(|e| e["key"].as_str()?.strip_prefix("gateway:")) {
-            if !ids.iter().any(|known| known == id) {
-                ids.push(id.into());
+            if !self.ran_on.iter().any(|known| known == id) {
+                self.ran_on.push(id.into());
             }
         }
-        ids
     }
     /// The user moved it to `provider`, on `endpoint` when that is one. That is their own choice: a thread there starts again
     /// without the endpoint's "chats may start threads here".
@@ -267,7 +265,8 @@ impl Store {
                     if let Some(id) = name.strip_suffix(".auto.json") {
                         if let Ok(auto) = serde_json::from_slice::<crate::auto_turns::AutoState>(&bytes) { data.autos.insert(id.to_string(), auto); }
                     } else if let Ok(mut c) = serde_json::from_slice::<Conversation>(&bytes) {
-                        // (One saved before they were kept has only the one it is on.)
+                        // (One saved before they were kept has the one it is on, and those its events name.)
+                        c.note_endpoints_seen();
                         c.note_endpoint();
                         data.chats.insert(c.id.clone(), Arc::new(c));
                     }
@@ -1072,10 +1071,6 @@ mod regression_tests {
         // One saved before the move was: its events alone tell.
         let old = Conversation { afresh: false, endpoint: Some("pc".into()), provider: ProviderId::Gateway, ..store.get("aaaa").unwrap() };
         assert_eq!(old.session_here(), None);
-        // The endpoints its events name are known even to one saved before they were kept.
-        let old = Conversation { ran_on: vec!["pc".into(), "lab".into()], ..store.get("aaaa").unwrap() };
-        assert_eq!(old.endpoints_seen(), ["pc", "lab"]);
-        assert_eq!(Conversation { ran_on: vec![], ..old }.endpoints_seen(), ["pc"]);
     }
 
     #[test]
@@ -1085,9 +1080,14 @@ mod regression_tests {
         for (id, endpoint) in [("aaaa", json!("pc")), ("bbbb", Value::Null)] {
             std::fs::write(dir.path().join(format!("{id}.json")), old(id, endpoint).to_string()).unwrap();
         }
+        // Moved off one since: what it said there can still name it, and its events say it was there.
+        let mut left = old("cccc", Value::Null);
+        left["events"] = json!([{"kind":"provider_changed","key":"gateway:lab"}, {"kind":"provider_changed","key":"gateway:lab"}, {"kind":"provider_changed","key":"claude"}]);
+        std::fs::write(dir.path().join("cccc.json"), left.to_string()).unwrap();
         let store = Store::load(Some(dir.path().into()));
         assert_eq!(store.get("aaaa").unwrap().ran_on, ["pc"]);
         assert!(store.get("bbbb").unwrap().ran_on.is_empty());
+        assert_eq!(store.get("cccc").unwrap().ran_on, ["lab"]);
     }
 
     /// What goes to the next provider names the endpoint, not where it is or its key, also where the middle is cut out.

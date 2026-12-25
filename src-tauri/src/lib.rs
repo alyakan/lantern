@@ -6589,7 +6589,7 @@ async fn open_session(
         // Moved before handoffs were kept with the chat: made again as the move made it, or its agent would know nothing of what is on
         // screen. One whose endpoint's key can't be read isn't handed on.
         Some(chat) if cfg.resume.is_none() && chat.handoff.is_none() => {
-            let private = private_of(&state.endpoints, &state.provider_keys, cfg.endpoint.clone(), &chat.endpoints_seen()).await?;
+            let private = private_of(&state.endpoints, &state.provider_keys, cfg.endpoint.clone(), &chat.ran_on).await?;
             Some(conversations::handoff_note(&handoff_lead(""), &chat.handoff(handoff_room(&cfg), &private)))
         }
         Some(chat) => chat.handoff.clone(),
