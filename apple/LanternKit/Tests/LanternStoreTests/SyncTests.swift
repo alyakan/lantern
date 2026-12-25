@@ -1464,6 +1464,53 @@ struct CoordinatorRequestTests {
         #expect(s.ops("resolve_thread") == [.resolveThread(.init(resolved: true, slot: "w1")), .resolveThread(.init(resolved: false, slot: "w1"))])
     }
 
+    private func listed(_ r: Rig, _ resolved: Bool) {
+        var c = chat("w1")
+        c.lead = "lead"
+        c.resolved = resolved
+        r.sync.onPushed(.chats(.init(chats: [chat("lead"), c])))
+        r.sync.flush()
+    }
+
+    private func isResolved(_ r: Rig) -> Bool? { r.state.chats.first { $0.slot == "w1" }?.resolved }
+
+    @Test func aThreadIsResolvedFromTheMacsYesAndPastAListThatWasOnItsWay() async throws {
+        let r = Rig()
+        r.sync.onSession(FakeSession(epoch: 7, features: ["coordinator"]))
+        listed(r, false)
+        try await r.sync.resolveThread("w1", resolved: true)
+        #expect(isResolved(r) == true)
+        // One the Mac sent before it had it.
+        listed(r, false)
+        #expect(isResolved(r) == true)
+        // Its list has it: from here on the list is right, so a Reopen on the Mac shows at once.
+        listed(r, true)
+        listed(r, false)
+        #expect(isResolved(r) == false)
+    }
+
+    @Test func aThreadTheMacNeverMarkedIsShownAsTheMacHasItAgain() async throws {
+        let r = Rig(markStands: .milliseconds(30))
+        r.sync.onSession(FakeSession(epoch: 7, features: ["coordinator"]))
+        listed(r, false)
+        try await r.sync.resolveThread("w1", resolved: true)
+        listed(r, false)
+        #expect(isResolved(r) == true)
+        try await Task.sleep(for: .milliseconds(200))
+        r.sync.flush()
+        #expect(isResolved(r) == false)
+    }
+
+    @Test func aThreadStaysResolvedWhenTheMacSendsNoListAtAll() async throws {
+        let r = Rig(markStands: .milliseconds(30))
+        r.sync.onSession(FakeSession(epoch: 7, features: ["coordinator"]))
+        listed(r, false)
+        try await r.sync.resolveThread("w1", resolved: true)
+        try await Task.sleep(for: .milliseconds(200))
+        r.sync.flush()
+        #expect(isResolved(r) == true)
+    }
+
     @Test func turnsACoordinatorsAnsweringOfApprovalsOnAndOffAndAsksNothingOfAMacWithoutIt() async throws {
         let r = Rig()
         let old = FakeSession(epoch: 7, features: ["coordinator"])

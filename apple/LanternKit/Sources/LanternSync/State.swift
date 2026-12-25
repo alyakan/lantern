@@ -152,6 +152,8 @@ public enum SyncAction: Sendable {
     case pushed(ServerMessage)
     /// The pending list; `observed`: the prompts each chat showed open before it was asked for (newer ones are left alone).
     case waiting([Waiting], observed: [String: [String]])
+    /// The Mac agreed to mark a thread done, or open again: its list says so only a moment later.
+    case threadResolved(slot: String, resolved: Bool)
     case desk(RemoteDesk)
     case work(RemoteWork)
     case webCards([RemoteWebCard])
