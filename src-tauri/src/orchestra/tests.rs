@@ -3727,13 +3727,20 @@ async fn every_way_a_wait_ends_forgets_the_request() {
 }
 
 #[tokio::test]
-async fn a_command_shown_cut_short_is_not_allowed_for_its_tail_was_never_seen() {
+async fn a_command_s_tail_is_never_unseen_it_is_shown_beside_the_cut_line_or_the_request_is_the_users() {
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
+    // Cut in the one line, but all of it is given: the tail is judged.
     let long = format!("echo {} && rm -rf ~", "a".repeat(200));
     o.observe("w1", &asks("p1", "Bash", json!({"command": long})));
+    assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("&& rm -rf ~"));
     let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
+    assert!(refused.contains("keeps to themselves"), "{refused}");
+    // Longer than is given at all.
+    let long = format!("echo {} && rm -rf ~", "a".repeat(5000));
+    o.observe("w1", &asks("p2", "Bash", json!({"command": long})));
+    let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p2", "reason": "harmless"})).await.unwrap_err();
     assert!(refused.contains("cut short"), "{refused}");
     assert!(host.allowed.lock().unwrap().is_empty());
 }
@@ -3808,7 +3815,7 @@ async fn everything_a_request_carries_is_shown_or_it_is_not_allowed() {
 }
 
 #[tokio::test]
-async fn a_command_shown_rewritten_is_not_allowed_for_it_isnt_the_command_that_would_run() {
+async fn a_command_the_one_line_rewrites_is_shown_exactly_beside_it_and_still_judged_by_what_it_does() {
     let (host, o, _r, _w) = setup();
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
@@ -3816,7 +3823,8 @@ async fn a_command_shown_rewritten_is_not_allowed_for_it_isnt_the_command_that_w
     // Shown as typed: allowed to be judged.
     o.observe("w1", &asks("p0", "Bash", json!({"command": "cargo test --lib -- orchestra"})));
     assert_eq!(plain(&o, "p0"), Some(true));
-    // Each of these reads differently from what a shell runs of it once quotes, brackets and line breaks are made plain.
+    // Each of these reads differently from what a shell runs of it once quotes, brackets and line breaks are made plain: the
+    // coordinator is given the bytes too, and what they would do is still the allow list's to judge.
     for (n, command) in [
         ("a line break is a second command", "ls\nrm -rf ~"),
         ("a tab", "ls\t-la"),
@@ -3825,9 +3833,16 @@ async fn a_command_shown_rewritten_is_not_allowed_for_it_isnt_the_command_that_w
         ("braces", "rm -rf /tmp/{a,b}"),
         ("brackets", "[ -f x ] && ls"),
         ("two spaces", "ls  -la"),
-        ("an invisible character", "ls\u{200b} -la"),
-        ("a right-to-left mark", "echo \u{202e}txt.sh"),
     ] {
+        o.observe("w1", &asks("p1", "Bash", json!({"command": command})));
+        assert_eq!(plain(&o, "p1"), Some(true), "{n}");
+        let listed = call(&o, "list_threads", json!({})).await.unwrap();
+        assert!(command.split('\n').all(|line| listed.contains(&format!("  │ {line}"))), "{n}: {listed}");
+        let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
+        assert!(refused.contains("keeps to themselves"), "{n}: {refused}");
+    }
+    // What can't be seen can't be shown.
+    for (n, command) in [("an invisible character", "ls\u{200b} -la"), ("a right-to-left mark", "echo \u{202e}txt.sh")] {
         o.observe("w1", &asks("p1", "Bash", json!({"command": command})));
         assert_eq!(plain(&o, "p1"), Some(false), "{n}");
         let refused = call(&o, "allow_thread_request", json!({"id": "w1", "request": "p1", "reason": "harmless"})).await.unwrap_err();
@@ -4349,6 +4364,8 @@ async fn the_coordinator_is_told_why_when_what_a_thread_asks_leaves_its_folder_o
     assert!(host.allowed.lock().unwrap().is_empty());
     assert!(told_in_chat(&host, "w1").is_empty());
 }
+
+mod approvals;
 
 mod pings;
 

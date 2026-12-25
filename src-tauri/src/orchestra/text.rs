@@ -134,6 +134,65 @@ pub(super) fn known_input(tool: &str, input: &Value) -> bool {
     input.as_object().is_some_and(|o| o.keys().all(|k| known.contains(&k.as_str())))
 }
 
+/// How much of a request a coordinator is shown when the one line of it (`permission_summary_flagged`) isn't all of it, in
+/// characters: the whole of it, a command and a description. Longer is the user's.
+const EXACT_MAX: usize = 8_000;
+const COMMAND_MAX: usize = 4_000;
+const DESCRIPTION_MAX: usize = 400;
+
+/// Every string of `input` as the thread sent it, byte for byte, for a coordinator that is asked to allow it: under its name,
+/// each of its lines behind "│ ", so no line of it can pass for one of Lantern's (and none is blank, which would end a note
+/// early). None when it can't be shown so: too long, holding something that can't be seen (a character that shows as nothing, or
+/// a control character other than a tab or a line break), or shaped like a note of Lantern's. Such a request is the user's.
+pub(super) fn exact_block(input: &Value) -> Option<String> {
+    static NOTE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let note = NOTE.get_or_init(|| regex::Regex::new(r"(?i)[\[［【]\s*lantern\s*[:：﹕꞉∶։]").expect("a valid pattern"));
+    fn add(out: &mut String, note: &regex::Regex, name: &str, value: &Value) -> Option<()> {
+        match value {
+            // A MultiEdit's edits: each one's own strings under its number.
+            Value::Array(all) if name == "edits" => {
+                for (n, edit) in all.iter().enumerate() {
+                    for (key, value) in edit.as_object()? {
+                        if !["old_string", "new_string", "replace_all"].contains(&key.as_str()) {
+                            return None;
+                        }
+                        add(out, note, &format!("edits {} {key}", n + 1), value)?;
+                    }
+                }
+            }
+            other => {
+                let text = match other {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                let unshowable = text.chars().any(|c| crate::provider::codex_events::unseen(c) || (c.is_control() && !matches!(c, '\n' | '\t')));
+                if unshowable || note.is_match(&text) {
+                    return None;
+                }
+                out.push_str(&format!("  {name}:\n"));
+                for line in text.split('\n') {
+                    out.push_str("  │ ");
+                    out.push_str(line);
+                    out.push('\n');
+                }
+            }
+        }
+        (out.len() <= EXACT_MAX * 4 && out.chars().count() <= EXACT_MAX).then_some(())
+    }
+    let object = input.as_object()?;
+    let long = |key: &str, max: usize| object.get(key).and_then(Value::as_str).is_some_and(|s| s.chars().count() > max);
+    if long("command", COMMAND_MAX) || long("description", DESCRIPTION_MAX) {
+        return None;
+    }
+    const FIRST: [&str; 4] = ["command", "file_path", "notebook_path", "path"];
+    let mut out = String::new();
+    let first = FIRST.iter().filter_map(|k| object.get_key_value(*k));
+    for (name, value) in first.chain(object.iter().filter(|(k, _)| !FIRST.contains(&k.as_str()))) {
+        add(&mut out, note, name, value)?;
+    }
+    Some(out.trim_end_matches('\n').to_string())
+}
+
 /// What a permission prompt is about, in a few words.
 /// Also whether it is not all there is of it (the tool's name or what it acts on cut short, or rewritten to be quoted safely).
 ///
@@ -141,7 +200,7 @@ pub(super) fn known_input(tool: &str, input: &Value) -> bool {
 /// with its value ("also: key = value"), so a flag like `dangerouslyDisableSandbox` or a file's `content` is seen, or the
 /// summary says it was cut. Nothing the main agent isn't shown can be allowed for it.
 pub(super) fn permission_summary_flagged(tool: &str, input: &Value) -> (String, bool) {
-    const MAIN: [&str; 4] = ["command", "file_path", "path", "url"];
+    const MAIN: [&str; 5] = ["command", "file_path", "notebook_path", "path", "url"];
     const MAX_KEYS: usize = 8;
     let main = MAIN.iter().find(|k| input[**k].as_str().is_some());
     let (name, mut cut) = untrusted_faithful(tool, 60);
