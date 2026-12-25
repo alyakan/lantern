@@ -10,6 +10,7 @@
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
+mod builds;
 mod commands;
 mod edits;
 mod git_ops;
@@ -256,56 +257,6 @@ fn git_ok(args: &[&str], folder: &Path, common: Option<&Path>) -> bool {
         }
     }
     !count && (*sub != "branch" || list)
-}
-
-/// `cargo test|clippy --manifest-path <Cargo.toml inside the folder>`, with a few options and, for a test, name filters and the
-/// test program's own few options after `--`.
-fn cargo_ok(args: &[&str], folder: &Path) -> bool {
-    let Some((sub, rest)) = args.split_first() else { return false };
-    if !["test", "clippy"].contains(sub) {
-        return false;
-    }
-    let (mut manifest, mut after, mut i) = (false, false, 0);
-    while i < rest.len() {
-        let arg = rest[i];
-        i += 1;
-        if after {
-            let fine = if *sub == "test" {
-                ["--nocapture", "--exact", "--ignored", "--show-output"].contains(&arg) || arg.strip_prefix("--test-threads=").is_some_and(digits) || filter_word(arg)
-            } else {
-                matches!(arg, "-D" | "warnings")
-            };
-            if !fine {
-                return false;
-            }
-        } else if arg == "--" {
-            after = true;
-        } else if arg == "--manifest-path" {
-            let Some(path) = rest.get(i) else { return false };
-            i += 1;
-            if manifest || !path.ends_with("/Cargo.toml") || !within(folder, path) {
-                return false;
-            }
-            manifest = true;
-        } else if !(["--lib", "--bins", "--all-targets"].contains(&arg) || (*sub == "test" && (arg == "--no-fail-fast" || filter_word(arg)))) {
-            return false;
-        }
-    }
-    manifest
-}
-
-/// `npm --prefix <folder> test` or `run test`: the folder's own test script.
-fn npm_ok(args: &[&str], folder: &Path) -> bool {
-    matches!(args, ["--prefix", dir, "test"] | ["--prefix", dir, "run", "test"] if within(folder, dir))
-}
-
-/// `swift test --package-path <folder>` and a test filter.
-fn swift_ok(args: &[&str], folder: &Path) -> bool {
-    match args {
-        ["test", "--package-path", dir] => within(folder, dir),
-        ["test", "--package-path", dir, "--filter", name] => within(folder, dir) && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "_:./".contains(c)) && !name.contains(".."),
-        _ => false,
-    }
 }
 
 /// The git common directory of the repository the folder `start` (or a folder above it) belongs to, as a real path: where its

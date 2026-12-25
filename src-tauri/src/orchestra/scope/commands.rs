@@ -107,15 +107,17 @@ pub(super) fn line_ok(line: &str, folder: &Path, repo: Option<&Path>) -> Result<
 }
 
 /// The programs a line may name.
-const PROGRAMS: &[&str] = &["cd", "pwd", "echo", "which", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "sed", "sort", "uniq", "cut", "tr", "diff", "stat", "du", "file", "git", "cargo", "npm", "swift"];
+const PROGRAMS: &[&str] = &["cd", "pwd", "echo", "which", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "sed", "sort", "uniq", "cut", "tr", "diff", "stat", "du", "file", "git", "cargo", "npm", "npx", "swift", "xcodegen", "xcodebuild"];
 
 fn program_ok(name: &str, args: &[&str], at: &At) -> Result<(), &'static str> {
-    let pinned = |ok: bool| if ok { Ok(()) } else { Err("not one of the pinned forms: name the thread's folder by absolute path") };
     match name {
         "git" => super::git_ops::ok(args, at),
-        "cargo" => pinned(super::cargo_ok(args, at.folder)),
-        "npm" => pinned(super::npm_ok(args, at.folder)),
-        "swift" => pinned(super::swift_ok(args, at.folder)),
+        "cargo" => super::builds::cargo(args, at),
+        "npm" => super::builds::npm(args, at),
+        "npx" => super::builds::npx(args, at),
+        "swift" => super::builds::swift(args, at),
+        "xcodegen" => super::builds::xcodegen(args, at),
+        "xcodebuild" => super::builds::xcodebuild(args, at),
         other => super::reads::ok(other, args, at),
     }
 }

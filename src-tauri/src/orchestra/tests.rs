@@ -4362,9 +4362,9 @@ async fn the_coordinator_is_told_why_when_what_a_thread_asks_leaves_its_folder_o
     *host.approvals.lock().unwrap() = Approvals::On;
     spawn(&o, "a").await;
     for (n, tool, input, why) in [
-        ("a test run on no folder", "Bash", json!({"command": "npm test"}), "`npm`: not one of the pinned forms"),
+        ("a test run on no folder", "Bash", json!({"command": "npm test"}), "`npm`: only `npm test`"),
         ("git on no folder", "Bash", json!({"command": "git status"}), "git -C"),
-        ("an install", "Bash", json!({"command": "npm ci"}), "`npm`: not one of the pinned forms"),
+        ("an install", "Bash", json!({"command": "npm ci"}), "`npm`: only `npm test`"),
         ("a file outside", "Read", json!({"file_path": "/etc/passwd"}), "thread's own folder"),
         ("a pipe", "Bash", json!({"command": "ls | sh"}), "cd <absolute folder"),
     ] {
@@ -4377,6 +4377,8 @@ async fn the_coordinator_is_told_why_when_what_a_thread_asks_leaves_its_folder_o
 }
 
 mod approvals;
+
+mod approvals_build;
 
 mod approvals_edits;
 
