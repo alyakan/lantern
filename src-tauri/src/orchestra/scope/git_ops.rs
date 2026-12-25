@@ -17,6 +17,7 @@ const UNREADABLE: &str = "what git would run here can't be read";
 const NESTED: &str = "there is a repository inside the thread's folder, and git may run the programs its config names: the user's to allow";
 const SUBMODULE: &str = "the repository has a submodule entry, and git may run the programs that submodule's config names: the user's to allow";
 const ENTERS: &str = "this repository has a submodule entry, which `status` and `diff` would look into: add `--ignore-submodules=all`";
+const DIFFS: &str = "git's config has a submodule's changes shown by a second git inside it (diff.submodule=diff), which runs what that repository's config names: add `--ignore-submodules=all`";
 const TOO_LARGE: &str = "the thread's folder is too large to check for repositories inside it: the user's to allow";
 const PATHS: &str = "name files by their plain paths inside the thread's folder (no patterns, no `..`, no `:`)";
 
@@ -46,6 +47,9 @@ pub(super) fn ok(args: &[&str], at: &At) -> Result<(), &'static str> {
         let told_not_to = rest.iter().take_while(|a| **a != "--").any(|a| *a == "--ignore-submodules=all");
         if matches!(sub, "status" | "diff") && !told_not_to && has_submodule(&repo)? {
             return Err(ENTERS);
+        }
+        if matches!(sub, "log" | "show" | "diff") && !told_not_to && diffs_submodules(&repo)? {
+            return Err(DIFFS);
         }
         return Ok(());
     }
@@ -149,7 +153,8 @@ fn told(listed: &str) -> Result<Told, &'static str> {
         }
         let (key, value) = entry.split_once('\n').map_or((entry, "true"), |(k, v)| (k, v));
         let key = key.to_ascii_lowercase();
-        let own = matches!(scope, "local" | "worktree");
+        // Anything not plainly the user's counts as the repository's, which the thread can write.
+        let own = !matches!(scope, "global" | "system");
         let monitor = key == "core.fsmonitor" && !["true", "false", "yes", "no", "on", "off", "1", "0", ""].contains(&value.to_ascii_lowercase().as_str());
         let filter = key.starts_with("filter.") && [".clean", ".smudge", ".process"].iter().any(|end| key.ends_with(end));
         if (own && (monitor || filter || key == "gc.recentobjectshook")) || (key.starts_with("hook.") && key.ends_with(".command")) {
@@ -167,11 +172,27 @@ fn told(listed: &str) -> Result<Told, &'static str> {
     Ok(Told { signs_here, hooks })
 }
 
+/// The config the thread's git reads in `repo`, as `scope NUL key LF value NUL`. Reading it runs nothing.
+fn config(repo: &Path) -> Result<String, &'static str> {
+    crate::git::run_with(crate::git::At::Dir(repo), &["config", "--list", "--show-scope", "-z"], None, std::time::Duration::from_secs(10), &[("GIT_CONFIG_NOSYSTEM", "0".as_ref())]).map_err(|_| UNREADABLE)
+}
+
+/// Whether any config git reads in `repo` says `diff.submodule=diff`.
+fn diffs_submodules(repo: &Path) -> Result<bool, &'static str> {
+    let listed = config(repo)?;
+    let mut parts = listed.split('\0');
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        if scope != "command" && entry.split_once('\n').is_some_and(|(key, value)| key.eq_ignore_ascii_case("diff.submodule") && value.eq_ignore_ascii_case("diff")) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether a commit or a stage in `repo` would run nothing but git and the user's own signing, read from the config and the
 /// hooks folder it names. Returns whether the repository itself has a say in signing. Reading the config runs nothing.
 fn runs_nothing(repo: &Path, common: &Path) -> Result<bool, &'static str> {
-    let listed = crate::git::run_with(crate::git::At::Dir(repo), &["config", "--list", "--show-scope", "-z"], None, std::time::Duration::from_secs(10), &[("GIT_CONFIG_NOSYSTEM", "0".as_ref())]).map_err(|_| UNREADABLE)?;
-    let Told { signs_here, hooks } = told(&listed)?;
+    let Told { signs_here, hooks } = told(&config(repo)?)?;
     let hooks = match hooks {
         None => common.join("hooks"),
         Some(path) => match path.strip_prefix("~/") {
@@ -304,7 +325,8 @@ mod tests {
             for scope in ["global", "system"] {
                 assert_eq!(listed(scope, entry), Ok(false), "{scope} {entry}");
             }
-            for scope in ["local", "worktree"] {
+            // Any scope that is not plainly the user's counts as the repository's.
+            for scope in ["local", "worktree", "unknown"] {
                 assert_eq!(listed(scope, entry), Ok(true), "{scope} {entry}");
             }
         }

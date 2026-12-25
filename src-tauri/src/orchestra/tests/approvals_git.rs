@@ -207,12 +207,27 @@ fn a_repository_inside_the_worktree_keeps_git_writes_with_the_user() {
 
 #[cfg(unix)]
 #[test]
+fn a_config_that_diffs_inside_submodules_keeps_the_reads_that_would_with_the_user() {
+    // With diff.submodule=diff, git runs a second git inside a submodule, which runs that repository's diff.external.
+    let r = Repo::new();
+    git(&r.repo, &["config", "diff.submodule", "diff"]);
+    r.refuses(&["git -C {wt} log -p", "git -C {wt} show HEAD", "git -C {wt} diff HEAD", "cd {wt} && git log --oneline"]);
+    assert!(r.ask("git -C {wt} log -p").unwrap_err().contains("--ignore-submodules=all"));
+    r.allows(&["git -C {wt} log -p --ignore-submodules=all", "git -C {wt} show HEAD --ignore-submodules=all", "git -C {wt} diff HEAD --ignore-submodules=all", "git -C {wt} status", "git -C {wt} rev-parse HEAD"]);
+    // `log` and `submodule` summaries are git's own.
+    git(&r.repo, &["config", "diff.submodule", "log"]);
+    r.allows(&["git -C {wt} log -p", "git -C {wt} show HEAD", "git -C {wt} diff HEAD"]);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_submodule_entry_keeps_git_writes_and_the_reads_that_would_enter_it_with_the_user() {
     let r = Repo::new();
     nested(&r);
     git(&r.wt, &["-c", "core.fsmonitor=false", "add", "dep"]);
     r.refuses(&["git -C {wt} status", "git -C {wt} diff", "git -C {wt} diff HEAD", "git -C {wt} status --short", "cd {wt} && git diff --stat", "git -C {wt} diff --ignore-submodules=none", "git -C {wt} diff --ignore-submodules=dirty"]);
     assert!(r.ask("git -C {wt} status").unwrap_err().contains("--ignore-submodules=all"));
+    assert!(r.ask("cd {wt}/src && git status").unwrap_err().contains("--ignore-submodules=all"), "from a folder below the root");
     // Told not to look into them, git runs nothing there; the other reads never do.
     r.allows(&["git -C {wt} status --ignore-submodules=all", "git -C {wt} diff --stat --ignore-submodules=all", "git -C {wt} log --oneline", "git -C {wt} show HEAD"]);
     // The entry alone, with no repository on disk any more, still keeps writes with the user.

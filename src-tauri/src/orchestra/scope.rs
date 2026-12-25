@@ -143,8 +143,8 @@ fn git_flag(sub: &str, flag: &str) -> bool {
     let flags: &[&str] = match sub {
         "status" => &["-s", "--short", "-b", "--branch", "--porcelain", "--porcelain=v1", "--porcelain=v2", "--ignore-submodules=all"],
         "diff" => &["--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--cached", "--staged", "--no-color", "--summary", "--patch", "-p", "--no-patch", "-w", "--ignore-all-space", "--ignore-submodules=all"],
-        "log" => &["--oneline", "--graph", "--decorate", "--stat", "--name-only", "--name-status", "--no-color", "-p", "--patch", "--all", "--merges", "--no-merges", "--first-parent", "--abbrev-commit"],
-        "show" => &["--stat", "--name-only", "--name-status", "--no-color", "--oneline", "-s", "--no-patch", "--summary", "-p", "--patch"],
+        "log" => &["--oneline", "--graph", "--decorate", "--stat", "--name-only", "--name-status", "--no-color", "-p", "--patch", "--all", "--merges", "--no-merges", "--first-parent", "--abbrev-commit", "--ignore-submodules=all"],
+        "show" => &["--stat", "--name-only", "--name-status", "--no-color", "--oneline", "-s", "--no-patch", "--summary", "-p", "--patch", "--ignore-submodules=all"],
         "blame" => &["-w", "-s", "-e", "-l"],
         "rev-parse" => &["--short", "--abbrev-ref", "--verify", "--show-toplevel", "--is-inside-work-tree", "--symbolic-full-name", "--quiet"],
         "branch" => &["--list", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose"],
