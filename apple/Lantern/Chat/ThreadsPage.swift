@@ -56,9 +56,11 @@ struct ZoomOutOfButton: ViewModifier {
 
 /// A chat's threads as a page over the chat.
 struct ThreadsPage: View {
-    /// What the page and its button are matched by.
-    static let source = "threads"
+    /// What the page of chat `slot` and its button are matched by.
+    static func source(_ slot: String) -> String { "threads-\(slot)" }
     let slot: String
+    /// It stands on a chat's page: the bar has its own Back.
+    var pushed = false
     let pick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -66,12 +68,14 @@ struct ThreadsPage: View {
         ThreadsList(slot: slot, pick: pick)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    // The whole screen on a phone goes back to the chat; the card on an iPad closes.
-                    if UIDevice.current.userInterfaceIdiom == .pad {
-                        Button("Close", systemImage: "xmark") { dismiss() }
-                    } else {
-                        Button("Back to the chat", systemImage: "chevron.backward") { dismiss() }
+                if !pushed {
+                    ToolbarItem(placement: .topBarLeading) {
+                        // The whole screen on a phone goes back to the chat; the card on an iPad closes.
+                        if UIDevice.current.userInterfaceIdiom == .pad {
+                            Button("Close", systemImage: "xmark") { dismiss() }
+                        } else {
+                            Button("Back to the chat", systemImage: "chevron.backward") { dismiss() }
+                        }
                     }
                 }
             }
@@ -122,6 +126,7 @@ struct ThreadsList: View {
 
     private static let resolvedTitle = "Resolved"
     private static let artifactsTitle = "Artifacts"
+    private static let top = "top"
     /// Between a mark and its words, and between the page's edge and either.
     private static let gap: CGFloat = 13
     private static let margin: CGFloat = 20
@@ -151,7 +156,6 @@ struct ThreadsList: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Search threads", systemImage: "magnifyingglass") {
                         withAnimation(.calm(.smooth(duration: 0.25))) { searching = true }
-                        typing = true
                     }
                 }
             }
@@ -159,7 +163,7 @@ struct ThreadsList: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sheet(item: $opened) { ArtifactAlone(slot: slot, artifact: $0.artifact).themed().environment(model) }
         .sheet(item: $merging) { ReadyToMergeSheet(slot: $0.id).themed().environment(model).halfOrFullSheet() }
-        .task(id: slot) { await ArtifactShelf.shared.load(slot, model: model) }
+        .background { ShelfFollower(slot: slot) }
         // The iPad's column outlives its project: the next one's page starts afresh.
         .onChange(of: slot) {
             shelf = nil
@@ -186,32 +190,37 @@ struct ThreadsList: View {
         let others = otherChatsOf(s.chats, coordinator: slot, now: now, workingSince: s.workingSince, seen: model.seen.marks)
         let suggested = suggestionsOf(s.chats, lead: slot)
         let artifacts = ArtifactShelf.shared.items[slot] ?? []
-        List {
-            Group {
-                heading(suggested: max(suggested.count, shelf?.rows.count ?? 0), artifacts: artifacts.count)
-                switch view {
-                case .threads: rows(threads, others: others, artifacts: artifacts, now: now)
-                case .suggested: suggestions(any: !suggested.isEmpty || shelf?.rows.isEmpty == false)
-                case .artifacts: artifactGrid(artifacts, now: now)
+        ScrollViewReader { reader in
+            List {
+                Group {
+                    heading(suggested: max(suggested.count, shelf?.rows.count ?? 0), artifacts: artifacts.count)
+                        .id(Self.top)
+                    switch view {
+                    case .threads: rows(threads, others: others, artifacts: artifacts, now: now)
+                    case .suggested: suggestions(any: !suggested.isEmpty || shelf?.rows.isEmpty == false)
+                    case .artifacts: artifactGrid(artifacts, now: now)
+                    }
                 }
+                .listRowInsets(EdgeInsets(top: 0, leading: Self.margin, bottom: 0, trailing: Self.margin))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            .listRowInsets(EdgeInsets(top: 0, leading: Self.margin, bottom: 0, trailing: Self.margin))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
+            // On a wide page the rows keep to a column a line can be read across.
+            .contentMargins(.horizontal, column == nil ? max(0, (width - 720) / 2) : 0, for: .scrollContent)
+            .contentMargins(.bottom, 24, for: .scrollContent)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 44 } action: { scrolled = $1 }
+            .animation(.calm(.smooth(duration: 0.35)), value: threads?.groups.map { [$0.title] + $0.rows.map(\.slot) })
+            .animation(.calm(.smooth(duration: 0.35)), value: others.map(\.slot))
+            .animation(.calm(.smooth(duration: 0.35)), value: artifacts.isEmpty)
+            .animation(.calm(.smooth(duration: 0.3)), value: folded)
+            .animation(.calm(.smooth(duration: 0.3)), value: view)
+            // The field takes the title's place, which may have scrolled away.
+            .onChange(of: searching) { if searching { reader.scrollTo(Self.top, anchor: .top) } }
         }
-        .listStyle(.plain)
-        .environment(\.defaultMinListRowHeight, 0)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.immediately)
-        // On a wide page the rows keep to a column a line can be read across.
-        .contentMargins(.horizontal, column == nil ? max(0, (width - 720) / 2) : 0, for: .scrollContent)
-        .contentMargins(.bottom, 24, for: .scrollContent)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 44 } action: { scrolled = $1 }
-        .animation(.calm(.smooth(duration: 0.35)), value: threads?.groups.map { [$0.title] + $0.rows.map(\.slot) })
-        .animation(.calm(.smooth(duration: 0.35)), value: others.map(\.slot))
-        .animation(.calm(.smooth(duration: 0.35)), value: artifacts.isEmpty)
-        .animation(.calm(.smooth(duration: 0.3)), value: folded)
-        .animation(.calm(.smooth(duration: 0.3)), value: view)
     }
 
     // MARK: The page's title
@@ -279,6 +288,8 @@ struct ThreadsList: View {
                 .frame(minHeight: 44)
         }
         .font(.lantern(.body))
+        // Once it is there to type in (its row is made as it scrolls into sight).
+        .task { typing = true }
     }
 
     private func endSearch() {
@@ -351,6 +362,7 @@ struct ThreadsList: View {
                             let a = items[start + i]
                             Button { opened = OpenedArtifact(artifact: a) } label: { ArtifactTile(slot: slot, artifact: a, when: short(ago(a.modified, now: now))) }
                                 .buttonStyle(PressedRow())
+                                .id(a.name)
                         } else {
                             Color.clear.frame(maxWidth: .infinity, maxHeight: 0).accessibilityHidden(true)
                         }
@@ -421,7 +433,7 @@ struct ThreadsList: View {
     /// One thread. The row opens it; what hangs under it does the one thing it says. `resolvable`: a thread of this chat (a chat
     /// beside it can't be marked resolved).
     private func row(_ e: ThreadEntry, resolvable: Bool) -> some View {
-        let waits = e.status == .needsYou && !e.resolved
+        let waits = e.status == .needsYou
         let lines = typeSize.isAccessibilitySize ? 3 : 1
         return VStack(alignment: .leading, spacing: 9) {
             Button { pick(e.slot) } label: {
@@ -452,6 +464,12 @@ struct ThreadsList: View {
             .buttonStyle(PressedRow())
             .accessibilityElement(children: .combine)
             .accessibilityHint(waits ? "Opens this thread to answer it" : "Opens this thread")
+            .accessibilityActions {
+                if waits, let asks = e.asks {
+                    Button("Copy Question") { UIPasteboard.general.string = asks }
+                }
+                if mayResolve, resolvable { Button(e.resolved ? "Reopen" : "Resolve") { resolve(e, !e.resolved) } }
+            }
             if let tag = e.tag {
                 tagView(tag, of: e).padding(.leading, mark + Self.gap)
             }
@@ -487,12 +505,6 @@ struct ThreadsList: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityActions {
-            if waits, let asks = e.asks {
-                Button("Copy Question") { UIPasteboard.general.string = asks }
-            }
-            if mayResolve, resolvable { Button(e.resolved ? "Reopen" : "Resolve") { resolve(e, !e.resolved) } }
-        }
     }
 
     @ViewBuilder

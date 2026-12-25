@@ -679,7 +679,7 @@ struct ChatScreen: View {
                 ThreadsButton(state: threads, open: openThreads)
             }
             // On the bar's item, not the picture in it: the page then grows from the button's glass, where it is on the screen.
-            .matchedTransitionSource(id: ThreadsPage.source, in: threadsZoom ?? zoom)
+            .matchedTransitionSource(id: ThreadsPage.source(slot), in: threadsZoom ?? zoom)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {

@@ -1,5 +1,6 @@
 import LanternDesign
 import LanternStore
+import LanternSync
 import LanternView
 import SwiftUI
 import WebKit
@@ -34,15 +35,7 @@ struct ArtifactsSheet: View {
                 ArtifactView(slot: slot, artifact: a)
             }
         }
-        .task(id: "\(edits)|\(asks)") { await load() }
-    }
-
-    /// Claude writing a page is an edit of a file in the artifacts folder: the list is read again when those change.
-    private var edits: String {
-        changedFiles(model.sync.state.views[slot]?.items ?? [])
-            .filter { $0.path.contains("/.lantern/artifacts/") }
-            .map { "\($0.path):\($0.added):\($0.removed)" }
-            .joined(separator: "|")
+        .task(id: "\(artifactEdits(model.sync.state.views[slot]))|\(asks)") { await load() }
     }
 
     @ViewBuilder
@@ -302,4 +295,12 @@ struct ArtifactPage: UIViewRepresentable {
             isOwnPage(action.request.url?.absoluteString ?? "") ? .allow : .cancel
         }
     }
+}
+
+/// Claude writing a page is an edit of a file in the artifacts folder: the list is read again when those change.
+func artifactEdits(_ view: ChatView?) -> String {
+    changedFiles(view?.items ?? [])
+        .filter { $0.path.contains("/.lantern/artifacts/") }
+        .map { "\($0.path):\($0.added):\($0.removed)" }
+        .joined(separator: "|")
 }

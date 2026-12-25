@@ -339,6 +339,25 @@ struct ThreadRowTests {
         #expect(try entry(.needsYou, ready: true).tag == .answer)
     }
 
+    @Test func itsMarkAndWhatHangsUnderItAgreeWithItsGroup() throws {
+        func listed(_ status: ChatStatus, resolved: Bool? = nil, ready: Bool? = nil) throws -> (String?, ThreadEntry) {
+            var c = chat("w1", status: status, lead: "main", resolved: resolved)
+            c.readyToMerge = ready
+            c.progress = RemoteThreadProgress(done: 1, total: 2)
+            let threads = try #require(threadsOf([chat("main"), c], lead: "main", now: now))
+            return (threads.groups.first?.title, try #require(threads.groups.first?.rows.first ?? threads.resolved.first))
+        }
+        // Still working with its merge proposed: under Ready to merge, with Merge.
+        let (group, merging) = try listed(.working, ready: true)
+        #expect(group == "Ready to merge" && merging.mark == .ready && merging.tag == .merge)
+        // Marked done, then it asked something: under Waiting on you, with Answer.
+        let (waiting, asking) = try listed(.needsYou, resolved: true)
+        #expect(waiting == "Waiting on you" && asking.mark == .waiting && asking.tag == .answer)
+        // Marked done with its merge open: folded under Resolved, still with Merge.
+        let (none, done) = try listed(.idle, resolved: true, ready: true)
+        #expect(none == nil && done.mark == .resolved && done.tag == .merge)
+    }
+
     @Test func aRestingThreadSaysWhenItLastDidSomethingInTheFewestLetters() throws {
         #expect(try entry(.idle, ago: 12 * 60000).last == "12m")
         #expect(try entry(.asleep, ago: 3 * 24 * 60 * 60000).last == "3d")

@@ -35,12 +35,12 @@ public struct ThreadEntry: Equatable, Identifiable, Sendable {
     /// It has gone on since this phone last showed it.
     public var unread: Bool = false
 
-    /// The mark before its name.
+    /// The mark before its name: the group it is listed under, in the same order of what matters (see `threadsOf`).
     public var mark: ThreadMark {
-        if resolved { return .resolved }
         if status == .needsYou { return .waiting }
-        if status == .working { return .working(steps?.fraction) }
+        if resolved { return .resolved }
         if readyToMerge { return .ready }
+        if status == .working { return .working(steps?.fraction) }
         return failed ? .failed : .idle
     }
 
@@ -50,7 +50,9 @@ public struct ThreadEntry: Equatable, Identifiable, Sendable {
         case .waiting: .answer
         case .ready: .merge
         case .working: steps.map { .steps("\($0.done) of \($0.total) \($0.total == 1 ? "step" : "steps")") }
-        case .failed, .idle, .resolved: nil
+        // Marked done with its merge still open: that is yours to answer all the same.
+        case .resolved: readyToMerge ? .merge : nil
+        case .failed, .idle: nil
         }
     }
 }
@@ -140,7 +142,7 @@ private func threadEntry(_ c: RemoteChat, now: Int, workingSince: [String: Int],
 
 /// The threads of chat `lead`, grouped; nil when it has none (or is a thread itself, which has none). A thread the user marked
 /// resolved leaves the groups (and the line's count) for `resolved`. A thread whose merge proposal is open is Ready to merge,
-/// whether or not the Mac also marks it as needing you, unless it is still working.
+/// even while it goes on working, unless it asks you something.
 public func threadsOf(_ chats: [RemoteChat], lead: String, now: Int, workingSince: [String: Int] = [:], waiting: [Waiting] = [], seen: [String: Int]? = nil) -> ChatThreads? {
     guard let owner = chats.first(where: { $0.slot == lead }), owner.lead == nil else { return nil }
     // Oldest first, always: a row moves only when its group changes, never because its thread did something.

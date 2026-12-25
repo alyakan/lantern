@@ -49,6 +49,19 @@ final class ArtifactShelf {
     }
 }
 
+/// Keeps a chat's artifacts on the shelf current: reads them when it comes, when the Mac is there to ask, and when Claude writes one.
+/// A view of its own, so a page that shows them isn't drawn again for every word of the chat.
+struct ShelfFollower: View {
+    let slot: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let ready = model.isConnected && model.sync.has("artifacts")
+        Color.clear
+            .task(id: "\(slot)|\(ready)|\(artifactEdits(model.sync.state.views[slot]))") { await ArtifactShelf.shared.load(slot, model: model) }
+    }
+}
+
 struct OpenedArtifact: Identifiable {
     let artifact: Artifact
     var id: String { artifact.name }
@@ -75,17 +88,16 @@ struct ArtifactTile: View {
     var when: String?
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.overApp) private var overApp
-    /// The page being drawn for its picture.
-    @State private var page: String?
+    /// The page being drawn for its picture, and which picture that is.
+    @State private var page: (key: String, html: String)?
 
     /// The width a page is laid out at before it is made small, as a phone would show it.
     private static let pageWidth: CGFloat = 390
     /// Past this a page is not read just for its picture.
     private static let most = 400_000
 
-    private var key: String { "\(slot)|\(artifact.name)|\(artifact.modified)|\(artifact.size)|\(scheme == .dark)" }
+    private var key: String { "\(slot)|\(artifact.name)|\(artifact.modified)|\(artifact.size)|\(theme.palette)" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -124,8 +136,10 @@ struct ArtifactTile: View {
             let whole = CGSize(width: Self.pageWidth, height: box.size.height / max(scale, 0.01))
             ZStack(alignment: .topLeading) {
                 // Drawn under the card's own face, and gone once its picture is taken.
-                if let page, ArtifactShelf.shared.pictures[key] == nil {
-                    ArtifactPage(html: page) { ArtifactShelf.shared.keep($0, for: key) }
+                // (Only the page this picture is of: another artifact, or the other appearance, may have had this card before.)
+                if let page, page.key == key, ArtifactShelf.shared.pictures[key] == nil {
+                    ArtifactPage(html: page.html) { ArtifactShelf.shared.keep($0, for: page.key) }
+                        .id(page.key)
                         .frame(width: whole.width, height: whole.height)
                         .scaleEffect(scale, anchor: .topLeading)
                         .frame(width: box.size.width, height: box.size.height, alignment: .topLeading)
@@ -162,11 +176,12 @@ struct ArtifactTile: View {
     }
 
     private func read() async {
+        let key = key
         guard artifact.kind != .mermaid, artifact.size <= Self.most, ArtifactShelf.shared.pictures[key] == nil, words == nil, let text = await text(), !Task.isCancelled else { return }
         if artifact.kind == .markdown {
             ArtifactShelf.shared.keep(String(text.prefix(700)), for: key)
         } else {
-            page = artifactDocument(text, css: pageVariables(theme.palette))
+            page = (key, artifactDocument(text, css: pageVariables(theme.palette)))
         }
     }
 
