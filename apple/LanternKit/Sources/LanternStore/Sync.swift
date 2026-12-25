@@ -21,8 +21,15 @@ extension Session: MacSession {
 /// What a Continue that didn't go says under it, in plain words: what the phone itself says, or the Mac's own answer, never
 /// a socket's or a decoder's text.
 public func continueProblem(_ error: any Error) -> String {
-    let notConnected = "Your Mac isn't connected right now. Continue once it is."
-    let fallback = "Couldn't continue this chat. Try again."
+    macProblem(error, notConnected: "Your Mac isn't connected right now. Continue once it is.", fallback: "Couldn't continue this chat. Try again.")
+}
+
+/// Why a thread wasn't marked done or open again, in the same plain words.
+public func resolveProblem(_ error: any Error) -> String {
+    macProblem(error, notConnected: "Your Mac isn't connected right now.", fallback: "That didn't go through. Try again.")
+}
+
+private func macProblem(_ error: any Error, notConnected: String, fallback: String) -> String {
     switch error {
     case let e as SyncError:
         return e.message

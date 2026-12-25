@@ -1490,15 +1490,24 @@ struct CoordinatorRequestTests {
     }
 
     @Test func aThreadTheMacNeverMarkedIsShownAsTheMacHasItAgain() async throws {
-        let r = Rig(markStands: .milliseconds(30))
+        let r = Rig(markStands: .milliseconds(400))
         r.sync.onSession(FakeSession(epoch: 7, features: ["coordinator"]))
         listed(r, false)
         try await r.sync.resolveThread("w1", resolved: true)
         listed(r, false)
         #expect(isResolved(r) == true)
-        try await Task.sleep(for: .milliseconds(200))
-        r.sync.flush()
+        for _ in 0 ..< 500 where isResolved(r) == true {
+            try await Task.sleep(for: .milliseconds(10))
+            r.sync.flush()
+        }
         #expect(isResolved(r) == false)
+    }
+
+    @Test func whyAThreadWasNotMarkedIsSaidInPlainWords() {
+        #expect(resolveProblem(LinkError.noReply) == "Your Mac didn't answer in time. Try again.")
+        #expect(resolveProblem(LinkError.linkLost("socket closed 1006")) == "Your Mac isn't connected right now.")
+        #expect(resolveProblem(SyncError("Update Lantern on your Mac to resolve threads.")) == "Update Lantern on your Mac to resolve threads.")
+        #expect(resolveProblem(CancellationError()) == "That didn't go through. Try again.")
     }
 
     @Test func aThreadStaysResolvedWhenTheMacSendsNoListAtAll() async throws {

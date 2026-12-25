@@ -585,7 +585,7 @@ struct ThreadsList: View {
             do {
                 try await tell(e.slot, done)
             } catch {
-                why = error.localizedDescription
+                why = resolveProblem(error)
             }
             _ = await read
             withAnimation(calm) {
@@ -594,6 +594,10 @@ struct ThreadsList: View {
             }
             if why == nil { markedCount += 1 }
             AccessibilityNotification.Announcement(why ?? (done ? "\(e.title), resolved" : "\(e.title), open again")).post()
+            // Read, it gives the row's own line back (unless another try has begun).
+            guard why != nil else { return }
+            try? await Task.sleep(for: .seconds(8))
+            if marking[e.slot] == nil { withAnimation(calm) { unmarked[e.slot] = nil } }
         }
     }
 
