@@ -6838,8 +6838,9 @@ async fn restart_to_update(app: AppHandle, state: State<'_, AppState>, updates: 
         return Err(error);
     }
     updates::publish(&app, updates::UpdateState::Restarting);
-    for s in state.slots.drain() {
-        s.shut_down().await;
+    // Together, and one that won't stop doesn't keep the new version from opening.
+    if tokio::time::timeout(quit::STOP_WAIT, slots::shut_down_all(state.slots.drain())).await.is_err() {
+        eprintln!("Some chats hadn't stopped after {} seconds; restarting without them.", quit::STOP_WAIT.as_secs());
     }
     // A restart doesn't pass through RunEvent::Exit: the chats' last saves go to disk here.
     state.conversations.flush();
