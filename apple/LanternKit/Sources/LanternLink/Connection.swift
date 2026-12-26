@@ -178,6 +178,10 @@ public final class Connection {
     private var race: (dial: Race, since: ContinuousClock.Instant)?
     /// The link that didn't answer in time: still the one in use while another is dialled beside it.
     private var late: Session?
+    /// The link that got in beside `late` and waits for it to be heard out. Nothing reads it yet, so nothing else would notice it died.
+    private var beside: (any Link)?
+    /// Since when `late` has been waited for with a link in beside it, or since its upload last moved.
+    private var heldSince: ContinuousClock.Instant?
     /// Goes up with each doubt's timer armed, and when one is called off: only the latest may give up.
     private var doubts = 0
     private var pairing = false
@@ -338,6 +342,8 @@ public final class Connection {
     /// Tries again now, from the shortest pause. A try going on for longer than `olderThan` is started over.
     private func redial(olderThan: Duration) {
         tries = 0
+        // One waiting beside the link in use may have died with what brought us here: closed, so that another is dialled.
+        beside?.close()
         if let race, now() - race.since >= olderThan { race.dial.cancel() }
         wakeUp?()
     }
@@ -357,6 +363,7 @@ public final class Connection {
     private func doubt(_ session: Session, stillUp: @escaping () -> Void) {
         guard self.session === session, late !== session else { return }
         late = session
+        heldSince = nil
         tries = 0
         let my = gen
         Task {
@@ -401,9 +408,11 @@ public final class Connection {
     /// Another link is in, and `old` still has something on its way that changes the Mac: it gets `giveUpWait` to be answered,
     /// longer while an upload keeps moving. New asks go on over `old` meanwhile: over two links they could arrive out of order.
     private func letFinish(_ old: Session, beside link: any Link) async {
-        var from = ContinuousClock.now
+        // From the first link that got in: one closed by a change of network mustn't put the switch off again and again.
+        var from = heldSince ?? ContinuousClock.now
         while session === old, late === old, old.isOpen, old.isChanging, !link.isClosed {
             if let moved = old.uploadMoved, moved > from { from = moved }
+            heldSince = from
             if ContinuousClock.now - from >= giveUpWait { return }
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -551,11 +560,13 @@ public final class Connection {
             }
             switch tried {
             case let .success(arrived):
+                defer { beside = nil }
                 if let old = session {
                     // It answered just as the other got in: it stays.
                     guard late === old else { return arrived.link.close() }
                     // A link is in, so there is no giving up on the Mac while `old` is heard out.
                     doubts += 1
+                    beside = arrived.link
                     await letFinish(old, beside: arrived.link)
                     guard my == gen else { return arrived.link.close() }
                     if session === old {
@@ -572,6 +583,8 @@ public final class Connection {
                     // its way) is told it was lost, and goes again on the new one.
                     await old.end()
                     guard my == gen else { return arrived.link.close() }
+                    // Closed while the old one was heard out.
+                    if arrived.link.isClosed { continue }
                 }
                 let session = Session(link: arrived.link, channel: arrived.channel, welcome: arrived.welcome) { [weak self] in self?.onPushed($0) }
                 up(session, host: arrived.host, secure: arrived.secure)

@@ -552,4 +552,39 @@ struct BusyLinkTests {
         #expect(await until { r.last?.kind == "offline" })
         r.conn.stop()
     }
+
+    /// Nothing reads the link that got in beside the busy one, so a network that changed under it (or a trip to the background)
+    /// is the only chance to notice it died.
+    @Test(arguments: [true, false]) func theOneBesideItIsDialledAfreshWhenItMayHaveDied(networkChanged: Bool) async {
+        let (r, old, asked) = await busy(message, giveUp: .seconds(3))
+        r.conn.resume()
+        #expect(await until { r.mac.opened.count == 2 })
+        await sleep(200)
+        if networkChanged { r.conn.networkChanged() } else { r.conn.resume() }
+        #expect(await until { r.mac.opened.count == 3 })
+        #expect(r.conn.current() === old)
+        r.mac.release()
+        #expect(await until { asked.done })
+        #expect(asked.error == nil)
+        await sleep(200)
+        #expect(r.conn.current() === old)
+        #expect(r.mac.openLinks == 1)
+        #expect(r.mac.requests.filter { if case .send = $0 { true } else { false } }.count == 1)
+        #expect(!r.since.contains("offline"))
+        r.conn.stop()
+    }
+
+    @Test func aNetworkThatKeepsChangingDoesntPutTheSwitchOffForEver() async {
+        let (r, old, asked) = await busy(message, giveUp: .milliseconds(600))
+        r.conn.resume()
+        for _ in 1 ... 12 {
+            await sleep(150)
+            r.conn.networkChanged()
+        }
+        #expect(r.conn.current() != nil && r.conn.current() !== old)
+        #expect(await until { asked.done })
+        #expect(!r.since.contains("offline"))
+        #expect(r.mac.opened.count < 30)
+        r.conn.stop()
+    }
 }
