@@ -1519,6 +1519,8 @@ impl Gateway {
             }
             self.changed();
         }
+        // A stranger who starts a handshake has been sent message 2 by now, with the Mac's public key in it: what an unknown
+        // key never gets is a way in, or a word more.
         let known = self.store.device_by_key(&key);
         if !pairing && known.is_none() {
             return Err(Refused::NotPaired);

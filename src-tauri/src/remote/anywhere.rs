@@ -2,12 +2,14 @@
 //! Tailscale of its own. While the setting and Remote control are on, a listener of its own on 127.0.0.1 takes what the Funnel
 //! hands over (see Gateway::serve_public for what it lets in) and the Funnel is kept open on a port of its own, so the web
 //! Claude connector's is never touched. Off, the listener and its connections go at once and the Funnel is taken down, tried
-//! until it is done. One the user closed in Tailscale stays closed until the setting is turned off and on.
+//! until it is done. Quitting takes it down too, and a launch first takes down what a crash left. One the person removed in
+//! Tailscale switches the setting off.
 
 use crate::remote::pairing::RemoteStore;
 use crate::webclaude::funnel::{self, Fail, Reach};
 use crate::webclaude::keeper::{Link, Outside, Pace, Seen, Shown};
 use crate::webclaude::mcp::BoxFut;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -29,6 +31,8 @@ pub trait Door: Send + Sync {
     /// The public name is new: phones connected directly are let go of, so they come back and learn it.
     fn tell_again(&self) {}
 }
+
+const REMOVED: &str = "Public access was turned off in Tailscale, so this is off now. Turn it on to open it again.";
 
 /// The real Tailscale.
 struct World;
@@ -60,8 +64,6 @@ struct Trouble {
     why: String,
     since: Instant,
     since_ms: u64,
-    /// The user closed the Funnel in Tailscale.
-    gone: bool,
 }
 
 #[derive(Default)]
@@ -72,8 +74,6 @@ struct Health {
     tries: u32,
     /// When to try again (in trouble), or to look at the Funnel again (when well).
     next: Option<Instant>,
-    /// The Funnel was open in this run: one that isn't there now was closed by the user.
-    theirs: bool,
     /// The Funnel was taken off a port another app has. Once is enough, until the port is Lantern's again.
     cleared: bool,
 }
@@ -89,6 +89,12 @@ pub struct Anywhere {
     offs: tokio::sync::watch::Sender<u64>,
     /// Has the keeper look now.
     nudge: tokio::sync::Notify,
+    /// Tailscale is asked to change one thing at a time, and what is saved of it follows before the next.
+    funnel: tokio::sync::Mutex<()>,
+    /// Until what an earlier run left open has been dealt with.
+    leftover: AtomicBool,
+    /// Lantern is going: nothing is opened any more.
+    quitting: AtomicBool,
 }
 
 impl Anywhere {
@@ -97,7 +103,7 @@ impl Anywhere {
     }
 
     pub(crate) fn with(store: Arc<RemoteStore>, port: u16, outside: Box<dyn Outside>, pace: Pace) -> Self {
-        Self { store, port, outside, pace, server: Mutex::default(), health: Mutex::default(), offs: tokio::sync::watch::Sender::new(0), nudge: tokio::sync::Notify::new() }
+        Self { store, port, outside, pace, server: Mutex::default(), health: Mutex::default(), offs: tokio::sync::watch::Sender::new(0), nudge: tokio::sync::Notify::new(), funnel: Default::default(), leftover: AtomicBool::new(true), quitting: AtomicBool::new(false) }
     }
 
     /// The switch. Off, nothing listens from this moment; the keeper takes the Funnel down.
@@ -131,6 +137,19 @@ impl Anywhere {
         }
     }
 
+    /// Lantern is going: nothing is opened from now on, phones from outside are let go of, and the Funnel is taken down if
+    /// Tailscale does it `within` this. Else the next launch does.
+    pub async fn quit(&self, within: Duration) {
+        self.quitting.store(true, SeqCst);
+        self.offs.send_modify(|n| *n += 1);
+        if let Some(task) = self.server.lock().unwrap().as_ref() {
+            task.abort();
+        }
+        if self.store.saved().anywhere_opened {
+            let _ = tokio::time::timeout(within, self.take_down()).await;
+        }
+    }
+
     fn alive(&self) -> bool {
         self.server.lock().unwrap().as_ref().is_some_and(|t| !t.is_finished())
     }
@@ -141,11 +160,13 @@ impl Anywhere {
         let h = self.health.lock().unwrap();
         let (error, since) = (h.trouble.as_ref().map(|t| t.why.clone()), h.trouble.as_ref().map(|t| t.since_ms));
         if !saved.anywhere {
-            let closing = saved.anywhere_opened && h.trouble.is_some();
-            return Shown { link: if closing { Link::Closing } else { Link::Off }, base: None, error: error.filter(|_| closing), since: since.filter(|_| closing) };
+            if saved.anywhere_opened && h.trouble.is_some() {
+                return Shown { link: Link::Closing, base: None, error, since };
+            }
+            let removed = saved.anywhere_closed;
+            return Shown { link: if removed { Link::Gone } else { Link::Off }, base: None, error: removed.then(|| REMOVED.to_string()), since: None };
         }
         let link = match &h.trouble {
-            Some(t) if t.gone => Link::Gone,
             Some(t) if t.since.elapsed() >= self.pace.grace => Link::Down,
             None if alive && h.base.is_some() => Link::On,
             _ => Link::Starting,
@@ -162,38 +183,52 @@ impl Anywhere {
     }
 
     fn unwell(&self, why: String) {
-        self.trouble(why, false);
-    }
-
-    fn trouble(&self, why: String, gone: bool) {
         let mut h = self.health.lock().unwrap();
         let wait = self.pace.first_retry.saturating_mul(1 << h.tries.min(16)).min(self.pace.max_retry);
         h.tries += 1;
         h.next = Some(Instant::now() + wait);
         match &mut h.trouble {
-            Some(t) => (t.why, t.gone) = (why, gone),
-            None => h.trouble = Some(Trouble { why, since: Instant::now(), since_ms: self.outside.wall_ms(), gone }),
+            Some(t) => t.why = why,
+            None => h.trouble = Some(Trouble { why, since: Instant::now(), since_ms: self.outside.wall_ms() }),
         }
     }
 
-    async fn take_down(&self) {
+    /// Closes what Tailscale has of this way, and notes it. Whether that is done with.
+    async fn take_down(&self) -> bool {
+        let _one = self.funnel.lock().await;
+        let seen_open = self.store.saved().anywhere_was_open;
+        // Forgotten before it is asked: a quit cut off once Tailscale has closed it isn't taken for a removal afterwards.
+        self.store.set_anywhere_was_open(false);
         match self.outside.close(self.port).await {
-            Ok(_) => {
-                self.store.set_anywhere_opened(false);
+            Ok(was_public) => {
+                // Seen open, not closed by Lantern since, and not public now: the person removed it.
+                if !was_public && seen_open && self.store.saved().anywhere {
+                    self.store.anywhere_removed();
+                } else {
+                    self.store.set_anywhere_opened(false);
+                }
                 *self.health.lock().unwrap() = Health::default();
+                true
             }
-            Err(f) => self.unwell(f.why),
+            Err(f) => {
+                // Nothing was asked to close yet, so what was seen still counts.
+                if !f.started {
+                    self.store.set_anywhere_was_open(seen_open);
+                }
+                self.unwell(f.why);
+                false
+            }
         }
     }
 
     /// Another program has the port: the Funnel would hand it what phones send, so it is taken down.
     async fn port_taken(&self) {
         if !self.health.lock().unwrap().cleared {
-            let closed = self.outside.close(self.port).await;
-            let mut h = self.health.lock().unwrap();
-            h.cleared = closed.is_ok();
-            if closed.is_ok() {
-                h.theirs = false;
+            let _one = self.funnel.lock().await;
+            let closed = self.outside.close(self.port).await.is_ok();
+            self.health.lock().unwrap().cleared = closed;
+            if closed {
+                self.store.set_anywhere_was_open(false);
                 self.store.set_anywhere_opened(false);
             }
         }
@@ -227,8 +262,28 @@ impl Anywhere {
     async fn step(&self, door: &dyn Door, moved: bool) {
         // Before the setting is read: a turn-off after that is heard.
         let mut off = self.offs.subscribe();
-        let saved = self.store.saved();
+        if self.quitting.load(SeqCst) {
+            return;
+        }
+        let mut saved = self.store.saved();
         let due = moved || self.health.lock().unwrap().next.is_none_or(|n| Instant::now() >= n);
+        // What an earlier run left open (it crashed, or Tailscale didn't close it in time) goes before anything else.
+        if self.leftover.load(SeqCst) {
+            if saved.anywhere_opened {
+                if !due {
+                    return;
+                }
+                let done = tokio::select! {
+                    done = self.take_down() => done,
+                    _ = off.changed() => return,
+                };
+                if !done {
+                    return;
+                }
+                saved = self.store.saved();
+            }
+            self.leftover.store(false, SeqCst);
+        }
         if !(saved.anywhere && saved.enabled) {
             self.unlisten().await;
             if saved.anywhere_opened && due {
@@ -254,7 +309,11 @@ impl Anywhere {
         if !(fresh || due) {
             return;
         }
-        let put_back = !self.health.lock().unwrap().theirs && !self.store.saved().anywhere_closed;
+        let _one = self.funnel.lock().await;
+        if self.quitting.load(SeqCst) {
+            return;
+        }
+        let put_back = !self.store.saved().anywhere_was_open;
         if put_back {
             // Saved first: a Lantern that quits now still takes it down when it is no longer wanted.
             self.store.set_anywhere_opened(true);
@@ -266,17 +325,17 @@ impl Anywhere {
         match opened {
             Ok(Reach::Open(base)) => {
                 let new = self.store.set_anywhere_name(base.trim_start_matches("https://"));
-                self.store.set_anywhere_closed(false);
+                self.store.set_anywhere_was_open(true);
                 self.store.set_anywhere_opened(true);
-                *self.health.lock().unwrap() = Health { base: Some(base), next: Some(Instant::now() + self.pace.funnel), theirs: true, ..Health::default() };
+                *self.health.lock().unwrap() = Health { base: Some(base), next: Some(Instant::now() + self.pace.funnel), ..Health::default() };
                 if new {
                     door.tell_again();
                 }
             }
             Ok(Reach::Gone) => {
-                self.store.set_anywhere_closed(true);
-                self.store.set_anywhere_opened(false);
-                self.trouble("Public access was turned off in Tailscale. Turn this off and on to open it again.".into(), true);
+                self.store.anywhere_removed();
+                *self.health.lock().unwrap() = Health::default();
+                self.unlisten().await;
             }
             Err(f) => self.unwell(f.why),
         }
@@ -333,6 +392,8 @@ mod tests {
     struct Fake {
         why: Mutex<Option<String>>,
         hangs: AtomicBool,
+        /// A close lands, and Tailscale never says so.
+        stalls: AtomicBool,
         public: AtomicBool,
         puts: AtomicU32,
         closes: AtomicU32,
@@ -363,7 +424,14 @@ mod tests {
             let me = self.clone();
             Box::pin(async move {
                 me.closes.fetch_add(1, SeqCst);
-                Ok(me.public.swap(false, SeqCst))
+                if me.hangs.load(SeqCst) {
+                    std::future::pending::<()>().await;
+                }
+                let was = me.public.swap(false, SeqCst);
+                if me.stalls.load(SeqCst) {
+                    std::future::pending::<()>().await;
+                }
+                Ok(was)
             })
         }
         fn addresses(&self) -> Vec<String> {
@@ -500,24 +568,99 @@ mod tests {
         assert!(w.tailscale.public.load(SeqCst));
     }
 
-    #[tokio::test]
-    async fn at_launch_it_waits_for_remote_control_and_leaves_the_funnel_it_had() {
+    /// A Mac where an earlier run of Lantern had it on and never took the Funnel down (a crash), seen open when `seen`.
+    async fn after_a_crash(seen: bool, public: bool, listening: bool) -> (Way, Arc<Gate>) {
         let r = rig();
         r.store.set_anywhere(true).unwrap();
         r.store.set_anywhere_opened(true);
+        if seen {
+            r.store.set_anywhere_was_open(true);
+        }
         let port = TcpListener::bind(("127.0.0.1", 0)).await.unwrap().local_addr().unwrap().port();
         let tailscale = Arc::new(Fake::default());
-        tailscale.public.store(true, SeqCst);
+        tailscale.public.store(public, SeqCst);
         let it = Arc::new(Anywhere::with(r.store.clone(), port, Box::new(tailscale.clone()), pace()));
-        let door = Arc::new(Gate { gw: r.gw.clone(), on: AtomicBool::new(false), told: AtomicU32::new(0) });
-        let task = tokio::spawn(it.clone().keep(door.clone(), Arc::new(|| {})));
-        a_while().await;
-        assert_eq!((tailscale.looks.load(SeqCst), tailscale.closes.load(SeqCst)), (0, 0));
-        assert_eq!(it.shown().link, Link::Starting);
+        let door = Arc::new(Gate { gw: r.gw.clone(), on: AtomicBool::new(listening), told: AtomicU32::new(0) });
+        let mut w = Way { r, it, door: door.clone(), tailscale, port, task: None };
+        w.start();
+        (w, door)
+    }
+
+    #[tokio::test]
+    async fn what_a_crash_left_is_closed_before_anything_else() {
+        let (w, door) = after_a_crash(true, true, false).await;
+        until("closed", || !w.tailscale.public.load(SeqCst)).await;
+        assert_eq!(w.tailscale.looks.load(SeqCst), 0, "before Remote control is even listening");
+        assert_eq!(w.it.shown().link, Link::Starting);
         door.on.store(true, SeqCst);
-        it.nudge();
-        until("on", || it.shown().link == Link::On).await;
-        task.abort();
+        w.it.nudge();
+        w.until_link(Link::On).await;
+        assert!(w.r.store.saved().anywhere, "it was Lantern's own leftover: still on");
+    }
+
+    #[tokio::test]
+    async fn one_removed_while_lantern_wasnt_running_switches_it_off_and_says_so() {
+        let (w, _) = after_a_crash(true, false, true).await;
+        until("off", || !w.r.store.saved().anywhere).await;
+        a_while().await;
+        assert_eq!(w.tailscale.puts.load(SeqCst), 0, "not opened again");
+        let shown = w.it.shown();
+        assert_eq!(shown.link, Link::Gone);
+        assert!(shown.error.unwrap().contains("Tailscale"));
+        assert_eq!(w.r.store.saved().anywhere_name, None);
+        assert!(!w.listens().await);
+    }
+
+    #[tokio::test]
+    async fn a_crash_before_it_was_ever_open_isnt_taken_for_a_removal() {
+        let (w, _) = after_a_crash(false, false, true).await;
+        w.until_link(Link::On).await;
+        assert!(w.r.store.saved().anywhere);
+    }
+
+    #[tokio::test]
+    async fn quitting_takes_the_funnel_down_and_the_next_launch_opens_it_again() {
+        let mut w = way().await;
+        w.it.set(true).unwrap();
+        w.until_link(Link::On).await;
+        w.it.quit(Duration::from_secs(1)).await;
+        assert!(!w.tailscale.public.load(SeqCst));
+        until("deaf", || std::net::TcpStream::connect(("127.0.0.1", w.port)).is_err()).await;
+        a_while().await;
+        assert!(!w.tailscale.public.load(SeqCst), "and nothing opens it on the way out");
+        assert!(w.r.store.saved().anywhere);
+        // The next launch.
+        w.task.take().unwrap().abort();
+        w.it = Arc::new(Anywhere::with(w.r.store.clone(), w.port, Box::new(w.tailscale.clone()), pace()));
+        w.start();
+        w.until_link(Link::On).await;
+        assert!(w.tailscale.public.load(SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_quit_cut_off_after_the_funnel_closed_isnt_taken_for_a_removal() {
+        let mut w = way().await;
+        w.it.set(true).unwrap();
+        w.until_link(Link::On).await;
+        w.tailscale.stalls.store(true, SeqCst);
+        w.it.quit(Duration::from_millis(200)).await;
+        assert!(!w.tailscale.public.load(SeqCst));
+        w.tailscale.stalls.store(false, SeqCst);
+        w.task.take().unwrap().abort();
+        w.it = Arc::new(Anywhere::with(w.r.store.clone(), w.port, Box::new(w.tailscale.clone()), pace()));
+        w.start();
+        w.until_link(Link::On).await;
+        assert!(w.r.store.saved().anywhere, "still on");
+    }
+
+    #[tokio::test]
+    async fn quitting_doesnt_wait_for_a_tailscale_that_hangs() {
+        let w = way().await;
+        w.it.set(true).unwrap();
+        w.until_link(Link::On).await;
+        w.tailscale.hangs.store(true, SeqCst);
+        tokio::time::timeout(Duration::from_secs(1), w.it.quit(Duration::from_millis(200))).await.expect("gave up in its time");
+        assert!(w.r.store.saved().anywhere_opened, "left for the next launch");
     }
 
     #[tokio::test]
@@ -556,8 +699,8 @@ mod tests {
         w.until_link(Link::Gone).await;
         a_while().await;
         assert!(!w.tailscale.public.load(SeqCst));
-        assert!(w.r.store.saved().anywhere_closed, "also after a restart");
-        w.it.set(false).unwrap();
+        assert!(!w.r.store.saved().anywhere, "switched off");
+        assert!(w.r.store.saved().anywhere_closed, "and still said after a restart");
         w.it.set(true).unwrap();
         w.until_link(Link::On).await;
         assert!(w.tailscale.public.load(SeqCst));
@@ -579,7 +722,7 @@ mod tests {
         until("why", || it.shown().error.is_some()).await;
         assert!(it.shown().error.unwrap().contains(&port.to_string()));
         a_while().await;
-        assert_eq!((tailscale.looks.load(SeqCst), tailscale.closes.load(SeqCst)), (0, 1), "not opened, and taken down once");
+        assert_eq!((tailscale.looks.load(SeqCst), tailscale.closes.load(SeqCst)), (0, 2), "not opened; taken down as a leftover, then once for the port");
         drop(other);
         until("on", || it.shown().link == Link::On).await;
         task.abort();

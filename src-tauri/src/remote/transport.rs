@@ -107,7 +107,8 @@ pub async fn serve_lan(port: u16, on_link: impl Fn(Link) + Send + Sync + 'static
 /// What strangers may cost on the public way.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// Connections not yet in (in their upgrade or handshake), in all and from one address.
+    /// Connections not yet in: the most still in their upgrade, the most in their handshake (the oldest of either makes room
+    /// for a new one), and the most of one address in its handshake (a further one is turned away).
     pub unfinished: usize,
     pub unfinished_per_address: usize,
     /// New connections in `window`, in all and from one address.
@@ -141,80 +142,78 @@ struct Doorway {
 
 #[derive(Default)]
 struct Seen {
-    /// Connections not yet in, in all and from each address.
-    unfinished: usize,
-    by_address: std::collections::HashMap<String, usize>,
+    /// Accepted and their request not in yet; let through it and not yet in. Both oldest first.
+    knocking: std::collections::VecDeque<Unfinished>,
+    waiting: std::collections::VecDeque<Unfinished>,
     /// The new ones of the last `window`, with where each came from.
     lately: std::collections::VecDeque<(tokio::time::Instant, Option<String>)>,
+    next: u64,
+}
+
+struct Unfinished {
+    id: u64,
+    address: Option<String>,
+    /// Told when its place is wanted for another.
+    out: std::sync::Arc<tokio::sync::Notify>,
 }
 
 /// One unfinished connection's place, given back when dropped.
 struct Place {
     door: std::sync::Arc<Doorway>,
-    address: Option<String>,
-    held: bool,
+    id: u64,
+    out: std::sync::Arc<tokio::sync::Notify>,
+}
+
+/// Lets the oldest go when there is no room for one more.
+fn make_room(list: &mut std::collections::VecDeque<Unfinished>, most: usize) {
+    while list.len() >= most {
+        let Some(oldest) = list.pop_front() else { return };
+        oldest.out.notify_one();
+    }
 }
 
 impl Place {
-    /// A place for a connection just accepted (None: too many are unfinished). Nothing is known of it yet.
-    fn take(door: &std::sync::Arc<Doorway>) -> Option<Place> {
+    /// A place for a connection just accepted. Nothing is known of it yet.
+    fn take(door: &std::sync::Arc<Doorway>) -> Place {
+        let out = std::sync::Arc::new(tokio::sync::Notify::new());
         let mut seen = door.seen.lock().unwrap();
-        if seen.unfinished >= door.limits.unfinished {
-            return None;
-        }
-        seen.unfinished += 1;
-        Some(Place { door: door.clone(), address: None, held: true })
+        make_room(&mut seen.knocking, door.limits.unfinished);
+        seen.next += 1;
+        let id = seen.next;
+        seen.knocking.push_back(Unfinished { id, address: None, out: out.clone() });
+        Place { door: door.clone(), id, out }
     }
 
-    /// Its headers are in: whether it may go on, given where it says it is from. One turned away gives its place back and isn't
-    /// counted among the new ones, so an address over its own cap costs the others nothing.
+    /// Its request is in: whether it may go on, given where it says it is from. One turned away isn't counted among the new
+    /// ones and lets nobody else go, so an address over its own cap costs the others nothing.
     fn admit(&mut self, from: Option<String>) -> bool {
         let limits = self.door.limits;
-        let ok = {
-            let mut seen = self.door.seen.lock().unwrap();
-            let now = tokio::time::Instant::now();
-            while seen.lately.front().is_some_and(|(at, _)| now.duration_since(*at) >= limits.window) {
-                seen.lately.pop_front();
-            }
-            let its_own = from.as_ref().is_none_or(|a| {
-                seen.by_address.get(a).copied().unwrap_or(0) < limits.unfinished_per_address && seen.lately.iter().filter(|(_, b)| b.as_ref() == Some(a)).count() < limits.per_window_per_address
-            });
-            let ok = its_own && seen.lately.len() < limits.per_window;
-            if ok {
-                seen.lately.push_back((now, from.clone()));
-                if let Some(a) = &from {
-                    *seen.by_address.entry(a.clone()).or_default() += 1;
-                }
-                self.address = from;
-            }
-            ok
-        };
-        if !ok {
-            self.release();
-        }
-        ok
-    }
-
-    fn release(&mut self) {
-        if !std::mem::take(&mut self.held) {
-            return;
-        }
         let mut seen = self.door.seen.lock().unwrap();
-        seen.unfinished = seen.unfinished.saturating_sub(1);
-        if let Some(a) = self.address.take() {
-            if let Some(n) = seen.by_address.get_mut(&a) {
-                *n = n.saturating_sub(1);
-                if *n == 0 {
-                    seen.by_address.remove(&a);
-                }
-            }
+        let now = tokio::time::Instant::now();
+        while seen.lately.front().is_some_and(|(at, _)| now.duration_since(*at) >= limits.window) {
+            seen.lately.pop_front();
         }
+        // Gone already: its place was wanted while its request was on the way.
+        let Some(mut me) = seen.knocking.iter().position(|u| u.id == self.id).and_then(|i| seen.knocking.remove(i)) else { return false };
+        let its_own = from.as_ref().is_none_or(|a| {
+            seen.waiting.iter().filter(|u| u.address.as_ref() == Some(a)).count() < limits.unfinished_per_address && seen.lately.iter().filter(|(_, b)| b.as_ref() == Some(a)).count() < limits.per_window_per_address
+        });
+        if !its_own || seen.lately.len() >= limits.per_window {
+            return false;
+        }
+        seen.lately.push_back((now, from.clone()));
+        make_room(&mut seen.waiting, limits.unfinished);
+        me.address = from;
+        seen.waiting.push_back(me);
+        true
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        self.release();
+        let mut seen = self.door.seen.lock().unwrap();
+        seen.knocking.retain(|u| u.id != self.id);
+        seen.waiting.retain(|u| u.id != self.id);
     }
 }
 
@@ -296,9 +295,10 @@ impl Gate {
 /// How long what is still going out to a public connection has, once nothing more is wanted of it.
 const LAST_SEND: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// `pump` for a stranger: the socket is closed as soon as the gateway lets go of the link, whether or not the other end says
+/// `pump` for a stranger: the socket is closed as soon as the gateway lets go of the link, or its place is wanted (`out`),
+/// whether or not the other end says
 /// anything more, and until the connection is in no frame is bigger than `frame`.
-fn pump_public(ws: tokio_tungstenite::WebSocketStream<Metered>, peer: String, left: Left, frame: usize) -> Link {
+fn pump_public(ws: tokio_tungstenite::WebSocketStream<Metered>, peer: String, left: Left, frame: usize, out: std::sync::Arc<tokio::sync::Notify>) -> Link {
     let (mut sink, mut stream) = ws.split();
     let (to_peer, mut outbox) = mpsc::channel::<Vec<u8>>(OUTBOX);
     let (inbox, from_peer) = mpsc::channel::<Vec<u8>>(OUTBOX);
@@ -315,6 +315,7 @@ fn pump_public(ws: tokio_tungstenite::WebSocketStream<Metered>, peer: String, le
             let msg = tokio::select! {
                 m = stream.next() => m,
                 _ = inbox.closed() => None,
+                _ = out.notified() => None,
             };
             let most = if left.load(Ordering::SeqCst) == usize::MAX { MAX_FRAME } else { frame };
             match msg {
@@ -352,7 +353,8 @@ pub fn serve_public(listener: TcpListener, limits: Limits, on_link: impl Fn(Link
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 continue;
             };
-            let Some(mut place) = Place::take(&door) else { continue };
+            let mut place = Place::take(&door);
+            let out = place.out.clone();
             let on_link = on_link.clone();
             upgrades.spawn(async move {
                 let _ = tcp.set_nodelay(true);
@@ -360,18 +362,28 @@ pub fn serve_public(listener: TcpListener, limits: Limits, on_link: impl Fn(Link
                 let socket = Metered { tcp, left: left.clone() };
                 #[allow(clippy::result_large_err)]
                 let check = |req: &Request, res: Response| {
+                    let turned_away = |status| {
+                        let mut refused = ErrorResponse::new(None);
+                        *refused.status_mut() = status;
+                        Err(refused)
+                    };
+                    // A web page says where it is from, the phone never does: one open on this Mac can't use the limits up.
+                    if req.headers().contains_key("origin") {
+                        return turned_away(tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN);
+                    }
                     let from = req.headers().get_all("x-forwarded-for").iter().next_back().and_then(|v| v.to_str().ok()).and_then(counted_as);
                     if place.admit(from) {
                         return Ok(res);
                     }
-                    let mut refused = ErrorResponse::new(None);
-                    *refused.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::TOO_MANY_REQUESTS;
-                    Err(refused)
+                    turned_away(tokio_tungstenite::tungstenite::http::StatusCode::TOO_MANY_REQUESTS)
                 };
-                let upgraded = tokio::time::timeout(limits.upgrade_wait, tokio_tungstenite::accept_hdr_async_with_config(socket, check, Some(ws_config()))).await;
+                let upgraded = tokio::select! {
+                    u = tokio::time::timeout(limits.upgrade_wait, tokio_tungstenite::accept_hdr_async_with_config(socket, check, Some(ws_config()))) => u,
+                    _ = out.notified() => return,
+                };
                 if let Ok(Ok(ws)) = upgraded {
                     let gate = Gate { wait: limits.handshake_wait, left: left.clone(), _place: place };
-                    on_link(pump_public(ws, addr.to_string(), left, limits.frame), gate);
+                    on_link(pump_public(ws, addr.to_string(), left, limits.frame, out), gate);
                 }
             });
         }
@@ -619,14 +631,61 @@ mod public_tests {
         let d = door(SMALL).await;
         let _a1 = d.knock(Some("203.0.113.1")).await.expect("first");
         let _a2 = d.knock(Some("203.0.113.1")).await.expect("second");
-        assert!(d.knock(Some("203.0.113.1")).await.is_none(), "a third from one address");
         let _b = d.knock(Some("203.0.113.2")).await.expect("another address");
-        assert!(d.knock(Some("203.0.113.3")).await.is_none(), "a fourth in all");
-        let (_link, gate) = d.take();
+        let mut taken: Vec<_> = (0..3).map(|_| d.take()).collect();
+        assert!(d.knock(Some("203.0.113.1")).await.is_none(), "a third from one address");
+        assert!(still_on(&mut taken[0].0).await, "and nobody was let go for one turned away");
+    }
+
+    async fn still_on(link: &mut Link) -> bool {
+        tokio::time::timeout(Duration::from_millis(100), link.from_peer.recv()).await.is_err()
+    }
+
+    async fn let_go(link: &mut Link) -> bool {
+        matches!(tokio::time::timeout(Duration::from_secs(2), link.from_peer.recv()).await, Ok(None))
+    }
+
+    #[tokio::test]
+    async fn when_the_places_are_full_the_oldest_unfinished_is_let_go() {
+        let d = door(SMALL).await;
+        let mut kept = Vec::new();
+        let mut open = Vec::new();
+        for n in 1..=3 {
+            kept.push(d.knock(Some(&format!("203.0.113.{n}"))).await.expect("a place"));
+            open.push(d.take());
+        }
+        let _d = d.knock(Some("203.0.113.4")).await.expect("a fourth is taken in");
+        assert!(let_go(&mut open[0].0).await, "the oldest goes");
+        assert!(still_on(&mut open[1].0).await);
+        // One that is in keeps its place from then on: it is never the one let go.
+        let (mut in_, gate) = open.remove(1);
         gate.open();
-        assert!(d.knock(Some("203.0.113.3")).await.is_some(), "one got in, which frees its place");
-        drop(d.take());
-        assert!(d.knock(Some("203.0.113.3")).await.is_some(), "one was let go, which frees its place");
+        for n in 5..=8 {
+            kept.push(d.knock(Some(&format!("203.0.113.{n}"))).await.expect("taken in"));
+        }
+        assert!(still_on(&mut in_).await);
+    }
+
+    #[tokio::test]
+    async fn connections_that_send_no_request_dont_keep_others_out() {
+        let d = door(SMALL).await;
+        let mut silent = Vec::new();
+        for _ in 0..SMALL.unfinished {
+            silent.push(TcpStream::connect(d.addr).await.unwrap());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(d.knock(Some("203.0.113.1")).await.is_some());
+        assert!(hung_up(&mut silent[0], Duration::from_secs(1)).await, "the oldest of them made room");
+    }
+
+    #[tokio::test]
+    async fn a_request_with_an_origin_is_turned_away() {
+        let d = door(SMALL).await;
+        let mut req = format!("ws://{}/", d.addr).into_client_request().unwrap();
+        req.headers_mut().insert("origin", "http://localhost:3000".parse().unwrap());
+        let tcp = TcpStream::connect(d.addr).await.unwrap();
+        assert!(tokio_tungstenite::client_async(req, tcp).await.is_err(), "a web page on this Mac");
+        assert!(d.got.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

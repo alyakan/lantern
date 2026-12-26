@@ -6886,7 +6886,9 @@ async fn restart_to_update(app: AppHandle, state: State<'_, AppState>, updates: 
     }
     updates::publish(&app, updates::UpdateState::Restarting);
     // Together, and one that won't stop doesn't keep the new version from opening.
-    if tokio::time::timeout(quit::STOP_WAIT, slots::shut_down_all(state.slots.drain())).await.is_err() {
+    // The Funnel "Reach this Mac from anywhere" holds open is taken down too, before the new version can open it again.
+    let (stopped, ()) = tokio::join!(tokio::time::timeout(quit::STOP_WAIT, slots::shut_down_all(state.slots.drain())), state.remote.anywhere.quit(std::time::Duration::from_secs(5)));
+    if stopped.is_err() {
         eprintln!("Some chats hadn't stopped after {} seconds; restarting without them.", quit::STOP_WAIT.as_secs());
     }
     // A restart doesn't pass through RunEvent::Exit: the chats' last saves go to disk here.
@@ -7371,7 +7373,8 @@ pub fn run() {
                     let chats = app.clone();
                     tauri::async_runtime::spawn(async move {
                         if let Some(state) = chats.try_state::<AppState>() {
-                            tokio::join!(state.asides.stop_all(), state.desk_agents.stop_all(), slots::shut_down_all(state.slots.drain()));
+                            // The Funnel "Reach this Mac from anywhere" holds open is taken down with Lantern (see remote/anywhere.rs).
+                            tokio::join!(state.asides.stop_all(), state.desk_agents.stop_all(), slots::shut_down_all(state.slots.drain()), state.remote.anywhere.quit(std::time::Duration::from_secs(5)));
                         }
                         let _ = done.send(());
                     });

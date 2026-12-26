@@ -156,6 +156,17 @@ struct WebSocketTransportTests {
         link.close()
     }
 
+    /// The Mac's public listener turns away anything with an Origin, which is what a web page sends: the phone must send none.
+    @Test func asksToConnectWithNoOrigin() async throws {
+        let server = try RequestCatcher()
+        let port = try await server.start()
+        defer { server.stop() }
+        _ = await thrown { _ = try await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .milliseconds(500)) }
+        #expect(await until { server.request.contains("\r\n\r\n") })
+        #expect(server.request.lowercased().contains("upgrade: websocket"))
+        #expect(!server.request.lowercased().contains("\r\norigin:"))
+    }
+
     @Test func endsWhenTheMacHangsUp() async throws {
         let server = try EchoServer()
         let port = try await server.start()
@@ -202,5 +213,56 @@ struct WebSocketTransportTests {
         opening.cancel()
         await opening.value
         #expect(ContinuousClock.now - started < .seconds(1))
+    }
+}
+
+/// A server that only keeps what it is asked.
+nonisolated private final class RequestCatcher: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "request-catcher")
+    private let lock = NSLock()
+    private var held: [NWConnection] = []
+    private var asked = Data()
+    var request: String { lock.withLock { String(decoding: asked, as: UTF8.self) } }
+
+    init() throws {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: params)
+    }
+
+    func start() async throws -> Int {
+        listener.newConnectionHandler = { [self] c in
+            lock.withLock { held.append(c) }
+            c.start(queue: queue)
+            read(c)
+        }
+        return try await withCheckedThrowingContinuation { done in
+            listener.stateUpdateHandler = { [self] state in
+                switch state {
+                case .ready:
+                    listener.stateUpdateHandler = nil
+                    done.resume(returning: Int(listener.port?.rawValue ?? 0))
+                case let .failed(error):
+                    listener.stateUpdateHandler = nil
+                    done.resume(throwing: error)
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    private func read(_ c: NWConnection) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [self] data, _, ended, error in
+            if let data { lock.withLock { asked.append(data) } }
+            if !ended, error == nil { read(c) }
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+        lock.withLock { held.forEach { $0.cancel() } }
     }
 }

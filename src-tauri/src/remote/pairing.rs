@@ -118,9 +118,12 @@ pub struct Saved {
     /// Tailscale may have the public way open: it is taken down when it is no longer wanted, also after a restart.
     #[serde(default)]
     pub anywhere_opened: bool,
-    /// The user closed it in Tailscale: it stays closed until the setting is turned off and on.
+    /// The person removed it in Tailscale, which switched the setting off: said until the setting is turned on again.
     #[serde(default)]
     pub anywhere_closed: bool,
+    /// It was seen open and Lantern hasn't closed it since: missing now, the person removed it.
+    #[serde(default)]
+    pub anywhere_was_open: bool,
 }
 
 pub struct RemoteStore {
@@ -188,11 +191,12 @@ impl RemoteStore {
         self.change(|s| s.allow_phone_shell = on)
     }
 
-    /// Off forgets the public name; on opens it again even if the user had closed it in Tailscale.
+    /// Off forgets the public name; on opens it again even if the person had removed it in Tailscale.
     pub fn set_anywhere(&self, on: bool) -> Result<(), String> {
         self.change(|s| {
             s.anywhere = on;
             s.anywhere_closed = false;
+            s.anywhere_was_open = false;
             if !on {
                 s.anywhere_name = None;
             }
@@ -217,10 +221,21 @@ impl RemoteStore {
         }
     }
 
-    pub fn set_anywhere_closed(&self, on: bool) {
-        if self.saved().anywhere_closed != on {
-            let _ = self.change(|s| s.anywhere_closed = on);
+    pub fn set_anywhere_was_open(&self, on: bool) {
+        if self.saved().anywhere_was_open != on {
+            let _ = self.change(|s| s.anywhere_was_open = on);
         }
+    }
+
+    /// The person removed the Funnel in Tailscale: the switch goes off, and that is why until it is turned on again.
+    pub fn anywhere_removed(&self) {
+        let _ = self.change(|s| {
+            s.anywhere = false;
+            s.anywhere_closed = true;
+            s.anywhere_name = None;
+            s.anywhere_opened = false;
+            s.anywhere_was_open = false;
+        });
     }
 
     /// A new offer, in place of any other (an old QR code stops working).
