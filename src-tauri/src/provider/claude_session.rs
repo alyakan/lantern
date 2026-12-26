@@ -200,6 +200,8 @@ fn command_with(cfg: &SessionConfig, prompt_file: Option<&std::path::Path>) -> R
         prompt_in_file(&mut args, path)?;
     }
     cmd.args(args).current_dir(&cfg.folder);
+    // Lantern takes care of this chat itself: what it adds to the user's own settings for other chats stays out of it.
+    cmd.env(crate::turns::OWN_ENV, "1");
     if let Some(g) = &gateway {
         for k in g.remove {
             cmd.env_remove(k);
@@ -680,7 +682,7 @@ mod tests {
         let env: Vec<(String, Option<String>)> = cmd.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
         let set = |k: &str, v: &str| (k.to_string(), Some(v.to_string()));
         // With an advisor, the security-guidance plugin's own reviews are off: the advisor does that job.
-        assert_eq!(env, vec![set("CLAUDE_CODE_SUBAGENT_MODEL", "haiku"), set("ENABLE_COMMIT_REVIEW", "0"), set("ENABLE_STOP_REVIEW", "0"), set("PATH", "/custom/bin:/usr/bin")]);
+        assert_eq!(env, vec![set("CLAUDE_CODE_SUBAGENT_MODEL", "haiku"), set("ENABLE_COMMIT_REVIEW", "0"), set("ENABLE_STOP_REVIEW", "0"), set(crate::turns::OWN_ENV, "1"), set("PATH", "/custom/bin:/usr/bin")]);
         assert_eq!(cmd.get_current_dir(), Some(dir.path()));
 
         // A thread starts as the chat would: the same advisor, environment and servers.
@@ -696,9 +698,9 @@ mod tests {
         assert!(!args.iter().any(|a| a == "--advisor") && args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
         assert!(!command(&reader).as_std().get_envs().any(|(k, _)| k == "ENABLE_STOP_REVIEW"));
 
-        // Nothing chosen: no environment of its own, no advisor.
+        // Nothing chosen: no advisor, and no environment but the mark that says the chat is Lantern's.
         let bare = command(&config("/bin/claude".into(), dir.path(), None));
-        assert_eq!(bare.as_std().get_envs().count(), 0);
+        assert_eq!(bare.as_std().get_envs().map(|(k, _)| k).collect::<Vec<_>>(), [crate::turns::OWN_ENV]);
         assert!(!bare.as_std().get_args().any(|a| a == "--advisor" || a == "--resume"));
     }
 
@@ -714,11 +716,11 @@ mod tests {
         let mut cfg = config("/bin/claude".into(), dir.path(), None);
         cfg.helper.publish_artifacts = true;
         let env: Vec<_> = command(&cfg).as_std().get_envs().map(|(k, v)| (k.to_os_string(), v.map(|v| v.to_os_string()))).collect();
-        assert_eq!(env, vec![(PUBLISH_ARTIFACTS_ENV.into(), Some("1".into()))]);
+        assert_eq!(env, vec![(PUBLISH_ARTIFACTS_ENV.into(), Some("1".into())), (crate::turns::OWN_ENV.into(), Some("1".into()))]);
         assert!(prompt(&cfg).contains("publish it with your Artifact tool"));
 
         cfg.helper.publish_artifacts = false;
-        assert_eq!(command(&cfg).as_std().get_envs().count(), 0);
+        assert!(command(&cfg).as_std().get_envs().all(|(k, _)| k != PUBLISH_ARTIFACTS_ENV));
         assert!(!prompt(&cfg).contains("Artifact tool"));
     }
 

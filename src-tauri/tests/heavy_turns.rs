@@ -1037,3 +1037,276 @@ fn without_lanterns_program_a_wrapper_still_finds_the_real_tool() {
         assert_eq!(rig.lines(), ["start a cargo", "end a cargo"], "{variant}");
     }
 }
+
+// Jobs from outside Lantern: a Claude Code chat of the user's own, and a step on a GitHub runner.
+
+/// The switch on, and Lantern open (it holds its file for as long as it runs).
+fn outside_on(rig: &Rig) -> std::fs::File {
+    std::fs::write(rig.turns.queue().join("outside"), "").unwrap();
+    let open = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(rig.turns.queue().join("app")).unwrap();
+    // SAFETY: the descriptor is the open file's own.
+    assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&open), libc::LOCK_EX) }, 0);
+    open
+}
+
+/// Sourced before each command of an outside chat, and each bash step of a runner's job.
+fn outside_env(rig: &Rig) -> PathBuf {
+    rig.dir.path().join("app's data").join("outside").join("env.sh")
+}
+
+fn usual_path(rig: &Rig) -> String {
+    format!("{}:/usr/bin:/bin", rig.dir.path().join("stubs").display())
+}
+
+/// `program` as something outside Lantern runs it: none of Lantern's marks, the usual PATH.
+fn outside(rig: &Rig, tag: &str, program: &str) -> Command {
+    let mut cmd = rig.command(tag, program);
+    cmd.env("PATH", usual_path(rig)).env_remove("LANTERN_TURN_CHAT").env_remove("LANTERN_TURN_PATH");
+    cmd
+}
+
+/// A `run:` step as the runner starts it, with the line Lantern puts in the runner's `.env`.
+fn step(rig: &Rig, tag: &str, run: &str) -> Command {
+    let file = rig.dir.path().join(format!("step-{tag}.sh"));
+    std::fs::write(&file, run).unwrap();
+    let mut cmd = outside(rig, tag, "/bin/bash");
+    cmd.arg("-e").arg(file).env("BASH_ENV", outside_env(rig)).env("GITHUB_ACTIONS", "true").env("RUNNER_NAME", "mac").env("GITHUB_RUN_ID", "7").env("GITHUB_JOB", tag);
+    cmd
+}
+
+#[test]
+fn a_runners_step_and_a_chat_take_turns_with_each_other() {
+    let mut rig = Rig::new(1);
+    let _open = outside_on(&rig);
+    // The step behind the chat.
+    rig.build("a");
+    rig.started("start a");
+    let ci = step(&rig, "ci", "cargo build");
+    let ci = rig.spawn(ci);
+    rig.waits(1);
+    std::thread::sleep(HELD);
+    assert!(!rig.logged("start ci"), "{:?}", rig.lines());
+    rig.open("a");
+    assert_eq!(rig.finished(ci).0, Some(0));
+    // The chat behind the step.
+    let mut ci = step(&rig, "ci2", "cargo test");
+    ci.env("GATE", rig.gate("ci2"));
+    let ci = rig.spawn(ci);
+    rig.started("start ci2");
+    rig.build("b");
+    rig.waits(1);
+    std::thread::sleep(HELD);
+    assert!(!rig.logged("start b"), "{:?}", rig.lines());
+    rig.open("ci2");
+    rig.started("start b");
+    assert_eq!(rig.finished(ci).0, Some(0));
+}
+
+#[test]
+fn a_command_of_an_outside_claude_chat_takes_its_turn() {
+    for shell in [&["/bin/zsh", "-f", "-c"][..], &["/bin/bash", "-c"]] {
+        let mut rig = Rig::new(1);
+        let _open = outside_on(&rig);
+        rig.build("a");
+        rig.started("start a");
+        let mut cmd = outside(&rig, "out", shell[0]);
+        cmd.args(&shell[1..]).arg(". \"$0\"; cargo build").arg(outside_env(&rig)).env("CLAUDE_CODE_SESSION_ID", "theirs");
+        let out = rig.spawn(cmd);
+        rig.waits(1);
+        std::thread::sleep(HELD);
+        assert!(!rig.logged("start out"), "{shell:?} {:?}", rig.lines());
+        rig.open("a");
+        assert_eq!(rig.finished(out).0, Some(0), "{shell:?}");
+    }
+}
+
+/// Switched off, Lantern closed, Lantern's program gone, its folder gone: the job runs at once, and its step succeeds.
+#[test]
+fn outside_jobs_run_at_once_when_the_switch_is_off_or_lantern_is_not_there() {
+    for case in ["off", "closed", "program gone", "folder gone"] {
+        let mut rig = Rig::new(1);
+        let open = outside_on(&rig);
+        rig.build("a");
+        rig.started("start a");
+        match case {
+            "off" => std::fs::remove_file(rig.turns.queue().join("outside")).unwrap(),
+            "closed" => drop(open),
+            "program gone" => {
+                // Scripts that name a program that isn't there. (While the one that has the switch is, no other rewrites them.)
+                std::fs::remove_file(rig.dir.path().join("app's data").join("outside").join("owner")).unwrap();
+                Turns::install(&rig.dir.path().join("app's data"), Path::new("/no/lantern")).unwrap();
+            }
+            _ => std::fs::rename(rig.dir.path().join("app's data"), rig.dir.path().join("moved")).unwrap(),
+        }
+        let ci = step(&rig, "ci", "cargo build");
+        let ci = rig.spawn(ci);
+        assert_eq!(soon(&mut rig, ci, case), 0, "{case}");
+        assert!(rig.logged("end ci cargo"), "{case}: {:?}", rig.lines());
+    }
+}
+
+/// With Lantern closed, a job that is looking whether it is open, at the same moment, isn't taken for Lantern.
+#[test]
+fn two_jobs_looking_at_once_dont_take_each_other_for_lantern() {
+    let mut rig = Rig::new(1);
+    drop(outside_on(&rig));
+    rig.build("a");
+    rig.started("start a");
+    // What the other job holds while it looks.
+    let looking = std::fs::File::open(rig.turns.queue().join("app")).unwrap();
+    // SAFETY: the descriptor is the open file's own.
+    assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&looking), libc::LOCK_SH) }, 0);
+    let ci = step(&rig, "ci", "cargo build");
+    let ci = rig.spawn(ci);
+    assert_eq!(soon(&mut rig, ci, "Lantern is closed"), 0);
+    assert!(!rig.logged("end a"), "{:?}", rig.lines());
+}
+
+/// A runner's job may run three builds: it waits once for all of them, like a chat.
+#[test]
+fn a_runners_job_shares_one_wait_between_its_calls() {
+    let mut rig = Rig::new(1);
+    let _open = outside_on(&rig);
+    rig.set("wait_ms", 1500);
+    rig.build("a");
+    rig.started("start a");
+    let ci = step(&rig, "ci", "cargo build\ncargo test\nsh -c 'cargo clippy'");
+    let ci = rig.spawn(ci);
+    let (code, said) = rig.finished(ci);
+    assert_eq!((code, said.matches("waiting for its turn").count()), (Some(0), 1), "{said:?}");
+    assert_eq!(rig.lines().iter().filter(|l| l.starts_with("end ci")).count(), 3, "{:?}", rig.lines());
+}
+
+/// A job that holds the line until a runner's job is done must not stop that job: nothing waits for ever.
+#[test]
+fn a_chat_that_waits_for_a_runners_job_does_not_deadlock_with_it() {
+    let mut rig = Rig::new(1);
+    let _open = outside_on(&rig);
+    rig.set("wait_ms", 1500);
+    rig.build("a");
+    rig.started("start a");
+    let ci = step(&rig, "ci", &format!("cargo build\ntouch '{}'", rig.gate("a").display()));
+    let ci = rig.spawn(ci);
+    assert_eq!(rig.finished(ci).0, Some(0));
+    rig.started("end a cargo");
+}
+
+/// A tool from outside sees the PATH it had without Lantern, and isn't told to add the stand-ins again.
+#[test]
+fn an_outside_tools_path_is_its_own_and_its_scripts_are_left_alone() {
+    let mut rig = Rig::new(1);
+    let _open = outside_on(&rig);
+    script(&rig.dir.path().join("stubs").join("cargo"), "#!/bin/sh\nprintf '%s|%s' \"$PATH\" \"${BASH_ENV-unset}\" > \"$LOG.seen\"\n");
+    let ci = step(&rig, "ci", "cargo build");
+    let ci = rig.spawn(ci);
+    assert_eq!(rig.finished(ci).0, Some(0));
+    assert_eq!(std::fs::read_to_string(format!("{}.seen", rig.log().display())).unwrap(), format!("{}|unset", usual_path(&rig)));
+}
+
+/// The file runs inside other people's steps: strict shells survive it, a tool that isn't there stays not there, and a
+/// chat of Lantern's own is left as it was.
+#[test]
+fn the_outside_env_file_changes_only_what_it_should() {
+    let rig = Rig::new(1);
+    let _open = outside_on(&rig);
+    std::fs::remove_file(rig.dir.path().join("stubs").join("gradle")).unwrap();
+    let run = ". \"$0\"\ncommand -v gradle || echo no-gradle\nprintf '%s\\n' \"$PATH\"";
+    for shell in [&["/bin/bash", "-euo", "pipefail"][..], &["/bin/bash", "--posix", "-e"], &["/bin/sh", "-eu"], &["/bin/zsh", "-f", "-e", "-u"]] {
+        for own in [false, true] {
+            let mut cmd = outside(&rig, "x", shell[0]);
+            cmd.args(&shell[1..]).arg("-c").arg(run).arg(outside_env(&rig));
+            if own {
+                cmd.env("LANTERN_TURN_OWN", "1");
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success() && out.stderr.is_empty(), "{shell:?} {}", String::from_utf8_lossy(&out.stderr));
+            let said = String::from_utf8_lossy(&out.stdout);
+            let lines: Vec<&str> = said.lines().collect();
+            assert_eq!(lines[0], "no-gradle", "{shell:?}");
+            if own {
+                assert_eq!(lines[1], usual_path(&rig), "{shell:?}");
+            } else {
+                assert!(lines[1].ends_with(&usual_path(&rig)) && lines[1].contains("/outside/bin/cargo:") && !lines[1].contains("/outside/bin/gradle"), "{shell:?} {said}");
+            }
+        }
+    }
+}
+
+/// An outside chat that started before the switch was on has no stand-ins: its hook must not wait or keep a turn.
+#[test]
+fn the_outside_hooks_work_only_for_a_session_that_has_the_stand_ins() {
+    let mut rig = Rig::new(1);
+    let _open = outside_on(&rig);
+    let turns = rig.dir.path().join("app's data").join("outside");
+    let env_file = rig.dir.path().join("session-env.sh");
+    let start = |rig: &mut Rig, session: &str, own: bool| {
+        let mut cmd = outside(rig, "out", "/bin/sh");
+        cmd.arg(turns.join("session.sh")).env("CLAUDE_ENV_FILE", &env_file).stdin(Stdio::piped());
+        if own {
+            cmd.env("LANTERN_TURN_OWN", "1");
+        }
+        let i = rig.spawn(cmd);
+        write!(rig.jobs[i].stdin.take().unwrap(), "{}", serde_json::json!({"session_id": session, "hook_event_name": "SessionStart", "source": "startup"})).unwrap();
+        assert_eq!(rig.finished(i).0, Some(0));
+    };
+    let ask = |rig: &mut Rig, session: &str| {
+        let mut cmd = outside(rig, "out", "/bin/sh");
+        cmd.arg(turns.join("ask.sh")).stdin(Stdio::piped());
+        let i = rig.spawn(cmd);
+        write!(rig.jobs[i].stdin.take().unwrap(), "{}", call(session, "cargo test", Some("auto"))).unwrap();
+        i
+    };
+    start(&mut rig, "lanterns", true);
+    assert!(!env_file.exists(), "a chat of Lantern's own gets nothing");
+    start(&mut rig, "theirs", false);
+    start(&mut rig, "theirs", false);
+    let written = std::fs::read_to_string(&env_file).unwrap();
+    assert_eq!(written.lines().count(), 1, "resumed, it is written once: {written:?}");
+
+    rig.build("a");
+    rig.started("start a");
+    let other = ask(&mut rig, "started-before");
+    assert_eq!(printed(&mut rig, other), "");
+    assert!(rig.turns.waiting().is_empty());
+    let theirs = ask(&mut rig, "theirs");
+    rig.waits(1);
+    rig.open("a");
+    assert!(printed(&mut rig, theirs).contains("waited"));
+    // The command that follows takes the turn the hook kept.
+    let mut cmd = outside(&rig, "out", "/bin/zsh");
+    cmd.args(["-f", "-c", ". \"$0\"; cargo test"]).arg(&env_file).env("CLAUDE_CODE_SESSION_ID", "theirs");
+    let job = rig.spawn(cmd);
+    assert_eq!(rig.finished(job), (Some(0), String::new()));
+}
+
+/// A job that is waiting goes when the switch is turned off, or Lantern is closed.
+#[test]
+fn a_waiting_outside_job_goes_when_the_switch_or_lantern_does() {
+    for case in ["off", "closed"] {
+        let mut rig = Rig::new(1);
+        let open = outside_on(&rig);
+        rig.build("a");
+        rig.started("start a");
+        let ci = step(&rig, "ci", "cargo build");
+        let ci = rig.spawn(ci);
+        rig.waits(1);
+        match case {
+            "off" => std::fs::remove_file(rig.turns.queue().join("outside")).unwrap(),
+            _ => drop(open),
+        }
+        assert_eq!(soon(&mut rig, ci, case), 0, "{case}");
+        assert!(!rig.logged("end a"), "{case}: {:?}", rig.lines());
+    }
+}
+
+/// Lantern opened from somewhere that already has outside stand-ins doesn't hand a chat two sets.
+#[test]
+fn a_lantern_chat_gets_one_set_of_stand_ins() {
+    let rig = Rig::new(1);
+    let outer = rig.dir.path().join("app's data").join("outside").join("bin").join("cargo");
+    let had = format!("{}:{}", outer.display(), usual_path(&rig));
+    let mut cmd = tokio::process::Command::new("/bin/claude");
+    rig.turns.on_path(&mut cmd, Some(&had));
+    let path = cmd.as_std().get_envs().find(|(k, _)| *k == "PATH").and_then(|(_, v)| v).unwrap().to_str().unwrap();
+    assert_eq!(path, format!("{}:{}", rig.stand_ins(), usual_path(&rig)));
+}

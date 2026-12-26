@@ -12,6 +12,8 @@
 //! `budgets` holds how long each chat's jobs have waited in the last `WINDOW`: a command has a time limit and may start
 //! several builds, so a chat's jobs share one wait, and once it is used up they run at once, until the window is over or
 //! the chat has a turn.
+//!
+//! For jobs from outside Lantern, `outside` is there while that switch is on, and Lantern holds `app` for as long as it runs.
 
 use super::Kind;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +22,7 @@ use std::io::{Read, Seek, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long a chat's jobs that have started wait for a turn, on their own time, before they run without one.
@@ -232,6 +235,24 @@ pub fn off(dir: &Path) -> bool {
     dir.join("off").exists()
 }
 
+/// Whether jobs from outside Lantern take turns now: their switch is on, and Lantern is open.
+pub fn outside(dir: &Path) -> bool {
+    // Lantern holds `app`, alone, for as long as it runs. It is asked for shared, so that others asking at the same moment
+    // are never taken for Lantern.
+    dir.join("outside").exists() && File::open(dir.join("app")).is_ok_and(|file| !flock(&file, libc::LOCK_SH | libc::LOCK_NB))
+}
+
+/// Says Lantern is open, for as long as the returned file is. Where something else has it (another Lantern, or a job looking
+/// this instant), a thread waits and takes it over: the start of Lantern never waits.
+pub fn hold_open(dir: &Path) -> std::io::Result<Arc<File>> {
+    let file = Arc::new(OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(dir.join("app"))?);
+    if !flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
+        let waiting = Arc::clone(&file);
+        std::thread::Builder::new().name("lantern-open".into()).spawn(move || flock(&waiting, libc::LOCK_EX))?;
+    }
+    Ok(file)
+}
+
 /// A place in the line for this process.
 pub struct Place {
     dir: PathBuf,
@@ -374,6 +395,24 @@ pub fn waiting(dir: &Path) -> Vec<Ticket> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A second Lantern (a development build, say) doesn't hang at its start, and says Lantern is open once the first quits.
+    #[test]
+    fn a_second_lantern_takes_over_when_the_first_quits() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("outside"), "").unwrap();
+        assert!(!outside(dir.path()));
+        let first = hold_open(dir.path()).unwrap();
+        let _second = hold_open(dir.path()).unwrap();
+        assert!(outside(dir.path()));
+        drop(first);
+        // The waiting thread gets it when the system wakes it, which under load takes a while.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !outside(dir.path()) {
+            assert!(std::time::Instant::now() < until, "the second never took over");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
 
     /// One slot, and a chat whose turn began `minutes` ago.
     fn held_for(dir: &Path, chat: &str, minutes: u64) -> Held {

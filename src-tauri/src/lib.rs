@@ -188,6 +188,30 @@ fn set_heavy_turns(on: bool) -> Result<(), String> {
     turns::installed().map_or(Ok(()), |t| t.set_enabled(on)).map_err(|e| format!("Couldn't change whether heavy jobs take turns: {e}"))
 }
 
+/// The "Jobs outside Lantern take turns too" setting (see turns/outside.rs). The files in the user's home folder are the
+/// truth, so the window keeps no copy of it. It reads and writes files, so off the async threads.
+#[tauri::command]
+async fn outside_turns(app: tauri::AppHandle) -> Result<turns::Outside, String> {
+    let Some(turns) = turns::installed() else { return Ok(turns::Outside::default()) };
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || turns.outside_status(&home)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn set_outside_turns(app: tauri::AppHandle, on: bool) -> Result<turns::Outside, String> {
+    let turns = turns::installed().ok_or("Lantern couldn't set up its stand-ins, so jobs outside it can't take turns.")?;
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || turns.set_outside(&home, on)).await.map_err(|e| e.to_string())?
+}
+
+/// A runner's own tick under that setting. `id` is checked against the runners found on this Mac.
+#[tauri::command]
+async fn set_outside_runner(app: tauri::AppHandle, id: String, ticked: bool) -> Result<turns::Outside, String> {
+    let turns = turns::installed().ok_or("Lantern couldn't set up its stand-ins, so jobs outside it can't take turns.")?;
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || turns.set_outside_runner(&home, &id, ticked)).await.map_err(|e| e.to_string())?
+}
+
 /// The chats with a build, test or simulator boot waiting its turn. It reads the queue's files, so off the async threads.
 #[tauri::command]
 async fn heavy_turns_waiting(state: State<'_, AppState>) -> Result<Vec<String>, String> {
@@ -7020,6 +7044,17 @@ pub fn run() {
                 if let Ok(exe) = std::env::current_exe() {
                     turns::start(&dir.join("turns"), &exe);
                 }
+                // While jobs from outside are switched on: a line taken out by hand is put back, and then now and then the
+                // switch is looked after, should the program that had it have gone meanwhile.
+                if let (Some(turns), Ok(home)) = (turns::installed(), app.path().home_dir()) {
+                    std::thread::spawn(move || {
+                        turns.sync_outside(&home);
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_secs(30));
+                            turns.tend_outside(&home);
+                        }
+                    });
+                }
             }
             std::thread::spawn(|| {
                 let gone = provider::claude_session::sweep_prompt_files(&provider::claude_session::prompt_dirs());
@@ -7152,6 +7187,9 @@ pub fn run() {
             keep_awake,
             set_heavy_turns,
             heavy_turns_waiting,
+            outside_turns,
+            set_outside_turns,
+            set_outside_runner,
             sleep_log,
             list_providers,
             list_endpoints,

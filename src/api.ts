@@ -14,7 +14,7 @@ import type { DroppedFile } from "./lib/drop";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
 import type { WindowDesk } from "./lib/desk";
 import type { WindowWork } from "./lib/phoneWork";
-import type { Account, AsideEvent, AuthState, CaptureStatus, ChatSearchResults, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, Endpoint, EndpointStatus, FileDiff, FolderSessions, FoundFile, GhAccess, HermesStatus, HistoryPage, HostedProvider, LinearWork, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, OldLocation, OpenedSession, OpenPr, ProjectPulls, ProviderInfo, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RepoStatus, RuleEntry, Served, SessionSummary, Settings, SetupSuggestion, ShipAction, ShipCard, ShipInfo, ShipRunCard, ShipWhich, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, ThreadSpace, UiEvent, UpdateInfo, UpdateState } from "./types";
+import type { Account, AsideEvent, AuthState, CaptureStatus, ChatSearchResults, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, Endpoint, EndpointStatus, FileDiff, FolderSessions, FoundFile, GhAccess, HermesStatus, HistoryPage, HostedProvider, LinearWork, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, OldLocation, OpenedSession, OpenPr, OutsideTurns, ProjectPulls, ProviderInfo, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RepoStatus, RuleEntry, Served, SessionSummary, Settings, SetupSuggestion, ShipAction, ShipCard, ShipInfo, ShipRunCard, ShipWhich, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, ThreadSpace, UiEvent, UpdateInfo, UpdateState } from "./types";
 
 /** What the Changes pane compares against: the chat's start, the last message sent, or git's last commit. */
 export type ChangeScope = "session" | "turn" | "git" | "pr" | "branch" | "commit";
@@ -435,6 +435,10 @@ export const api = {
   keepAwake: (working: boolean, allowed: boolean) => invoke<void>("keep_awake", { working, allowed }),
   /** The "Heavy jobs take turns" setting. Off, nothing a chat starts is held. */
   setHeavyTurns: (on: boolean) => invoke<void>("set_heavy_turns", { on }),
+  /** Whether jobs outside Lantern take turns too, and the files that changes. */
+  outsideTurns: () => invoke<OutsideTurns>("outside_turns"),
+  setOutsideTurns: (on: boolean) => invoke<OutsideTurns>("set_outside_turns", { on }),
+  setOutsideRunner: (id: string, ticked: boolean) => invoke<OutsideTurns>("set_outside_runner", { id, ticked }),
   /** The chats with a build, test or simulator boot waiting its turn. */
   heavyTurnsWaiting: () => invoke<string[]>("heavy_turns_waiting"),
   /** One line in sleep.log about a chat the window put to sleep (see lib/idleSleep.ts `sleepNote`). */

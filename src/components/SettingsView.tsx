@@ -28,6 +28,7 @@ import { HooksSettings, type HooksSettingsProps } from "./HooksSettings";
 
 import { PrChecksSettings, type PrChecksSettingsProps } from "./PrChecksSettings";
 import { ProviderDefaults, type ProviderDefault } from "./ProviderModels";
+import { OutsideTurnsRow } from "./OutsideTurnsRow";
 import { SettingsHint, SettingsRow } from "./SettingsRow";
 import { BranchIcon, ClockIcon, DownloadIcon, GearIcon, GlobeIcon, KeyIcon, LearnIcon, LinkIcon, PhoneIcon, PlugIcon, ServerIcon, ShieldIcon, SparkIcon, SunIcon } from "./icons";
 
@@ -432,6 +433,7 @@ function GeneralPage({ keepAwake, onKeepAwake, heavyTurns = true, onHeavyTurns, 
             {heavyTurnsError}
           </div>
         )}
+        {onHeavyTurns && <OutsideTurnsRow heavyTurns={heavyTurns} />}
         <SettingsRow
           label="Put a chat to sleep after it has been idle for"
           control={

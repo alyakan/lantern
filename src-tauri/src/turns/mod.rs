@@ -10,7 +10,11 @@
 //! The queue may make a job later, never make it fail, and never hold the other chats for long; in doubt, the job runs. A
 //! chat's stand-ins wait 45 seconds in all in ten minutes, then run their tools at once, at a lower priority; only the hook
 //! waits longer. A chat's jobs share its turn, which stops counting after 15 minutes. Anything wrong with the queue's files
-//! runs the job. Only Claude chats are covered.
+//! runs the job. Of Lantern's own chats, only Claude ones are covered.
+//!
+//! Outside Lantern: a switch of its own lets the user's other Claude Code chats and GitHub runners on this Mac take turns in
+//! the same line (`outside`, which edits their files). Their stand-ins and hooks are a second set, under `outside/`, that do
+//! nothing while that switch is off or Lantern isn't open.
 //!
 //! Known limits:
 //! - What a job starts is part of it and not queued by itself. So heavy work started by a call that takes no turn (`cargo
@@ -20,6 +24,7 @@
 //!   for a tool a stand-in catches doesn't reach it, and the script can't see that it was set.
 
 pub mod classify;
+mod outside;
 mod queue;
 
 use queue::{Held, Place, Turn};
@@ -33,6 +38,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 pub use classify::Kind;
+pub use outside::Outside;
 
 /// Set on a job that has a turn: what it starts is part of it, and waits for nothing.
 const HELD_ENV: &str = "LANTERN_TURN_HELD";
@@ -46,6 +52,11 @@ const CHAT_ENV: &str = "LANTERN_TURN_CHAT";
 const PATH_ENV: &str = "LANTERN_TURN_PATH";
 /// How much lower the priority of a job whose wait ran out is.
 const LATE_NICE: libc::c_int = 10;
+/// Set on every Claude Code that Lantern starts: the hooks and files for jobs from outside leave those alone.
+pub const OWN_ENV: &str = "LANTERN_TURN_OWN";
+/// Set by the outside stand-ins for the program they start: the job isn't one of Lantern's own chats'. A variable and not a
+/// word of its own, so that a program from before it runs the tool all the same.
+const OUTSIDE_ENV: &str = "LANTERN_TURN_OUTSIDE";
 /// The argument that makes Lantern's program run as the stand-ins' other half (see `main`). It must be the first one.
 pub const ARG: &str = "--heavy-turn";
 
@@ -57,6 +68,8 @@ const MARKER: &str = ".lantern-turns";
 #[derive(Debug, Clone)]
 pub struct Turns {
     base: PathBuf,
+    /// Lantern's program, which the scripts run.
+    exe: PathBuf,
 }
 
 /// A job waiting for its turn.
@@ -93,13 +106,15 @@ impl Turns {
     /// would have had. Its commands, scripts, hooks and MCP servers inherit both. Nothing when the setting is off.
     pub fn on_path(&self, cmd: &mut tokio::process::Command, path: Option<&str>) {
         // Lantern may have been opened from a chat.
-        for name in [HELD_ENV, CHAT_ENV, PATH_ENV] {
+        for name in [HELD_ENV, CHAT_ENV, PATH_ENV, OUTSIDE_ENV] {
             cmd.env_remove(name);
         }
         if !self.enabled() {
             return;
         }
         let rest = path.map(OsString::from).or_else(|| std::env::var_os("PATH")).unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
+        // Lantern may have been opened from somewhere that has stand-ins: a chat gets one set.
+        let rest = without_stand_ins(&rest);
         let there = TOOLS.iter().filter(|tool| find(tool, Some(rest.clone())).is_some());
         let Ok(mine) = std::env::join_paths(there.map(|tool| self.bin().join(tool))) else { return };
         if mine.is_empty() {
@@ -139,13 +154,50 @@ impl Turns {
 
     /// Writes the stand-ins in `base`, running `exe` (Lantern's program) for what needs a turn.
     pub fn install(base: &Path, exe: &Path) -> std::io::Result<Turns> {
-        let turns = Turns { base: base.to_path_buf() };
+        let turns = Turns { base: base.to_path_buf(), exe: exe.to_path_buf() };
         private_dir(base)?;
         private_dir(&turns.bin())?;
         private_dir(&turns.queue())?;
+        private_dir(&turns.outside_dir())?;
+        private_dir(&turns.outside_bin())?;
         let (exe, queue, gradlew) = (quoted(exe.as_os_str())?, quoted(turns.queue().as_os_str())?, quoted(base.join("gradlew").as_os_str())?);
-        // Shell words for `without_stand_ins`: every other entry of PATH stays as it was, empty and relative ones too.
-        let bare = format!(
+        // Lantern's chats have this set of stand-ins. Jobs from outside have a second one (`install_outside`).
+        turns.install_stand_ins(&turns.bin(), r#"[ -x "$turn" ]"#, "")?;
+        let bare = turns.bare()?;
+        write_script(&base.join("gradlew"), &format!("#!/bin/sh\n{bare}turn={exe}\n[ -x \"$turn\" ] || exec \"$@\"\nexec \"$turn\" {ARG} run {queue} \"$@\"\n"))?;
+        // `./gradlew` is run by its path, which PATH never sees: a shell function of that exact name stands in for it.
+        // A file of the user's own for this, from before Lantern, still runs. Not another Lantern's, when this one was started in
+        // one of its chats: it would put this one's stand-ins on PATH a second time.
+        let theirs = std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty() && Path::new(f) != turns.env_file() && std::env::var_os(CHAT_ENV).is_none());
+        let mut env = match theirs {
+            // Gone by now, it must not end the shell, and every command with it.
+            Some(file) => format!("if [ -r {0} ]; then . {0}; fi\n", quoted(&file)?),
+            None => String::new(),
+        };
+        env.push_str(&format!("if [ -n \"${{{PATH_ENV}-}}\" ]; then export PATH=\"${PATH_ENV}:$PATH\"; fi\n"));
+        // Not in `sh`'s strict mode: a name with a slash is an error there, one that ends the shell, and every command with it.
+        env.push_str("case :${SHELLOPTS-}: in\n*:posix:*) ;;\n*)\n");
+        env.push_str(&gradlew_functions(&gradlew));
+        env.push_str("  ;;\nesac\n");
+        write_script(&turns.env_file(), &env)?;
+        let hook = format!(
+            "#!/bin/sh\n# Lantern: waits for a heavy job's turn before its command starts, so the wait isn't counted against the command.\n\
+             input=$(cat)\ncase $input in *cargo*|*xcodebuild*|*gradle*|*simctl*) ;; *) exit 0 ;; esac\nturn={exe}\n[ -x \"$turn\" ] || exit 0\n\
+             printf '%s' \"$input\" | \"$turn\" {ARG} hook {queue}\nexit 0\n"
+        );
+        write_script(&turns.hook_script(), &hook)?;
+        // While the switch is on, what it uses belongs to the Lantern that switched it on, for as long as that one is there,
+        // and again once it is back.
+        if turns.outside_elsewhere().is_none() || turns.outside_was_ours() {
+            turns.claim_outside(false)?;
+        }
+        Ok(turns)
+    }
+
+    /// Shell words for `without_stand_ins`: every other entry of PATH stays as it was, empty and relative ones too.
+    fn bare(&self) -> std::io::Result<String> {
+        let outside_env = quoted(self.outside_env().as_os_str())?;
+        Ok(format!(
             r#"lantern_rest=$PATH:
 lantern_kept=
 lantern_sep=
@@ -158,10 +210,16 @@ while [ -n "$lantern_rest" ]; do
 done
 PATH=$lantern_kept
 unset {PATH_ENV}
+case ${{BASH_ENV-}} in {outside_env}) unset BASH_ENV ;; esac
 "#
-        );
+        ))
+    }
+
+    /// A stand-in for each tool in `bin`. It starts Lantern's program only where `guard` holds, with `mark` run first.
+    fn install_stand_ins(&self, bin: &Path, guard: &str, mark: &str) -> std::io::Result<()> {
+        let (bare, exe, queue) = (self.bare()?, quoted(self.exe.as_os_str())?, quoted(self.queue().as_os_str())?);
         for tool in TOOLS {
-            let dir = turns.bin().join(tool);
+            let dir = bin.join(tool);
             private_dir(&dir)?;
             write_script(&dir.join(MARKER), "")?;
             // `xcrun` is run by build systems all the time: what can't be heavy never starts Lantern's program.
@@ -185,37 +243,78 @@ unset {PATH_ENV}
   exit 127
 }}
 {light}turn={exe}
-[ -x "$turn" ] || run_real "$@"
-exec "$turn" {ARG} run {queue} {tool} "$@"
+{guard} || run_real "$@"
+{mark}exec "$turn" {ARG} run {queue} {tool} "$@"
 "#
             );
             write_script(&dir.join(tool), &script)?;
         }
-        write_script(&base.join("gradlew"), &format!("#!/bin/sh\n{bare}turn={exe}\n[ -x \"$turn\" ] || exec \"$@\"\nexec \"$turn\" {ARG} run {queue} \"$@\"\n"))?;
-        // `./gradlew` is run by its path, which PATH never sees: a shell function of that exact name stands in for it.
-        // A file of the user's own for this, from before Lantern, still runs. Not another Lantern's, when this one was started in
-        // one of its chats: it would put this one's stand-ins on PATH a second time.
-        let theirs = std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty() && Path::new(f) != turns.env_file() && std::env::var_os(CHAT_ENV).is_none());
-        let mut env = match theirs {
-            // Gone by now, it must not end the shell, and every command with it.
-            Some(file) => format!("if [ -r {0} ]; then . {0}; fi\n", quoted(&file)?),
-            None => String::new(),
-        };
-        env.push_str(&format!("if [ -n \"${{{PATH_ENV}-}}\" ]; then export PATH=\"${PATH_ENV}:$PATH\"; fi\n"));
-        // Not in `sh`'s strict mode: a name with a slash is an error there, one that ends the shell, and every command with it.
-        env.push_str("case :${SHELLOPTS-}: in\n*:posix:*) ;;\n*)\n");
-        for name in ["./gradlew", "../gradlew", "android/gradlew", "./android/gradlew"] {
-            env.push_str(&format!("  {name}() {{ {gradlew} {name} \"$@\"; }}\n"));
-        }
-        env.push_str("  ;;\nesac\n");
-        write_script(&turns.env_file(), &env)?;
-        let hook = format!(
-            "#!/bin/sh\n# Lantern: waits for a heavy job's turn before its command starts, so the wait isn't counted against the command.\n\
-             input=$(cat)\ncase $input in *cargo*|*xcodebuild*|*gradle*|*simctl*) ;; *) exit 0 ;; esac\nturn={exe}\n[ -x \"$turn\" ] || exit 0\n\
-             printf '%s' \"$input\" | \"$turn\" {ARG} hook {queue}\nexit 0\n"
+        Ok(())
+    }
+
+    fn outside_dir(&self) -> PathBuf {
+        self.base.join("outside")
+    }
+
+    fn outside_bin(&self) -> PathBuf {
+        self.outside_dir().join("bin")
+    }
+
+    /// Read before each command of an outside chat, and each bash step of a runner's job.
+    pub fn outside_env(&self) -> PathBuf {
+        self.outside_dir().join("env.sh")
+    }
+
+    /// The hook that gives an outside chat's commands the stand-ins.
+    pub fn outside_session(&self) -> PathBuf {
+        self.outside_dir().join("session.sh")
+    }
+
+    /// The hook that waits before an outside chat's heavy command.
+    pub fn outside_ask(&self) -> PathBuf {
+        self.outside_dir().join("ask.sh")
+    }
+
+    /// What the user's own files point at. All of it does nothing while the switch is off (`on` isn't there), and Lantern's
+    /// own chats, which run the user's hooks too, are left alone. An older Lantern leaves all of this in place, so nothing
+    /// here starts a program unless it is the one that wrote it (`same`).
+    fn install_outside(&self) -> std::io::Result<()> {
+        let (exe, queue, bare) = (quoted(self.exe.as_os_str())?, quoted(self.queue().as_os_str())?, self.bare()?);
+        let (on, same) = (quoted(self.queue().join("outside").as_os_str())?, same_program(&self.exe));
+        self.install_stand_ins(&self.outside_bin(), &format!(r#"[ -x "$turn" ] && [ -e {on} ] && {same}"#), &format!("export {OUTSIDE_ENV}=1\n"))?;
+        let bin = quoted(self.outside_bin().as_os_str())?;
+        let gradlew = self.outside_dir().join("gradlew");
+        write_script(&gradlew, &format!("#!/bin/sh\n{bare}turn={exe}\n[ -x \"$turn\" ] && [ -e {on} ] && {same} || exec \"$@\"\nexport {OUTSIDE_ENV}=1\nexec \"$turn\" {ARG} run {queue} \"$@\"\n"))?;
+        let not_lanterns = format!(r#"[ -z "${{{OWN_ENV}-}}${{{CHAT_ENV}-}}${{{PATH_ENV}-}}" ]"#);
+        // This is read inside other people's steps, under whatever strictness they set: every line must succeed.
+        let mut env = format!(
+            r#"# Lantern: heavy jobs from outside Lantern take turns too. Changes nothing unless switched on in Lantern's settings.
+if [ -e {on} ] && {not_lanterns}; then
+  lantern_mine=
+  for lantern_tool in {tools}; do
+    if command -v "$lantern_tool" >/dev/null 2>&1; then lantern_mine=$lantern_mine{bin}/$lantern_tool:; fi
+  done
+  case :$PATH: in
+  *:{bin}/*) ;;
+  *) export PATH="$lantern_mine$PATH" ;;
+  esac
+  unset lantern_mine lantern_tool
+  case :${{SHELLOPTS-}}: in
+  *:posix:*) ;;
+  *)
+"#,
+            tools = TOOLS.join(" ")
         );
-        write_script(&turns.hook_script(), &hook)?;
-        Ok(turns)
+        env.push_str(&gradlew_functions(&quoted(gradlew.as_os_str())?));
+        env.push_str("    ;;\n  esac\nfi\n");
+        write_script(&self.outside_env(), &env)?;
+        let env_file = quoted(self.outside_env().as_os_str())?;
+        write_script(&self.outside_session(), &format!(
+            "#!/bin/sh\n# Lantern: gives this Claude Code chat's commands the stand-ins, so its heavy jobs take turns.\n{not_lanterns} || exit 0\n[ -e {on} ] || exit 0\nturn={exe}\n[ -x \"$turn\" ] && {same} || exit 0\n\"$turn\" {ARG} session {queue} {env_file}\nexit 0\n"
+        ))?;
+        write_script(&self.outside_ask(), &format!(
+            "#!/bin/sh\n# Lantern: waits for a heavy job's turn before its command starts.\n{not_lanterns} || exit 0\ninput=$(cat)\ncase $input in *cargo*|*xcodebuild*|*gradle*|*simctl*) ;; *) exit 0 ;; esac\nturn={exe}\n[ -e {on} ] && [ -x \"$turn\" ] && {same} || exit 0\nprintf '%s' \"$input\" | \"$turn\" {ARG} ask {queue}\nexit 0\n"
+        ))
     }
 
     /// The setting. Off: every stand-in runs its tool at once, in chats already running too.
@@ -240,10 +339,17 @@ exec "$turn" {ARG} run {queue} {tool} "$@"
 /// The installation chats are started with, once the app has made it. None in tests, and if it couldn't be written.
 static INSTALLED: std::sync::OnceLock<Turns> = std::sync::OnceLock::new();
 
+/// Held while the app runs, so jobs from outside know Lantern is open.
+static OPEN: std::sync::OnceLock<std::sync::Arc<std::fs::File>> = std::sync::OnceLock::new();
+
 /// Installs the stand-ins for this run of the app. Call it before any chat can start.
 pub fn start(base: &Path, exe: &Path) {
     match Turns::install(base, exe) {
         Ok(turns) => {
+            match queue::hold_open(&turns.queue()) {
+                Ok(file) => drop(OPEN.set(file)),
+                Err(e) => eprintln!("lantern: jobs from outside won't take turns: {e}"),
+            }
             let _ = INSTALLED.set(turns);
         }
         Err(e) => eprintln!("lantern: heavy jobs won't take turns: couldn't write the stand-ins: {e}"),
@@ -258,6 +364,19 @@ pub fn installed() -> Option<&'static Turns> {
 fn quoted(value: &OsStr) -> std::io::Result<String> {
     let text = value.to_str().ok_or_else(|| std::io::Error::other("a path that isn't text"))?;
     Ok(format!("'{}'", text.replace('\'', "'\\''")))
+}
+
+/// Which file is at `path` now: its place on disk, time and size. None when there is none, or it can't be told.
+fn program_id(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    Some(format!("{} {} {}", meta.ino(), meta.mtime(), meta.size()))
+}
+
+/// Shell words that say whether what is at `$turn` is still the file `exe` is now. Never true when that can't be told.
+fn same_program(exe: &Path) -> String {
+    let now = program_id(exe).unwrap_or_else(|| "unknown".into());
+    format!(r#"[ "$(/usr/bin/stat -L -f '%i %m %z' "$turn" 2>/dev/null)" = '{now}' ]"#)
 }
 
 fn private_dir(dir: &Path) -> std::io::Result<()> {
@@ -285,10 +404,14 @@ pub fn main(args: Vec<OsString>) -> i32 {
     match what.to_str() {
         Some("run") => {
             let tool = args.next().unwrap_or_default();
-            run(&queue, &tool, args.collect())
+            run(&queue, &tool, args.collect(), std::env::var_os(OUTSIDE_ENV).is_some())
         }
-        Some("hook") => {
-            hook(&queue);
+        Some(verb @ ("hook" | "ask")) => {
+            hook(&queue, verb == "ask");
+            0
+        }
+        Some("session") => {
+            session(&queue, Path::new(&args.next().unwrap_or_default()));
             0
         }
         _ => 2,
@@ -300,8 +423,8 @@ fn say(line: std::fmt::Arguments) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
-/// Becomes `tool` with `args`, after its turn has come.
-fn run(queue: &Path, tool: &OsStr, args: Vec<OsString>) -> i32 {
+/// Becomes `tool` with `args`, after its turn has come. `outside`: the job isn't one of Lantern's own chats'.
+fn run(queue: &Path, tool: &OsStr, args: Vec<OsString>, outside: bool) -> i32 {
     let name = tool.to_string_lossy().into_owned();
     // The script has done this already; the job must not get a stand-in back whoever runs this.
     let path = std::env::var_os("PATH").map(|path| without_stand_ins(&path));
@@ -312,16 +435,16 @@ fn run(queue: &Path, tool: &OsStr, args: Vec<OsString>) -> i32 {
         return 127;
     };
     let mut command = Command::new(&program);
-    command.args(&args).env_remove(PATH_ENV);
+    command.args(&args).env_remove(PATH_ENV).env_remove(OUTSIDE_ENV);
     if let Some(path) = path {
         command.env("PATH", path);
     }
     if let Some(kind) = classify::classify(&name, &args) {
         let mark = std::env::var(HELD_ENV).ok().and_then(|m| m.parse().ok());
         let me = std::process::id();
-        if !queue::off(queue) && !queue::part_of_a_job(queue, mark, |pid| crate::process::descends_from(me, pid)) {
+        if !queue::off(queue) && (!outside || queue::outside(queue)) && !queue::part_of_a_job(queue, mark, |pid| crate::process::descends_from(me, pid)) {
             // Every way this can fail runs the job: a queue that doesn't work must not stop anyone's build.
-            if let Some((held, late)) = wait_for_turn(queue, kind) {
+            if let Some((held, late)) = wait_for_turn(queue, kind, outside) {
                 command.env(HELD_ENV, held.number.to_string());
                 if late {
                     // What it starts inherits this. If it can't be lowered, the job runs as it is.
@@ -342,10 +465,52 @@ fn chat(otherwise: &str) -> String {
     std::env::var(CHAT_ENV).ok().filter(|c| !c.is_empty()).unwrap_or_else(|| otherwise.to_string())
 }
 
+/// A runner's job, for its calls to share a turn and a wait; empty anywhere else.
+fn runners_job() -> String {
+    let of = |name| std::env::var(name).unwrap_or_default();
+    match of("GITHUB_RUN_ID") {
+        run if run.is_empty() => run,
+        run => format!("ci-{}-{run}-{}", of("RUNNER_NAME"), of("GITHUB_JOB")),
+    }
+}
+
+/// The SessionStart hook of a Claude Code chat from outside: its commands read `env_file` from now on, and it is noted that
+/// they do, so the other hook only ever waits for a chat that will take the turn.
+fn session(queue: &Path, env_file: &Path) {
+    let mut input = String::new();
+    if std::io::stdin().take(4 << 20).read_to_string(&mut input).is_err() {
+        return;
+    }
+    let call: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+    let Some(noted) = call["session_id"].as_str().and_then(|session| session_note(queue, session)) else { return };
+    let (Some(theirs), Ok(file)) = (std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty()), quoted(env_file.as_os_str())) else { return };
+    // Guarded: with Lantern's folder gone it must not end the shell, and every command with it.
+    let line = format!("if [ -r {file} ]; then . {file}; fi\n");
+    if !std::fs::read_to_string(&theirs).unwrap_or_default().contains(&line) {
+        let written = std::fs::OpenOptions::new().create(true).append(true).open(&theirs).and_then(|mut f| f.write_all(line.as_bytes()));
+        if written.is_err() {
+            return;
+        }
+    }
+    let _ = noted.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(noted, "");
+}
+
+/// Where it is noted that `session` has the stand-ins. None for what isn't a session's id.
+fn session_note(queue: &Path, session: &str) -> Option<PathBuf> {
+    let plain = !session.is_empty() && session.len() <= 128 && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    plain.then(|| queue.join("sessions").join(session))
+}
+
+/// The shell functions that give `./gradlew`, which PATH never sees, a stand-in.
+fn gradlew_functions(helper: &str) -> String {
+    ["./gradlew", "../gradlew", "android/gradlew", "./android/gradlew"].iter().map(|name| format!("  {name}() {{ {helper} {name} \"$@\"; }}\n")).collect()
+}
+
 /// Waits in line, and gives the job's ticket, and whether its wait ran out so that it runs without a turn. None when there
 /// is no ticket to hold (the setting went off, or the queue can't be used).
-fn wait_for_turn(queue: &Path, kind: Kind) -> Option<(Held, bool)> {
-    let chat = chat(&std::env::var(SESSION_ENV).unwrap_or_default());
+fn wait_for_turn(queue: &Path, kind: Kind, outside: bool) -> Option<(Held, bool)> {
+    let chat = chat(&std::env::var(SESSION_ENV).ok().filter(|s| !s.is_empty()).unwrap_or_else(runners_job));
     // Whose wait this is: a job of no known chat has one of its own.
     let spender = if chat.is_empty() { format!("job-{}", std::process::id()) } else { chat.clone() };
     let (started, longest) = (Instant::now(), queue::wait(queue));
@@ -370,7 +535,7 @@ fn wait_for_turn(queue: &Path, kind: Kind) -> Option<(Held, bool)> {
                     told = true;
                 }
                 std::thread::sleep(queue::POLL.min(left));
-                if queue::off(queue) {
+                if queue::off(queue) || (outside && !queue::outside(queue)) {
                     return None;
                 }
                 turn = place.look().ok()?;
@@ -459,8 +624,9 @@ fn gone(pid: libc::pid_t) -> bool {
 }
 
 /// Claude Code's PreToolUse hook on Bash: waits for a turn before a heavy command starts, and keeps it for the command.
-/// It decides nothing about permissions: what it prints only tells Claude that it waited.
-fn hook(queue: &Path) {
+/// It decides nothing about permissions: what it prints only tells Claude that it waited. `outside`: for a chat that isn't
+/// Lantern's own.
+fn hook(queue: &Path, outside: bool) {
     let mut input = String::new();
     if std::io::stdin().take(4 << 20).read_to_string(&mut input).is_err() {
         return;
@@ -474,7 +640,12 @@ fn hook(queue: &Path) {
     let chat = chat(call["session_id"].as_str().unwrap_or_default());
     // Only for what a stand-in of this chat's will catch: a name it has one for, or `./gradlew` as the env file has it.
     let mine = std::env::var_os(PATH_ENV).unwrap_or_default();
-    let has = |tool: &str| tool.contains('/') || std::env::split_paths(&mine).any(|dir| dir.join(tool).is_file());
+    // An outside chat's stand-ins are made by the shell before each command, for whatever tools it has.
+    let has = |tool: &str| outside || tool.contains('/') || std::env::split_paths(&mine).any(|dir| dir.join(tool).is_file());
+    let unwanted = || outside && !queue::outside(queue);
+    if unwanted() || (outside && !session_note(queue, &chat).is_some_and(|note| note.exists())) {
+        return;
+    }
     let Some(kind) = call["tool_input"]["command"].as_str().and_then(|c| classify::heavy_in_command(c, has)) else { return };
     if chat.is_empty() || queue::off(queue) || queue::has_turn(queue, &chat) {
         return;
@@ -493,7 +664,7 @@ fn hook(queue: &Path) {
                 // another of the chat's jobs has its turn now.
                 // SAFETY: only asks who the parent is.
                 let orphaned = above.first() != Some(&unsafe { libc::getppid() }) || above.iter().any(|&pid| gone(pid));
-                if orphaned || queue::off(queue) || started.elapsed() >= longest || queue::has_turn(queue, &chat) {
+                if orphaned || queue::off(queue) || unwanted() || started.elapsed() >= longest || queue::has_turn(queue, &chat) {
                     return;
                 }
                 let Ok(next) = place.look() else { return };

@@ -2141,6 +2141,9 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
     ];
     window.setTimeout(() => void emit("menubar-chats", sample), 300);
   }
+  // `?outside=on`: jobs outside Lantern already take turns.
+  let outsideTurns = new URLSearchParams(location.search).get("outside") === "on";
+  const outsideTicked = new Set<string>();
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -2659,6 +2662,25 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return null;
         case "heavy_turns_waiting":
           return [];
+        case "outside_turns":
+        case "set_outside_turns":
+        case "set_outside_runner": {
+          if (cmd === "set_outside_turns") {
+            outsideTurns = a.on as boolean;
+            outsideTicked.clear();
+          }
+          if (cmd === "set_outside_runner") outsideTicked[a.ticked ? "add" : "delete"](a.id as string);
+          const runners = [
+            ["actions-runner", "acme/api"],
+            ["actions-runner-work", "acme-corp/ios-app"],
+          ].map(([folder, repo]) => ({ id: `/Users/you/${folder}`, name: `~/${folder}`, repo, ticked: outsideTicked.has(`/Users/you/${folder}`), note: null }));
+          return {
+            on: outsideTurns,
+            files: ["~/.claude/settings.json", ...runners.filter((r) => r.ticked).map((r) => `${r.name}/.env`)],
+            runners,
+            notes: outsideTurns ? ["A runner reads its file when it starts, so a tick takes effect when it restarts: run ./svc.sh stop and then ./svc.sh start in its folder."] : [],
+          };
+        }
         case "add_permission_rule": {
           const { scope, ...rule } = a.rule as { scope: string };
           addedRules.push({ scope, folder: scope === "folder" ? FOLDER : null, ...rule });

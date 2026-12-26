@@ -1188,3 +1188,23 @@ export interface ShipCard {
   install: ShipProposal | null;
   rollback: ShipProposal | null;
 }
+
+/** The "Jobs outside Lantern take turns too" setting, as the Mac has it (turns/outside.rs `Outside`). */
+export interface OutsideTurns {
+  on: boolean;
+  /** The files it changes, with `~` for the home folder: while on, those that have Lantern's lines. */
+  files: string[];
+  runners: OutsideRunner[];
+  notes: string[];
+}
+
+/** A GitHub runner found on the Mac (turns/outside.rs `Runner`). */
+export interface OutsideRunner {
+  id: string;
+  /** Its folder, with `~` for the home folder. */
+  name: string;
+  repo: string | null;
+  ticked: boolean;
+  /** Why it can't join, if it can't. */
+  note: string | null;
+}
