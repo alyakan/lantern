@@ -6609,6 +6609,7 @@ async fn open_session(
             state.orchestra.adopt(&slot, &w.parent, &w.name, &cfg.folder, w.branch.as_deref()).await?;
             if w.adopted { state.orchestra.mark_adopted(&slot); }
         }
+        state.orchestra.restore_suggested(&slot, chat.suggested());
         state.conversations.attach(&slot, chat.clone());
         if let Err(e) = launch(&app, &slot, &s, cfg, Start::Reopened).await { state.orchestra.forget(&slot); return Err(e); }
         if native_import {
@@ -6618,7 +6619,11 @@ async fn open_session(
             if let Some(current) = state.conversations.get(&chat.id) { (chat.native_id, chat.afresh) = (current.native_id, current.afresh); }
             state.conversations.attach(&slot, chat.clone());
         }
-        let page = history::page(replayed_with_ids(&state, &chat).await, None, history::PAGE_TURNS);
+        let mut page = history::page(replayed_with_ids(&state, &chat).await, None, history::PAGE_TURNS);
+        // A chat that can't start threads now (one moved under a coordinator, say) has nobody to start those it once suggested.
+        if !state.orchestra.is_main(&slot) {
+            page.events.retain(|e| !matches!(e, ui_event::UiEvent::ThreadSuggestions { .. }));
+        }
         let (edits, before_last) = chat.edits();
         if lowered { told_ask(&app, &slot); }
         if let Some(parent) = &parent_slot { lower_worker(&app, &state, &slot, main_ceiling(&state, parent)).await; }

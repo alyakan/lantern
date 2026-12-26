@@ -3249,7 +3249,41 @@ async fn a_suggested_thread_waits_for_the_user_and_starts_with_the_leads_brief()
     assert_eq!(suggestions_shown(&host).last().unwrap(), &Vec::<String>::new());
     assert_eq!(queued(&o, "s1"), vec!["[Lantern: the user started your suggested thread \"Tests for login\" (s1) as thread w1, with your brief.]".to_string()]);
 
+    // Asked again by a list that hasn't heard: it hears now, so its card leaves.
+    let before = suggestions_shown(&host).len();
     assert!(o.start_suggested("s1", "s1").await.unwrap_err().contains("gone"));
+    assert_eq!(suggestions_shown(&host)[before..], [Vec::<String>::new()]);
+}
+
+/// A chat closed and opened again (Lantern restarted, or it slept) shows the suggestions its conversation has: they can be started
+/// and dismissed as before.
+#[tokio::test]
+async fn suggestions_of_a_chat_opened_again_can_still_be_started_and_dismissed() {
+    let (host, o, _r, _w) = setup();
+    for name in ["a", "b", "c"] {
+        call(&o, "suggest_thread", json!({"name": name, "why": "w", "brief": format!("Do {name}.")})).await.unwrap();
+    }
+    let saved = o.suggested("s1");
+    o.forget("s1");
+    let o = Orchestra::new(host.clone());
+    o.register_main("s1");
+    o.restore_suggested("s1", saved.clone());
+    assert_eq!(o.suggested("s1"), saved);
+
+    // A new one is numbered after them, never as one of them.
+    let reply = call(&o, "suggest_thread", json!({"name": "d", "why": "w", "brief": "Do d."})).await.unwrap();
+    assert!(reply.starts_with("Suggested thread s4 "), "{reply}");
+    o.start_suggested("s1", "s2").await.unwrap();
+    assert_eq!(host.spawned.lock().unwrap().last().unwrap().brief, "Do b.");
+    o.dismiss_suggested("s1", "s1").unwrap();
+    assert_eq!(suggestions_shown(&host).last().unwrap(), &["s3", "s4"]);
+
+    // Another conversation opened in the same chat brings its own, or none.
+    o.restore_suggested("s1", vec![]);
+    assert!(o.suggested("s1").is_empty());
+    // Only a chat that can start threads has any.
+    o.restore_suggested("s9", saved);
+    assert!(o.suggested("s9").is_empty());
 }
 
 #[tokio::test]
@@ -3262,7 +3296,12 @@ async fn a_dismissed_suggestion_rides_with_the_next_wake_up_and_the_list_keeps_t
     assert_eq!(ids.len(), MAX_SUGGESTED);
     assert_eq!(ids[0], "s3", "the oldest go first");
     o.dismiss_suggested("s1", "s3").unwrap();
-    assert!(o.dismiss_suggested("s1", "s3").is_err());
+    // Gone already: that is what was asked, and whoever still showed it hears the list as it is.
+    let before = suggestions_shown(&host).len();
+    o.dismiss_suggested("s1", "s3").unwrap();
+    assert_eq!(suggestions_shown(&host).len(), before + 1);
+    assert_eq!(o.suggested("s1").len(), MAX_SUGGESTED - 1);
+    assert!(o.dismiss_suggested("s9", "s3").is_err());
     assert!(host.wakes().is_empty(), "a dismissal woke the lead");
     spawn(&o, "a").await;
     o.observe("w1", &done("Done."));

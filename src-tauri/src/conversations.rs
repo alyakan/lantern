@@ -133,6 +133,11 @@ impl Conversation {
         (edits, before_last)
     }
     pub fn replay(&self) -> Vec<UiEvent> { self.events.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect() }
+    /// The threads its coordinator suggested that still wait for the user, as its last list says.
+    pub fn suggested(&self) -> Vec<crate::orchestra::Suggested> {
+        let last = self.events.iter().rev().find(|e| e["kind"] == "thread_suggestions");
+        last.and_then(|e| serde_json::from_value(e["suggestions"].clone()).ok()).unwrap_or_default()
+    }
     pub fn words(&self) -> String {
         self.events.iter().filter_map(|e| match e["kind"].as_str()? {
             "user_text" => Some(format!("User: {}", e["text"].as_str()?)),
@@ -470,7 +475,7 @@ impl Store {
             None => c.events.push(encode(event)),
         }
         if c.id.is_empty() { return; }
-        let flush = matches!(event, UiEvent::SessionStarted { .. } | UiEvent::UserText { .. } | UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset | UiEvent::PermissionResolved { .. } | UiEvent::PermissionWithdrawn { .. });
+        let flush = matches!(event, UiEvent::SessionStarted { .. } | UiEvent::UserText { .. } | UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset | UiEvent::PermissionResolved { .. } | UiEvent::PermissionWithdrawn { .. } | UiEvent::ThreadSuggestions { .. });
         if flush {
             let c = c.clone();
             self.keep(&mut d, c);
@@ -566,6 +571,24 @@ mod tests {
         let kept = store.get("aaaa").unwrap();
         assert!(kept.events.iter().all(|e| e["kind"] != "thread_parked"), "{:?}", kept.events);
         assert_eq!(kept.events.len(), 1);
+    }
+
+    /// What a coordinator suggested waits in its conversation, briefs and all, as the last list says.
+    #[test]
+    fn the_suggested_threads_waiting_are_read_from_the_conversation() {
+        let suggested = |id: &str| crate::orchestra::Suggested { id: id.into(), name: "n".into(), why: "w".into(), brief: "Do it.".into() };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().into()));
+        let c = Conversation { id: "aaaa".into(), native_id: "aaaa".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] };
+        assert!(c.suggested().is_empty());
+        store.attach("s1", c);
+        store.observe("s1", &mut UiEvent::ThreadSuggestions { suggestions: vec![suggested("s1"), suggested("s2")] });
+        store.observe("s1", &mut UiEvent::UserText { text: "hi".into(), at: None, sent_by: None, images: 0, record: None });
+        store.observe("s1", &mut UiEvent::ThreadSuggestions { suggestions: vec![suggested("s2")] });
+        assert_eq!(store.get("aaaa").unwrap().suggested(), vec![suggested("s2")]);
+        // Saved as it changes, not with the next message: one dismissed just before Lantern quits stays dismissed.
+        store.flush();
+        assert_eq!(Store::load(Some(dir.path().into())).get("aaaa").unwrap().suggested(), vec![suggested("s2")]);
     }
 
     /// Saves go to disk off the event path, the latest of each conversation winning, and all of them by a flush (at quit).

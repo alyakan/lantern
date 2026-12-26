@@ -588,7 +588,17 @@ pub fn page(mut events: Vec<UiEvent>, before: Option<usize>, count: usize) -> Pa
     } else {
         None
     };
+    // So do the threads a coordinator suggested: they wait for the user however long ago that was (a cleared conversation keeps them).
+    let is_list = |e: &UiEvent| matches!(e, UiEvent::ThreadSuggestions { .. });
+    let suggested = if before.is_none() && !events[from..to].iter().any(is_list) {
+        events[..from].iter().rev().find(|e| is_list(e)).filter(|e| !matches!(e, UiEvent::ThreadSuggestions { suggestions } if suggestions.is_empty())).cloned()
+    } else {
+        None
+    };
     let mut shown: Vec<_> = events.drain(from..to).collect();
+    if let Some(suggested) = suggested {
+        shown.insert(0, suggested);
+    }
     if let Some(plan) = plan {
         shown.insert(0, plan);
     }
@@ -818,6 +828,26 @@ mod tests {
         assert!(!older.events.iter().any(|e| matches!(e, UiEvent::Todos { .. })));
         events.insert(5, UiEvent::ConversationReset);
         assert!(!page(events, None, 25).events.iter().any(|e| matches!(e, UiEvent::Todos { .. })));
+    }
+
+    /// A thread a coordinator suggested long ago still waits: it comes with the page the chat opens on, as it was last said.
+    #[test]
+    fn a_reopened_coordinators_suggestions_come_with_its_last_page_however_old() {
+        let list = |ids: &[&str]| UiEvent::ThreadSuggestions { suggestions: ids.iter().map(|id| crate::orchestra::Suggested { id: id.to_string(), name: "n".into(), why: "w".into(), brief: "b".into() }).collect() };
+        let lists = |p: &Page| p.events.iter().filter(|e| matches!(e, UiEvent::ThreadSuggestions { .. })).cloned().collect::<Vec<_>>();
+        let mut events = turns(60);
+        events.insert(3, list(&["s1"]));
+        events.insert(9, list(&["s1", "s2"]));
+        // A cleared conversation keeps them: they are the chat's, not its messages'.
+        events.insert(12, UiEvent::ConversationReset);
+        assert_eq!(lists(&page(events.clone(), None, 25)), vec![list(&["s1", "s2"])]);
+        // The page has a later list of its own.
+        let mut later = events.clone();
+        later.push(list(&["s2"]));
+        assert_eq!(lists(&page(later, None, 25)), vec![list(&["s2"])]);
+        // None waits any more: nothing to bring.
+        events.insert(20, list(&[]));
+        assert!(lists(&page(events, None, 25)).is_empty());
     }
 
     #[test]

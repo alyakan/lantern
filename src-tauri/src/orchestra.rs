@@ -2422,15 +2422,35 @@ impl Orchestra {
         self.inner.lock().unwrap().suggested.get(main).cloned().unwrap_or_default()
     }
 
+    /// What main agent `main`'s conversation says it had suggested, when its chat is opened again (Lantern restarted, or the chat
+    /// slept): the window shows them from there, so they can be started and dismissed here. What the slot had before, from another
+    /// conversation, goes.
+    pub fn restore_suggested(&self, main: &str, saved: Vec<Suggested>) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.suggested.remove(main);
+        if saved.is_empty() || !inner.mains.contains_key(main) {
+            return;
+        }
+        // The next one is numbered after them, so no two in a chat share an id.
+        let last = saved.iter().filter_map(|s| s.id.strip_prefix('s')?.parse::<u32>().ok()).max().unwrap_or(0);
+        inner.next_suggested = inner.next_suggested.max(last.into());
+        inner.suggested.insert(main.to_string(), saved);
+    }
+
     fn emit_suggested(&self, main: &str) {
         self.host.emit(main, UiEvent::ThreadSuggestions { suggestions: self.suggested(main) });
     }
 
     fn take_suggested(&self, main: &str, id: &str) -> Result<Suggested, String> {
-        let mut inner = self.inner.lock().unwrap();
-        let list = inner.suggested.get_mut(main).ok_or("That suggestion is gone.")?;
-        let at = list.iter().position(|s| s.id == id).ok_or("That suggestion is gone.")?;
-        Ok(list.remove(at))
+        let taken = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.suggested.get_mut(main).and_then(|list| list.iter().position(|s| s.id == id).map(|at| list.remove(at)))
+        };
+        taken.ok_or_else(|| {
+            // Whoever asked still shows it: it hears the list as it is, so the card doesn't stay with buttons that do nothing.
+            self.emit_suggested(main);
+            "That suggestion is gone.".into()
+        })
     }
 
     /// The user started a suggested thread: it runs with the main agent's brief, in its own worktree, and the main agent
@@ -2461,7 +2481,11 @@ impl Orchestra {
 
     /// The user dismissed a suggested thread: the main agent hears of it with its next wake-up, not in a turn of its own.
     pub fn dismiss_suggested(&self, main: &str, id: &str) -> Result<(), String> {
-        let s = self.take_suggested(main, id)?;
+        if !self.is_main(main) {
+            return Err("This chat is not a Team's lead.".into());
+        }
+        // Gone already is what was asked for.
+        let Ok(s) = self.take_suggested(main, id) else { return Ok(()) };
         self.emit_suggested(main);
         self.queue(main, format!("[Lantern: the user dismissed your suggested thread \"{}\" ({id}); don't suggest it again unless they ask.]", s.name));
         Ok(())
