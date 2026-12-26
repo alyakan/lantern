@@ -160,6 +160,16 @@ struct ThreadsTests {
         #expect(threadStack(open: nil, chats: list) == ThreadStack(root: nil, threads: []))
     }
 
+    /// A tapped notification shows its chat even when that chat is the one already open, under a thread or behind its Back.
+    @Test func aTappedNotificationShowsItsChatInTheStackThatHoldsIt() {
+        let list = [chat("main"), chat("w1", lead: "main"), chat("plain")]
+        #expect(stackShowing("main", root: "main", chats: list) == [])
+        #expect(stackShowing("w1", root: "main", chats: list) == ["w1"])
+        // Another chat's: the app opens that one in this one's place.
+        #expect(stackShowing("plain", root: "main", chats: list) == nil)
+        #expect(stackShowing(nil, root: "main", chats: list) == nil)
+    }
+
     @Test func docksAThreadsOldestQuestionInItsChatButNotItsAsksToRunSomething() {
         let list = [
             chat("main", title: "Split it"),

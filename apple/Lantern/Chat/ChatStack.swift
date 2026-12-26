@@ -1,4 +1,5 @@
 import LanternStore
+import LanternView
 import SwiftUI
 
 /// The chat that was opened, with a thread pushed on top of the chat that started it (see `threadStack`): a thread slides in
@@ -52,8 +53,12 @@ struct ChatStack: View {
                 .navigationDestination(for: String.self) { screen($0) }
         }
         .modifier(GrownOutOfBar(shown: $page, closed: pageClosed) { threadsPage })
-        // A tapped notification shows its chat: this one may be it, under the page.
-        .onChange(of: push.opening) { if push.opening != nil { page = false } }
+        // A tapped notification shows its chat: this one may be it, under the page or under a thread.
+        .onChange(of: push.opening) {
+            guard let opening = push.opening else { return }
+            page = false
+            if let threads = stackShowing(opening, root: root, chats: model.sync.state.chats), threads != path { path = threads }
+        }
         #if DEBUG
             // `-at threads-five-tap`: opens the page after a moment as a tap would, then a thread on it, and goes back, so the moves can be filmed.
             .task {

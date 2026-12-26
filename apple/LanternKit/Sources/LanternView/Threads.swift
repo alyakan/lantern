@@ -329,6 +329,13 @@ public func threadStack(open: String?, chats: [RemoteChat]) -> ThreadStack {
     return ThreadStack(root: open, threads: [])
 }
 
+/// What lies on top of `root` once a notification for `opening` was tapped, or nil when that chat isn't in `root`'s stack (the app
+/// opens it in this one's place). The open chat's own notification changes nothing about which chat is open, so its stack is told.
+public func stackShowing(_ opening: String?, root: String, chats: [RemoteChat]) -> [String]? {
+    let stack = threadStack(open: opening, chats: chats)
+    return stack.root == root ? stack.threads : nil
+}
+
 private func clean(_ s: String?) -> String? {
     guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
     return t
