@@ -164,6 +164,43 @@ struct ChatPhotoRoomTests {
         return (node.accessibilityLabel == nil ? [] : [node]) + inside.flatMap { ($0 as? NSObject).map(elements) ?? [] }
     }
 
+    /// A photo whose file isn't there yet when its tile is first drawn: it comes in once it is, not never.
+    @Test func showsAPhotoWrittenAfterItsTile() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        var item = UserItem(id: "u", text: "look", at: nil, sentBy: nil)
+        (item.images, item.thumbs) = (1, [file.absoluteString])
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 400)
+        window.rootViewController = UIHostingController(rootView: UserBubble(item: item, showTime: false, now: 0) { _ in }.background(.white))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        /// How much of the window is the photo's plain blue.
+        func blue() -> Int {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.preferredRange = .standard
+            let shot = UIGraphicsImageRenderer(size: window.bounds.size, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            guard let cg = shot.cgImage else { return 0 }
+            var pixels = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+            let into = CGContext(data: &pixels, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            into?.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            return stride(from: 0, to: pixels.count, by: 4).count { pixels[$0] < 60 && pixels[$0 + 1] < 60 && pixels[$0 + 2] > 200 }
+        }
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(blue() == 0)
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 90, height: 200)).image { c in
+            UIColor(red: 0, green: 0, blue: 1, alpha: 1).setFill()
+            c.fill(CGRect(x: 0, y: 0, width: 90, height: 200))
+        }
+        try #require(photo.pngData()).write(to: file)
+        for _ in 0 ..< 40 where blue() == 0 { try await Task.sleep(for: .milliseconds(200)) }
+        // The whole tile, whatever the photo's shape.
+        #expect(blue() > 10_000, "\(blue()) of the tile is drawn")
+    }
+
     /// Drawn without anyone saying what goes in the tiles (a chat still starting): the pictures it has are still drawn.
     @Test func isThereForAMessageThatOnlyHasItsPictures() throws {
         let photo = try #require(Fixture.samplePhoto(.systemTeal)).uri
@@ -173,7 +210,7 @@ struct ChatPhotoRoomTests {
             return UIHostingController(rootView: UserBubble(item: item, showTime: false, now: 0) { _ in })
                 .sizeThatFits(in: CGSize(width: 360, height: 10000)).height
         }
-        #expect(height(2) - height(0) >= 96, "\(height(2)) with two pictures, \(height(0)) with none")
+        #expect(height(2) - height(0) >= 72, "\(height(2)) with two pictures, \(height(0)) with none")
     }
 
     private func all<T: UIView>(_: T.Type, in view: UIView) -> [T] {

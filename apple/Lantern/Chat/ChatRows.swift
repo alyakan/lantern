@@ -1,3 +1,4 @@
+import ImageIO
 import LanternProtocol
 import LanternStore
 import LanternSync
@@ -136,7 +137,7 @@ struct UserBubble: View {
             }
             // Its photos, above the words: a tile each, there before the pictures are.
             if let room {
-                PhotoGrid(side: room.count == 1 ? 180 : 96) {
+                PhotoGrid(side: room.count == 1 ? 112 : 72) {
                     // Only a photo that is here is a button.
                     ForEach(room.indices, id: \.self) { at in
                         if let pressed = SentPhotosRequest(room, at: at) {
@@ -379,16 +380,21 @@ private struct SentPhotosSheet: View {
 /// One of a message's photos. The square is the grid's; the picture fills it, what hangs over is cut off, and it fades in.
 private struct PhotoSquare: View {
     let tile: PhotoTile
+    /// The last picture drawn: it stays while another copy of it (the one kept, for the one just sent) is read.
+    @State private var image: UIImage?
     @Environment(\.theme) private var theme
+
+    init(tile: PhotoTile) {
+        self.tile = tile
+        if case let .picture(uri) = tile { _image = State(initialValue: PhotoThumbnails.kept(uri)) }
+    }
 
     var body: some View {
         theme.raised
             .overlay {
                 switch tile {
-                case let .picture(uri):
-                    AsyncImage(url: URL(string: uri), transaction: Transaction(animation: .easeIn(duration: 0.25))) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill().transition(.opacity) }
-                    }
+                case .picture:
+                    if let image { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) }
                 case .coming:
                     EmptyView()
                 case .missing:
@@ -398,6 +404,49 @@ private struct PhotoSquare: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .task(id: tile) {
+                guard case let .picture(uri) = tile else { return }
+                if let kept = PhotoThumbnails.kept(uri) { return image = kept }
+                guard let read = await PhotoThumbnails.read(uri) else { return }
+                withAnimation(.easeIn(duration: 0.25)) { image = read }
+            }
+    }
+}
+
+/// The small pictures of sent photos. Read by hand: AsyncImage tries once, and a read that was cut off (the row left the screen, the
+/// chat was drawn anew) or came before the file was written left the tile blank for good.
+@MainActor
+enum PhotoThumbnails {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 80
+        return cache
+    }()
+
+    static func kept(_ uri: String) -> UIImage? { cache.object(forKey: uri as NSString) }
+
+    /// Tried again for a few seconds: nil once it can't be read, or whoever asked has gone.
+    static func read(_ uri: String) async -> UIImage? {
+        guard let url = URL(string: uri) else { return nil }
+        for wait in [0, 200, 800, 2000, 4000] {
+            if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
+            if Task.isCancelled { return nil }
+            if let image = await small(url) {
+                cache.setObject(image, forKey: uri as NSString)
+                return image
+            }
+        }
+        return nil
+    }
+
+    /// Cut down as it is decoded: a tile fills its square with the short side, so a tall screenshot's long side has to be larger.
+    @concurrent private static func small(_ url: URL) async -> UIImage? {
+        guard let data = try? Data(contentsOf: url), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: 800,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 }
 
