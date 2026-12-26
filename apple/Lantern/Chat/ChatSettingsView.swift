@@ -59,6 +59,12 @@ struct ChatSettingsView: View {
         .onChange(of: chat) { _, now in
             if let s = switching, let now, switched(s, chat: now) { switching = nil }
         }
+        // It woke after this gave up on it (a busy Mac takes longer): what it runs on is asked for again.
+        .onChange(of: chat?.status) { was, now in
+            guard was == .asleep, let now, now != .asleep, loaded, configuration == nil, !configuring else { return }
+            problem = nil
+            Task { await configureRows() }
+        }
         .task(id: switching?.to) {
             guard switching != nil else { return }
             try? await Task.sleep(for: Self.switchWait)
@@ -272,7 +278,7 @@ struct ChatSettingsView: View {
 
     /// A change to a working chat asks first: stop it and change it now, or once it finishes. Any other goes at once.
     private func ask(_ chat: RemoteChat, _ go: @escaping (RemoteWhen?) -> Void) {
-        let sheet = chatSettingsSheet(chat: chat, controls: controls, configuration: configuration, features: features)
+        let sheet = chatSettingsSheet(chat: chat, chats: model.sync.state.chats, controls: controls, configuration: configuration, features: features)
         if sheet.asksWhen { asking = Asked(go: go) } else { go(nil) }
     }
 
@@ -350,8 +356,7 @@ struct ChatSettingsView: View {
         #endif
         do { controls = try await model.sync.controls() } catch { problem = error.localizedDescription }
         loaded = true
-        let known = features.contains("conversation")
-        configuring = known
+        configuring = features.contains("conversation")
         // Asleep, it has no agent to change: it is woken first, as it is on the Mac when it is looked at.
         if model.sync.state.chats.first(where: { $0.slot == slot })?.status == .asleep {
             waking = true
@@ -366,7 +371,13 @@ struct ChatSettingsView: View {
                 return
             }
         }
-        guard known else { return }
+        await configureRows()
+    }
+
+    /// Asks the Mac what the chat runs on, its rows held until it answers.
+    private func configureRows() async {
+        guard features.contains("conversation") else { return }
+        configuring = true
         do { configuration = try await model.sync.conversationSettings(slot) } catch {
             // The rows go, and the sheet says why rather than leaving them out without a word.
             problem = "Couldn't get the provider and model: \(error.localizedDescription)"

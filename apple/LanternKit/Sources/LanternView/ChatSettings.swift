@@ -107,6 +107,11 @@ public func whyNotNow(_ chat: RemoteChat?) -> String? {
     }
 }
 
+/// A chat and its threads work together: the Mac doesn't stop and restart one under the others, now or once its turn ends.
+public let busyWithThreadsNote = "This chat is working with its threads. Change it once it has finished."
+/// The same for a thread, whose provider, model and effort alone are its own.
+public let busyThreadNote = "A working thread can change its model and effort. This waits until it has finished."
+
 /// What can be changed for a chat, and what the sheet offers for each.
 public struct ChatSettingsSheet: Equatable, Sendable {
     /// Why nothing can change now (asleep, stopped, busy on an older Mac), or nil.
@@ -154,9 +159,10 @@ public func modelChoices(_ values: [String], controls: Controls?, provider: Stri
 /// has said), the features this Mac has, and every chat (`chats`), which says whether this one has threads.
 public func chatSettingsSheet(chat: RemoteChat, chats: [RemoteChat] = [], controls: Controls?, configuration: ConversationConfiguration?, features: Set<String>) -> ChatSettingsSheet {
     let working = chat.status == .working || chat.status == .needsYou
-    let asksWhen = features.contains("switchbusy") && working
-    let off = asksWhen ? nil : whyNotNow(chat)
     let kind = teamKindOf(chat, in: chats)
+    let asksWhen = features.contains("switchbusy") && working && kind != .lead
+    let off = asksWhen ? nil : working && kind == .lead ? busyWithThreadsNote : whyNotNow(chat)
+    let howItRuns = off ?? (working && kind == .agent ? busyThreadNote : nil)
     let team = kind != nil
     let provider = chat.provider
 
@@ -169,12 +175,12 @@ public func chatSettingsSheet(chat: RemoteChat, chats: [RemoteChat] = [], contro
     }
     let modes = permissionModes.map { m in
         var m = m
-        m.off = off ?? (m.value == "auto" ? autoOff : nil)
+        m.off = howItRuns ?? (m.value == "auto" ? autoOff : nil)
         return m
     }
     let flows = features.contains("workflow") && !team && (chat.workflow == .chat || chat.workflow == .steps)
     let noPresets = configuration.map { !$0.capabilities.supportsAdvisor } ?? (provider != nil)
-    let presets = noPresets ? [] : (controls?.presets ?? []).map { SettingChoice(value: $0.id, label: $0.name, hint: $0.summary, off: off) }
+    let presets = noPresets ? [] : (controls?.presets ?? []).map { SettingChoice(value: $0.id, label: $0.name, hint: $0.summary, off: howItRuns) }
     let listed = features.contains("accounts") && provider == nil ? accountsOf(controls) : []
     let accounts = listed.isEmpty ? [] : [SettingChoice(value: "", label: "Default login")] + listed.map { SettingChoice(value: $0.id, label: $0.name) }
     let models = configuration.map { c in

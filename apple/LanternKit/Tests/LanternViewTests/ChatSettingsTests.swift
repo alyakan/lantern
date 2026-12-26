@@ -125,6 +125,29 @@ struct ChatSettingsSheetTests {
         #expect(s.accountOff == nil || s.accounts.isEmpty)
     }
 
+    @Test func aWorkingChatWithThreadsWaitsRatherThanOfferingWhatTheMacWouldDrop() {
+        let lead = chat(status: .working)
+        var thread = chat(lead: "a")
+        thread.slot = "t"
+        let s = chatSettingsSheet(chat: lead, chats: [lead, thread], controls: controls(), configuration: config(), features: all)
+        #expect(!s.asksWhen)
+        #expect(s.off == busyWithThreadsNote)
+        #expect(s.modes.allSatisfy { $0.off == busyWithThreadsNote } && s.models.allSatisfy { $0.off == busyWithThreadsNote })
+        // Once it has finished it changes as any chat does.
+        let done = chat(status: .idle)
+        #expect(chatSettingsSheet(chat: done, chats: [done, thread], controls: controls(), configuration: config(), features: all).off == nil)
+    }
+
+    @Test func aWorkingThreadChangesItsModelButNotHowItRuns() {
+        let lead = chat()
+        var thread = chat(status: .working, lead: "a")
+        thread.slot = "t"
+        let s = chatSettingsSheet(chat: thread, chats: [lead, thread], controls: controls(), configuration: config(), features: all)
+        #expect(s.asksWhen && s.off == nil)
+        #expect(s.modes.allSatisfy { $0.off == busyThreadNote } && s.presets.allSatisfy { $0.off == busyThreadNote })
+        #expect(s.models.allSatisfy { $0.off == nil } && s.efforts.allSatisfy { $0.off == nil })
+    }
+
     @Test func aWorkingChatIsOffOnAnOlderMac() {
         let s = chatSettingsSheet(chat: chat(status: .working), controls: controls(), configuration: config(), features: all.subtracting(["switchbusy"]))
         #expect(s.off == "The agent is busy in this chat. Change it once it has finished.")
