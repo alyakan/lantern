@@ -375,6 +375,19 @@ fn gradlew_run_by_its_path_takes_a_turn_through_the_shell_function() {
     assert!(rig.logged("end b gradlew"));
 }
 
+/// Claude Code puts the env file's lines before every command: a shell that can't define those functions (`sh`, which is
+/// bash in its strict mode) must still run the command, and have the stand-ins first.
+#[test]
+fn the_env_file_breaks_no_shells_commands() {
+    let rig = Rig::new(1);
+    for shell in [&["/bin/zsh", "-f"][..], &["/bin/bash"], &["/bin/sh"], &["/bin/bash", "--posix"]] {
+        let out = Command::new(shell[0]).args(&shell[1..]).args(["-c", ". \"$0\"\necho \"ran ${PATH%%:*}\""]).arg(rig.turns.env_file()).env_clear().env("PATH", "/usr/bin:/bin").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("ran {}\n", rig.turns.bin().display()), "{shell:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{shell:?}");
+        assert!(out.status.success(), "{shell:?}");
+    }
+}
+
 /// The hook as Claude Code runs it: a shell running the script, the call on its stdin.
 fn hook(rig: &mut Rig, chat: &str, session: &str, command: &str) -> usize {
     let mut cmd = rig.command(chat, "/bin/sh");

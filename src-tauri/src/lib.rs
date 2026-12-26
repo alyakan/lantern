@@ -188,11 +188,11 @@ fn set_heavy_turns(on: bool) -> Result<(), String> {
     turns::installed().map_or(Ok(()), |t| t.set_enabled(on)).map_err(|e| format!("Couldn't change whether heavy jobs take turns: {e}"))
 }
 
-/// The chats with a build, test or simulator boot waiting its turn. Off the main thread: it reads the queue's files.
+/// The chats with a build, test or simulator boot waiting its turn. It reads the queue's files, so off the async threads.
 #[tauri::command]
 async fn heavy_turns_waiting(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let Some(turns) = turns::installed() else { return Ok(Vec::new()) };
-    let waiting = turns.waiting();
+    let waiting = tauri::async_runtime::spawn_blocking(|| turns.waiting()).await.map_err(|e| e.to_string())?;
     Ok(state.slots.pids().into_iter().filter(|(_, pid)| waiting.iter().any(|w| process::descends_from(w.pid, *pid))).map(|(id, _)| id).collect())
 }
 

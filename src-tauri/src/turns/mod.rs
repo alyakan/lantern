@@ -142,9 +142,12 @@ exec "$turn" {ARG} run {queue} {tool} "$@"
             None => String::new(),
         };
         env.push_str(&format!("export PATH={bin}:\"$PATH\"\n"));
+        // Not in `sh`'s strict mode: a name with a slash is an error there, one that ends the shell, and every command with it.
+        env.push_str("case :${SHELLOPTS-}: in\n*:posix:*) ;;\n*)\n");
         for name in ["./gradlew", "../gradlew", "android/gradlew", "./android/gradlew"] {
-            env.push_str(&format!("{name}() {{ {bin}/.gradlew {name} \"$@\"; }}\n"));
+            env.push_str(&format!("  {name}() {{ {bin}/.gradlew {name} \"$@\"; }}\n"));
         }
+        env.push_str("  ;;\nesac\n");
         write_script(&turns.env_file(), &env)?;
         let hook = format!(
             "#!/bin/sh\n# Lantern: waits for a heavy job's turn before its command starts, so the wait isn't counted against the command.\n\
