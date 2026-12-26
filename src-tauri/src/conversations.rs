@@ -380,6 +380,14 @@ impl Store {
         };
         Some(Conversation { auto, ..c })
     }
+    /// `get`, by whoever goes on with the chat and saves it: one that is kept but can't be read is an error, not a chat Lantern doesn't
+    /// know, which would be saved over it.
+    pub fn go_on_with(&self, id: &str) -> Result<Option<Conversation>, String> {
+        match self.get(id) {
+            None if self.head(id).is_some() => Err("Lantern couldn't read this chat's saved copy just now. Try again in a moment.".into()),
+            found => Ok(found),
+        }
+    }
     fn read(&self, id: &str) -> Option<Conversation> {
         let path = self.root.as_ref()?.join(format!("{id}.json"));
         for wait in [0, 50, 200] {
@@ -389,7 +397,7 @@ impl Store {
                     Ok(c) => return Some(c.noted()),
                     Err(e) => { eprintln!("Reading conversation {id}: {e}"); return None; }
                 },
-                // Too many files open, say: a chat taken for unknown would be saved again without its history.
+                // Too many files open, say.
                 Err(e) => eprintln!("Reading conversation {id}: {e}"),
             }
         }
@@ -1066,6 +1074,19 @@ mod regression_tests {
         again.flush();
         assert!(!in_memory(&again, "aaaa"));
         assert_eq!((again.get("aaaa").unwrap().events.len(), again.listed()[0].prompts), (6, 3));
+    }
+
+    /// Its file can't be read: whoever would go on with it is told, so it isn't saved again without its history.
+    #[test]
+    fn a_kept_conversation_that_cant_be_read_isnt_taken_for_an_unknown_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().to_path_buf()));
+        store.attach("s1", chat("aaaa"));
+        store.flush();
+        assert!(store.go_on_with("aaaa").unwrap().is_some());
+        std::fs::write(dir.path().join("aaaa.json"), "{ half a fi").unwrap();
+        assert!(store.go_on_with("aaaa").is_err());
+        assert!(store.go_on_with("bbbb").unwrap().is_none());
     }
 
     /// A full disk: what couldn't be saved stays in memory, whole.

@@ -3996,7 +3996,7 @@ async fn conversation_of(state: &AppState, s: &Arc<Slot>, cfg: &SessionConfig, c
 
 /// `conversation_of`, by a caller that holds the chat's `session`.
 async fn conversation_in(state: &AppState, session: &mut Option<Session>, cfg: &SessionConfig, conversation_id: String) -> Result<conversations::Conversation, String> {
-    if let Some(c) = state.conversations.get(&conversation_id) {
+    if let Some(c) = state.conversations.go_on_with(&conversation_id)? {
         return Ok(c);
     }
     let native = session.as_ref().and_then(|s| s.session_id()).unwrap_or(conversation_id.clone());
@@ -6566,7 +6566,7 @@ async fn open_session(
 ) -> Result<OpenedSession, String> {
     let s = slot_for(&app, &state, &slot)?;
     give_highlights(&state.highlights_wanted, &slot, &s, Some(&session_id));
-    let archived = state.conversations.get(&session_id);
+    let archived = state.conversations.go_on_with(&session_id)?;
     // A session that a saved chat holds as its last id (not the one it was started with) is another conversation here: what that
     // one ran on is carried into it, so a chat that ran on an endpoint isn't known as one that ran on none.
     let carried = if archived.is_none() { state.conversations.endpoints_of(None, &[&session_id]).unwrap_or_default() } else { vec![] };
