@@ -107,6 +107,20 @@ pub struct Saved {
     pub allow_phone_shell: bool,
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// "Reach this Mac from anywhere" (see anywhere.rs): paired phones may also come in over the internet. Off until the user
+    /// turns it on.
+    #[serde(default)]
+    pub anywhere: bool,
+    /// The public `name:port` as last opened, told to phones while the setting is on (also before a launch has opened it
+    /// again, so a phone that connects then doesn't forget it).
+    #[serde(default)]
+    pub anywhere_name: Option<String>,
+    /// Tailscale may have the public way open: it is taken down when it is no longer wanted, also after a restart.
+    #[serde(default)]
+    pub anywhere_opened: bool,
+    /// The user closed it in Tailscale: it stays closed until the setting is turned off and on.
+    #[serde(default)]
+    pub anywhere_closed: bool,
 }
 
 pub struct RemoteStore {
@@ -172,6 +186,41 @@ impl RemoteStore {
 
     pub fn set_allow_phone_shell(&self, on: bool) -> Result<(), String> {
         self.change(|s| s.allow_phone_shell = on)
+    }
+
+    /// Off forgets the public name; on opens it again even if the user had closed it in Tailscale.
+    pub fn set_anywhere(&self, on: bool) -> Result<(), String> {
+        self.change(|s| {
+            s.anywhere = on;
+            s.anywhere_closed = false;
+            if !on {
+                s.anywhere_name = None;
+            }
+        })
+    }
+
+    /// Keeps the public name while the setting is on. Whether it is another than was kept.
+    pub fn set_anywhere_name(&self, name: &str) -> bool {
+        let new = {
+            let s = self.saved.lock().unwrap();
+            s.anywhere && s.anywhere_name.as_deref() != Some(name)
+        };
+        if new {
+            let _ = self.change(|s| s.anywhere_name = s.anywhere.then(|| name.to_string()));
+        }
+        new
+    }
+
+    pub fn set_anywhere_opened(&self, on: bool) {
+        if self.saved().anywhere_opened != on {
+            let _ = self.change(|s| s.anywhere_opened = on);
+        }
+    }
+
+    pub fn set_anywhere_closed(&self, on: bool) {
+        if self.saved().anywhere_closed != on {
+            let _ = self.change(|s| s.anywhere_closed = on);
+        }
     }
 
     /// A new offer, in place of any other (an old QR code stops working).
@@ -335,7 +384,7 @@ mod tests {
         let d = s.add_device(&[1u8; 32], "Aly's iPhone", 10).unwrap();
         let again = RemoteStore::load(Some(dir.path().join("remote.json")));
         assert!(!again.saved().rich_notifications, "the words of a prompt stay off the lock screen until the user says");
-        assert_eq!(again.saved(), Saved { enabled: true, show_titles: true, rich_notifications: false, keep_awake: true, allow_phone_auto: true, allow_phone_shell: true, devices: vec![d] });
+        assert_eq!(again.saved(), Saved { enabled: true, show_titles: true, rich_notifications: false, keep_awake: true, allow_phone_auto: true, allow_phone_shell: true, devices: vec![d], ..Default::default() });
     }
 
     #[test]

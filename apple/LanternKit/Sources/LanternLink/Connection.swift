@@ -10,13 +10,16 @@ nonisolated public struct PairedMac: Codable, Equatable, Sendable {
     public var hosts: [String]
     public var port: Int
     public var macName: String
+    /// The public `name:port` the Mac last said it can be reached at from anywhere (nil: it doesn't). Dialled over TLS only.
+    public var anywhere: String?
 
-    public init(macKey: String, deviceKey: String, hosts: [String], port: Int, macName: String) {
+    public init(macKey: String, deviceKey: String, hosts: [String], port: Int, macName: String, anywhere: String? = nil) {
         self.macKey = macKey
         self.deviceKey = deviceKey
         self.hosts = hosts
         self.port = port
         self.macName = macName
+        self.anywhere = anywhere
     }
 }
 
@@ -80,12 +83,28 @@ nonisolated private func plainHost(_ h: String) -> Bool {
     (1 ... 253).contains(h.count) && h.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }
 }
 
+/// The place a Mac's public `name:port` says, or nil for anything else.
+nonisolated private func publicPlace(_ said: String?) -> Place? {
+    guard let said, let colon = said.lastIndex(of: ":") else { return nil }
+    let host = String(said[..<colon])
+    guard plainHost(host), host.contains("."), let port = Int(said[said.index(after: colon)...]), (1 ... 65535).contains(port) else { return nil }
+    return Place(host: host, port: port, secure: true)
+}
+
+/// The public name as kept: what the Welcome says when it is one (nil: the Mac doesn't say, so none is kept).
+nonisolated private func keptName(_ said: String?) -> String? {
+    publicPlace(said) == nil ? nil : said
+}
+
 /// The addresses to keep for the Mac: the one that just worked first (it may be one the Mac doesn't list), then the Mac's own
 /// list when it gave one (an older Mac doesn't), else those kept already. The first is what the next cold start dials first,
 /// so away from home it goes straight to Tailscale.
-nonisolated public func savedHosts(worked: String, told: [String], before: [String]) -> [String] {
+nonisolated public func savedHosts(worked: String?, told: [String], before: [String]) -> [String] {
     let list = told.filter(plainHost)
-    return Array(([worked] + (list.isEmpty ? before : list).filter { $0 != worked }).prefix(maxHosts))
+    let rest = list.isEmpty ? before : list
+    // None worked first when the way in was the public name, which isn't one of these.
+    guard let worked else { return Array(rest.prefix(maxHosts)) }
+    return Array(([worked] + rest.filter { $0 != worked }).prefix(maxHosts))
 }
 
 /// Keeping the phone connected to its Mac: pairing from a scanned code, finding the Mac again (Bonjour first, then the
@@ -140,6 +159,7 @@ public final class Connection {
     /// How long after one address the next is dialled, and how long one handshake has alone (see Race).
     public var stagger: Duration = .milliseconds(250)
     public var headStart: Duration = .milliseconds(1500)
+    public var anywhereAfter: Duration = .seconds(1)
     /// How long the Mac has for each step of the handshake.
     public var stepWait: Duration = Session.stepWait
     public var now: () -> ContinuousClock.Instant = { .now }
@@ -230,7 +250,7 @@ public final class Connection {
                     throw LinkError.failed("Pairing was cancelled.")
                 }
                 let hosts = savedHosts(worked: host, told: session.welcome.hosts, before: offer.hosts)
-                try await store.save(PairedMac(macKey: Base64URL.encode(offer.macKey), deviceKey: Base64URL.encode(key.privateKey), hosts: hosts, port: offer.port, macName: session.welcome.macName.isEmpty ? offer.macName : session.welcome.macName))
+                try await store.save(PairedMac(macKey: Base64URL.encode(offer.macKey), deviceKey: Base64URL.encode(key.privateKey), hosts: hosts, port: offer.port, macName: session.welcome.macName.isEmpty ? offer.macName : session.welcome.macName, anywhere: keptName(session.welcome.anywhere)))
                 up(session, host: host)
                 return
             } catch {
@@ -422,10 +442,11 @@ public final class Connection {
         session = nil
     }
 
-    private func up(_ session: Session, host: String) {
+    private func up(_ session: Session, host: String, secure: Bool = false) {
         hangUp()
         late = nil
-        lastHost = host
+        // The public name isn't an address to dial without TLS another time.
+        if !secure { lastHost = host }
         self.session = session
         onState(.connected(welcome: session.welcome, host: host))
         onSession?(session)
@@ -510,9 +531,9 @@ public final class Connection {
                     guard my == gen else { return arrived.link.close() }
                 }
                 let session = Session(link: arrived.link, channel: arrived.channel, welcome: arrived.welcome) { [weak self] in self?.onPushed($0) }
-                up(session, host: arrived.host)
+                up(session, host: arrived.host, secure: arrived.secure)
                 // After `up`, which is where a run that was stopped or forgotten meanwhile has been ruled out above.
-                Task { await self.keepHosts(paired, worked: arrived.host, told: arrived.welcome.hosts) }
+                Task { await self.keepHosts(paired, worked: arrived.secure ? nil : arrived.host, welcome: arrived.welcome) }
                 return
             case let .failure(error):
                 // Called off (to start over, or because the late link answered): the loop's condition says which.
@@ -531,14 +552,15 @@ public final class Connection {
     }
 
     /// Keeps the address that worked first and the addresses the Mac says it has now after it, so a Mac whose address changed,
-    /// or that joined Tailscale after this phone paired, is still found. A save that fails costs only the update.
-    private func keepHosts(_ paired: PairedMac, worked: String, told: [String]) async {
-        let hosts = savedHosts(worked: worked, told: told, before: paired.hosts)
-        guard hosts != paired.hosts else { return }
+    /// or that joined Tailscale after this phone paired, is still found; and the public name it says, or none once it says
+    /// none. A save that fails costs only the update.
+    private func keepHosts(_ paired: PairedMac, worked: String?, welcome: Welcome) async {
         // Only if this is still the Mac that is kept: one forgotten or paired again meanwhile must not come back.
         guard let kept = try? await store.load(), kept.macKey == paired.macKey else { return }
         var updated = kept
-        updated.hosts = hosts
+        updated.hosts = savedHosts(worked: worked, told: welcome.hosts, before: kept.hosts)
+        updated.anywhere = keptName(welcome.anywhere)
+        guard updated != kept else { return }
         try? await store.save(updated)
     }
 
@@ -549,9 +571,9 @@ public final class Connection {
         }
         // The address that worked last time is dialled first.
         let places = ((lastHost.map { [$0] } ?? []) + paired.hosts).map { Place(host: $0, port: paired.port) }
-        let timing = Race.Timing(patience: Self.patience, stagger: stagger, headStart: headStart, search: Self.searchWait)
+        let timing = Race.Timing(patience: Self.patience, stagger: stagger, headStart: headStart, search: Self.searchWait, anywhereAfter: anywhereAfter)
         let options = HandshakeOptions(deviceName: deviceName, appVersion: appVersion, fixedEphemeral: fixedEphemeral, stepWait: stepWait)
-        let dial = Race(places: places, macName: paired.macName, macId: macId(paired.macKey), transport: transport, discovery: discovery, timing: timing) {
+        let dial = Race(places: places, anywhere: publicPlace(paired.anywhere), macName: paired.macName, macId: macId(paired.macKey), transport: transport, discovery: discovery, timing: timing) {
             try await comeIn($0, device: device, macKey: macKey, options)
         }
         race = (dial, now())

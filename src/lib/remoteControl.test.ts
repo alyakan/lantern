@@ -9,6 +9,8 @@ describe("who is connected", () => {
     rich_notifications: false,
     keep_awake: false,
     tailnet: [],
+    anywhere: false,
+    anywhere_link: "off",
     allow_phone_auto: false,
     allow_phone_shell: false,
     devices: [

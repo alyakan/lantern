@@ -6,6 +6,8 @@ import LanternProtocol
 nonisolated struct Place: Equatable, Sendable {
     var host: String
     var port: Int
+    /// Dialled over TLS: the Mac's public name, which works from anywhere.
+    var secure = false
 }
 
 /// A link the Mac has let this phone in on, not yet read from: what it pushes waits in the link until a Session takes it.
@@ -14,6 +16,7 @@ struct Arrived {
     let channel: Channel
     let welcome: Welcome
     let host: String
+    let secure: Bool
 }
 
 /// One try at getting in, over every address at once, so none waits for another: the addresses are dialled a moment apart, what
@@ -21,7 +24,8 @@ struct Arrived {
 ///
 /// The Mac takes only a few handshakes at once, and a socket holds a place from the moment it opens. So the first socket to open
 /// is taken through the handshake alone, the next follows only if that one isn't done shortly, and no more than `unfinished`
-/// stand open.
+/// stand open. The way from anywhere is dialled a moment after the rest, or at once when nothing else is left to try; the Mac
+/// keeps places of its own for it, so it waits for none of them.
 final class Race {
     /// The most sockets open and not yet in (the Mac's HANDSHAKES_AT_ONCE is 4, and another device may want one).
     static let unfinished = 3
@@ -38,6 +42,8 @@ final class Race {
         var headStart: Duration
         /// How long Bonjour looks.
         var search: Duration
+        /// How long the addresses at hand have before the way from anywhere is dialled beside them.
+        var anywhereAfter: Duration
     }
 
     private let transport: any Transport
@@ -55,7 +61,10 @@ final class Race {
     /// Sockets on their way, open and waiting their turn, and in their handshake.
     private var opening = 0
     private var opened: [(place: Place, link: any Link)] = []
-    private var entering: [(id: Int, link: any Link)] = []
+    private var entering: [(id: Int, link: any Link, secure: Bool)] = []
+    /// The way from anywhere, until it is dialled.
+    private var away: Place?
+    private var awayDial: Task<Void, Never>?
     private var ids = 0
     private var searching = false
     private var finds = 0
@@ -68,13 +77,17 @@ final class Race {
     private var over = false
     private var result: CheckedContinuation<Result<Arrived, any Error>, Never>?
 
-    init(places: [Place], macName: String, macId: String, transport: any Transport, discovery: (any Discovery)?, timing: Timing, enter: @escaping @MainActor (any Link) async throws -> (Channel, Welcome)) {
+    private let anywhere: Bool
+
+    init(places: [Place], anywhere: Place?, macName: String, macId: String, transport: any Transport, discovery: (any Discovery)?, timing: Timing, enter: @escaping @MainActor (any Link) async throws -> (Channel, Welcome)) {
         self.macName = macName
         self.macId = macId
         self.transport = transport
         self.discovery = discovery
         self.timing = timing
         self.enter = enter
+        self.anywhere = anywhere != nil
+        away = anywhere
         for place in places where !known.contains(place) {
             known.append(place)
             waiting.append(place)
@@ -88,6 +101,12 @@ final class Race {
             result = c
             search()
             dial()
+            if away != nil {
+                awayDial = Task { [wait = timing.anywhereAfter] in
+                    try? await Task.sleep(for: wait)
+                    if !Task.isCancelled { self.dialAway() }
+                }
+            }
             settle()
         }
     }
@@ -116,24 +135,15 @@ final class Race {
         })
     }
 
+    /// The sockets open and not yet in that take one of the Mac's places on the local way.
+    private var standing: Int {
+        opened.count + entering.filter { !$0.secure }.count
+    }
+
     /// Dials the next address, and the one after it a moment later.
     private func dial() {
-        guard !over, !waiting.isEmpty, opened.count + entering.count < Self.unfinished else { return }
-        let place = waiting.removeFirst()
-        dialled = true
-        opening += 1
-        tasks.append(Task {
-            do {
-                let link = try await transport.open(host: place.host, port: place.port, within: timing.patience)
-                self.opening -= 1
-                self.arrived(place, link)
-            } catch {
-                self.opening -= 1
-                // Nothing there: the next needn't wait for its turn.
-                self.dial()
-                self.settle()
-            }
-        })
+        guard !over, !waiting.isEmpty, standing < Self.unfinished else { return }
+        connect(waiting.removeFirst())
         nextDial?.cancel()
         nextDial = Task { [stagger = timing.stagger] in
             try? await Task.sleep(for: stagger)
@@ -141,25 +151,49 @@ final class Race {
         }
     }
 
+    private func dialAway() {
+        guard !over, let place = away else { return }
+        away = nil
+        awayDial?.cancel()
+        connect(place)
+    }
+
+    private func connect(_ place: Place) {
+        dialled = true
+        opening += 1
+        tasks.append(Task {
+            do {
+                let link = place.secure
+                    ? try await transport.openSecure(host: place.host, port: place.port, within: timing.patience)
+                    : try await transport.open(host: place.host, port: place.port, within: timing.patience)
+                self.opening -= 1
+                self.arrived(place, link)
+            } catch {
+                self.opening -= 1
+                // Nothing there: the next needn't wait for its turn.
+                if !place.secure { self.dial() }
+                self.settle()
+            }
+        })
+    }
+
     private func arrived(_ place: Place, _ link: any Link) {
         if over { return link.close() }
+        if place.secure { return handshake(place, link) }
         // Several opening together can be one too many: it is let go of, and dialled again should the others fail.
-        guard opened.count + entering.count < Self.unfinished else {
+        guard standing < Self.unfinished else {
             link.close()
             waiting.append(place)
             return
         }
         opened.append((place, link))
-        if entering.isEmpty || !alone { begin() }
+        if !entering.contains(where: { !$0.secure }) || !alone { begin() }
     }
 
-    /// Takes the next open socket through the handshake.
+    /// Takes the next open socket through the handshake, which has the rest wait for a moment.
     private func begin() {
         guard !over, !opened.isEmpty else { return }
         let (place, link) = opened.removeFirst()
-        ids += 1
-        let id = ids
-        entering.append((id, link))
         alone = true
         nextEntry?.cancel()
         nextEntry = Task { [headStart = timing.headStart] in
@@ -168,13 +202,20 @@ final class Race {
             self.alone = false
             self.begin()
         }
+        handshake(place, link)
+    }
+
+    private func handshake(_ place: Place, _ link: any Link) {
+        ids += 1
+        let id = ids
+        entering.append((id, link, place.secure))
         tasks.append(Task {
             do {
                 let (channel, welcome) = try await enter(link)
                 // Another was in first.
                 guard !self.over else { return link.close() }
                 self.entering.removeAll { $0.id == id }
-                self.finish(.success(Arrived(link: link, channel: channel, welcome: welcome, host: place.host)))
+                self.finish(.success(Arrived(link: link, channel: channel, welcome: welcome, host: place.host, secure: place.secure)))
             } catch {
                 link.close()
                 guard !self.over else { return }
@@ -200,8 +241,12 @@ final class Race {
     /// Ends it once nothing is left that could still get in.
     private func settle() {
         guard !over, !searching, waiting.isEmpty, opening == 0, opened.isEmpty, entering.isEmpty else { return }
+        // Everything at hand has failed: the way from anywhere needn't wait any longer.
+        if away != nil { return dialAway() }
         // Nothing answered at all: said in words, not as a transport's error.
-        let nothing = dialled
+        let nothing = anywhere
+            ? "Can't reach \(macName). It may be asleep or offline, or Remote control may be off in Lantern."
+            : dialled
             ? "Can't reach \(macName). It may be asleep or offline. Away from home, check that Tailscale is on here and on the Mac, and that Remote control is on in Lantern."
             : "Can't find \(macName). Check that it's awake, and that Tailscale is on if you're away from home."
         finish(.failure(why ?? LinkError.failed(nothing)))
@@ -212,6 +257,7 @@ final class Race {
         over = true
         nextDial?.cancel()
         nextEntry?.cancel()
+        awayDial?.cancel()
         for task in tasks { task.cancel() }
         for socket in opened { socket.link.close() }
         for socket in entering { socket.link.close() }

@@ -15,6 +15,8 @@ public final class FakeMac: Transport {
         public var macName = "Test Mac"
         /// The addresses its Welcome gives (an older Mac gives none).
         public var hosts: [String] = []
+        /// The public `name:port` its Welcome gives, as a Mac with "Reach this Mac from anywhere" on does.
+        public var anywhere: String?
         public var features: [String] = []
         /// The Mac's answer to a request; a thrown error goes back as the request's error.
         public var answer: ((Request) throws -> JSONValue?)?
@@ -93,7 +95,16 @@ public final class FakeMac: Transport {
     }
 
     public func open(host: String, port: Int, within: Duration) async throws -> any Link {
-        opened.append("\(host):\(port)")
+        try await open(host: host, port: port, as: "\(host):\(port)", within: within)
+    }
+
+    /// The way from anywhere, over TLS: told apart in `opened` by its "wss://".
+    public func openSecure(host: String, port: Int, within: Duration) async throws -> any Link {
+        try await open(host: host, port: port, as: "wss://\(host):\(port)", within: within)
+    }
+
+    private func open(host: String, port: Int, as address: String, within: Duration) async throws -> any Link {
+        opened.append(address)
         openWaits.append(within)
         if let reachable = o.reachable, !reachable.contains(host) { throw TransportError.unreachable("Couldn't reach \(host).") }
         if let delay = o.openDelay[host] {
@@ -126,7 +137,7 @@ public final class FakeMac: Transport {
             case let .hello(hello):
                 conn.saidHello = true
                 hellos.append(hello)
-                send(.welcome(.init(appVersion: "test", epoch: o.epoch, features: o.features, hosts: o.hosts, macName: o.macName, protocol: o.protocolVersion)), on: conn)
+                send(.welcome(.init(anywhere: o.anywhere, appVersion: "test", epoch: o.epoch, features: o.features, hosts: o.hosts, macName: o.macName, protocol: o.protocolVersion)), on: conn)
                 for msg in o.afterWelcome { send(msg, on: conn) }
                 if o.dropAfterWelcome { Task { conn.link.end() } }
             case let .request(r):
@@ -213,6 +224,11 @@ public struct RouteTransport: Transport {
     public func open(host: String, port: Int, within: Duration) async throws -> any Link {
         guard let mac = byHost[host] else { throw TransportError.unreachable("Couldn't reach \(host).") }
         return try await mac.open(host: host, port: port, within: within)
+    }
+
+    public func openSecure(host: String, port: Int, within: Duration) async throws -> any Link {
+        guard let mac = byHost[host] else { throw TransportError.unreachable("Couldn't reach \(host).") }
+        return try await mac.openSecure(host: host, port: port, within: within)
     }
 }
 

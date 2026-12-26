@@ -511,6 +511,10 @@ struct AsleepAt: Transport {
         if host == self.host { return QueueLink(send: { _ in }, close: {}) }
         return try await mac.open(host: host, port: port, within: within)
     }
+
+    func openSecure(host: String, port: Int, within: Duration) async throws -> any Link {
+        try await mac.openSecure(host: host, port: port, within: within)
+    }
 }
 
 @Suite("An address typed in")

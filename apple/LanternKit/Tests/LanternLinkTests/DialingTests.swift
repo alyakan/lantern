@@ -402,6 +402,10 @@ private final class Silent: Transport {
         self.mac = mac
     }
 
+    func openSecure(host: String, port: Int, within: Duration) async throws -> any Link {
+        try await mac.openSecure(host: host, port: port, within: within)
+    }
+
     func open(host: String, port: Int, within: Duration) async throws -> any Link {
         guard host.hasPrefix(prefix) else { return try await mac.open(host: host, port: port, within: within) }
         opened += 1

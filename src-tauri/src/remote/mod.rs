@@ -3,6 +3,7 @@
 //! docs/MOBILE.md).
 
 pub mod answers;
+pub mod anywhere;
 pub mod bus;
 pub mod desk;
 pub mod single;
@@ -113,6 +114,8 @@ pub struct Remote {
     pub awake: crate::awake::Awake,
     /// The push key for the lock-screen cards, imported in Settings (see live_activity.rs).
     pub live: Arc<live_activity::LiveKey>,
+    /// "Reach this Mac from anywhere": the public way in, kept while the setting and Remote control are on.
+    pub anywhere: Arc<anywhere::Anywhere>,
 }
 
 /// What the window is asked when a phone starts a chat. The gateway has checked the folder, the text, and Auto against the
@@ -295,6 +298,7 @@ impl Remote {
             old.listener.abort();
             old.notifier.iter().for_each(|n| n.abort());
         }
+        self.anywhere.nudge();
         self.sync_awake();
     }
 
@@ -305,7 +309,13 @@ impl Remote {
             r.listener.abort();
             r.notifier.iter().for_each(|n| n.abort());
         }
+        self.anywhere.nudge();
         self.sync_awake();
+    }
+
+    /// The gateway while Remote control is listening.
+    pub fn gateway(&self) -> Option<Arc<gateway::Gateway>> {
+        self.running.lock().unwrap().as_ref().map(|r| r.gateway.clone())
     }
 
     /// Holds the Mac awake exactly while something is listening for phones and the setting is on. Called after anything
@@ -350,6 +360,11 @@ pub struct RemoteView {
     pub keep_awake: bool,
     /// The Mac's Tailscale addresses (none when Tailscale isn't on): what lets a phone reach it away from home.
     pub tailnet: Vec<String>,
+    /// "Reach this Mac from anywhere": the switch, how it really is, its public address while on, and what is wrong.
+    pub anywhere: bool,
+    pub anywhere_link: crate::webclaude::keeper::Link,
+    pub anywhere_address: Option<String>,
+    pub anywhere_error: Option<String>,
     pub allow_phone_auto: bool,
     /// Paired phones may run `!` commands on the Mac (off until the user turns it on).
     pub allow_phone_shell: bool,
@@ -456,7 +471,9 @@ impl Remote {
         bus.tap(Arc::new(move |ev: &BusEvent| keeper.record(ev)));
         let mut e = [0u8; 8];
         let _ = getrandom::fill(&mut e);
-        Self { bus, hub, store: Arc::new(store), keys, running: std::sync::Mutex::new(None), epoch: u64::from_le_bytes(e) & ((1 << 53) - 1), lifecycle: tokio::sync::Mutex::new(()), claude: Default::default(), new_chats: Default::default(), starting: Default::default(), awake: Default::default(), live: Default::default() }
+        let store = Arc::new(store);
+        let anywhere = Arc::new(anywhere::Anywhere::new(store.clone()));
+        Self { bus, hub, store, anywhere, keys, running: std::sync::Mutex::new(None), epoch: u64::from_le_bytes(e) & ((1 << 53) - 1), lifecycle: tokio::sync::Mutex::new(()), claude: Default::default(), new_chats: Default::default(), starting: Default::default(), awake: Default::default(), live: Default::default() }
     }
 
     /// The setting for holding the Mac awake, applied now.
@@ -469,7 +486,8 @@ impl Remote {
     pub fn view(&self) -> RemoteView {
         let saved = self.store.saved();
         let devices = saved.devices.into_iter().map(|d| DeviceView { id: d.id, name: d.name, paired_at: d.paired_at, last_seen: d.last_seen }).collect();
-        RemoteView { enabled: saved.enabled, show_titles: saved.show_titles, rich_notifications: saved.rich_notifications, keep_awake: saved.keep_awake, allow_phone_auto: saved.allow_phone_auto, allow_phone_shell: saved.allow_phone_shell, tailnet: tailnet_addresses(), devices, warning: None, connected: self.connected(), listening: self.is_running(), pairing: self.store.offer_open(now_ms()), live_key: self.live.key_id(), live_last: self.store.live.last.lock().unwrap().clone() }
+        let way = self.anywhere.shown();
+        RemoteView { anywhere: saved.anywhere, anywhere_link: way.link, anywhere_address: way.base, anywhere_error: way.error, enabled: saved.enabled, show_titles: saved.show_titles, rich_notifications: saved.rich_notifications, keep_awake: saved.keep_awake, allow_phone_auto: saved.allow_phone_auto, allow_phone_shell: saved.allow_phone_shell, tailnet: tailnet_addresses(), devices, warning: None, connected: self.connected(), listening: self.is_running(), pairing: self.store.offer_open(now_ms()), live_key: self.live.key_id(), live_last: self.store.live.last.lock().unwrap().clone() }
     }
 
     /// The view after a change, with why it couldn't be saved when it couldn't.

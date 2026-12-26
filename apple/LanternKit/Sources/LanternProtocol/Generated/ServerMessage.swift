@@ -36,6 +36,10 @@ public enum ServerMessage: Codable, Sendable, Hashable {
     case unknown(String)
 
     public struct Welcome: Codable, Sendable, Hashable {
+        /// The public `name:port` a paired phone can reach this Mac at from anywhere, while the Mac's "Reach this Mac from
+        /// anywhere" is on (see anywhere.rs): dialled over TLS, beside `hosts`. A phone keeps what the latest welcome says,
+        /// none included.
+        public var anywhere: String?
         public var appVersion: String
         public var epoch: Int
         /// What this Mac can do beyond protocol 1, by name ("controls": Request::Controls and what goes with it). A Mac that
@@ -47,7 +51,8 @@ public enum ServerMessage: Codable, Sendable, Hashable {
         public var macName: String
         public var `protocol`: Int
 
-        public init(appVersion: String, epoch: Int, features: [String] = [], hosts: [String] = [], macName: String, `protocol`: Int) {
+        public init(anywhere: String? = nil, appVersion: String, epoch: Int, features: [String] = [], hosts: [String] = [], macName: String, `protocol`: Int) {
+            self.anywhere = anywhere
             self.appVersion = appVersion
             self.epoch = epoch
             self.features = features
@@ -57,6 +62,7 @@ public enum ServerMessage: Codable, Sendable, Hashable {
         }
 
         enum CodingKeys: String, CodingKey {
+            case anywhere
             case appVersion = "app_version"
             case epoch
             case features
@@ -67,6 +73,7 @@ public enum ServerMessage: Codable, Sendable, Hashable {
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            anywhere = try c.decodeIfPresent(String.self, forKey: .anywhere)
             appVersion = try c.decode(String.self, forKey: .appVersion)
             epoch = try c.decode(Int.self, forKey: .epoch)
             features = try c.decodeIfPresent([String].self, forKey: .features) ?? []
@@ -77,6 +84,7 @@ public enum ServerMessage: Codable, Sendable, Hashable {
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(anywhere, forKey: .anywhere)
             try c.encode(appVersion, forKey: .appVersion)
             try c.encode(epoch, forKey: .epoch)
             try c.encode(features, forKey: .features)

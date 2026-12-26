@@ -569,6 +569,7 @@ export const api = {
   remoteSetRichNotifications: (on: boolean) => invoke<RemoteView>("remote_set_rich_notifications", { on }),
   /** Holds the Mac awake while Remote control is on, so a phone away from home can still reach it. */
   remoteSetKeepAwake: (on: boolean) => invoke<RemoteView>("remote_set_keep_awake", { on }),
+  remoteSetAnywhere: (on: boolean) => invoke<RemoteView>("remote_set_anywhere", { on }),
   remoteSetAllowAuto: (on: boolean) => invoke<RemoteView>("remote_set_allow_auto", { on }),
   /** Whether paired phones may run `!` commands on the Mac. Off by default. */
   remoteSetAllowShell: (on: boolean) => invoke<RemoteView>("remote_set_allow_shell", { on }),

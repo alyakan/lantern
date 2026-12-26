@@ -15,6 +15,11 @@ export interface RemoteView {
   keep_awake: boolean;
   /** The Mac's Tailscale addresses (none when Tailscale isn't on): what lets a phone reach it away from home. */
   tailnet: string[];
+  /** "Reach this Mac from anywhere": the switch, how it really is, its public address while on, and what is wrong. */
+  anywhere: boolean;
+  anywhere_link: "off" | "starting" | "on" | "down" | "gone" | "closing";
+  anywhere_address?: string | null;
+  anywhere_error?: string | null;
   allow_phone_auto: boolean;
   /** Paired phones may run `!` commands on the Mac (off until the user turns it on). */
   allow_phone_shell: boolean;

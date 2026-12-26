@@ -408,6 +408,26 @@ pub trait Host: Send + Sync + 'static {
 struct Conn {
     device: String,
     kill: watch::Sender<bool>,
+    /// It came in from the internet (see serve_public).
+    public: bool,
+}
+
+/// A public connection's part: its Gate, and which run of the public way it belongs to.
+struct Public {
+    gate: super::transport::Gate,
+    run: u64,
+}
+
+/// Ends the public way's connections when the listener that took them in goes.
+struct Run(Arc<Gateway>, u64);
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        // Not those of a listener started since.
+        if *self.0.public_run.borrow() == self.1 {
+            self.0.close_public();
+        }
+    }
 }
 
 /// Called whenever a phone connects or goes (the window shows who is connected).
@@ -423,6 +443,10 @@ pub struct Gateway {
     mac: Keypair,
     conns: Mutex<HashMap<u64, Conn>>,
     handshakes: Arc<Semaphore>,
+    /// Which run of the public way this is: it goes up when one ends, and everything that came through it goes.
+    public_run: watch::Sender<u64>,
+    /// The listener of the public way, to stop with everything else.
+    public_listener: Mutex<Option<tokio::task::AbortHandle>>,
     next: AtomicU64,
     now: fn() -> u64,
     /// The one-time codes behind each phone's Ship start (see ship_phone::Nonces).
@@ -667,6 +691,8 @@ impl Gateway {
             mac,
             conns: Mutex::default(),
             handshakes: Arc::new(Semaphore::new(HANDSHAKES_AT_ONCE)),
+            public_run: watch::Sender::new(0),
+            public_listener: Mutex::new(None),
             next: AtomicU64::new(1),
             now: super::now_ms,
             ship_nonces: Default::default(),
@@ -1323,8 +1349,52 @@ impl Gateway {
         }
         let me = self.clone();
         tokio::spawn(async move {
-            let _ = me.serve(link).await;
+            let _ = me.serve(link, None).await;
         });
+    }
+
+    /// Serves the public way on `listener` (on 127.0.0.1, where Tailscale Funnel hands over what comes from the internet).
+    /// Only phones already paired get in: pairing is refused here, so a code on screen can't be guessed at from outside. Its
+    /// limits are its own, so strangers can't take the places of phones on the local way. Aborting the task ends every
+    /// connection that came through it.
+    pub fn serve_public(self: &Arc<Self>, listener: tokio::net::TcpListener) -> tokio::task::JoinHandle<()> {
+        self.serve_public_with(listener, super::transport::PUBLIC)
+    }
+
+    pub fn serve_public_with(self: &Arc<Self>, listener: tokio::net::TcpListener, limits: super::transport::Limits) -> tokio::task::JoinHandle<()> {
+        self.close_public();
+        let run = Run(self.clone(), *self.public_run.borrow());
+        let task = super::transport::serve_public(listener, limits, move |link, gate| {
+            // The whole guard is the closure's, so it goes when the listener does.
+            let run = &run;
+            let gw = run.0.clone();
+            if gw.is_shut() {
+                return;
+            }
+            let public = Public { gate, run: run.1 };
+            tokio::spawn(async move {
+                let _ = gw.serve(link, Some(public)).await;
+            });
+        });
+        *self.public_listener.lock().unwrap() = Some(task.abort_handle());
+        if self.is_shut() {
+            task.abort();
+        }
+        task
+    }
+
+    fn close_public(&self) {
+        self.public_run.send_modify(|n| *n += 1);
+        for c in self.conns.lock().unwrap().values().filter(|c| c.public) {
+            let _ = c.kill.send(true);
+        }
+    }
+
+    /// Lets go of the phones connected directly: they come straight back, and learn what the Welcome says now.
+    pub fn disconnect_direct(&self) {
+        for c in self.conns.lock().unwrap().values().filter(|c| !c.public) {
+            let _ = c.kill.send(true);
+        }
     }
 
     /// The device ids of the phones connected now.
@@ -1351,14 +1421,33 @@ impl Gateway {
     /// Closes every connection, and lets nothing in from now on (Remote control was turned off).
     pub fn disconnect_all(&self) {
         self.shut.store(true, Ordering::SeqCst);
+        if let Some(listener) = self.public_listener.lock().unwrap().take() {
+            listener.abort();
+        }
         for c in self.conns.lock().unwrap().values() {
             let _ = c.kill.send(true);
         }
     }
 
-    async fn serve(self: Arc<Self>, mut link: Link) -> Result<(), Refused> {
-        let permit = self.handshakes.clone().try_acquire_owned().map_err(|_| Refused::Busy)?;
-        let (device, mut channel, features) = tokio::time::timeout(HANDSHAKE_WAIT, self.come_in(&mut link)).await.map_err(|_| Refused::TooSlow)??;
+    async fn serve(self: Arc<Self>, mut link: Link, public: Option<Public>) -> Result<(), Refused> {
+        // The public way has places of its own (held by its Gate), so it takes none of these.
+        let permit = match public {
+            Some(_) => None,
+            None => Some(self.handshakes.clone().try_acquire_owned().map_err(|_| Refused::Busy)?),
+        };
+        let run = public.as_ref().map(|p| p.run);
+        let gate = public.map(|p| p.gate);
+        let wait = gate.as_ref().map_or(HANDSHAKE_WAIT, |g| g.wait);
+        let mut runs = self.public_run.subscribe();
+        if run.is_some_and(|r| *runs.borrow_and_update() != r) {
+            return Err(Refused::NotPaired);
+        }
+        let entered = tokio::select! {
+            r = tokio::time::timeout(wait, self.come_in(&mut link, gate)) => r.map_err(|_| Refused::TooSlow)??,
+            // The public way closed while it was on its way in.
+            _ = runs.changed(), if run.is_some() => return Err(Refused::NotPaired),
+        };
+        let (device, mut channel, features) = entered;
         let said = |name: &str| features.iter().any(|f| f == name);
         let (extras, desk, single, work) = (said(protocol::PHONE_EXTRAS), said(protocol::PHONE_DESK), said(protocol::PHONE_SINGLE), said(protocol::PHONE_WORK));
         let web = said(protocol::PHONE_WEB);
@@ -1368,9 +1457,9 @@ impl Gateway {
         drop(permit);
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (kill, mut killed) = watch::channel(false);
-        self.conns.lock().unwrap().insert(id, Conn { device: device.clone(), kill });
+        self.conns.lock().unwrap().insert(id, Conn { device: device.clone(), kill, public: run.is_some() });
         // Removed in the meantime (between its key being checked and now), or Remote control turned off: it doesn't stay.
-        if self.is_shut() || self.store.saved().devices.iter().all(|d| d.id != device) {
+        if self.is_shut() || run.is_some_and(|r| *self.public_run.borrow() != r) || self.store.saved().devices.iter().all(|d| d.id != device) {
             self.conns.lock().unwrap().remove(&id);
             return Err(Refused::NotPaired);
         }
@@ -1384,14 +1473,24 @@ impl Gateway {
         Ok(())
     }
 
+    /// The public name to tell a phone, while "Reach this Mac from anywhere" is on.
+    fn anywhere(&self) -> Option<String> {
+        let saved = self.store.saved();
+        saved.anywhere_name.filter(|_| saved.anywhere)
+    }
+
     /// The handshake, then the phone's hello: who it is, once it has proved it, and what it said it can read.
-    async fn come_in(&self, link: &mut Link) -> Result<(String, Channel, Vec<String>), Refused> {
+    async fn come_in(&self, link: &mut Link, gate: Option<super::transport::Gate>) -> Result<(String, Channel, Vec<String>), Refused> {
         let mode = recv(link).await.ok_or(Refused::Protocol("closed".into()))?;
         let pairing = match mode.as_slice() {
             [secure::PAIR] => true,
             [secure::CONNECT] => false,
             _ => return Err(Refused::Protocol("an unknown mode".into())),
         };
+        // Never from the internet, whatever is on screen: said before the code is looked at, so nothing tells them apart.
+        if pairing && gate.is_some() {
+            return Err(Refused::Protocol("pairing from outside".into()));
+        }
         // No code on screen: nothing to pair with (and an open code isn't burned by a phone that only connects).
         if pairing && !self.store.offer_open((self.now)()) {
             return Err(Refused::NoCode);
@@ -1426,7 +1525,11 @@ impl Gateway {
         }
         let hello = recv_message(link, &mut channel).await.ok_or(Refused::Protocol("no hello".into()))?;
         let ClientMessage::Hello { protocol: theirs, device_name, features, .. } = hello else { return Err(Refused::Protocol("no hello".into())) };
-        let welcome = ServerMessage::Welcome { protocol: PROTOCOL_VERSION, app_version: self.host.app_version(), mac_name: self.host.mac_name(), epoch: self.epoch, features: protocol::FEATURES.iter().map(|f| f.to_string()).collect(), hosts: self.host.hosts() };
+        let welcome = ServerMessage::Welcome { protocol: PROTOCOL_VERSION, app_version: self.host.app_version(), mac_name: self.host.mac_name(), epoch: self.epoch, features: protocol::FEATURES.iter().map(|f| f.to_string()).collect(), hosts: self.host.hosts(), anywhere: self.anywhere() };
+        // Before the Welcome goes: the phone may send something big the moment it has it.
+        if let Some(gate) = gate {
+            gate.open();
+        }
         send_message(link, &mut channel, &welcome).map_err(Refused::Protocol)?;
         // Told which version this Mac speaks, so the phone can say what to update; it isn't paired or let in.
         if theirs != PROTOCOL_VERSION {
@@ -2895,6 +2998,8 @@ pub(crate) mod tests {
         next: u64,
         /// The addresses its Welcome gave.
         pub hosts: Vec<String>,
+        /// The public name its Welcome gave.
+        pub anywhere: Option<String>,
     }
 
     impl Phone {
@@ -2935,8 +3040,13 @@ pub(crate) mod tests {
 
     /// `phone`, saying in its hello what it can read (see protocol::PHONE_EXTRAS).
     pub async fn phone_with(gw: &Arc<Gateway>, key: &Keypair, secret: Option<[u8; 32]>, protocol: u32, features: &[&str]) -> Result<Phone, String> {
-        let (mut mine, theirs) = link_pair();
+        let (mine, theirs) = link_pair();
         gw.accept(theirs);
+        phone_on(mine, key, secret, protocol, features).await
+    }
+
+    /// The phone's side on a link already open.
+    pub async fn phone_on(mut mine: Link, key: &Keypair, secret: Option<[u8; 32]>, protocol: u32, features: &[&str]) -> Result<Phone, String> {
         let mut hs = match secret {
             Some(s) => {
                 mine.to_peer.send(vec![secure::PAIR]).await.map_err(|e| e.to_string())?;
@@ -2952,11 +3062,12 @@ pub(crate) mod tests {
         hs.read(&second)?;
         mine.to_peer.send(hs.write()?).await.map_err(|e| e.to_string())?;
         let (_, channel) = hs.finish()?;
-        let mut p = Phone { link: mine, channel, next: 0, hosts: Vec::new() };
+        let mut p = Phone { link: mine, channel, next: 0, hosts: Vec::new(), anywhere: None };
         p.send(&ClientMessage::Hello { protocol, app_version: "1.0".into(), device_name: "Test phone".into(), features: features.iter().map(|f| f.to_string()).collect() });
         match p.next().await {
-            Some(ServerMessage::Welcome { hosts, .. }) => {
+            Some(ServerMessage::Welcome { hosts, anywhere, .. }) => {
                 p.hosts = hosts;
+                p.anywhere = anywhere;
                 Ok(p)
             }
             other => Err(format!("no welcome: {other:?}")),
@@ -3066,6 +3177,130 @@ pub(crate) mod tests {
         for mut h in half_open {
             assert!(h.from_peer.recv().await.is_none());
         }
+    }
+
+    /// The public way, on loopback, as Funnel's proxy would reach it.
+    struct Public {
+        addr: String,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    async fn public(gw: &Arc<Gateway>) -> Public {
+        public_with(gw, crate::remote::transport::PUBLIC).await
+    }
+
+    async fn public_with(gw: &Arc<Gateway>, limits: crate::remote::transport::Limits) -> Public {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        Public { addr, task: gw.serve_public_with(listener, limits) }
+    }
+
+    impl Public {
+        async fn link(&self) -> Link {
+            crate::remote::transport::connect_lan(&self.addr).await.unwrap()
+        }
+
+        async fn phone(&self, key: &Keypair, secret: Option<[u8; 32]>) -> Result<Phone, String> {
+            phone_on(self.link().await, key, secret, PROTOCOL_VERSION, &[]).await
+        }
+    }
+
+    /// Reads until the connection is gone: whether it went within a second.
+    async fn gone(p: &mut Phone) -> bool {
+        tokio::time::timeout(Duration::from_secs(1), async { while p.link.from_peer.recv().await.is_some() {} }).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_paired_phone_comes_in_the_public_way_and_a_stranger_doesnt() {
+        let r = rig();
+        let (key, _p) = paired(&r).await;
+        let way = public(&r.gw).await;
+        let mut p = way.phone(&key, None).await.expect("a paired phone");
+        assert!(matches!(p.next().await, Some(ServerMessage::Chats { .. })));
+        assert!(way.phone(&generate_keypair().unwrap(), None).await.is_err(), "a key that never paired");
+        assert_eq!(r.store.saved().devices.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn pairing_is_refused_the_public_way_and_the_code_stays_for_the_local_one() {
+        let r = rig();
+        let way = public(&r.gw).await;
+        let secret = offer_secret(&r.store);
+        let mut link = way.link().await;
+        link.to_peer.send(vec![secure::PAIR]).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(1), link.from_peer.recv()).await.expect("hung up at the mode").is_none());
+        assert!(way.phone(&generate_keypair().unwrap(), Some(secret)).await.is_err());
+        assert!(r.store.saved().devices.is_empty());
+        assert!(r.store.offer_open(super::super::now_ms()), "the code isn't used up");
+        assert!(phone(&r.gw, &generate_keypair().unwrap(), Some(secret), PROTOCOL_VERSION).await.is_ok(), "it pairs on the local way");
+    }
+
+    #[tokio::test]
+    async fn strangers_filling_the_public_way_leave_the_local_one_free() {
+        let r = rig();
+        let (key, p) = paired(&r).await;
+        drop(p);
+        let way = public(&r.gw).await;
+        let mut strangers = Vec::new();
+        for _ in 0..20 {
+            strangers.push(crate::remote::transport::connect_lan(&way.addr).await);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(phone(&r.gw, &key, None, PROTOCOL_VERSION).await.is_ok(), "a phone at home gets in all the same");
+    }
+
+    #[tokio::test]
+    async fn a_public_connection_that_doesnt_finish_its_handshake_is_dropped_sooner() {
+        let r = rig();
+        let limits = crate::remote::transport::Limits { handshake_wait: Duration::from_millis(200), ..crate::remote::transport::PUBLIC };
+        let way = public_with(&r.gw, limits).await;
+        let mut link = way.link().await;
+        link.to_peer.send(vec![secure::CONNECT]).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(1), link.from_peer.recv()).await.expect("dropped").is_none());
+    }
+
+    #[tokio::test]
+    async fn removing_a_phone_ends_its_public_connection_at_once() {
+        let r = rig();
+        let (key, p) = paired(&r).await;
+        drop(p);
+        let way = public(&r.gw).await;
+        let mut p = way.phone(&key, None).await.unwrap();
+        let id = r.store.saved().devices[0].id.clone();
+        r.store.remove_device(&id).unwrap();
+        r.gw.forget_device(&id);
+        assert!(gone(&mut p).await);
+        assert!(way.phone(&key, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn closing_the_public_way_ends_its_connections_and_leaves_the_local_ones() {
+        let r = rig();
+        let (key, mut local) = paired(&r).await;
+        let way = public(&r.gw).await;
+        let mut p = way.phone(&key, None).await.unwrap();
+        let mut half = way.link().await;
+        half.to_peer.send(vec![secure::CONNECT]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        way.task.abort();
+        assert!(gone(&mut p).await, "the one that was in");
+        assert!(tokio::time::timeout(Duration::from_secs(1), half.from_peer.recv()).await.expect("the one half way").is_none());
+        // It panics if the local one was hung up on too.
+        local.ask(Request::Subscribe { slot: "nope".into(), after: 0, epoch: EPOCH }).await;
+    }
+
+    #[tokio::test]
+    async fn the_welcome_gives_the_public_name_only_while_the_setting_is_on() {
+        let r = rig();
+        let (key, p) = paired(&r).await;
+        assert_eq!(p.anywhere, None);
+        r.store.set_anywhere(true).unwrap();
+        assert!(r.store.set_anywhere_name("mac.tail0.ts.net:10000"));
+        let p = phone(&r.gw, &key, None, PROTOCOL_VERSION).await.unwrap();
+        assert_eq!(p.anywhere.as_deref(), Some("mac.tail0.ts.net:10000"));
+        r.store.set_anywhere(false).unwrap();
+        let p = phone(&r.gw, &key, None, PROTOCOL_VERSION).await.unwrap();
+        assert_eq!(p.anywhere, None);
     }
 
     #[tokio::test]
@@ -5190,7 +5425,7 @@ pub(crate) mod tests {
         hs.read(&mine.from_peer.recv().await.ok_or("closed")?)?;
         mine.to_peer.send(hs.write()?).await.map_err(|e| e.to_string())?;
         let (_, channel) = hs.finish()?;
-        let mut p = Phone { link: mine, channel, next: 0, hosts: Vec::new() };
+        let mut p = Phone { link: mine, channel, next: 0, hosts: Vec::new(), anywhere: None };
         p.send(&ClientMessage::Hello { protocol: PROTOCOL_VERSION, app_version: "1.0".into(), device_name: "Wi-Fi phone".into(), features: vec![] });
         matches!(p.next().await, Some(ServerMessage::Welcome { .. })).then_some(p).ok_or("no welcome".into())
     }
@@ -5289,7 +5524,7 @@ pub(crate) mod tests {
         r.gw.disconnect_all();
         mine.to_peer.send(hs.write().unwrap()).await.unwrap();
         let (_, channel) = hs.finish().unwrap();
-        let mut p = Phone { link: mine, channel, next: 0, hosts: Vec::new() };
+        let mut p = Phone { link: mine, channel, next: 0, hosts: Vec::new(), anywhere: None };
         p.send(&ClientMessage::Hello { protocol: PROTOCOL_VERSION, app_version: "1".into(), device_name: "Late".into(), features: vec![] });
         assert!(matches!(p.next().await, Some(ServerMessage::Welcome { .. })));
         assert!(p.next().await.is_none(), "closed instead of let in");

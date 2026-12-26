@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const FUNNEL_PORT: u16 = 443;
+/// The phone's public way (remote/anywhere.rs) has a port of its own, so it and the connector are never one switch: Funnel
+/// is turned on and off per port, and `off` clears a port whole. 8443 is left to whatever the user serves there.
+pub const PHONE_PORT: u16 = 10000;
 
 /// Where the `tailscale` command is: the Mac app's own, else one on PATH.
 pub fn cli() -> Option<PathBuf> {
@@ -39,28 +42,32 @@ pub fn parse_status(v: &Value) -> Option<Node> {
     Some(Node { dns_name, funnel_allowed: caps.contains(&"funnel") || in_map, running: v["BackendState"] == "Running", online: me["Online"].as_bool().unwrap_or(true) })
 }
 
-/// What port 443 of `funnel status --json` serves now.
+/// What a port of `funnel status --json` serves now.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Port443 {
+pub enum PortState {
     Free,
-    /// Proxied to the connector, and on the internet (AllowFunnel) or only on the tailnet.
+    /// Proxied to Lantern's local port, and on the internet (AllowFunnel) or only on the tailnet.
     Ours { public: bool },
     /// Something else of the user's: Lantern leaves it.
     Taken(String),
 }
 
-pub fn parse_funnel(v: &Value, dns_name: &str, local: &str) -> Port443 {
-    let key = format!("{dns_name}:{FUNNEL_PORT}");
+pub fn parse_funnel(v: &Value, dns_name: &str, local: &str) -> PortState {
+    parse_port(v, dns_name, FUNNEL_PORT, local)
+}
+
+fn parse_port(v: &Value, dns_name: &str, port: u16, local: &str) -> PortState {
+    let key = format!("{dns_name}:{port}");
     let Some(web) = v["Web"].get(&key) else {
-        return if v["TCP"].get(FUNNEL_PORT.to_string()).is_some() { Port443::Taken("a TCP forward".into()) } else { Port443::Free };
+        return if v["TCP"].get(port.to_string()).is_some() { PortState::Taken("a TCP forward".into()) } else { PortState::Free };
     };
     let handlers = web["Handlers"].as_object();
     let ours = handlers.is_some_and(|h| h.len() == 1 && h.get("/").and_then(|r| r["Proxy"].as_str()) == Some(local));
     if ours {
-        return Port443::Ours { public: v["AllowFunnel"][&key].as_bool().unwrap_or(false) };
+        return PortState::Ours { public: v["AllowFunnel"][&key].as_bool().unwrap_or(false) };
     }
     let what = handlers.and_then(|h| h.values().next()).map(|r| r.to_string()).unwrap_or_else(|| "something".into());
-    Port443::Taken(cut(&what))
+    PortState::Taken(cut(&what))
 }
 
 /// The address Tailscale says to open, from what it printed (turning Funnel on for the tailnet).
@@ -146,15 +153,15 @@ async fn node(cli: &Path) -> Result<Node, String> {
     Ok(node)
 }
 
-async fn port_443(cli: &Path, node: &Node, local: &str) -> Result<Port443, String> {
+async fn port_state(cli: &Path, node: &Node, port: u16, local: &str) -> Result<PortState, String> {
     let said = run(cli, &["funnel", "status", "--json"], 10).await.map_err(no_answer)?;
     if !said.ok {
-        return Err(format!("Tailscale couldn't say what it serves on port 443: {}", said.words()));
+        return Err(format!("Tailscale couldn't say what it serves on port {port}: {}", said.words()));
     }
     // Nothing served is `{}`. Anything it can't be read as isn't "free": opening over it could replace what the user serves.
     match serde_json::from_str::<Value>(&said.out) {
-        Ok(v) if v.is_object() || v.is_null() => Ok(parse_funnel(&v, &node.dns_name, local)),
-        _ => Err("What Tailscale serves on port 443 couldn't be read.".into()),
+        Ok(v) if v.is_object() || v.is_null() => Ok(parse_port(&v, &node.dns_name, port, local)),
+        _ => Err(format!("What Tailscale serves on port {port} couldn't be read.")),
     }
 }
 
@@ -163,31 +170,44 @@ pub async fn open(local_port: u16, put_back: bool) -> Result<Reach, Fail> {
     open_with(cli().as_deref(), local_port, put_back).await
 }
 
+/// The same for the phone's public way, on its own port.
+pub async fn open_phone(local_port: u16, put_back: bool) -> Result<Reach, Fail> {
+    open_on(cli().as_deref(), PHONE_PORT, local_port, put_back).await
+}
+
+pub async fn close_phone(local_port: u16) -> Result<bool, Fail> {
+    close_on(cli().as_deref(), PHONE_PORT, local_port).await
+}
+
 async fn open_with(cli: Option<&Path>, local_port: u16, put_back: bool) -> Result<Reach, Fail> {
+    open_on(cli, FUNNEL_PORT, local_port, put_back).await
+}
+
+pub(crate) async fn open_on(cli: Option<&Path>, https_port: u16, local_port: u16, put_back: bool) -> Result<Reach, Fail> {
     let cli = cli.ok_or_else(|| "Tailscale isn't installed. Install it from tailscale.com and sign in, then try again.".to_string())?;
     let node = node(cli).await?;
     if !node.online {
         return Err("Tailscale isn't connected. Check this Mac's internet connection.".to_string().into());
     }
     let local = format!("http://127.0.0.1:{local_port}");
-    let base = format!("https://{}", node.dns_name);
-    match port_443(cli, &node, &local).await? {
-        Port443::Ours { public: true } => return Ok(Reach::Open(base)),
-        Port443::Taken(what) => return Err(format!("Tailscale already serves {what} on port 443 of this Mac. Lantern won't replace it: turn that off (tailscale funnel --https=443 off) and try again.").into()),
+    let base = if https_port == FUNNEL_PORT { format!("https://{}", node.dns_name) } else { format!("https://{}:{https_port}", node.dns_name) };
+    match port_state(cli, &node, https_port, &local).await? {
+        PortState::Ours { public: true } => return Ok(Reach::Open(base)),
+        PortState::Taken(what) => return Err(format!("Tailscale already serves {what} on port {https_port} of this Mac. Lantern won't replace it: turn that off (tailscale funnel --https={https_port} off) and try again.").into()),
         _ if !put_back => return Ok(Reach::Gone),
         _ => {}
     }
     if !node.funnel_allowed {
         return Err("Funnel isn't allowed for this Mac in your tailnet. Turn it on in the Tailscale admin console (Access controls → Funnel), then try again.".to_string().into());
     }
-    let port = format!("--https={FUNNEL_PORT}");
+    let port = format!("--https={https_port}");
     let why = match run(cli, &["funnel", "--bg", &port, &local], 20).await {
         Ok(said) if said.ok => return Ok(Reach::Open(base)),
         Ok(said) => match url_in(&said.all()) {
             Some(url) => format!("Tailscale needs Funnel turned on for your tailnet first: open {url}, then try again."),
             None => format!("Tailscale couldn't start Funnel: {}", said.words()),
         },
-        Err(e) if e == "timeout" => "Tailscale didn't answer in time. It may be waiting for Funnel to be turned on for your tailnet: run `tailscale funnel 443` in Terminal to see what it asks.".into(),
+        Err(e) if e == "timeout" => format!("Tailscale didn't answer in time. It may be waiting for Funnel to be turned on for your tailnet: run `tailscale funnel {https_port}` in Terminal to see what it asks."),
         Err(e) => e,
     };
     Err(Fail { why, started: true })
@@ -199,12 +219,16 @@ pub async fn close(local_port: u16) -> Result<bool, Fail> {
 }
 
 async fn close_with(cli: Option<&Path>, local_port: u16) -> Result<bool, Fail> {
+    close_on(cli, FUNNEL_PORT, local_port).await
+}
+
+pub(crate) async fn close_on(cli: Option<&Path>, https_port: u16, local_port: u16) -> Result<bool, Fail> {
     // Not "nothing to close": while Tailscale.app is updated its command is away, and its Funnel comes back with it.
     let cli = cli.ok_or_else(|| "Lantern can't find Tailscale on this Mac.".to_string())?;
     let node = node(cli).await?;
     let local = format!("http://127.0.0.1:{local_port}");
-    let Port443::Ours { public } = port_443(cli, &node, &local).await? else { return Ok(false) };
-    let port = format!("--https={FUNNEL_PORT}");
+    let PortState::Ours { public } = port_state(cli, &node, https_port, &local).await? else { return Ok(false) };
+    let port = format!("--https={https_port}");
     match run(cli, &["funnel", &port, "off"], 15).await {
         Ok(said) if said.ok => Ok(public),
         Ok(said) => Err(Fail { why: format!("Tailscale couldn't stop Funnel: {}", said.words()), started: public }),
@@ -216,6 +240,7 @@ async fn close_with(cli: Option<&Path>, local_port: u16) -> Result<bool, Fail> {
 mod tests {
     use super::*;
     use serde_json::json;
+
 
     #[test]
     fn the_status_gives_the_name_without_its_dot_and_whether_funnel_is_allowed() {
@@ -233,16 +258,16 @@ mod tests {
         let local = "http://127.0.0.1:47124";
         // The user's Vaultwarden on 8443 is not in the way.
         let vault = json!({"TCP": {"8443": {"HTTPS": true}}, "Web": {"mac.ts.net:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8222"}}}}});
-        assert_eq!(parse_funnel(&vault, "mac.ts.net", local), Port443::Free);
+        assert_eq!(parse_funnel(&vault, "mac.ts.net", local), PortState::Free);
         let ours = json!({"TCP": {"443": {"HTTPS": true}}, "Web": {"mac.ts.net:443": {"Handlers": {"/": {"Proxy": local}}}}, "AllowFunnel": {"mac.ts.net:443": true}});
-        assert_eq!(parse_funnel(&ours, "mac.ts.net", local), Port443::Ours { public: true });
+        assert_eq!(parse_funnel(&ours, "mac.ts.net", local), PortState::Ours { public: true });
         let tailnet_only = json!({"Web": {"mac.ts.net:443": {"Handlers": {"/": {"Proxy": local}}}}});
-        assert_eq!(parse_funnel(&tailnet_only, "mac.ts.net", local), Port443::Ours { public: false });
+        assert_eq!(parse_funnel(&tailnet_only, "mac.ts.net", local), PortState::Ours { public: false });
         let theirs = json!({"Web": {"mac.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}});
-        assert!(matches!(parse_funnel(&theirs, "mac.ts.net", local), Port443::Taken(_)));
+        assert!(matches!(parse_funnel(&theirs, "mac.ts.net", local), PortState::Taken(_)));
         let more = json!({"Web": {"mac.ts.net:443": {"Handlers": {"/": {"Proxy": local}, "/x": {"Path": "/tmp"}}}}});
-        assert!(matches!(parse_funnel(&more, "mac.ts.net", local), Port443::Taken(_)), "a path of theirs beside ours");
-        assert!(matches!(parse_funnel(&json!({"TCP": {"443": {"TCPForward": "x"}}}), "mac.ts.net", local), Port443::Taken(_)));
+        assert!(matches!(parse_funnel(&more, "mac.ts.net", local), PortState::Taken(_)), "a path of theirs beside ours");
+        assert!(matches!(parse_funnel(&json!({"TCP": {"443": {"TCPForward": "x"}}}), "mac.ts.net", local), PortState::Taken(_)));
     }
 
     #[tokio::test]
@@ -278,6 +303,44 @@ mod tests {
         }
         fn changes(&self) -> String {
             std::fs::read_to_string(self.dir.path().join("changes")).unwrap_or_default()
+        }
+    }
+
+    /// The connector on 443 and the phone's way on 10000, as `funnel status --json` shows them together.
+    const BOTH: &str = r#"echo '{"TCP":{"443":{"HTTPS":true},"10000":{"HTTPS":true}},"Web":{"mac.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47124"}}},"mac.ts.net:10000":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47125"}}}},"AllowFunnel":{"mac.ts.net:443":true,"mac.ts.net:10000":true}}'"#;
+
+    #[tokio::test]
+    async fn the_phones_way_opens_on_its_own_port_and_never_touches_the_connectors() {
+        let only_connector = r#"echo '{"TCP":{"443":{"HTTPS":true}},"Web":{"mac.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47124"}}}},"AllowFunnel":{"mac.ts.net:443":true}}'"#;
+        let t = Script::new(only_connector);
+        assert_eq!(open_on(Some(&t.cli()), PHONE_PORT, 47125, true).await, Ok(Reach::Open("https://mac.ts.net:10000".into())));
+        assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125).await, Ok(false), "nothing of the phone's to close");
+        assert_eq!(t.changes().trim(), "funnel --bg --https=10000 http://127.0.0.1:47125");
+
+        let t = Script::new(BOTH);
+        assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125).await, Ok(true));
+        assert_eq!(t.changes().trim(), "funnel --https=10000 off");
+    }
+
+    #[tokio::test]
+    async fn turning_the_connector_on_and_off_leaves_the_phones_way() {
+        let t = Script::new(BOTH);
+        assert_eq!(close_with(Some(&t.cli()), 47124).await, Ok(true));
+        assert_eq!(t.changes().trim(), "funnel --https=443 off");
+        let only_phone = r#"echo '{"TCP":{"10000":{"HTTPS":true}},"Web":{"mac.ts.net:10000":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47125"}}}},"AllowFunnel":{"mac.ts.net:10000":true}}'"#;
+        let t = Script::new(only_phone);
+        assert_eq!(open_with(Some(&t.cli()), 47124, true).await, Ok(Reach::Open("https://mac.ts.net".into())));
+        assert_eq!(t.changes().trim(), "funnel --bg --https=443 http://127.0.0.1:47124");
+    }
+
+    #[tokio::test]
+    async fn a_port_10000_the_user_serves_is_left_alone() {
+        for theirs in [r#"echo '{"Web":{"mac.ts.net:10000":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}}}}'"#, r#"echo '{"TCP":{"10000":{"TCPForward":"127.0.0.1:22"}}}'"#] {
+            let t = Script::new(theirs);
+            let why = open_on(Some(&t.cli()), PHONE_PORT, 47125, true).await.unwrap_err().why;
+            assert!(why.contains("port 10000"), "{why}");
+            assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125).await, Ok(false));
+            assert_eq!(t.changes(), "");
         }
     }
 
@@ -317,7 +380,7 @@ mod tests {
         }
         // What the user serves there is Tailscale's output too.
         let theirs = json!({"Web": {"mac.ts.net:443": {"Handlers": {"/": {"Text": long}}}}});
-        let Port443::Taken(what) = parse_funnel(&theirs, "mac.ts.net", "http://127.0.0.1:47124") else { panic!() };
+        let PortState::Taken(what) = parse_funnel(&theirs, "mac.ts.net", "http://127.0.0.1:47124") else { panic!() };
         assert!(what.chars().count() < 500, "{}", what.chars().count());
         // The link to open is looked for in all of it.
         let said = Said { ok: false, out: long, err: " https://login.tailscale.com/f/funnel?node=x".into() };

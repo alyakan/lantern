@@ -2271,6 +2271,11 @@ pub enum ServerMessage {
         /// is older says nothing, and a phone doesn't ask it for what it hasn't got.
         #[serde(default)]
         features: Vec<String>,
+        /// The public `name:port` a paired phone can reach this Mac at from anywhere, while the Mac's "Reach this Mac from
+        /// anywhere" is on (see anywhere.rs): dialled over TLS, beside `hosts`. A phone keeps what the latest welcome says,
+        /// none included.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anywhere: Option<String>,
     },
     /// The answer to request `id`: `ok` with its result, or `error` with why (for the user).
     Response {

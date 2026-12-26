@@ -1237,6 +1237,9 @@
         func open(host _: String, port _: Int, within _: Duration) async throws -> any LanternLink.Link {
             throw TransportError.unreachable("Nothing here.")
         }
+        func openSecure(host _: String, port _: Int, within _: Duration) async throws -> any LanternLink.Link {
+            throw TransportError.unreachable("Nothing here.")
+        }
     }
 
     private final class Kept: MacStore {

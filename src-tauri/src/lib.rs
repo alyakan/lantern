@@ -1846,6 +1846,25 @@ async fn stop_turn(app: &AppHandle, slot: &str, by_user: bool, switching: bool) 
     }
 }
 
+/// Remote control, as "Reach this Mac from anywhere" sees it (see remote/anywhere.rs).
+struct PublicDoor {
+    app: AppHandle,
+}
+
+impl remote::anywhere::Door for PublicDoor {
+    fn ready(&self) -> bool {
+        self.app.state::<AppState>().remote.gateway().is_some()
+    }
+    fn serve(&self, listener: tokio::net::TcpListener) -> Option<tokio::task::JoinHandle<()>> {
+        self.app.state::<AppState>().remote.gateway().map(|g| g.serve_public(listener))
+    }
+    fn tell_again(&self) {
+        if let Some(g) = self.app.state::<AppState>().remote.gateway() {
+            g.disconnect_direct();
+        }
+    }
+}
+
 /// Turns Remote control's listener on: the gateway, the Wi-Fi transport and Bonjour. Nothing if it is already on.
 async fn start_remote(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -5610,6 +5629,13 @@ fn remote_set_rich_notifications(state: State<'_, AppState>, on: bool) -> remote
     state.remote.view_after(state.remote.store.set_rich_notifications(on))
 }
 
+/// "Reach this Mac from anywhere" (see remote/anywhere.rs).
+#[tauri::command]
+fn remote_set_anywhere(state: State<'_, AppState>, on: bool) -> remote::RemoteView {
+    let saved = state.remote.anywhere.set(on);
+    state.remote.view_after(saved)
+}
+
 /// Holds the Mac awake while Remote control is on, so a phone away from home can still reach it.
 #[tauri::command]
 fn remote_set_keep_awake(state: State<'_, AppState>, on: bool) -> remote::RemoteView {
@@ -7009,6 +7035,16 @@ pub fn run() {
             // Web Claude: its cards and Settings follow what changes, it follows the turns it started, and if it was left on it
             // listens again from launch.
             start_web_claude_wiring(app.handle());
+            // "Reach this Mac from anywhere" (see remote/anywhere.rs): kept while it and Remote control are on. It waits for
+            // the listener below, so it starts first.
+            {
+                let anywhere = app.state::<AppState>().remote.anywhere.clone();
+                let door = Arc::new(PublicDoor { app: app.handle().clone() });
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(anywhere.keep(door, Arc::new(move || {
+                    let _ = handle.emit("remote-changed", ());
+                })));
+            }
             // Remote control left on: it listens again from launch.
             if app.state::<AppState>().remote.store.saved().enabled {
                 let handle = app.handle().clone();
@@ -7096,6 +7132,7 @@ pub fn run() {
             remote_set_show_titles,
             remote_set_rich_notifications,
             remote_set_live_key,
+            remote_set_anywhere,
             remote_set_keep_awake,
             remote_set_allow_auto,
             remote_set_allow_shell,

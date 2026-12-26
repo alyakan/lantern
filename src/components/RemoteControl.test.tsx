@@ -40,6 +40,11 @@ vi.mock("../api", () => ({
       view = { ...view, keep_awake: on };
       return Promise.resolve(view);
     },
+    remoteSetAnywhere: (on: boolean) => {
+      calls.push({ cmd: "anywhere", args: on });
+      view = { ...view, anywhere: on, anywhere_link: on ? "starting" : "off", anywhere_address: null, anywhere_error: null };
+      return Promise.resolve(view);
+    },
     remoteSetAllowAuto: (on: boolean) => {
       calls.push({ cmd: "auto", args: on });
       view = { ...view, allow_phone_auto: on };
@@ -72,7 +77,7 @@ const { RemoteControl } = await import("./RemoteControl");
 beforeEach(() => {
   calls.length = 0;
   picked = null;
-  view = { enabled: false, show_titles: false, rich_notifications: false, keep_awake: false, tailnet: [], allow_phone_auto: false, allow_phone_shell: false, devices: [], connected: [], listening: false, pairing: false };
+  view = { enabled: false, show_titles: false, rich_notifications: false, keep_awake: false, tailnet: [], anywhere: false, anywhere_link: "off", allow_phone_auto: false, allow_phone_shell: false, devices: [], connected: [], listening: false, pairing: false };
 });
 
 describe("Settings › Remote control", () => {
@@ -300,5 +305,32 @@ describe("Settings › Remote control › lock screen cards", () => {
     view = { ...view, live_key: "LUF3H7H4S4", live_last: "Apple answered 403 (InvalidProviderToken)." };
     render(<RemoteControl now={() => 0} />);
     expect(await screen.findByText("Apple last said: Apple answered 403 (InvalidProviderToken).")).toBeTruthy();
+  });
+
+  it("reaches this Mac from anywhere only when switched on, and says how that really is", async () => {
+    view = { ...view, enabled: true, listening: true };
+    render(<RemoteControl now={() => 0} />);
+    const box = (await screen.findByRole("checkbox", { name: "Reach this Mac from anywhere" })) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText(/needs no Tailscale.*stays encrypted.*only phones already paired/)).toBeTruthy();
+    expect(screen.queryByText("Starting…")).toBeNull();
+    fireEvent.click(box);
+    expect(await screen.findByText("Starting…")).toBeTruthy();
+    expect(calls).toContainEqual({ cmd: "anywhere", args: true });
+    view = { ...view, anywhere_link: "on", anywhere_address: "https://mac.tail0.ts.net:10000" };
+    await act(async () => changed());
+    expect(await screen.findByText("On, at https://mac.tail0.ts.net:10000.")).toBeTruthy();
+    view = { ...view, anywhere_link: "down", anywhere_address: null, anywhere_error: "Tailscale is off. Turn it on, then try again." };
+    await act(async () => changed());
+    expect(await screen.findByText("Tailscale is off. Turn it on, then try again.")).toBeTruthy();
+    fireEvent.click(box);
+    await waitFor(() => expect(screen.queryByText("Tailscale is off. Turn it on, then try again.")).toBeNull());
+    expect(calls).toContainEqual({ cmd: "anywhere", args: false });
+  });
+
+  it("says when the public address couldn't be closed yet", async () => {
+    view = { ...view, enabled: true, listening: true, anywhere_link: "closing", anywhere_error: "Tailscale didn't answer." };
+    render(<RemoteControl now={() => 0} />);
+    expect(await screen.findByText("Still closing the public address: Tailscale didn't answer.")).toBeTruthy();
   });
 });

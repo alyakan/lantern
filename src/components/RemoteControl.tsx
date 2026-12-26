@@ -169,6 +169,12 @@ export function RemoteControl({ now = Date.now }: { now?: () => number }) {
               <h3 id="remote-away" className="general-title">
                 Away from home
               </h3>
+              <label className="general-option">
+                <input type="checkbox" checked={view.anywhere} onChange={(e) => act(api.remoteSetAnywhere(e.target.checked))} />
+                <span>Reach this Mac from anywhere</span>
+              </label>
+              <SettingsHint>Your phone needs no Tailscale: this Mac takes it in at a public address through Tailscale Funnel. What is sent stays encrypted, and only phones already paired get in.</SettingsHint>
+              <AnywhereState view={view} />
               {view.tailnet.length > 0 ? (
                 <SettingsHint>
                   Tailscale is on: phones on your tailnet reach this Mac at {view.tailnet.join(", ")}. Install Tailscale on the phone and sign in to the same account. A phone that is paired already picks the address up the next time it connects.
@@ -277,5 +283,23 @@ export function RemoteControl({ now = Date.now }: { now?: () => number }) {
         </>
       )}
     </>
+  );
+}
+
+/** How "Reach this Mac from anywhere" really is: on, starting, or what is wrong. Nothing while it is off. */
+function AnywhereState({ view }: { view: RemoteView }) {
+  const { anywhere_link: link, anywhere_address: address, anywhere_error: error } = view;
+  if (link === "off") return null;
+  if (link === "down" || link === "gone" || link === "closing") {
+    return (
+      <p className="settings-error" role="status">
+        {link === "closing" ? `Still closing the public address: ${error}` : error}
+      </p>
+    );
+  }
+  return (
+    <p className="settings-muted" role="status">
+      {link === "on" ? `On, at ${address}.` : "Starting…"}
+    </p>
   );
 }

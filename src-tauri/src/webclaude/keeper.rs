@@ -145,19 +145,19 @@ pub struct Shown {
 }
 
 /// What a look compares with the last one: the time of day against the time awake, and the Mac's addresses.
-struct Seen {
+pub(crate) struct Seen {
     wall_ms: u64,
     at: Instant,
     addresses: Vec<String>,
 }
 
 impl Seen {
-    fn now(outside: &dyn Outside) -> Self {
+    pub(crate) fn now(outside: &dyn Outside) -> Self {
         Self { wall_ms: outside.wall_ms(), at: Instant::now(), addresses: outside.addresses() }
     }
 
     /// Whether the Mac slept, or its network changed, between `self` and `now`.
-    fn moved(&self, now: &Seen, slept: Duration) -> bool {
+    pub(crate) fn moved(&self, now: &Seen, slept: Duration) -> bool {
         let awake = now.at.duration_since(self.at).as_millis() as u64;
         now.wall_ms.saturating_sub(self.wall_ms) > awake + slept.as_millis() as u64 || now.addresses != self.addresses
     }

@@ -7,8 +7,17 @@ public struct WebSocketTransport: Transport {
     public init() {}
 
     public func open(host: String, port: Int, within: Duration) async throws -> any Link {
-        guard let url = URL(string: "ws://\(host):\(port)/") else { throw TransportError.unreachable("Couldn't reach \(host).") }
-        let params = NWParameters.tcp
+        try await open("ws://\(host):\(port)/", over: .tcp, host: host, within: within)
+    }
+
+    /// The Mac by its public name, over TLS with the system's own check that the certificate is that name's. What goes inside
+    /// is the same Noise channel as on the Wi-Fi.
+    public func openSecure(host: String, port: Int, within: Duration) async throws -> any Link {
+        try await open("wss://\(host):\(port)/", over: NWParameters(tls: NWProtocolTLS.Options()), host: host, within: within)
+    }
+
+    private func open(_ address: String, over params: NWParameters, host: String, within: Duration) async throws -> any Link {
+        guard let url = URL(string: address) else { throw TransportError.unreachable("Couldn't reach \(host).") }
         let ws = NWProtocolWebSocket.Options()
         ws.autoReplyPing = true
         // A frame is at most a Noise message; a little headroom.

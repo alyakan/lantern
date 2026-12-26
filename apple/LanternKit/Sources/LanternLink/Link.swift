@@ -16,6 +16,8 @@ public protocol Link: AnyObject {
 
 public protocol Transport {
     func open(host: String, port: Int, within: Duration) async throws -> any Link
+    /// The same over TLS: how a Mac is reached by its public name from anywhere.
+    func openSecure(host: String, port: Int, within: Duration) async throws -> any Link
 }
 
 nonisolated public enum TransportError: Error, LocalizedError, Equatable {

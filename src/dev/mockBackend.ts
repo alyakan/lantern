@@ -2908,11 +2908,12 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "remote_set_show_titles":
         case "remote_set_rich_notifications":
         case "remote_set_keep_awake":
+        case "remote_set_anywhere":
         case "remote_set_allow_auto":
         case "remote_set_allow_shell":
         case "remote_remove_device":
         case "remote_set_live_key":
-          return { enabled: false, show_titles: false, rich_notifications: false, keep_awake: false, tailnet: [], allow_phone_auto: false, allow_phone_shell: false, devices: [], connected: [], listening: false, pairing: false };
+          return { enabled: false, show_titles: false, rich_notifications: false, keep_awake: false, tailnet: [], anywhere: false, anywhere_link: "off", allow_phone_auto: false, allow_phone_shell: false, devices: [], connected: [], listening: false, pairing: false };
         case "remote_pair":
           throw "Remote control needs the app.";
         // Web Claude: off, with sample cards in the inbox when the page's address has ?webclaude (to look at them). With =on, =starting,
