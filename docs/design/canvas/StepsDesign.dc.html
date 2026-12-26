@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step by step, a Design part with concerns</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.sp-col{width:100%;max-width:700px;display:flex;flex-direction:column;gap:18px}
+.sp-col > *{flex-shrink:0}
+.sp-title{margin:0;font-size:28px;line-height:34px;font-weight:700;letter-spacing:-0.01em;text-wrap:balance}
+.sp-p{margin:0;font-size:15px;line-height:24px}
+.sp-code{margin:0;border-radius:14px;background:var(--code-bg);overflow:hidden;font-family:var(--mono);font-size:12.5px;line-height:20px}
+.sp-code-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:0.5px solid var(--line);font-size:12px;color:var(--ink2)}
+.sp-line{display:block;padding:0 12px;white-space:pre}
+.sp-card{background:var(--surface);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.sp-cmd{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12.5px}
+.sp-cmd + .sp-cmd{border-top:0.5px solid var(--line)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Sync across devices" place="lantern · main" status="Part 2 of 4 · needs you" status-kind="needs" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" current="sync" hint-size="232px,852px"></dc-import>
+    </div>
+    <dc-import name="PartStepRoute" theme="{{theme}}" route="design" hint-size="248px,852px"></dc-import>
+
+    <!-- The page: one readable column on ink. The dock floats over its foot; the page scrolls under it. -->
+    <main aria-label="Part 2 of 4" style="position: relative; flex: 1; min-width: 0; height: 852px; overflow: hidden;">
+      <div style="height: 100%; display: flex; justify-content: center; padding: 36px 48px 220px; box-sizing: border-box;">
+        <article class="sp-col">
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <span class="eyebrow" style="color: var(--saffron-text);">Part 2 of 4 · Design</span>
+            <h1 class="sp-title">One stream per Mac, and every device listens to it</h1>
+          </div>
+
+          <p class="sp-p">The Mac owns every chat. Each change becomes a numbered event on one stream, and a phone or an iPad only ever reads that stream. A device that was away asks for everything after the last number it saw.</p>
+
+          <div role="img" aria-label="The Mac sends one numbered stream to the phone and the iPad" style="display: flex; align-items: center; gap: 10px;">
+            <div class="sp-card" style="flex: 0 0 170px; box-sizing: border-box;"><span style="font-size: 13.5px; font-weight: 700;">The Mac</span><span class="hint">Owns every chat and writes each change down</span></div>
+            <svg width="44" height="12" viewBox="0 0 44 12" aria-hidden="true"><path d="M1 6h40M36 1.5 41 6l-5 4.5" fill="none" stroke="var(--ink3)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <div class="sp-card" style="flex: 1; min-width: 0; background: transparent; border: 1.5px dashed var(--line);"><span style="font-size: 13.5px; font-weight: 700;">One stream</span><span class="mono" style="font-size: 12px; color: var(--ink2);">… 4180 · 4181 · 4182</span></div>
+            <svg width="44" height="12" viewBox="0 0 44 12" aria-hidden="true"><path d="M1 6h40M36 1.5 41 6l-5 4.5" fill="none" stroke="var(--ink3)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <div style="flex: 0 0 150px; display: flex; flex-direction: column; gap: 8px;">
+              <div class="sp-card" style="padding: 9px 12px;"><span style="font-size: 13px; font-weight: 700;">Phone</span><span class="hint">Read up to 4182</span></div>
+              <div class="sp-card" style="padding: 9px 12px;"><span style="font-size: 13px; font-weight: 700;">iPad</span><span class="hint">Away, last saw 4031</span></div>
+            </div>
+          </div>
+
+          <section aria-label="Concerns" style="display: flex; flex-direction: column; gap: 10px;">
+            <span class="eyebrow">Concerns</span>
+            <sc-for list="{{concerns}}" as="c" hint-placeholder-count="2">
+              <div class="sp-card" style="gap: 10px; padding: 14px;">
+                <span style="font-size: 14.5px; font-weight: 700;">{{c.title}}</span>
+                <span style="font-size: 14px; line-height: 21px; color: var(--ink2);">{{c.body}}</span>
+                <div role="radiogroup" aria-label="Your answer" style="display: flex; gap: 6px;">
+                  <sc-for list="{{c.choices}}" as="o" hint-placeholder-count="3">
+                    <button role="radio" aria-checked="{{o.on}}" style="height: 30px; padding: 0 13px; border-radius: 9999px; font-size: 13px; box-sizing: border-box; background: {{o.bg}}; border: 1.5px solid {{o.edge}}; color: {{o.fg}}; font-weight: {{o.fw}};">{{o.name}}</button>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </section>
+        </article>
+      </div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 200px; background: linear-gradient(to top, var(--ground) 55%, transparent); pointer-events: none;"></div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; padding: 0 32px;">
+        <div style="width: 100%; max-width: 760px;"><dc-import name="PartStepDock" theme="{{theme}}" placeholder="Ask about this part" hint="1 of 2 concerns answered" primary="Next part" hint-size="100%,136px"></dc-import></div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const choice = (name, on) => ({ name, on: on ? 'true' : 'false', bg: on ? 'var(--saffron-soft)' : 'var(--fill-tertiary)', edge: on ? 'var(--saffron)' : 'transparent', fg: on ? 'var(--lit-ink)' : 'var(--ink)', fw: on ? '700' : '500' });
+const choices = (picked) => ['Agree', 'Change it', 'Talk it over'].map((n) => choice(n, n === picked));
+const concerns = [
+  { title: 'A device away for days asks for a lot at once', body: 'An iPad last seen at 4031 would get every event since. Past 2,000 events it gets a fresh copy of the chats instead.', choices: choices('Agree') },
+  { title: 'Two devices answering the same question', body: 'The Mac takes the first answer it gets and tells the other device the question was already answered.', choices: choices(null) },
+];
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false, concerns };
+}
+}
+</script>
+</body>
+</html>

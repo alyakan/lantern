@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step by step, Debug while Claude works</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.sp-col{width:100%;max-width:700px;display:flex;flex-direction:column;gap:18px}
+.sp-col > *{flex-shrink:0}
+.sp-title{margin:0;font-size:28px;line-height:34px;font-weight:700;letter-spacing:-0.01em;text-wrap:balance}
+.sp-p{margin:0;font-size:15px;line-height:24px}
+.sp-code{margin:0;border-radius:14px;background:var(--code-bg);overflow:hidden;font-family:var(--mono);font-size:12.5px;line-height:20px}
+.sp-code-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:0.5px solid var(--line);font-size:12px;color:var(--ink2)}
+.sp-line{display:block;padding:0 12px;white-space:pre}
+.sp-card{background:var(--surface);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.sp-cmd{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12.5px}
+.sp-cmd + .sp-cmd{border-top:0.5px solid var(--line)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Working" status-kind="working" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" phone-state="working" hint-size="232px,852px"></dc-import>
+    </div>
+    <dc-import name="PartStepRoute" theme="{{theme}}" route="debug" hint-size="248px,852px"></dc-import>
+
+    <!-- The page: one readable column on ink. The dock floats over its foot; the page scrolls under it. -->
+    <main aria-label="Evidence 2" style="position: relative; flex: 1; min-width: 0; height: 852px; overflow: hidden;">
+      <div style="height: 100%; display: flex; justify-content: center; padding: 36px 48px 220px; box-sizing: border-box;">
+        <article class="sp-col">
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <span class="eyebrow" style="color: var(--saffron-text);">Evidence 2 · Debug</span>
+            <h1 class="sp-title">iOS closes the socket after about 30 seconds asleep</h1>
+          </div>
+
+          <p class="sp-p">With the phone locked, the Mac's log shows the socket closing 31 seconds later every time, with the close code iOS uses for a suspended app. The phone never hears about it: when it wakes, it still thinks the old socket is open.</p>
+
+          <div class="sp-code" role="figure" aria-label="The Mac's log">
+            <div class="sp-code-head"><span style="flex: 1;">~/Library/Logs/Lantern/hub.log</span><span>3 locks, same result</span></div>
+            <span class="sp-line" style="color: var(--ink2);">14:02:11.204  phone 7F3A  locked</span>
+            <span class="sp-line" style="background: var(--saffron-soft); color: var(--lit-ink);">14:02:42.518  phone 7F3A  socket closed  code=1001 going away</span>
+            <span class="sp-line" style="color: var(--ink2);">14:05:09.880  phone 7F3A  unlocked, no hello</span>
+            <span class="sp-line" style="color: var(--ink2);">14:05:39.012  phone 7F3A  still nothing after 30 s</span>
+          </div>
+
+          <section aria-label="What it could be" style="display: flex; flex-direction: column; gap: 8px;">
+            <span class="eyebrow">What it could be</span>
+            <div class="group" style="border-radius: 14px;">
+              <div class="set-row"><span class="grow">iOS closes the socket while the phone sleeps</span><span class="chip" style="font-family: var(--sans); font-weight: 600; background: var(--green-soft); color: var(--green);">Confirmed</span></div>
+              <div class="set-row"><span class="grow" style="color: var(--ink2);">The Mac drops phones that go quiet for a minute</span><span class="chip" style="font-family: var(--sans); background: var(--fill-tertiary); color: var(--ink2);">Ruled out</span></div>
+              <div class="set-row"><span class="grow">The phone never sees the close</span><span class="chip" style="font-family: var(--sans); background: transparent; color: var(--cyan); padding: 0;"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--track)" stroke-width="2"></circle><path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" fill="none" stroke="var(--cyan)" stroke-width="2" stroke-linecap="round"></path></svg>Checking</span></div>
+            </div>
+          </section>
+        </article>
+      </div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 200px; background: linear-gradient(to top, var(--ground) 55%, transparent); pointer-events: none;"></div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; padding: 0 32px;">
+        <div style="width: 100%; max-width: 760px;"><dc-import name="PartStepDock" theme="{{theme}}" placeholder="Add to what Claude is checking" work="Reading the Mac's log" time="0:42" hint-size="100%,136px"></dc-import></div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false };
+}
+}
+</script>
+</body>
+</html>

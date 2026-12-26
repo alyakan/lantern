@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plan</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:var(--saffron-text)}a:hover{color:var(--saffron)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Building page 3" status-kind="working" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" hint-size="232px,852px"></dc-import>
+    </div>
+    <main style="flex: 999 1 440px; min-width: 0; display: flex; flex-direction: column; padding: 0 24px;">
+      <div style="flex: 1;"><dc-import name="PartChatMini" theme="{{theme}}" hint-size="100%,420px"></dc-import></div>
+      <dc-import name="PartComposer" theme="{{theme}}" working="{{yes}}" hint-size="100%,136px"></dc-import>
+    </main>
+
+    <aside aria-label="Side pane" style="flex: 1 1 660px; max-width: 680px; min-width: 0; border-left: 0.5px solid var(--line); display: flex; flex-direction: column;">
+      <dc-import name="PartPaneTabs" theme="{{theme}}" active="Plan" hint-size="100%,52px"></dc-import>
+
+      <div style="padding: 6px 20px 16px; display: flex; align-items: flex-end; gap: 14px;">
+        <div style="display: flex; flex-direction: column; gap: 4px;">
+          <div class="eyebrow">Step by step · Build</div>
+          <div style="display: flex; align-items: baseline; gap: 8px;">
+            <span class="num" style="font-size: 34px; line-height: 36px;">2</span><span style="font-size: 15px; font-weight: 600; color: var(--ink2);">of 5 pages built</span>
+          </div>
+        </div>
+        <div style="flex: 1;"></div>
+        <div style="display: flex; padding: 2px; border-radius: 9999px; background: var(--fill-tertiary);">
+          <button style="height: 28px; padding: 0 12px; border: 1.5px solid transparent; border-radius: 9999px; background: transparent; color: var(--ink2); font-size: 12px;">Map</button>
+          <button style="height: 28px; padding: 0 12px; border: 1.5px solid var(--saffron); border-radius: 9999px; background: var(--saffron-soft); color: var(--lit-ink); font-size: 12px; font-weight: 700;">Plan</button>
+        </div>
+      </div>
+      <div aria-hidden="true" style="display: flex; gap: 4px; padding: 0 20px 18px;">
+        <span style="flex: 1; height: 6px; border-radius: 9999px; background: var(--done);"></span>
+        <span style="flex: 1; height: 6px; border-radius: 9999px; background: var(--done);"></span>
+        <span style="flex: 1; height: 6px; border-radius: 9999px; background: var(--cyan);"></span>
+        <span style="flex: 1; height: 6px; border-radius: 9999px; background: var(--track);"></span>
+        <span style="flex: 1; height: 6px; border-radius: 9999px; background: var(--track);"></span>
+      </div>
+
+      <ol style="list-style: none; margin: 0 12px; padding: 0; background: var(--surface); border-radius: 18px; overflow: hidden;">
+        <sc-for list="{{pages}}" as="p" hint-placeholder-count="5">
+          <li style="display: flex; gap: 14px; padding: 14px 16px; border-top: {{p.rule}}; background: {{p.bg}};">
+            <span style="flex-shrink: 0; width: 26px; height: 26px; border-radius: 9999px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; background: {{p.markBg}}; border: {{p.markEdge}}; color: {{p.markFg}};">
+              <span class="num" style="font-size: 12px;">{{p.mark}}</span>
+            </span>
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px;">
+              <span style="display: flex; align-items: center; gap: 8px;"><span style="font-size: 14px; font-weight: 600;">{{p.title}}</span><span style="font-size: 11.5px; font-weight: 600; color: {{p.stateColor}};">{{p.state}}</span></span>
+              <span style="font-size: 13px; line-height: 18px; color: var(--ink2);">{{p.gist}}</span>
+              <sc-if value="{{p.hasFiles}}" hint-placeholder-val="{{ true }}">
+                <span style="display: flex; gap: 6px; flex-wrap: wrap; padding-top: 2px;">
+                  <sc-for list="{{p.files}}" as="f" hint-placeholder-count="2"><span class="chip">{{f.name}} <span style="color: var(--green);">{{f.add}}</span><span style="color: var(--coral);">{{f.del}}</span></span></sc-for>
+                </span>
+              </sc-if>
+            </span>
+            <sc-if value="{{p.built}}" hint-placeholder-val="{{ false }}"><button style="align-self: flex-start; border: none; background: transparent; color: var(--ink2); font-size: 12px; padding: 4px 0;">Revert</button></sc-if>
+          </li>
+        </sc-for>
+      </ol>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const src = [
+{ title: 'Wake check', gist: 'Listen for the app coming back and test the socket.', kind: 'built', files: [{ name: 'wake.ts', add: '+48', del: '' }, { name: 'App.tsx', add: '+4', del: '' }] },
+{ title: 'Fresh link', gist: 'reconnect() closes a dead socket instead of handing it back.', kind: 'built', files: [{ name: 'link.ts', add: '+62', del: '−18' }] },
+{ title: 'Honest list', gist: 'Chats say “may be out of date” until the first update.', kind: 'now', files: [{ name: 'HomeScreen.tsx', add: '+12', del: '−9' }] },
+{ title: 'Tests', gist: 'Long sleep, short sleep, and a Mac that went away.', kind: 'next', files: [] },
+{ title: 'Mac side', gist: 'The gateway drops sockets that stopped answering.', kind: 'next', files: [] },
+];
+const pages = src.map((p, i) => {
+const built = p.kind === 'built';
+const now = p.kind === 'now';
+return {
+title: p.title, gist: p.gist, files: p.files, hasFiles: p.files.length > 0, built: built,
+mark: built ? '✓' : String(i + 1),
+markBg: built ? 'var(--green)' : 'transparent',
+markEdge: built ? 'none' : now ? '2px solid var(--cyan)' : '1.5px solid var(--ink3)',
+markFg: built ? 'var(--ground)' : now ? 'var(--cyan)' : 'var(--ink2)',
+state: built ? 'Built' : now ? 'Building' : 'Planned',
+stateColor: built ? 'var(--green)' : now ? 'var(--cyan)' : 'var(--ink2)',
+rule: i === 0 ? 'none' : '0.5px solid var(--line)',
+bg: now ? 'var(--raised)' : 'transparent',
+};
+});
+return { theme: theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', yes: true, pages: pages };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A short chat</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; box-sizing: border-box; padding-top: 28px; display: flex; flex-direction: column; gap: 18px; color: var(--ink);">
+  <div style="align-self: flex-end; max-width: 400px; background: var(--raised); border-radius: 20px 20px 6px 20px; padding: 10px 16px; font-size: 15px; line-height: 22px;">When the phone wakes up, it should reconnect on its own. Can you fix that?</div>
+  <button class="pill" style="align-self: flex-start; height: 32px; color: var(--ink2);">
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    Read 14 files · edited 7
+    <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+  </button>
+  <p style="margin: 0; font-size: 19px; line-height: 27px; font-weight: 600;">The phone now reconnects on its own after it wakes.</p>
+  <p style="margin: 0; font-size: 15px; line-height: 24px; color: var(--ink2);">It checks the link when the app comes back and replaces a dead socket. Chats say “may be out of date” until the first update lands.</p>
+  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <span class="pill" style="height: 32px;">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="{{resultColor}}"></circle><path d="{{resultMark}}" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+      <span style="color: {{resultColor}}; font-weight: 600;">{{resultText}}</span>
+      <span style="color: var(--ink3);">·</span>
+      <span class="num">7</span><span style="color: var(--ink2);">files</span>
+      <span class="num" style="color: var(--green);">+184</span><span class="num" style="color: var(--coral);">−52</span>
+    </span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"failing":{"editor":"boolean","default":false},"$preview":{"width":720,"height":520}}'>
+class Component extends DCLogic {
+renderVals() {
+const failing = this.props.failing ?? false;
+return {
+tc: (this.props.theme ?? 'dark') === 'light' ? 'sai-light' : 'sai-dark',
+resultColor: failing ? 'var(--coral)' : 'var(--green)',
+resultText: failing ? '2 failed' : '312 passed',
+resultMark: failing ? 'M5.5 5.5l5 5M10.5 5.5l-5 5' : 'm4.5 8.2 2.3 2.3 4.7-4.9',
+};
+}
+}
+</script>
+</body>
+</html>

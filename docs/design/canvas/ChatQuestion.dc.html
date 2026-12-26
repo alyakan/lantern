@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Claude asks</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:var(--saffron-text)}a:hover{color:var(--saffron)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Needs you" status-kind="needs" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" hint-size="232px,852px"></dc-import>
+    </div>
+
+    <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0 32px;">
+      <div style="flex: 1; width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 18px; padding-top: 28px;">
+        <div style="align-self: flex-end; max-width: 460px; background: var(--raised); border-radius: 20px 20px 6px 20px; padding: 10px 16px; font-size: 15px; line-height: 22px;">When the phone wakes up, it should reconnect on its own. Can you fix that?</div>
+        <button class="pill" style="align-self: flex-start; height: 32px; color: var(--ink2);">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          Read 6 files · searched 3 times
+          <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+        </button>
+        <p style="margin: 0; font-size: 15px; line-height: 24px;">I found why it drops. Two choices change what I build, so I'll ask first.</p>
+      </div>
+
+      <div style="width: 100%; max-width: 760px; padding: 8px 0 20px; box-sizing: border-box;">
+        <section aria-label="Claude's question" style="background: var(--surface); border-radius: 24px; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px;">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span class="eyebrow" style="color: var(--saffron-text);">Claude asks</span>
+            <span aria-hidden="true" style="display: flex; gap: 4px;"><span style="width: 22px; height: 4px; border-radius: 9999px; background: var(--saffron);"></span><span style="width: 22px; height: 4px; border-radius: 9999px; background: var(--track);"></span></span>
+            <span style="font-size: 12px; color: var(--ink2);"><span class="num">1</span> of <span class="num">2</span></span>
+          </div>
+          <h2 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700;">Where should the reconnect check live?</h2>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;">
+            <button style="text-align: left; border: none; border-radius: 16px; padding: 12px 14px; display: flex; gap: 10px; background: var(--saffron-soft); color: var(--lit-ink); box-shadow: inset 0 0 0 1.5px var(--saffron);">
+              <span class="kbd" style="background: var(--saffron); color: var(--on-saffron);">1</span>
+              <span style="display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 14px; font-weight: 600;">In the link <span style="font-size: 11px; font-weight: 600; color: var(--saffron-text);">· Recommended</span></span><span style="font-size: 12.5px; line-height: 17px; color: var(--ink2);">One place, every screen gets it.</span></span>
+            </button>
+            <button style="text-align: left; border: none; border-radius: 16px; padding: 12px 14px; display: flex; gap: 10px; background: var(--raised); color: var(--ink);">
+              <span class="kbd" style="background: var(--fill-tertiary);">2</span>
+              <span style="display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 14px; font-weight: 600;">In the app shell</span><span style="font-size: 12.5px; line-height: 17px; color: var(--ink2);">Runs on wake only, easier to test.</span></span>
+            </button>
+            <button style="text-align: left; border: none; border-radius: 16px; padding: 12px 14px; display: flex; gap: 10px; background: var(--raised); color: var(--ink);">
+              <span class="kbd" style="background: var(--fill-tertiary);">3</span>
+              <span style="display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 14px; font-weight: 600;">Both</span><span style="font-size: 12.5px; line-height: 17px; color: var(--ink2);">Belt and braces, more code.</span></span>
+            </button>
+            <button style="text-align: left; border: none; border-radius: 16px; padding: 12px 14px; display: flex; gap: 10px; background: var(--raised); color: var(--ink);">
+              <span class="kbd" style="background: var(--fill-tertiary);">4</span>
+              <span style="display: flex; flex-direction: column; gap: 2px;"><span style="font-size: 14px; font-weight: 600;">No check</span><span style="font-size: 12.5px; line-height: 17px; color: var(--ink2);">Reconnect on the next send.</span></span>
+            </button>
+          </div>
+          <label style="display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 9999px; background: var(--raised);">
+            <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Your own answer</span>
+            <input placeholder="Or say it in your own words" style="flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: var(--ink); font-size: 13px;">
+          </label>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button class="btn-quiet" style="background: transparent; color: var(--ink2);">Skip all</button>
+            <div style="flex: 1;"></div>
+            <button class="btn-quiet">Skip</button>
+            <button class="btn-saffron">Next <span class="kbd">⏎</span></button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme: theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false };
+}
+}
+</script>
+</body>
+</html>

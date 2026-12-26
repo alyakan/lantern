@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pane tabs</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; box-sizing: border-box; padding: 10px 12px; display: flex; align-items: center; gap: 8px; color: var(--ink);">
+  <div role="tablist" aria-label="Side pane" style="flex: 1; min-width: 0; display: flex; gap: 2px; padding: 2px; border-radius: 9999px; background: var(--fill-tertiary);">
+    <sc-for list="{{tabs}}" as="tab" hint-placeholder-count="4">
+      <button role="tab" aria-selected="{{tab.on}}" style="flex: 1; min-width: 0; height: 28px; border: none; border-radius: 9999px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12.5px; padding: 0 10px; white-space: nowrap; background: {{tab.bg}}; color: {{tab.fg}}; font-weight: {{tab.fw}}; border: 1.5px solid {{tab.edge}};">
+        {{tab.label}}
+        <sc-if value="{{tab.hasCount}}" hint-placeholder-val="{{ false }}"><span class="num" style="font-size: 11px; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 9999px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; background: {{tab.cbg}}; color: {{tab.cfg}};">{{tab.count}}</span></sc-if>
+      </button>
+    </sc-for>
+  </div>
+  <button aria-label="All tabs" style="width: 30px; height: 30px; border-radius: 9999px; border: none; background: var(--fill-tertiary); color: var(--ink); display: flex; align-items: center; justify-content: center; padding: 0; flex-shrink: 0;">
+    <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true"><circle cx="2" cy="2" r="1.6" fill="currentColor"></circle><circle cx="7" cy="2" r="1.6" fill="currentColor"></circle><circle cx="12" cy="2" r="1.6" fill="currentColor"></circle></svg>
+  </button>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"active":{"editor":"enum","options":["Changes","Files","Plan","Tests","Artifacts"],"default":"Changes"},"extra":{"editor":null},"$preview":{"width":560,"height":52}}'>
+class Component extends DCLogic {
+renderVals() {
+const active = this.props.active ?? 'Changes';
+const list = [
+{ label: 'Changes', count: '7', tone: 'plain' },
+{ label: 'Files', count: '', tone: 'plain' },
+{ label: 'Plan', count: '3/5', tone: 'plain' },
+{ label: 'Tests', count: '2', tone: 'bad' },
+];
+if (this.props.extra) list.push({ label: this.props.extra, count: '', tone: 'plain' });
+const tabs = list.map((t) => {
+const on = t.label === active;
+const bad = t.tone === 'bad';
+return {
+label: t.label,
+count: t.count,
+hasCount: t.count !== '',
+on: on ? 'true' : 'false',
+bg: on ? 'var(--saffron-soft)' : 'transparent',
+fg: on ? 'var(--lit-ink)' : 'var(--ink2)',
+fw: on ? '700' : '500',
+edge: on ? 'var(--saffron)' : 'transparent',
+cbg: bad ? 'var(--coral-soft)' : 'var(--raised)',
+cfg: bad ? 'var(--coral)' : 'var(--ink2)',
+};
+});
+return { tc: (this.props.theme ?? 'dark') === 'light' ? 'sai-light' : 'sai-dark', tabs: tabs };
+}
+}
+</script>
+</body>
+</html>
