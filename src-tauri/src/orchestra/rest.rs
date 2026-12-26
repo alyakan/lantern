@@ -7,8 +7,10 @@
 
 use super::*;
 use crate::storage::scan::Env;
+use crate::storage::simulators::{self, Simctl};
 use crate::storage::thread_removal::{self, Offer};
 use crate::storage::threads::{self, Aside, Cleared, Place, Rest};
+use std::collections::HashSet;
 use std::time::Instant;
 use tokio::task::JoinHandle;
 
@@ -93,6 +95,9 @@ pub struct Rests {
     /// The folders chats are running in now.
     running: Box<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
     pub(super) lsof: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    /// The worktrees, there or removed, whose threads' temporary simulators go next (see storage/simulators.rs).
+    temp: Mutex<HashSet<PathBuf>>,
+    pub(super) simctl: Simctl,
     changed: Box<dyn Fn() + Send + Sync>,
     /// One round at a time.
     round: tokio::sync::Mutex<()>,
@@ -108,7 +113,8 @@ impl Rests {
         let mut kept: HashMap<PathBuf, Kept> = path.as_deref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         // A worktree that is gone has no thread left to tell.
         kept.retain(|root, _| root.is_dir());
-        Self { home, path, kept: Mutex::new(kept), left: Default::default(), later: Default::default(), looked: Default::default(), worked: Default::default(), stuck: Default::default(), running: Box::new(running), lsof: Box::new(|| crate::storage::scan::lsof_within(LSOF)), changed: Box::new(changed), round: Default::default(), bell: Default::default() }
+        let simctl = simulators::simctl(&home);
+        Self { home, path, kept: Mutex::new(kept), left: Default::default(), later: Default::default(), looked: Default::default(), worked: Default::default(), stuck: Default::default(), running: Box::new(running), lsof: Box::new(|| crate::storage::scan::lsof_within(LSOF)), temp: Default::default(), simctl, changed: Box::new(changed), round: Default::default(), bell: Default::default() }
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Kept>> {
@@ -163,6 +169,7 @@ impl Rests {
         *self.worked.lock().unwrap().entry(folder.clone()).or_default() += 1;
         self.left.lock().unwrap().retain(|p| !folder.starts_with(real(&p.root)));
         self.later.lock().unwrap().retain(|root, _| !folder.starts_with(root));
+        self.temp.lock().unwrap().retain(|root| !folder.starts_with(root));
         self.looked.lock().unwrap().retain(|root, _| !folder.starts_with(root));
         let Some((root, _)) = self.of(&folder) else { return };
         self.keep(&root, |k| {
@@ -268,16 +275,54 @@ impl Rests {
         let now = Instant::now();
         let mut due: Vec<Due> = o.due();
         due.extend(self.left.lock().unwrap().iter().map(|p| Due { slot: None, place: p.clone() }));
+        self.temp.lock().unwrap().extend(due.iter().map(|d| real(&d.place.root)));
         due.retain(|d| self.later.lock().unwrap().get(&real(&d.place.root)).is_none_or(|(_, at)| *at <= now));
         let path_env = o.host.path_env().await;
         let (me, o) = (self.clone(), o.clone());
         let moved = tokio::task::spawn_blocking(move || {
             let moved = due.into_iter().filter_map(|d| me.clear_one(&o, d, &made_in, path_env.clone())).collect();
             me.look(&o, &made_in, path_env);
+            me.clear_simulators(&o, &made_in);
             moved
         })
         .await;
         self.discard(moved.unwrap_or_default())
+    }
+
+    /// A thread that ran in `folder` was closed: the temporary simulators it left go, unless a chat still works there.
+    pub fn closed(&self, o: &Orchestra, folder: &Path) {
+        self.temp.lock().unwrap().insert(simulators::root(&o.host.worktree_root(), folder));
+        self.ring();
+    }
+
+    /// Deletes the temporary simulators of the threads that are done, each while its thread is held asleep and nothing runs in
+    /// its worktree. The rest, and what simctl couldn't do, is tried again with the next round.
+    fn clear_simulators(&self, o: &Orchestra, made_in: &Path) {
+        let due: Vec<PathBuf> = self.temp.lock().unwrap().iter().cloned().collect();
+        if due.is_empty() {
+            return;
+        }
+        let Ok(marked) = simulators::marked(&self.simctl) else { return };
+        for root in due {
+            let mark = simulators::mark(made_in, &root);
+            let mut gone = !marked.iter().any(|d| d.mark == mark);
+            if !gone {
+                let mut unused = || !self.runs_in(&root) && (self.lsof)().and_then(|open| threads::in_use(&[&root], &open)) == Some(false);
+                o.while_asleep(&root, &mut unused, &mut || gone = simulators::delete(&self.simctl, |d| d.mark == mark).is_ok());
+            }
+            if gone {
+                self.temp.lock().unwrap().remove(&root);
+            }
+        }
+    }
+
+    /// Deletes the temporary simulators whose thread's worktree is gone, unless they are running. For launch, after `sweep`,
+    /// which puts back a worktree that was half removed.
+    pub fn sweep_simulators(self: &Arc<Self>, o: &Orchestra) -> JoinHandle<()> {
+        let (me, made_in) = (self.clone(), o.host.worktree_root());
+        tokio::task::spawn_blocking(move || {
+            let _ = simulators::delete(&me.simctl, |d| d.off && simulators::ownerless(&made_in, &d.mark));
+        })
     }
 
     /// Clears the worktree of `due`, unless it was looked at since its thread last worked: what was moved out of it, and from
@@ -365,6 +410,19 @@ impl Orchestra {
         Ok(())
     }
 
+    /// What a thread in `folder` names the simulators it creates by. None for a chat that isn't one, or can't run commands.
+    pub fn simulator_mark(&self, role: &crate::args::Role, folder: &Path) -> Option<String> {
+        matches!(role, crate::args::Role::Worker { read_only: false, .. }).then(|| simulators::mark(&self.host.worktree_root(), folder))
+    }
+
+    /// Where chat `slot`, about to be closed, may have left temporary simulators: a thread's worktree, also of one that didn't
+    /// run since Lantern was opened, or the folder of a chat that was a thread before its coordinator was closed (`ran`: the role
+    /// and folder it ran in).
+    pub fn simulators_left(&self, slot: &str, ran: Option<(crate::args::Role, PathBuf)>) -> Option<PathBuf> {
+        let worktree = self.inner.lock().unwrap().workers.get(slot).and_then(|w| Some(w.worktree.as_ref()?.root.clone()));
+        worktree.or_else(|| ran.filter(|(role, folder)| self.simulator_mark(role, folder).is_some()).map(|(_, folder)| folder))
+    }
+
     /// The build output in the worktree `root` is gone: what tidying up would free (see story.rs) is counted again.
     fn recount(&self, root: &Path) {
         for w in self.inner.lock().unwrap().workers.values_mut().filter(|w| w.worktree.as_ref().is_some_and(|wt| real(&wt.root) == root)) {
@@ -418,9 +476,10 @@ impl Orchestra {
         })
         .await
         .map_err(|e| e.to_string())?;
-        if done.is_err() {
-            rests.ring();
+        if let Ok((root, _)) = &done {
+            rests.temp.lock().unwrap().insert(root.clone());
         }
+        rests.ring();
         done.map(|gone| rests.discard(vec![gone]))
     }
 

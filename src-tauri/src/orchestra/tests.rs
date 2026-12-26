@@ -3570,7 +3570,7 @@ async fn live_coordinator_on_another_provider_starts_a_thread_through_lanterns_t
         advisor: None,
         subagent_model: None,
         plugins_off: true,
-        helper: crate::args::HelperConfig { exe: exe.display().to_string(), socket: sock.display().to_string(), role: crate::args::Role::Main, endpoints: vec![], providers: vec![provider], project_notes: None, publish_artifacts: false, coordinator: true, review_threads: false, answer_approvals: false, lean: false },
+        helper: crate::args::HelperConfig { exe: exe.display().to_string(), socket: sock.display().to_string(), role: crate::args::Role::Main, endpoints: vec![], providers: vec![provider], project_notes: None, publish_artifacts: false, coordinator: true, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None },
         path_env: std::env::var("PATH").ok(),
         endpoint,
         config_dir: None,

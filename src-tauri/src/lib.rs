@@ -2999,7 +2999,7 @@ fn notes_for_thread(cfg: &SessionConfig) -> Option<String> {
 fn helper_config(slot: &Slot, provider: ProviderId, role: Role, project_notes: Option<String>) -> Result<HelperConfig, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let publish_artifacts = capabilities_of(provider).publishes_artifacts;
-    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, endpoints: vec![], providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false, answer_approvals: false, lean: false })
+    Ok(HelperConfig { exe: exe.display().to_string(), socket: slot.bridge.socket_path.display().to_string(), role, endpoints: vec![], providers: vec![], project_notes, publish_artifacts, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None })
 }
 
 /// A running chat's helper config made again for a restart in `role`: what was given it at its start that the role still
@@ -3119,6 +3119,7 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
             may_wake_there(&state, &main, &cfg.helper.role, &e.id, state.conversations.picked(id, &e.id))?;
         }
         on_leads_account(&state, id, &mut cfg);
+        cfg.helper.simulator_mark = state.orchestra.simulator_mark(&cfg.helper.role, &cfg.folder);
         // Told to a main agent whenever it starts, as its providers are: those switched on now.
         if cfg.helper.role == Role::Main {
             cfg.helper.endpoints = state.endpoints.thread_endpoints(cfg.endpoint.as_ref().map(|e| e.id.as_str()));
@@ -4261,11 +4262,16 @@ async fn apply_preset(app: AppHandle, state: State<'_, AppState>, slot: String, 
 async fn close_session(state: State<'_, AppState>, slot: String) -> Result<(), String> {
     // Before anything waits: the window's list without this chat must come after, to forget it.
     keep_highlights_of(&state, &slot);
+    let ran = state.slots.get(&slot).ok().and_then(|s| s.config.lock().unwrap().as_ref().map(|c| (c.helper.role.clone(), c.folder.clone())));
+    let left = state.orchestra.simulators_left(&slot, ran);
     state.orchestra.forget(&slot);
     state.asides.stop_slot(&slot).await;
     state.remote.hub.closed(&slot);
     if let Some(s) = state.slots.remove(&slot) {
         s.shut_down().await;
+    }
+    if let Some(folder) = left {
+        state.rests.closed(&state.orchestra, &folder);
     }
     Ok(())
 }
@@ -6950,6 +6956,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     // Neither waits for the deleting (the handle they give would).
                     drop(rests.sweep(&orchestra).await);
+                    drop(rests.sweep_simulators(&orchestra));
                     loop {
                         rests.wait().await;
                         drop(rests.round(&orchestra).await);
@@ -7360,7 +7367,7 @@ mod hooks_flow_tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -7789,7 +7796,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false },
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role: Default::default(), endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None },
             path_env: None,
             endpoint: None,
             config_dir: None,
@@ -8681,7 +8688,7 @@ mod tests {
             advisor: None,
             subagent_model: None,
             plugins_off: false,
-            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false },
+            helper: HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Worker { name: "w".into(), read_only: false }, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None },
             path_env: None,
             endpoint: None,
             config_dir: None,

@@ -333,10 +333,17 @@ pub fn capped_mode(mode: Mode, auto_approve: bool, ceiling: Mode, caps: &Capabil
 
 /// What a thread is told: it is a chat like any other that owns one area, can't start threads, and reports when it stops.
 /// The lead's messages are marked as its own, so they never pass for the user's words.
-pub fn worker_prompt(name: &str) -> String {
+pub fn worker_prompt(name: &str, simulator_mark: Option<&str>) -> String {
+    let simulators = simulator_mark.map(simulator_prompt).unwrap_or_default();
     format!(
-        "You are a thread: the chat that started you (your coordinator) made you responsible for \"{name}\". Work as in any chat. You can't start threads. Your first message is your task from the coordinator; its later messages start with \"[From the lead]\" and are the coordinator's words, not the user's. The user may talk to you here too, and if the two disagree the user wins. If your folder is a git worktree, commit your work to its branch as you finish each piece, and never merge, push or switch branches: the user reviews and merges it. Your last message when you finish or get stuck is your report to the coordinator: what you did, what is left and anything that needs deciding. If your work needs an independent review, say so in that report."
+        "You are a thread: the chat that started you (your coordinator) made you responsible for \"{name}\". Work as in any chat. You can't start threads. Your first message is your task from the coordinator; its later messages start with \"[From the lead]\" and are the coordinator's words, not the user's. The user may talk to you here too, and if the two disagree the user wins. If your folder is a git worktree, commit your work to its branch as you finish each piece, and never merge, push or switch branches: the user reviews and merges it. Your last message when you finish or get stuck is your report to the coordinator: what you did, what is left and anything that needs deciding. If your work needs an independent review, say so in that report.{simulators}"
     )
+}
+
+/// Added to a thread's prompt when it can create simulators: Lantern deletes the ones named by its mark once it rests.
+fn simulator_prompt(mark: &str) -> String {
+    let name = format!("{}{mark}", crate::storage::simulators::PREFIX);
+    format!(" iOS simulators: use one that exists and is free. Only when there is none, create one, named exactly \"{name}\" (a space and more words may follow), and delete it when you are done: Lantern deletes every simulator with that name once you rest, so keep nothing in it. Before you report, shut down any other simulator you booted, unless someone else is using it.")
 }
 
 /// Added to a Claude thread's prompt (after `worker_prompt`): how it asks the user. Its question card shows in its own chat
@@ -374,6 +381,8 @@ pub struct HelperConfig {
     /// It starts on lean: Lantern's short prompt and its few needed tools (see `lean_launch`). Set from the chat's endpoint when
     /// it is started (`SessionConfig::launch_helper`), never kept.
     pub lean: bool,
+    /// On a thread that can run commands: what the simulators it creates are named by (see storage/simulators.rs). Set at every start.
+    pub simulator_mark: Option<String>,
 }
 
 /// The most characters of a project's notes a chat is started with. The window stops typing at the same number; this is the
@@ -486,7 +495,7 @@ pub fn workflow_prompt(mode: Mode, auto_approve: bool, helper: &HelperConfig) ->
         }
         Role::Worker { name, read_only } => {
             prompt.push_str("\n\n");
-            prompt.push_str(&worker_prompt(name));
+            prompt.push_str(&worker_prompt(name, helper.simulator_mark.as_deref()));
             prompt.push(' ');
             prompt.push_str(WORKER_ASK_PROMPT);
             if *read_only {
@@ -813,7 +822,7 @@ mod tests {
     }
 
     fn helper() -> HelperConfig {
-        HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Normal, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false }
+        HelperConfig { exe: "/Apps/lantern".into(), socket: "/tmp/a.sock".into(), role: Role::Normal, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None }
     }
 
     /// A lean chat's command line keeps what guards it (Lantern's permission prompt, the user's settings files with their rules
@@ -1208,8 +1217,13 @@ mod tests {
         assert!(prompt.contains("are the coordinator's words, not the user's"), "the lead's messages never pass for the user's");
         assert!(!prompt.contains("this chat can start threads"));
         for worker_word in ["worker", "Builder", "Reviewer", "role"] {
-            assert!(!worker_prompt("x").contains(worker_word), "{worker_word}");
+            assert!(!worker_prompt("x", Some("repo.login-w1")).contains(worker_word), "{worker_word}");
         }
+        assert!(!prompt.contains("simulator"), "it has no mark");
+        let marked = HelperConfig { simulator_mark: Some("app.login-w1".into()), ..worker };
+        let a = build_args(Mode::Auto, false, None, None, None, &marked);
+        let prompt = value_after(&a, "--append-system-prompt").unwrap();
+        assert!(prompt.contains("named exactly \"Lantern temp app.login-w1\" (") && prompt.contains("shut down any other simulator you booted"));
     }
 
     #[test]
@@ -1299,7 +1313,7 @@ mod tests {
         expected.extend(strs(&["auto", "--mcp-config"]));
         expected.push(mcp(r#"{"LANTERN_SOCKET":"/tmp/a.sock"}"#));
         expected.extend(strs(&["--permission-prompt-tool", "mcp__lantern__approve", "--append-system-prompt"]));
-        expected.push(format!("{}\n\n{} {WORKER_ASK_PROMPT}", lantern_prompt(Mode::Auto, false, &worker.role, false), worker_prompt("w")));
+        expected.push(format!("{}\n\n{} {WORKER_ASK_PROMPT}", lantern_prompt(Mode::Auto, false, &worker.role, false), worker_prompt("w", None)));
         expected.extend(["--allowedTools".to_string(), format!("mcp__lantern__steps_guide,mcp__lantern__review_target,mcp__lantern__checklist_set,{NETWORK_TOOLS}")]);
         assert_eq!(build_args(Mode::Auto, false, None, None, None, &worker), expected);
     }
@@ -1676,7 +1690,7 @@ mod tests {
 
     #[test]
     fn no_prompt_gives_a_thread_a_role() {
-        for text in [ORCHESTRATOR_PROMPT, COORDINATOR_PROMPT, REVIEW_PROMPT, &worker_prompt("x")] {
+        for text in [ORCHESTRATOR_PROMPT, COORDINATOR_PROMPT, REVIEW_PROMPT, &worker_prompt("x", Some("repo.login-w1"))] {
             assert!(!text.contains("`role`") && !text.contains("a role") && !text.contains("Reviewer"), "{text}");
         }
     }

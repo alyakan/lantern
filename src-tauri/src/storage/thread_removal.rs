@@ -14,7 +14,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// Where a worktree is between the steps: `<this>/<whose, see threads::this_lantern>/<repository>/<worktree>`, beside the worktrees.
-const REMOVING: &str = ".removing";
+pub(super) const REMOVING: &str = ".removing";
 /// More than this that isn't in git can't be read through before saying yes, so it isn't offered.
 const NAMES: usize = 12;
 

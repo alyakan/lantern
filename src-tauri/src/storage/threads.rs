@@ -296,7 +296,7 @@ pub(super) fn survey(out: &Output, seen: &mut HashSet<(u64, u64)>) -> Option<Vec
 
 /// Whether a program has something open in one of these folders, or runs in one, as `open` (see `scan::lsof`) says. None when
 /// that can't be told.
-pub(super) fn in_use(folders: &[&Path], open: &str) -> Option<bool> {
+pub(crate) fn in_use(folders: &[&Path], open: &str) -> Option<bool> {
     // An lsof that names nothing at all didn't look: this app itself has files open. And it writes a control character or a
     // backslash in its own way, so a folder with one in its name wouldn't be found.
     let odd = |f: &Path| f.to_str().is_none_or(|f| f.contains(|c: char| c.is_control() || c == '\\'));

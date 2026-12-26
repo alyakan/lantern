@@ -3,6 +3,7 @@
 
 use super::super::rest::Rests;
 use super::*;
+use crate::storage::simulators::tests::{Fake, LOGIN, OTHER, THIRD};
 use crate::storage::threads::tests::{cargo_target, write};
 use std::sync::atomic::AtomicUsize;
 
@@ -14,16 +15,23 @@ struct World {
     /// The folders chats run in, as the app says.
     running: Arc<Mutex<Vec<PathBuf>>>,
     home: PathBuf,
+    /// Lantern's, one of another thread, and one of the user's.
+    sims: Fake,
     _dirs: (tempfile::TempDir, tempfile::TempDir, tempfile::TempDir),
 }
 
 fn rests_at(home: &Path, running: &Arc<Mutex<Vec<PathBuf>>>, changes: &Arc<AtomicUsize>) -> Arc<Rests> {
+    rests_with(home, running, changes, &Fake::default())
+}
+
+fn rests_with(home: &Path, running: &Arc<Mutex<Vec<PathBuf>>>, changes: &Arc<AtomicUsize>, sims: &Fake) -> Arc<Rests> {
     let (running, changes) = (running.clone(), changes.clone());
     let mut rests = Rests::load(home.to_path_buf(), Some(home.join("rests.json")), move || running.lock().unwrap().clone(), move || {
         changes.fetch_add(1, Ordering::SeqCst);
     });
     // The real one is asked in storage/threads.rs: on a Mac under load it can take longer than a round waits for it.
     rests.lsof = Box::new(|| Some("p1\nn/dev/null\n".into()));
+    rests.simctl = sims.simctl();
     Arc::new(rests)
 }
 
@@ -54,8 +62,12 @@ async fn world() -> (World, PathBuf) {
     let folder = worktree_folder(&host);
     let target = cargo_target(&folder);
     let (running, changes): (Arc<Mutex<Vec<PathBuf>>>, Arc<AtomicUsize>) = Default::default();
-    let rests = rests_at(&home, &running, &changes);
-    (World { host, o, rests, changes, running, home, _dirs: (repo, dir, _w) }, target)
+    let sims = Fake::default();
+    sims.has(LOGIN, "Lantern temp repo.login-form-w1 iPad", "Booted");
+    sims.has(OTHER, "Lantern temp repo.login-form-w12", "Shutdown");
+    sims.has(THIRD, "iPhone 17 Pro", "Booted");
+    let rests = rests_with(&home, &running, &changes, &sims);
+    (World { host, o, rests, changes, running, home, sims, _dirs: (repo, dir, _w) }, target)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -494,4 +506,134 @@ async fn a_threads_row_says_where_its_worktree_is_when_it_couldnt_be_put_back() 
     std::fs::remove_dir_all(&folder).unwrap();
     w.rests.sweep(&w.o).await.await.unwrap();
     assert!(aside().is_none() && folder.join("Cargo.toml").exists());
+}
+
+/// The name of the simulator `world` made for `w1` is put right: its worktree's folder is in a temporary repository's.
+fn name_sims(w: &World, folder: &Path) {
+    let mark = w.o.simulator_mark(&crate::args::Role::Worker { name: "Login form".into(), read_only: false }, folder).unwrap();
+    assert!(mark.ends_with(".login-form-w1"), "{mark}");
+    let mut devices = w.sims.devices.lock().unwrap();
+    devices.iter_mut().for_each(|d| d.1 = d.1.replace("repo.login-form-w1", &mark));
+}
+
+/// A thread and its worktree, whose simulators are named by its mark.
+async fn simulated() -> (World, PathBuf) {
+    let (w, target) = world().await;
+    let folder = target.parent().unwrap().to_path_buf();
+    name_sims(&w, &folder);
+    (w, folder)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_that_came_to_rest_gives_back_its_simulators_and_no_others() {
+    let (w, _) = simulated().await;
+    w.round().await;
+    assert_eq!(*w.sims.lists.lock().unwrap(), 0, "nobody rests, so nothing is asked");
+    w.o.rest_agent("w1").await.unwrap();
+    w.round().await;
+    assert_eq!(*w.sims.asked.lock().unwrap(), [format!("shutdown {LOGIN}"), format!("delete {LOGIN}")]);
+    assert_eq!(w.sims.left(), [OTHER, THIRD]);
+    // Nor is anything asked again once they are gone.
+    let lists = *w.sims.lists.lock().unwrap();
+    w.hours_later();
+    w.round().await;
+    assert_eq!(*w.sims.lists.lock().unwrap(), lists);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_keeps_its_simulators_while_it_is_awake_or_something_runs_in_its_worktree() {
+    let (mut w, folder) = simulated().await;
+    let open = Arc::new(Mutex::new(None::<String>));
+    let says = open.clone();
+    Arc::get_mut(&mut w.rests).unwrap().lsof = Box::new(move || says.lock().unwrap().clone());
+    w.o.rest_agent("w1").await.unwrap();
+    // It can't be told what runs there, then a job does, then a chat.
+    w.round().await;
+    *open.lock().unwrap() = Some(format!("p7\nfcwd\nn{}\n", folder.display()));
+    w.hours_later();
+    w.round().await;
+    *open.lock().unwrap() = Some("p1\nn/dev/null\n".into());
+    w.running.lock().unwrap().push(folder.clone());
+    w.hours_later();
+    w.round().await;
+    w.running.lock().unwrap().clear();
+    // It was woken, and works: not due until it rests again, though it only looks idle.
+    set_status(&w.o, "w1", Status::Idle);
+    w.round().await;
+    w.rests.works(&folder, true);
+    w.round().await;
+    assert!(w.sims.asked.lock().unwrap().is_empty());
+    w.o.rest_agent("w1").await.unwrap();
+    w.round().await;
+    assert_eq!(w.sims.left(), [OTHER, THIRD]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_simctl_that_fails_or_hangs_is_asked_again_with_the_next_round() {
+    let (w, _) = simulated().await;
+    w.o.rest_agent("w1").await.unwrap();
+    for fails in ["list", "shutdown", "delete"] {
+        *w.sims.fails.lock().unwrap() = Some(fails);
+        w.round().await;
+        assert_eq!(w.sims.left(), [LOGIN, OTHER, THIRD], "{fails}");
+    }
+    *w.sims.fails.lock().unwrap() = None;
+    w.round().await;
+    assert_eq!(w.sims.left(), [OTHER, THIRD]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_thread_gives_back_its_simulators_unless_a_chat_is_still_in_its_worktree() {
+    let (w, folder) = simulated().await;
+    let role = |read_only| crate::args::Role::Worker { name: "Login form".into(), read_only };
+    // Whether it ran since Lantern was opened or not; and once it is a chat of its own.
+    let left = w.o.simulators_left("w1", None).unwrap();
+    w.o.forget("w1");
+    assert_eq!(w.o.simulators_left("w1", Some((role(false), folder.clone()))), Some(folder.clone()));
+    for ran in [None, Some((role(true), folder.clone())), Some((crate::args::Role::Normal, folder.clone()))] {
+        assert_eq!(w.o.simulators_left("w1", ran), None);
+    }
+    w.rests.closed(&w.o, &left);
+    w.running.lock().unwrap().push(folder.clone());
+    // It rings, so the next round doesn't wait for its time.
+    tokio::time::timeout(Duration::from_secs(5), w.rests.wait()).await.unwrap();
+    w.round().await;
+    assert_eq!(w.sims.left(), [LOGIN, OTHER, THIRD]);
+    w.running.lock().unwrap().clear();
+    w.round().await;
+    assert_eq!(w.sims.left(), [OTHER, THIRD]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_worktrees_simulators_go_with_it() {
+    let (w, folder) = simulated().await;
+    merged(&w, &folder);
+    // Put to sleep, not at rest: only the removal makes them due.
+    w.o.sleep_agent("w1").await.unwrap();
+    w.round().await;
+    assert_eq!(w.sims.left(), [LOGIN, OTHER, THIRD]);
+    w.o.remove_merged(&w.rests, "w1", vec!["target/".into()], Folders::new()).await.unwrap().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), w.rests.wait()).await.unwrap();
+    w.round().await;
+    assert_eq!(w.sims.left(), [OTHER, THIRD]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn at_launch_a_simulator_goes_when_its_worktree_is_gone_and_it_is_off() {
+    let (w, _) = simulated().await;
+    let fourth = "0A0A0A0A-0000-4000-8000-000000000004";
+    w.sims.has(fourth, "Lantern temp app.old-w3", "Booted");
+    w.rests.sweep_simulators(&w.o).await.unwrap();
+    // The thread's own is still wanted, and another one is running.
+    assert_eq!(w.sims.left(), [LOGIN, THIRD, fourth]);
+    assert_eq!(*w.sims.asked.lock().unwrap(), [format!("delete {OTHER}")]);
+}
+
+#[test]
+fn only_a_thread_that_can_run_commands_has_a_mark() {
+    use crate::args::Role;
+    let (_host, o, repo, _w) = setup();
+    let mark = |role| o.simulator_mark(&role, repo.path());
+    assert!(mark(Role::Worker { name: "x".into(), read_only: false }).is_some());
+    assert!([Role::Worker { name: "x".into(), read_only: true }, Role::Main, Role::Normal].into_iter().all(|r| mark(r).is_none()));
 }

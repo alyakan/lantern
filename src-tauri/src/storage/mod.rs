@@ -10,6 +10,7 @@ mod clean;
 pub mod memory;
 pub mod phone;
 pub(crate) mod scan;
+pub mod simulators;
 pub mod thread_removal;
 pub mod threads;
 

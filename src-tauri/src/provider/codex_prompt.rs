@@ -43,7 +43,7 @@ This chat's Permissions are {permissions} and its Workflow is {workflow}. {permi
     }
     if let Role::Worker { name, read_only } = &helper.role {
         text.push_str("\n\n");
-        text.push_str(&worker_prompt(name));
+        text.push_str(&worker_prompt(name, helper.simulator_mark.as_deref()));
         if *read_only {
             text.push(' ');
             text.push_str(READ_ONLY_PROMPT);
@@ -59,7 +59,7 @@ mod tests {
     use super::*;
 
     fn as_role(role: Role) -> HelperConfig {
-        HelperConfig { exe: String::new(), socket: String::new(), role, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false }
+        HelperConfig { exe: String::new(), socket: String::new(), role, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None }
     }
 
     #[test]

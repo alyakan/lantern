@@ -190,7 +190,7 @@ pub fn instructions(agent: AcpAgent, helper: &HelperConfig) -> String {
         }
         Role::Worker { name, .. } => {
             text.push_str("\n\n");
-            text.push_str(&crate::args::worker_prompt(name));
+            text.push_str(&crate::args::worker_prompt(name, helper.simulator_mark.as_deref()));
         }
     }
     text
@@ -201,7 +201,7 @@ mod tests {
     use super::*;
 
     fn helper(role: Role) -> HelperConfig {
-        HelperConfig { exe: "/Applications/Lantern.app/lantern".into(), socket: "/tmp/l.sock".into(), role, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false }
+        HelperConfig { exe: "/Applications/Lantern.app/lantern".into(), socket: "/tmp/l.sock".into(), role, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None }
     }
 
     fn agy_call(name: &str) -> Value {
