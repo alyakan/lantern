@@ -440,7 +440,8 @@ public final class Connection {
             if self.late === session {
                 self.late = nil
                 self.onState(.connecting)
-                self.wakeUp?()
+                // Or starts it, had the Keychain refused the one beside this link.
+                self.ensureDialling(my)
                 return
             }
             // A Mac that lets the phone in and shuts it out again at once mustn't be dialled in a tight loop, each round asking

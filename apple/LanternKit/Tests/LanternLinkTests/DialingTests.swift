@@ -257,6 +257,21 @@ struct LateLinkTests {
         r.conn.stop()
     }
 
+    @Test func aLateLinkThatClosesAfterTheKeychainRefusedTheOneBesideItIsDialledAgain() async {
+        let r = rig()
+        await connect(r)
+        r.conn.probeWait = .milliseconds(20)
+        r.conn.resumeWait = .milliseconds(20)
+        r.mac.deafen()
+        r.store.locked = true
+        r.conn.resume()
+        await sleep(200)
+        r.store.locked = false
+        r.mac.drop(0)
+        #expect(await until { r.sessions.count == 2 })
+        r.conn.stop()
+    }
+
     @Test func checksDontStackOneReplacementOnAnother() async {
         let r = rig()
         r.conn.wait = { try? await Task.sleep(for: $0) }
