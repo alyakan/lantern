@@ -422,7 +422,7 @@ function GeneralPage({ keepAwake, onKeepAwake, heavyTurns = true, onHeavyTurns, 
             lead
             label="Heavy jobs take turns"
             control={<input type="checkbox" checked={heavyTurns} onChange={(e) => onHeavyTurns(e.target.checked)} />}
-            hint="Builds, tests and simulator boots that chats start (Xcode, Gradle, Cargo) run one at a time on a Mac with 16 GB or less, more with more memory, so the Mac stays usable. A chat waiting its turn says so."
+            hint="Builds, tests and simulator boots that chats start (Xcode, Gradle, Cargo) take turns: one at a time on a Mac with 16 GB or less, more with more memory. A job that has waited a while runs anyway. This covers Claude chats, and Codex and Gemini chats only in part. A chat started while this is off isn't covered until it restarts."
           />
         )}
         <SettingsRow

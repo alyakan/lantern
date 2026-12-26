@@ -38,11 +38,23 @@ fn of(name: &str, args: &[&str]) -> Option<Kind> {
         "xcodebuild" => xcodebuild(args),
         "gradle" | "gradlew" => {
             let asks = ["--version", "-v", "--help", "-h", "-?", "--stop", "--status"];
-            (!args.iter().any(|a| asks.contains(a))).then_some(Kind::Gradle)
+            (!args.iter().any(|a| asks.contains(a)) && !never_ends(args)).then_some(Kind::Gradle)
         }
         "xcrun" => xcrun(args),
         _ => None,
     }
+}
+
+/// A Gradle call that goes on until it is stopped, a server or one that watches for changes: not a job to hold a turn for.
+/// A task that only sounds like one is let through too.
+fn never_ends(args: &[&str]) -> bool {
+    args.iter().any(|a| {
+        if a.starts_with('-') {
+            return ["-t", "--continuous", "--foreground"].contains(a);
+        }
+        let task = a.rsplit(':').next().unwrap_or(a);
+        task == "run" || task == "quarkusDev" || task.ends_with("Run") || task.strip_prefix("run").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+    })
 }
 
 fn cargo(args: &[&str]) -> Option<Kind> {
@@ -105,9 +117,9 @@ fn xcrun(args: &[&str]) -> Option<Kind> {
 /// Any other path to a tool is never held, so a command using one is not worth making wait.
 const CAUGHT: [&str; 8] = ["cargo", "xcodebuild", "gradle", "xcrun", "./gradlew", "../gradlew", "android/gradlew", "./android/gradlew"];
 
-/// The first heavy job a stand-in will catch in the shell command `text`, if any. It reads the command as a shell would
+/// The first heavy job a stand-in will catch in the shell command `text`, if any; `has` says which of them the chat has. It reads the command as a shell would
 /// only as far as it must to tell a command from the words in one: quotes, comments and here-documents are not commands.
-pub fn heavy_in_command(text: &str) -> Option<Kind> {
+pub fn heavy_in_command(text: &str, has: impl Fn(&str) -> bool) -> Option<Kind> {
     commands(text).iter().find_map(|words| {
         let mut words: &[String] = words;
         loop {
@@ -128,7 +140,7 @@ pub fn heavy_in_command(text: &str) -> Option<Kind> {
             words = words.get(skip..)?;
         }
         let word = words[0].as_str();
-        CAUGHT.contains(&word).then(|| of(word.rsplit('/').next().unwrap_or(word), &words[1..].iter().map(String::as_str).collect::<Vec<_>>())).flatten()
+        (CAUGHT.contains(&word) && has(word)).then(|| of(word.rsplit('/').next().unwrap_or(word), &words[1..].iter().map(String::as_str).collect::<Vec<_>>())).flatten()
     })
 }
 
@@ -291,6 +303,16 @@ mod tests {
             "xcrun swiftc --version",
             "xcrun xcodebuild -version",
             "git build",
+            // These don't end by themselves: holding the turn for them would hold it for good.
+            "gradle run",
+            "./gradlew bootRun",
+            "./gradlew :app:run --args x",
+            "gradle bootTestRun",
+            "./gradlew runIde",
+            "./gradlew jsBrowserDevelopmentRun",
+            "gradle quarkusDev",
+            "gradle -t build",
+            "./gradlew --continuous test",
         ] {
             assert_eq!(kind(line), None, "{line}");
         }
@@ -312,7 +334,7 @@ mod tests {
             ("(cd x; gradle build)", Kind::Gradle),
             ("x=$(cargo build 2>&1)", Kind::Cargo),
         ] {
-            assert_eq!(heavy_in_command(text), Some(want), "{text:?}");
+            assert_eq!(heavy_in_command(text, |_| true), Some(want), "{text:?}");
         }
         for text in [
             "grep -rn \"cargo test\" .",
@@ -328,7 +350,7 @@ mod tests {
             "~/.cargo/bin/cargo test",
             "sh build.sh",
         ] {
-            assert_eq!(heavy_in_command(text), None, "{text:?}");
+            assert_eq!(heavy_in_command(text, |_| true), None, "{text:?}");
         }
     }
 }

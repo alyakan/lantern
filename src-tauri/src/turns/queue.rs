@@ -2,11 +2,15 @@
 //! running or not.
 //!
 //! Each job has a ticket, `t-<number>`, which it holds an `flock` on for as long as it lives: a ticket nobody holds is a
-//! dead job's and is removed. A ticket waits or runs; the lowest-numbered waiting one runs when fewer jobs run than there
-//! are slots. A turn the hook keeps for a command that hasn't started is a `r-<number>` file with the time it lapses.
-//! `lock` is held while any of them is read or changed.
+//! dead job's and is removed. A ticket waits or runs; the lowest-numbered waiting one runs when fewer chats have a turn
+//! than there are slots. The jobs of one chat share its turn. A turn the hook keeps for a command that hasn't started is
+//! a `r-<number>` file with the time it lapses. `lock` is held while any of them is read or changed.
+//!
+//! A running job holds nobody up when its wait ran out, or once its chat's turn is older than `MAX_HOLD`. It stays
+//! listed all the same, so that what it starts is known to be part of it.
 
 use super::Kind;
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::os::fd::AsRawFd;
@@ -14,30 +18,41 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// How long a kept turn waits for its command: a permission card or a command's first steps may come between.
-const RESERVE: Duration = Duration::from_secs(60);
-/// A job running longer than this no longer counts, so one that hangs can't stop the line for good.
-const MAX_HOLD: Duration = Duration::from_secs(60 * 60);
+/// How long a job that has started waits for its turn, on its own time, before it runs without one.
+const WAIT: Duration = Duration::from_secs(45);
+/// How long the hook waits, before a command's time starts: not for ever, as a command may go on to ask the user.
+pub const HOOK_WAIT: Duration = Duration::from_secs(5 * 60);
+/// How long a kept turn waits for its command, which may never come (it was denied, or failed before the tool).
+const RESERVE: Duration = Duration::from_secs(15);
+/// A chat's turn holds the others this long at most, so a job that hangs can't stop the line.
+const MAX_HOLD: Duration = Duration::from_secs(15 * 60);
 /// A waiting job that hasn't looked for this long is passed over, so a suspended one can't stop the line.
 const STALE: Duration = Duration::from_secs(60);
 /// How often a waiting job looks.
 pub const POLL: Duration = Duration::from_millis(200);
 /// How long to try for the queue's lock, which is only ever held for a moment.
-const LOCK_WAIT: Duration = Duration::from_secs(30);
+const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Ticket {
     pub pid: u32,
     pub kind: Kind,
     pub running: bool,
-    /// When it started running, in milliseconds since 1970.
+    /// When its chat's turn began, in milliseconds since 1970.
     #[serde(default)]
     pub since_ms: u64,
+    /// The chat it is a job of; empty when that isn't known, and it is then a chat of its own.
+    #[serde(default)]
+    chat: String,
+    /// Its wait ran out: it runs without a turn.
+    #[serde(default)]
+    late: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Reservation {
-    session: String,
+    chat: String,
+    since_ms: u64,
     until_ms: u64,
 }
 
@@ -52,8 +67,41 @@ pub struct Held {
 /// What one look at the queue found.
 struct State {
     waiting: Vec<(u64, Ticket, bool)>,
+    /// Every job that runs, whether or not it holds anyone up.
     running: Vec<(u64, Ticket)>,
     reservations: Vec<(PathBuf, Reservation)>,
+    now: u64,
+    max_hold: u64,
+}
+
+impl State {
+    /// The running jobs whose turn counts.
+    fn holding(&self) -> impl Iterator<Item = &Ticket> {
+        self.running.iter().map(|(_, t)| t).filter(|t| !t.late && self.now.saturating_sub(t.since_ms) < self.max_hold)
+    }
+
+    fn kept(&self, chat: &str) -> Option<&(PathBuf, Reservation)> {
+        self.reservations.iter().find(|(_, r)| !chat.is_empty() && r.chat == chat)
+    }
+
+    /// When `chat`'s turn began, if it has one by a job that runs.
+    fn turn_of(&self, chat: &str) -> Option<u64> {
+        self.holding().filter(|t| !chat.is_empty() && t.chat == chat).map(|t| t.since_ms).min()
+    }
+
+    /// How many turns are taken: one for each chat that has one, however many jobs it runs.
+    fn taken(&self) -> usize {
+        let mut chats = HashSet::new();
+        let mut unknown = 0;
+        for chat in self.holding().map(|t| &t.chat).chain(self.reservations.iter().map(|(_, r)| &r.chat)) {
+            if chat.is_empty() {
+                unknown += 1;
+            } else {
+                chats.insert(chat);
+            }
+        }
+        unknown + chats.len()
+    }
 }
 
 fn now_ms() -> u64 {
@@ -63,6 +111,20 @@ fn now_ms() -> u64 {
 /// A number a file of the queue's holds, when the file is there: how the tests shorten the times.
 fn setting(dir: &Path, name: &str) -> Option<u64> {
     std::fs::read_to_string(dir.join(name)).ok()?.trim().parse().ok()
+}
+
+fn time(dir: &Path, name: &str, otherwise: Duration) -> Duration {
+    setting(dir, name).map_or(otherwise, Duration::from_millis)
+}
+
+/// How long a job waits before it runs anyway.
+pub fn wait(dir: &Path) -> Duration {
+    time(dir, "wait_ms", WAIT)
+}
+
+/// How long the hook waits before it lets the command start.
+pub fn hook_wait(dir: &Path) -> Duration {
+    time(dir, "hook_wait_ms", HOOK_WAIT)
 }
 
 /// One heavy job at a time on a Mac with 16 GB or less, two up to 32 GB, and one more for each 16 GB above that.
@@ -102,10 +164,10 @@ fn lock(dir: &Path) -> std::io::Result<File> {
     Ok(file)
 }
 
-/// The tickets and kept turns that still count, removing what the dead left. Only under the lock.
+/// The tickets and kept turns there are, removing what the dead left. Only under the lock.
 fn read(dir: &Path) -> std::io::Result<State> {
-    let mut state = State { waiting: Vec::new(), running: Vec::new(), reservations: Vec::new() };
-    let now = now_ms();
+    let max_hold = time(dir, "max_hold_ms", MAX_HOLD).as_millis() as u64;
+    let mut state = State { waiting: Vec::new(), running: Vec::new(), reservations: Vec::new(), now: now_ms(), max_hold };
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
@@ -125,7 +187,7 @@ fn read(dir: &Path) -> std::io::Result<State> {
                 state.waiting.push((number, ticket, looked.is_some_and(|since| since > STALE)));
             }
         } else if name.starts_with("r-") {
-            match std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Reservation>(&t).ok()).filter(|r| r.until_ms > now) {
+            match std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Reservation>(&t).ok()).filter(|r| r.until_ms > state.now) {
                 Some(reservation) => state.reservations.push((path, reservation)),
                 None => {
                     let _ = std::fs::remove_file(&path);
@@ -133,8 +195,6 @@ fn read(dir: &Path) -> std::io::Result<State> {
             }
         }
     }
-    let max_hold = setting(dir, "max_hold_ms").unwrap_or(MAX_HOLD.as_millis() as u64);
-    state.running.retain(|(_, t)| now.saturating_sub(t.since_ms) < max_hold);
     Ok(state)
 }
 
@@ -160,8 +220,6 @@ pub fn off(dir: &Path) -> bool {
 pub struct Place {
     dir: PathBuf,
     held: Held,
-    /// The Claude session it belongs to, whose kept turn it may take.
-    session: String,
 }
 
 /// What a look for a turn found.
@@ -172,8 +230,8 @@ pub enum Turn {
 }
 
 impl Place {
-    /// Joins the end of the line, or takes the turn kept for `session`.
-    pub fn take(dir: &Path, kind: Kind, session: &str) -> std::io::Result<Turn> {
+    /// Joins the end of the line, or has `chat`'s turn at once if it has one.
+    pub fn take(dir: &Path, kind: Kind, chat: &str) -> std::io::Result<Turn> {
         let held = {
             let _lock = lock(dir)?;
             let number = next_number(dir)?;
@@ -182,59 +240,70 @@ impl Place {
             if !flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
                 return Err(std::io::Error::other("a new ticket was already held"));
             }
-            let ticket = Ticket { pid: std::process::id(), kind, running: false, since_ms: 0 };
+            let ticket = Ticket { pid: std::process::id(), kind, running: false, since_ms: 0, chat: chat.to_string(), late: false };
             write(&mut file, &ticket)?;
             Held { file, path, number, ticket }
         };
-        Place { dir: dir.to_path_buf(), held, session: session.to_string() }.look()
+        Place { dir: dir.to_path_buf(), held }.look()
     }
 
     /// Takes the turn if it has come.
     pub fn look(mut self) -> std::io::Result<Turn> {
         let _lock = lock(&self.dir)?;
         let state = read(&self.dir)?;
-        let kept = state.reservations.iter().find(|(_, r)| !self.session.is_empty() && r.session == self.session);
-        let mine = match kept {
-            Some((path, _)) => {
+        let chat = self.held.ticket.chat.as_str();
+        // When the turn it gets began: its chat's, which it doesn't start again, or now.
+        let since = match state.kept(chat) {
+            Some((path, kept)) => {
                 std::fs::remove_file(path)?;
-                true
+                Some(kept.since_ms)
             }
-            None => {
+            None => state.turn_of(chat).or_else(|| {
                 let slots = setting(&self.dir, "slots").map(|n| n as usize).unwrap_or_else(|| slots_for(memory()));
                 let first = state.waiting.iter().filter(|w| !w.2).map(|w| w.0).min();
-                state.running.len() + state.reservations.len() < slots && first.is_none_or(|first| first >= self.held.number)
-            }
+                (state.taken() < slots && first.is_none_or(|first| first >= self.held.number)).then_some(state.now)
+            }),
         };
-        if mine {
+        if let Some(since) = since {
             self.held.ticket.running = true;
-            self.held.ticket.since_ms = now_ms();
+            self.held.ticket.since_ms = since;
         }
         // Written even when nothing changed: the file's time says this job is still looking.
         write(&mut self.held.file, &self.held.ticket)?;
-        Ok(if mine { Turn::Mine(self.held) } else { Turn::Waiting(self) })
+        Ok(if since.is_some() { Turn::Mine(self.held) } else { Turn::Waiting(self) })
+    }
+
+    /// The wait has run out: the job runs without a turn, and holds nobody up.
+    pub fn run_late(mut self) -> std::io::Result<Held> {
+        let _lock = lock(&self.dir)?;
+        self.held.ticket.running = true;
+        self.held.ticket.late = true;
+        self.held.ticket.since_ms = now_ms();
+        write(&mut self.held.file, &self.held.ticket)?;
+        Ok(self.held)
     }
 }
 
-/// Turns the hook's turn into one kept for `session`'s next command.
-pub fn keep(dir: &Path, held: Held, session: &str) -> std::io::Result<()> {
+/// Turns the hook's turn into one kept for `chat`'s next command.
+pub fn keep(dir: &Path, held: Held, chat: &str) -> std::io::Result<()> {
     let _lock = lock(dir)?;
-    if !session.is_empty() {
-        let ms = setting(dir, "reserve_ms").unwrap_or(RESERVE.as_millis() as u64);
-        let text = serde_json::to_vec(&Reservation { session: session.to_string(), until_ms: now_ms() + ms })?;
+    if !chat.is_empty() {
+        let until_ms = now_ms() + time(dir, "reserve_ms", RESERVE).as_millis() as u64;
+        let text = serde_json::to_vec(&Reservation { chat: chat.to_string(), since_ms: held.ticket.since_ms, until_ms })?;
         OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(dir.join(format!("r-{}", held.number)))?.write_all(&text)?;
     }
     std::fs::remove_file(&held.path)
 }
 
-/// Whether this is a part of a job that has a turn: it carries the job's `mark`, or the job is one of the processes above
-/// it (`above`: a build system can drop the mark).
+/// Whether this is a part of a job that runs: it carries the job's `mark`, or the job is one of the processes above it
+/// (`above`: a build system can drop the mark).
 pub fn part_of_a_job(dir: &Path, mark: Option<u64>, above: impl Fn(u32) -> bool) -> bool {
     lock(dir).and_then(|_lock| read(dir)).is_ok_and(|state| state.running.iter().any(|(number, t)| Some(*number) == mark || above(t.pid)))
 }
 
-/// Whether the turn is already kept for `session`.
-pub fn kept_for(dir: &Path, session: &str) -> bool {
-    !session.is_empty() && lock(dir).and_then(|_lock| read(dir)).is_ok_and(|state| state.reservations.iter().any(|(_, r)| r.session == session))
+/// Whether `chat` has a turn now, by a job that runs or one kept for it.
+pub fn has_turn(dir: &Path, chat: &str) -> bool {
+    lock(dir).and_then(|_lock| read(dir)).is_ok_and(|state| state.kept(chat).is_some() || state.turn_of(chat).is_some())
 }
 
 /// The jobs waiting now.
@@ -245,6 +314,45 @@ pub fn waiting(dir: &Path) -> Vec<Ticket> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One slot, and a chat whose turn began `minutes` ago.
+    fn held_for(dir: &Path, chat: &str, minutes: u64) -> Held {
+        std::fs::write(dir.join("slots"), "1").unwrap();
+        let Ok(Turn::Mine(mut held)) = Place::take(dir, Kind::Cargo, chat) else { panic!("the first job has the turn") };
+        held.ticket.since_ms = now_ms() - minutes * 60_000;
+        write(&mut held.file, &held.ticket).unwrap();
+        held
+    }
+
+    #[test]
+    fn a_turn_counts_for_fifteen_minutes() {
+        for (minutes, waits) in [(14, true), (16, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let _a = held_for(dir.path(), "a", minutes);
+            let next = Place::take(dir.path(), Kind::Cargo, "b").unwrap();
+            assert_eq!(matches!(next, Turn::Waiting(_)), waits, "after {minutes} minutes");
+        }
+    }
+
+    /// Or jobs that overlap would keep a chat's turn for ever.
+    #[test]
+    fn a_chats_next_job_joins_its_turn_and_does_not_start_it_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = held_for(dir.path(), "a", 14);
+        let Ok(Turn::Mine(second)) = Place::take(dir.path(), Kind::Cargo, "a") else { panic!("a chat never waits for itself") };
+        assert_eq!(second.ticket.since_ms, a.ticket.since_ms);
+    }
+
+    #[test]
+    fn a_turn_nothing_takes_is_kept_for_fifteen_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = held_for(dir.path(), "a", 0);
+        let path = dir.path().join(format!("r-{}", held.number));
+        keep(dir.path(), held, "a").unwrap();
+        let kept: Reservation = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let ms = kept.until_ms - now_ms();
+        assert!((10_000..=15_000).contains(&ms), "{ms}");
+    }
 
     #[test]
     fn slots_follow_the_macs_memory() {

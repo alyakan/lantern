@@ -1,10 +1,17 @@
 //! Heavy jobs take turns: builds, tests and simulator boots started by Lantern's chats run one at a time (more on a Mac
 //! with more memory), first come first served, so the Mac stays usable.
 //!
-//! How: a folder of stand-ins for `cargo`, `xcodebuild`, `gradle` and `xcrun` is first on a chat's PATH. A stand-in waits for
-//! its turn, then becomes the real tool (the same process, the same arguments), so stdin, stdout, signals and the exit code are
-//! the tool's own. In a Claude chat a PreToolUse hook also waits before a command that names one, so the wait isn't counted
+//! How: stand-ins for those of `cargo`, `xcodebuild`, `gradle` and `xcrun` a chat has are first on its PATH. A stand-in waits
+//! for its turn, then becomes the real tool (the same process, the same arguments), so stdin, stdout, signals and the exit code
+//! are the tool's own. In a Claude chat a PreToolUse hook also waits before a command that names one, so the wait isn't counted
 //! against the command's time limit.
+//!
+//! The queue may make a job later, never make it fail, and never hold the other chats for long; in doubt, the job runs. A
+//! stand-in waits 45 seconds at most and then runs the tool all the same, at a lower priority; only the hook waits longer. A
+//! chat's jobs share its turn, which stops counting after 15 minutes. Anything wrong with the queue's files runs the job.
+//!
+//! Known limit: a stand-in is a shell script, and macOS takes `DYLD_*` variables away from those (`/bin/sh` is protected),
+//! so one set for a tool a stand-in catches doesn't reach it, and the script can't see that it was set.
 
 pub mod classify;
 mod queue;
@@ -16,16 +23,23 @@ use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 pub use classify::Kind;
 
 /// Set on a job that has a turn: what it starts is part of it, and waits for nothing.
 const HELD_ENV: &str = "LANTERN_TURN_HELD";
-/// Claude Code's own, in every command it runs: whose turn the hook kept.
+/// Claude Code's own, in every command it runs: says which chat a job is of where Lantern's mark is gone.
 const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
-/// The hook's own time limit, as Claude Code is told it; it gives up a little before, and the command starts.
-pub const HOOK_SECONDS: u64 = 3600;
+/// The hook's time limit, as Claude Code is told it: a little over how long it waits (`queue::HOOK_WAIT`).
+pub const HOOK_SECONDS: u64 = queue::HOOK_WAIT.as_secs() + 60;
+/// Set on every process of a chat: which chat its jobs are, and so share one turn.
+const CHAT_ENV: &str = "LANTERN_TURN_CHAT";
+/// The folders of the chat's stand-ins, for the env file and the hook.
+const PATH_ENV: &str = "LANTERN_TURN_PATH";
+/// How much lower the priority of a job whose wait ran out is.
+const LATE_NICE: libc::c_int = 10;
 
 /// The argument that makes Lantern's program run as the stand-ins' other half (see `main`). It must be the first one.
 pub const ARG: &str = "--heavy-turn";
@@ -48,6 +62,7 @@ pub struct Waiting {
 }
 
 impl Turns {
+    /// Holds a folder for each tool's stand-in, so a chat has on its PATH only those for tools it has.
     pub fn bin(&self) -> PathBuf {
         self.base.join("bin")
     }
@@ -65,26 +80,48 @@ impl Turns {
         self.base.join("hook.sh")
     }
 
-    /// Puts the stand-ins first on the PATH `cmd` (a chat's agent) starts with; `path` is what it would have had. Its
-    /// commands, scripts, hooks and MCP servers inherit it.
+    fn enabled(&self) -> bool {
+        !queue::off(&self.queue())
+    }
+
+    /// Puts the stand-ins for the tools on `cmd`'s PATH first on it, and marks it as a chat of its own; `path` is what it
+    /// would have had. Its commands, scripts, hooks and MCP servers inherit both. Nothing when the setting is off.
     pub fn on_path(&self, cmd: &mut tokio::process::Command, path: Option<&str>) {
+        // Lantern may have been opened from a chat.
+        for name in [HELD_ENV, CHAT_ENV, PATH_ENV] {
+            cmd.env_remove(name);
+        }
+        if !self.enabled() {
+            return;
+        }
         let rest = path.map(OsString::from).or_else(|| std::env::var_os("PATH")).unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-        let mut all = self.bin().into_os_string();
+        let there = TOOLS.iter().filter(|tool| find(tool, Some(rest.clone())).is_some());
+        let Ok(mine) = std::env::join_paths(there.map(|tool| self.bin().join(tool))) else { return };
+        if mine.is_empty() {
+            return;
+        }
+        static CHATS: AtomicU64 = AtomicU64::new(0);
+        let chat = format!("{}-{}", std::process::id(), CHATS.fetch_add(1, Ordering::Relaxed));
+        let mut all = mine.clone();
         all.push(":");
         all.push(rest);
-        // Only a job that has a turn carries the mark: never a chat, though Lantern may have been opened from one.
-        cmd.env("PATH", all).env_remove(HELD_ENV);
+        cmd.env("PATH", all).env(PATH_ENV, mine).env(CHAT_ENV, chat);
     }
 
     /// What a Claude chat has besides: the file Claude Code sources before each command, which keeps the stand-ins first
     /// whatever the user's own settings say and is where `./gradlew` gets its stand-in.
     pub fn for_claude(&self, cmd: &mut tokio::process::Command) {
-        cmd.env("CLAUDE_ENV_FILE", self.env_file());
+        if self.enabled() {
+            cmd.env("CLAUDE_ENV_FILE", self.env_file());
+        }
     }
 
     /// Adds the hook that waits before a heavy command to a Claude chat's `--settings`, beside the hooks already there.
     pub fn add_hook(&self, args: &mut Vec<String>) {
         let Ok(script) = quoted(self.hook_script().as_os_str()) else { return };
+        if !self.enabled() {
+            return;
+        }
         let settings = args.iter().position(|a| a == "--settings").and_then(|i| args.get(i + 1)).and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()).unwrap_or_default();
         let mut hooks = settings["hooks"].as_object().cloned().unwrap_or_default();
         let entry = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": script, "timeout": HOOK_SECONDS}]});
@@ -101,25 +138,25 @@ impl Turns {
         private_dir(base)?;
         private_dir(&turns.bin())?;
         private_dir(&turns.queue())?;
-        write_script(&turns.bin().join(MARKER), "")?;
-        let (exe, bin, queue) = (quoted(exe.as_os_str())?, quoted(turns.bin().as_os_str())?, quoted(turns.queue().as_os_str())?);
+        let (exe, queue, gradlew) = (quoted(exe.as_os_str())?, quoted(turns.queue().as_os_str())?, quoted(base.join("gradlew").as_os_str())?);
         for tool in TOOLS {
+            let dir = turns.bin().join(tool);
+            private_dir(&dir)?;
+            write_script(&dir.join(MARKER), "")?;
             // `xcrun` is run by build systems all the time: what can't be heavy never starts Lantern's program.
             let light = if tool == "xcrun" { "case \" $* \" in *simctl*|*xcodebuild*) ;; *) run_real \"$@\" ;; esac\n" } else { "" };
             // `run_real` is `find` in shell words, for when Lantern's program isn't wanted or isn't there.
+            // An empty entry of PATH is the folder the job runs in.
             let script = format!(
                 r#"#!/bin/sh
 # Lantern: heavy jobs take turns. Written at each start of Lantern; changes are lost.
 run_real() {{
-  here=$(pwd -P)
   set -f
   old=$IFS
   IFS=:
   for d in $PATH; do
-    case $d in /*) ;; *) continue ;; esac
-    [ ! -e "$d/{MARKER}" ] && [ -f "$d/{tool}" ] && [ -x "$d/{tool}" ] || continue
-    there=$(cd "$d" 2>/dev/null && pwd -P) || continue
-    case $HOME/ in "${{here%/}}"/*) ;; *) case $there/ in "$here"/*) continue ;; esac ;; esac
+    [ -n "$d" ] || d=.
+    [ ! -e "$d/{MARKER}" ] && [ -f "$d/{tool}" ] && [ -x "$d/{tool}" ] && [ ! "$d/{tool}" -ef "$0" ] || continue
     IFS=$old
     exec "$d/{tool}" "$@"
   done
@@ -131,9 +168,9 @@ run_real() {{
 exec "$turn" {ARG} run {queue} {tool} "$@"
 "#
             );
-            write_script(&turns.bin().join(tool), &script)?;
+            write_script(&dir.join(tool), &script)?;
         }
-        write_script(&turns.bin().join(".gradlew"), &format!("#!/bin/sh\nturn={exe}\n[ -x \"$turn\" ] || exec \"$@\"\nexec \"$turn\" {ARG} run {queue} \"$@\"\n"))?;
+        write_script(&base.join("gradlew"), &format!("#!/bin/sh\nturn={exe}\n[ -x \"$turn\" ] || exec \"$@\"\nexec \"$turn\" {ARG} run {queue} \"$@\"\n"))?;
         // `./gradlew` is run by its path, which PATH never sees: a shell function of that exact name stands in for it.
         // A file of the user's own for this, from before Lantern, still runs.
         let theirs = std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty() && Path::new(f) != turns.env_file());
@@ -141,11 +178,11 @@ exec "$turn" {ARG} run {queue} {tool} "$@"
             Some(file) => format!(". {}\n", quoted(&file)?),
             None => String::new(),
         };
-        env.push_str(&format!("export PATH={bin}:\"$PATH\"\n"));
+        env.push_str(&format!("if [ -n \"${{{PATH_ENV}-}}\" ]; then export PATH=\"${PATH_ENV}:$PATH\"; fi\n"));
         // Not in `sh`'s strict mode: a name with a slash is an error there, one that ends the shell, and every command with it.
         env.push_str("case :${SHELLOPTS-}: in\n*:posix:*) ;;\n*)\n");
         for name in ["./gradlew", "../gradlew", "android/gradlew", "./android/gradlew"] {
-            env.push_str(&format!("  {name}() {{ {bin}/.gradlew {name} \"$@\"; }}\n"));
+            env.push_str(&format!("  {name}() {{ {gradlew} {name} \"$@\"; }}\n"));
         }
         env.push_str("  ;;\nesac\n");
         write_script(&turns.env_file(), &env)?;
@@ -244,7 +281,7 @@ fn say(line: std::fmt::Arguments) {
 fn run(queue: &Path, tool: &OsStr, args: Vec<OsString>) -> i32 {
     let name = tool.to_string_lossy().into_owned();
     // A path (`./gradlew`) is run as it was given; a name is looked up past the stand-ins.
-    let program = if name.contains('/') { Some(PathBuf::from(tool)) } else { find(&name, std::env::var_os("PATH"), std::env::current_dir().ok()) };
+    let program = if name.contains('/') { Some(PathBuf::from(tool)) } else { find(&name, std::env::var_os("PATH")) };
     let Some(program) = program else {
         say(format_args!("{name}: command not found"));
         return 127;
@@ -256,8 +293,13 @@ fn run(queue: &Path, tool: &OsStr, args: Vec<OsString>) -> i32 {
         let me = std::process::id();
         if !queue::off(queue) && !queue::part_of_a_job(queue, mark, |pid| crate::process::descends_from(me, pid)) {
             // Every way this can fail runs the job: a queue that doesn't work must not stop anyone's build.
-            if let Some(held) = wait_for_turn(queue, kind) {
+            if let Some((held, late)) = wait_for_turn(queue, kind) {
                 command.env(HELD_ENV, held.number.to_string());
+                if late {
+                    // What it starts inherits this. If it can't be lowered, the job runs as it is.
+                    // SAFETY: only this process's own priority is asked for.
+                    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, LATE_NICE) };
+                }
                 hold_until_this_process_ends(held);
             }
         }
@@ -267,20 +309,31 @@ fn run(queue: &Path, tool: &OsStr, args: Vec<OsString>) -> i32 {
     if error.kind() == std::io::ErrorKind::NotFound { 127 } else { 126 }
 }
 
-/// Waits in line, and gives the turn; None when there is none to hold (the setting went off, or the queue can't be used).
-fn wait_for_turn(queue: &Path, kind: Kind) -> Option<Held> {
-    let session = std::env::var(SESSION_ENV).unwrap_or_default();
-    let mut turn = Place::take(queue, kind, &session).ok()?;
+/// The chat this process is part of: Lantern's mark, or else what is `otherwise` known.
+fn chat(otherwise: &str) -> String {
+    std::env::var(CHAT_ENV).ok().filter(|c| !c.is_empty()).unwrap_or_else(|| otherwise.to_string())
+}
+
+/// Waits in line, and gives the job's ticket, and whether its wait ran out so that it runs without a turn. None when there
+/// is no ticket to hold (the setting went off, or the queue can't be used).
+fn wait_for_turn(queue: &Path, kind: Kind) -> Option<(Held, bool)> {
+    let chat = chat(&std::env::var(SESSION_ENV).unwrap_or_default());
+    let (started, longest) = (Instant::now(), queue::wait(queue));
+    let mut turn = Place::take(queue, kind, &chat).ok()?;
     let mut told = false;
     loop {
         match turn {
-            Turn::Mine(held) => return Some(held),
+            Turn::Mine(held) => return Some((held, false)),
             Turn::Waiting(place) => {
+                let left = longest.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    return place.run_late().ok().map(|held| (held, true));
+                }
                 if !told {
-                    say(format_args!("Lantern: waiting for its turn. Another build, test or simulator boot is running on this Mac and heavy jobs take turns, so this {} starts by itself when that one ends. Don't stop it, retry it or start a second copy.", kind.words()));
+                    say(format_args!("Lantern: waiting for its turn. Another build, test or simulator boot is running on this Mac and heavy jobs take turns, so this {} starts by itself when that one ends, or after {} seconds at the latest. Don't stop it, retry it or start a second copy.", kind.words(), longest.as_secs()));
                     told = true;
                 }
-                std::thread::sleep(queue::POLL);
+                std::thread::sleep(queue::POLL.min(left));
                 if queue::off(queue) {
                     return None;
                 }
@@ -363,14 +416,17 @@ fn hook(queue: &Path) {
         return;
     }
     let call: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
-    let session = call["session_id"].as_str().unwrap_or_default();
-    let Some(kind) = call["tool_input"]["command"].as_str().and_then(classify::heavy_in_command) else { return };
-    if session.is_empty() || queue::off(queue) || queue::kept_for(queue, session) {
+    let chat = chat(call["session_id"].as_str().unwrap_or_default());
+    // Only for what a stand-in of this chat's will catch: a name it has one for, or `./gradlew` as the env file has it.
+    let mine = std::env::var_os(PATH_ENV).unwrap_or_default();
+    let has = |tool: &str| tool.contains('/') || std::env::split_paths(&mine).any(|dir| dir.join(tool).is_file());
+    let Some(kind) = call["tool_input"]["command"].as_str().and_then(|c| classify::heavy_in_command(c, has)) else { return };
+    if chat.is_empty() || queue::off(queue) || queue::has_turn(queue, &chat) {
         return;
     }
     let parent = unsafe { libc::getppid() };
-    let started = Instant::now();
-    let Ok(mut turn) = Place::take(queue, kind, session) else { return };
+    let (started, longest) = (Instant::now(), queue::hook_wait(queue));
+    let Ok(mut turn) = Place::take(queue, kind, &chat) else { return };
     let mut waited = false;
     let held = loop {
         match turn {
@@ -378,8 +434,9 @@ fn hook(queue: &Path) {
             Turn::Waiting(place) => {
                 waited = true;
                 std::thread::sleep(queue::POLL);
-                // Claude gave up on the command (Stop, or the chat closed), or the hook's time is nearly up.
-                if unsafe { libc::getppid() } != parent || queue::off(queue) || started.elapsed() > Duration::from_secs(HOOK_SECONDS - 60) {
+                // Claude gave up on the command (Stop, or the chat closed), the wait has been long enough, or another of
+                // the chat's jobs has its turn now.
+                if unsafe { libc::getppid() } != parent || queue::off(queue) || started.elapsed() >= longest || queue::has_turn(queue, &chat) {
                     return;
                 }
                 let Ok(next) = place.look() else { return };
@@ -387,24 +444,23 @@ fn hook(queue: &Path) {
             }
         }
     };
-    if queue::keep(queue, held, session).is_ok() && waited {
+    if queue::keep(queue, held, &chat).is_ok() && waited {
         let note = format!("Lantern: this command waited {}s for its turn before it started, because heavy jobs on this Mac take turns and another was running. It has its turn now, and the wait did not count against its time limit.", started.elapsed().as_secs());
         let _ = writeln!(std::io::stdout(), "{}", serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}));
     }
 }
 
-/// The real `name`: the first one on PATH that isn't a stand-in and isn't inside the folder the job runs in. A relative
-/// entry of PATH names whatever folder that is, so none is looked in.
-fn find(name: &str, path: Option<OsString>, cwd: Option<PathBuf>) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    // A job run in the home folder, or above it, would rule out every tool installed there.
-    let project = cwd.filter(|c| !home.as_ref().is_some_and(|h| h.starts_with(c))).and_then(|c| std::fs::canonicalize(c).ok());
-    std::env::split_paths(&path?).filter(|dir| dir.is_absolute() && !dir.join(MARKER).exists()).find_map(|dir| {
+/// The `name` a shell would run were there no stand-ins: the first on PATH that is neither one of them nor a link to one.
+fn find(name: &str, path: Option<OsString>) -> Option<PathBuf> {
+    let stand_ins = |dir: &Path| dir.join(MARKER).exists();
+    std::env::split_paths(&path?).find_map(|dir| {
+        // An empty entry is the folder the job runs in, as in a shell.
+        let dir = if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir };
         let file = dir.join(name);
-        if !crate::cli_locator::is_executable(&file) {
+        if stand_ins(&dir) || !crate::cli_locator::is_executable(&file) {
             return None;
         }
-        let real = std::fs::canonicalize(&dir).ok()?;
-        (!project.as_ref().is_some_and(|p| real.starts_with(p))).then_some(file)
+        let linked = std::fs::canonicalize(&file).ok()?;
+        (!linked.parent().is_some_and(stand_ins)).then_some(file)
     })
 }

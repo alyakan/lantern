@@ -19,6 +19,7 @@ const STUB: &str = r#"#!/bin/sh
 name=$(basename "$0")
 echo "start ${TAG:-x} $name $$" >> "$LOG"
 if [ -n "$ARGS_OUT" ]; then : > "$ARGS_OUT"; for a in "$@"; do printf '%s\0' "$a" >> "$ARGS_OUT"; done; fi
+[ -n "$NICE_OUT" ] && ps -o ni= -p $$ | tr -d " " > "$NICE_OUT"
 [ -n "$ECHO_STDIN" ] && cat
 if [ -n "$INSIDE" ]; then inner=$INSIDE; unset INSIDE; sh -c "$inner" || echo "inside failed $?" >> "$LOG"; fi
 if [ -n "$LEAVE_BEHIND" ]; then sleep 60 >/dev/null 2>&1 < /dev/null & echo $! > "$LEAVE_BEHIND"; fi
@@ -39,6 +40,10 @@ impl Rig {
         // A space and a quote, as the real folder has a space ("Application Support").
         let turns = Turns::install(&dir.path().join("app's data"), Path::new(env!("CARGO_BIN_EXE_lantern"))).unwrap();
         std::fs::write(turns.queue().join("slots"), slots.to_string()).unwrap();
+        // Longer than any test: only the ones about a wait running out shorten it.
+        for name in ["wait_ms", "hook_wait_ms"] {
+            std::fs::write(turns.queue().join(name), "600000").unwrap();
+        }
         std::fs::create_dir_all(dir.path().join("stubs")).unwrap();
         for tool in ["cargo", "xcodebuild", "gradle", "xcrun"] {
             script(&dir.path().join("stubs").join(tool), STUB);
@@ -46,8 +51,23 @@ impl Rig {
         Rig { dir, turns, jobs: Vec::new() }
     }
 
+    /// Where a tool's stand-in is.
+    fn stand_in(&self, tool: &str) -> PathBuf {
+        self.turns.bin().join(tool).join(tool)
+    }
+
+    /// The stand-ins' folders, as a chat with every tool has them.
+    fn stand_ins(&self) -> String {
+        let dirs: Vec<String> = ["cargo", "xcodebuild", "gradle", "xcrun"].iter().map(|t| self.stand_in(t).parent().unwrap().display().to_string()).collect();
+        dirs.join(":")
+    }
+
     fn path(&self) -> String {
-        format!("{}:{}:/usr/bin:/bin", self.turns.bin().display(), self.dir.path().join("stubs").display())
+        format!("{}:{}:/usr/bin:/bin", self.stand_ins(), self.dir.path().join("stubs").display())
+    }
+
+    fn set(&self, name: &str, value: u64) {
+        std::fs::write(self.turns.queue().join(name), value.to_string()).unwrap();
     }
 
     /// `program` as a command of a chat working in its own folder `chat`.
@@ -55,13 +75,13 @@ impl Rig {
         let folder = self.dir.path().join(chat);
         std::fs::create_dir_all(&folder).unwrap();
         let mut cmd = Command::new(program);
-        cmd.env_clear().env("PATH", self.path()).env("HOME", self.dir.path().join("home")).env("LOG", self.log()).env("TAG", chat).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.env_clear().env("PATH", self.path()).env("HOME", self.dir.path().join("home")).env("LOG", self.log()).env("TAG", chat).env("LANTERN_TURN_CHAT", chat).env("LANTERN_TURN_PATH", self.stand_ins()).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         cmd
     }
 
     /// A tool as a shell finds it: by its name, the stand-in being first on PATH.
     fn tool(&self, chat: &str, tool: &str, args: &[&str]) -> Command {
-        let mut cmd = self.command(chat, self.turns.bin().join(tool));
+        let mut cmd = self.command(chat, self.stand_in(tool));
         cmd.args(args);
         cmd
     }
@@ -131,13 +151,15 @@ impl Rig {
 
 impl Drop for Rig {
     fn drop(&mut self) {
-        for gate in ["a", "b", "c", "d"] {
+        for gate in ["a", "a2", "b", "c", "d"] {
             self.open(gate);
         }
         for job in &mut self.jobs {
             let _ = job.kill();
             let _ = job.wait();
         }
+        // What a killed shell had started sees its gate open before the folder goes, and ends.
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -297,7 +319,7 @@ fn arguments_stdin_stdout_and_the_exit_code_pass_through_unchanged() {
         .collect();
     let input: Vec<u8> = (0u16..=255).map(|b| b as u8).chain(*b"no newline at the end").collect();
     for tool in ["cargo", "xcodebuild"] {
-        let mut cmd = rig.command("a", rig.turns.bin().join(tool));
+        let mut cmd = rig.command("a", rig.stand_in(tool));
         cmd.args(&odd).env("ARGS_OUT", &out).env("ECHO_STDIN", "1").env("STUB_EXIT", "37").stdin(Stdio::piped());
         let mut child = cmd.spawn().unwrap();
         child.stdin.take().unwrap().write_all(&input).unwrap();
@@ -312,23 +334,48 @@ fn arguments_stdin_stdout_and_the_exit_code_pass_through_unchanged() {
     rig.jobs.clear();
 }
 
+/// The stand-in runs what the shell would have run without it, a project's own tool too, and never a stand-in.
 #[test]
-fn the_real_tool_is_never_a_stand_in_or_one_from_the_projects_folder() {
+fn the_real_tool_is_the_one_the_shell_would_have_run() {
     let mut rig = Rig::new(1);
     let project = rig.dir.path().join("a");
-    std::fs::create_dir_all(project.join("bin")).unwrap();
-    for planted in [project.join("cargo"), project.join("bin/cargo"), project.join("bin/xcrun")] {
-        script(&planted, "#!/bin/sh\necho PLANTED >> \"$LOG\"\n");
+    for dir in ["", "bin"] {
+        std::fs::create_dir_all(project.join(dir)).unwrap();
+        for tool in ["cargo", "xcrun"] {
+            script(&project.join(dir).join(tool), &format!("#!/bin/sh\necho start mine-{dir} {tool} >> \"$LOG\"\n"));
+        }
     }
-    let path = format!("{bin}:.:bin:{project}/bin:{bin}:{stubs}:/usr/bin:/bin", bin = rig.turns.bin().display(), project = project.display(), stubs = rig.dir.path().join("stubs").display());
-    for (tool, args) in [("cargo", &["build"][..]), ("cargo", &["metadata"]), ("xcrun", &["simctl", "boot", "x"]), ("xcrun", &["--version"])] {
+    let absolute = format!("{}/bin", project.display());
+    // (the entry of PATH, what runs)
+    for (entry, ran) in [(absolute.as_str(), "start mine-bin"), ("bin", "start mine-bin"), (".", "start mine- "), ("", "start mine- ")] {
+        for (tool, args) in [("cargo", &["build"][..]), ("cargo", &["metadata"]), ("xcrun", &["simctl", "boot", "x"]), ("xcrun", &["--version"])] {
+            std::fs::write(rig.log(), "").unwrap();
+            let mut cmd = rig.tool("a", tool, args);
+            cmd.env("PATH", format!("{own}:{entry}:{own}:{stubs}:/usr/bin:/bin", own = rig.stand_ins(), stubs = rig.dir.path().join("stubs").display()));
+            let job = rig.spawn(cmd);
+            assert_eq!(rig.finished(job).0, Some(0), "{entry:?} {tool} {args:?}");
+            let line = format!("{} ", rig.lines().join("\n"));
+            assert!(line.starts_with(ran) && line.contains(tool), "{entry:?} {tool} {args:?}: {line:?}");
+        }
+    }
+}
+
+/// A link of the user's own to a stand-in must not send it round and round.
+#[test]
+fn a_link_to_a_stand_in_is_not_the_real_tool() {
+    let mut rig = Rig::new(1);
+    let links = rig.dir.path().join("links");
+    std::fs::create_dir_all(&links).unwrap();
+    for tool in ["cargo", "xcrun"] {
+        std::os::unix::fs::symlink(rig.stand_in(tool), links.join(tool)).unwrap();
+    }
+    for (tool, args) in [("cargo", &["build"][..]), ("xcrun", &["--version"])] {
         let mut cmd = rig.tool("a", tool, args);
-        cmd.env("PATH", &path);
+        cmd.env("PATH", format!("{}:{}:{}:/usr/bin:/bin", rig.stand_ins(), links.display(), rig.dir.path().join("stubs").display()));
         let job = rig.spawn(cmd);
-        assert_eq!(rig.finished(job).0, Some(0), "{tool} {args:?}");
+        assert_eq!(rig.finished(job).0, Some(0), "{tool}");
     }
-    assert!(!rig.lines().iter().any(|l| l.contains("PLANTED")), "{:?}", rig.lines());
-    assert_eq!(rig.lines().iter().filter(|l| l.starts_with("start")).count(), 4);
+    assert_eq!(rig.lines().iter().filter(|l| l.starts_with("end")).count(), 2, "{:?}", rig.lines());
 }
 
 /// A queue Lantern can't use must never stop a job.
@@ -381,8 +428,8 @@ fn gradlew_run_by_its_path_takes_a_turn_through_the_shell_function() {
 fn the_env_file_breaks_no_shells_commands() {
     let rig = Rig::new(1);
     for shell in [&["/bin/zsh", "-f"][..], &["/bin/bash"], &["/bin/sh"], &["/bin/bash", "--posix"]] {
-        let out = Command::new(shell[0]).args(&shell[1..]).args(["-c", ". \"$0\"\necho \"ran ${PATH%%:*}\""]).arg(rig.turns.env_file()).env_clear().env("PATH", "/usr/bin:/bin").output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("ran {}\n", rig.turns.bin().display()), "{shell:?}");
+        let out = Command::new(shell[0]).args(&shell[1..]).args(["-c", ". \"$0\"\necho \"ran $PATH\""]).arg(rig.turns.env_file()).env_clear().env("PATH", "/usr/bin:/bin").env("LANTERN_TURN_PATH", rig.stand_ins()).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("ran {}:/usr/bin:/bin\n", rig.stand_ins()), "{shell:?}");
         assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{shell:?}");
         assert!(out.status.success(), "{shell:?}");
     }
@@ -452,10 +499,17 @@ fn a_turn_the_hook_kept_is_given_back_when_no_command_takes_it() {
 fn a_chats_process_gets_the_stand_ins_and_a_claude_chats_the_hook_too() {
     let rig = Rig::new(1);
     let mut cmd = tokio::process::Command::new("/bin/claude");
-    rig.turns.on_path(&mut cmd, Some("/opt/homebrew/bin:/usr/bin"));
+    let had = format!("{}:/usr/bin", rig.dir.path().join("stubs").display());
+    rig.turns.on_path(&mut cmd, Some(&had));
     rig.turns.for_claude(&mut cmd);
     let env: std::collections::HashMap<_, _> = cmd.as_std().get_envs().map(|(k, v)| (k.to_str().unwrap(), v.map(|v| v.to_str().unwrap()))).collect();
-    assert_eq!(env["PATH"], Some(format!("{}:/opt/homebrew/bin:/usr/bin", rig.turns.bin().display()).as_str()));
+    assert_eq!(env["PATH"], Some(format!("{}:{had}", rig.stand_ins()).as_str()));
+    assert_eq!(env["LANTERN_TURN_PATH"], Some(rig.stand_ins().as_str()));
+    // Each chat's jobs take turns with the others', and never with its own.
+    let mut other = tokio::process::Command::new("/bin/codex");
+    rig.turns.on_path(&mut other, Some(&had));
+    let theirs = other.as_std().get_envs().find(|(k, _)| *k == "LANTERN_TURN_CHAT").and_then(|(_, v)| v).unwrap().to_str().unwrap();
+    assert!(env["LANTERN_TURN_CHAT"].is_some_and(|mine| mine != theirs), "{env:?} {theirs}");
     assert_eq!(env["CLAUDE_ENV_FILE"], rig.turns.env_file().to_str());
     assert_eq!(env["LANTERN_TURN_HELD"], None);
 
@@ -497,4 +551,226 @@ fn the_hook_lets_a_light_command_through_at_once() {
         assert_eq!(printed(&mut rig, h), "", "{command}");
     }
     assert!(rig.turns.waiting().is_empty());
+}
+
+/// The queue may make a job later, never make it fail: a job waits so long at most, then runs anyway, at a lower priority,
+/// with everything it was given and gives back as it was.
+#[test]
+fn a_wait_that_runs_out_runs_the_job_anyway_at_a_lower_priority() {
+    let mut rig = Rig::new(1);
+    let (first, late) = (rig.dir.path().join("nice-a"), rig.dir.path().join("nice-b"));
+    let mut a = rig.tool("a", "cargo", &["build"]);
+    a.env("GATE", rig.gate("a")).env("NICE_OUT", &first);
+    rig.spawn(a);
+    rig.started("start a");
+    rig.set("wait_ms", 1500);
+    let out = rig.dir.path().join("args");
+    let input: Vec<u8> = (0u16..=255).map(|b| b as u8).collect();
+    let mut b = rig.tool("b", "cargo", &["test", "a b", "it's"]);
+    b.env("ARGS_OUT", &out).env("NICE_OUT", &late).env("ECHO_STDIN", "1").env("STUB_EXIT", "37").stdin(Stdio::piped());
+    let b = rig.spawn(b);
+    rig.jobs[b].stdin.take().unwrap().write_all(&input).unwrap();
+    let (code, said) = rig.finished(b);
+    assert!(!rig.logged("end a"), "{:?}", rig.lines());
+    assert_eq!(code, Some(37));
+    let mut printed = Vec::new();
+    std::io::Read::read_to_end(rig.jobs[b].stdout.as_mut().unwrap(), &mut printed).unwrap();
+    assert_eq!(printed, input);
+    assert_eq!(std::fs::read(&out).unwrap(), b"test\0a b\0it's\0");
+    assert_eq!((said.lines().count(), said.contains("waiting for its turn")), (1, true), "{said:?}");
+    let nice = |path: &Path| std::fs::read_to_string(path).unwrap().trim().parse::<i32>().unwrap();
+    assert_eq!(nice(&late), nice(&first).max(10));
+}
+
+#[test]
+fn a_job_whose_wait_ran_out_still_takes_signals_as_the_tool_does() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    rig.set("wait_ms", 1500);
+    let b = rig.build("b");
+    rig.started("start b");
+    unsafe { libc::kill(rig.jobs[b].id() as i32, libc::SIGTERM) };
+    let end = Instant::now() + PATIENCE;
+    let status = loop {
+        if let Some(status) = rig.jobs[b].try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.signal(), Some(libc::SIGTERM));
+}
+
+/// Between two cargos of one command the turn is free, and another chat takes it: the second waits no longer than any job.
+#[test]
+fn two_cargos_in_one_command_with_another_chat_queued_between_them_both_run() {
+    let mut rig = Rig::new(1);
+    let mut both = rig.command("a", "/bin/sh");
+    both.args(["-c", "cargo build && STUB_EXIT=7 cargo test"]).env("GATE", rig.gate("a"));
+    let a = rig.spawn(both);
+    rig.started("start a cargo");
+    rig.build("b");
+    rig.waits(1);
+    rig.set("wait_ms", 1500);
+    rig.open("a");
+    assert_eq!(rig.finished(a).0, Some(7));
+    assert_eq!(rig.lines(), ["start a cargo", "end a cargo", "start b cargo", "start a cargo", "end a cargo"]);
+}
+
+#[test]
+fn a_parallel_second_call_of_a_chat_runs_under_its_turn() {
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    let mut second = rig.tool("a", "xcodebuild", &["test"]);
+    second.env("GATE", rig.gate("a2"));
+    let second = rig.spawn(second);
+    rig.started("start a xcodebuild");
+    rig.build("b");
+    rig.waits(1);
+    // The turn is the chat's until the last of its jobs ends.
+    rig.open("a");
+    rig.started("end a cargo");
+    std::thread::sleep(HELD);
+    assert!(!rig.logged("start b"), "{:?}", rig.lines());
+    rig.open("a2");
+    rig.started("start b");
+    assert_eq!(rig.finished(second), (Some(0), String::new()));
+}
+
+#[test]
+fn a_chats_jobs_take_one_turn_between_them() {
+    let mut rig = Rig::new(2);
+    rig.build("a");
+    rig.started("start a");
+    let mut second = rig.tool("a", "xcodebuild", &["test"]);
+    second.env("GATE", rig.gate("a2"));
+    rig.spawn(second);
+    rig.started("start a xcodebuild");
+    rig.build("b");
+    rig.started("start b");
+}
+
+/// A script phase fifteen minutes into an archive is still part of the archive.
+#[test]
+fn what_a_job_starts_after_its_time_is_still_part_of_it() {
+    let mut rig = Rig::new(1);
+    // Long enough for the inner job to arrive while the other chat's turn still counts.
+    rig.set("max_hold_ms", 5000);
+    let mut outer = rig.tool("a", "xcodebuild", &["build"]);
+    outer.env("INSIDE", "while [ ! -e ../gate-a ]; do sleep 0.05; done; env -i PATH=\"$PATH\" LOG=\"$LOG\" TAG=inner gradle build");
+    let outer = rig.spawn(outer);
+    rig.started("start a");
+    rig.build("b");
+    rig.started("start b");
+    rig.open("a");
+    // Not a word about waiting: it went straight on.
+    assert_eq!(rig.finished(outer), (Some(0), String::new()));
+    assert!(rig.logged("end inner gradle"), "{:?}", rig.lines());
+}
+
+/// A queue someone else is stuck in must not hold a job for long.
+#[test]
+fn a_locked_queue_holds_a_job_only_briefly() {
+    use std::os::fd::AsRawFd;
+    let mut rig = Rig::new(1);
+    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(rig.turns.queue().join("lock")).unwrap();
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let started = Instant::now();
+    let cmd = rig.tool("a", "cargo", &["build"]);
+    let job = rig.spawn(cmd);
+    assert_eq!(rig.finished(job).0, Some(0));
+    assert!(started.elapsed() < Duration::from_secs(25), "{:?}", started.elapsed());
+}
+
+/// Codex's sandbox can't write the queue: its jobs run at once, and are never failed or held.
+#[test]
+fn a_job_that_cant_write_the_queue_runs_at_once() {
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    let queue = std::fs::canonicalize(rig.turns.queue()).unwrap();
+    let profile = format!("(version 1)(allow default)(deny file-write* (subpath \"{}\"))", queue.display());
+    let mut cmd = rig.command("b", "/usr/bin/sandbox-exec");
+    cmd.arg("-p").arg(profile).arg(rig.stand_in("cargo")).arg("build");
+    let b = rig.spawn(cmd);
+    assert_eq!(rig.finished(b), (Some(0), String::new()));
+    assert!(rig.logged("end b cargo") && !rig.logged("end a"), "{:?}", rig.lines());
+}
+
+/// Only the hook waits long, and not for ever: a command that may then ask the user must reach its card.
+#[test]
+fn the_hook_stops_waiting_after_its_time_and_the_command_starts() {
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    rig.set("hook_wait_ms", 1500);
+    let h = hook(&mut rig, "b", "session-b", "cargo test");
+    assert_eq!(printed(&mut rig, h), "");
+    assert!(!rig.logged("end a") && rig.turns.waiting().is_empty(), "{:?}", rig.lines());
+}
+
+#[test]
+fn the_hook_of_a_chat_that_has_the_turn_does_not_wait() {
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    let h = hook(&mut rig, "a", "session-a", "cargo test");
+    assert_eq!(printed(&mut rig, h), "");
+}
+
+#[test]
+fn the_hook_does_not_wait_for_a_tool_the_chat_has_no_stand_in_for() {
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    let mut cmd = rig.command("b", "/bin/sh");
+    cmd.arg(rig.turns.hook_script()).stdin(Stdio::piped()).env("LANTERN_TURN_PATH", rig.stand_in("cargo").parent().unwrap());
+    let h = rig.spawn(cmd);
+    let call = serde_json::json!({"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gradle build"}});
+    rig.jobs[h].stdin.take().unwrap().write_all(call.to_string().as_bytes()).unwrap();
+    assert_eq!(printed(&mut rig, h), "");
+}
+
+/// What `cmd` would start with, as a shell sees it.
+fn in_chat(cmd: &tokio::process::Command, script: &str) -> String {
+    let mut shell = Command::new("/bin/sh");
+    shell.args(["-c", script]).env_clear();
+    for (name, value) in cmd.as_std().get_envs() {
+        if let Some(value) = value {
+            shell.env(name, value);
+        }
+    }
+    String::from_utf8(shell.output().unwrap().stdout).unwrap()
+}
+
+/// `command -v gradle` must go on failing on a Mac without it.
+#[test]
+fn only_the_tools_a_chat_has_get_a_stand_in() {
+    let rig = Rig::new(1);
+    let only = rig.dir.path().join("only");
+    std::fs::create_dir_all(&only).unwrap();
+    script(&only.join("cargo"), STUB);
+    let mut cmd = tokio::process::Command::new("/bin/claude");
+    rig.turns.on_path(&mut cmd, Some(only.to_str().unwrap()));
+    let found = in_chat(&cmd, "for t in cargo gradle xcodebuild xcrun; do command -v $t || echo no $t; done");
+    let found: Vec<&str> = found.lines().collect();
+    assert_eq!(found, [rig.stand_in("cargo").to_str().unwrap(), "no gradle", "no xcodebuild", "no xcrun"]);
+}
+
+#[test]
+fn with_the_setting_off_a_new_chat_gets_nothing() {
+    let rig = Rig::new(1);
+    rig.turns.set_enabled(false).unwrap();
+    let mut cmd = tokio::process::Command::new("/bin/claude");
+    cmd.env("PATH", "/usr/bin:/bin");
+    rig.turns.on_path(&mut cmd, Some("/usr/bin:/bin"));
+    rig.turns.for_claude(&mut cmd);
+    let set: Vec<_> = cmd.as_std().get_envs().filter(|(_, v)| v.is_some()).collect();
+    assert_eq!(set, [(std::ffi::OsStr::new("PATH"), Some(std::ffi::OsStr::new("/usr/bin:/bin")))]);
+    let mut args = vec!["--verbose".to_string()];
+    rig.turns.add_hook(&mut args);
+    assert_eq!(args, ["--verbose"]);
 }
