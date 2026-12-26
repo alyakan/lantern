@@ -108,7 +108,7 @@ struct ShellCard: View {
 
     private func sendReply() {
         // A blank reply is a Return: a prompt that waits for Enter gets it.
-        actions.input(item.id, reply + "\n")
+        actions.input(item.id, reply)
         reply = ""
     }
 }

@@ -2092,8 +2092,9 @@ public final class Sync {
         return id
     }
 
+    /// Answers a running command. The Mac adds Enter itself and refuses a reply with a line break in it, so none is sent.
     public func shellInput(_ slot: String, id: String, _ text: String) async throws {
-        _ = try await ask(.shellInput(.init(id: id, slot: slot, text: text)))
+        _ = try await ask(.shellInput(.init(id: id, slot: slot, text: text.filter { !$0.isNewline })))
     }
 
     public func shellStop(_ slot: String, id: String) async throws {

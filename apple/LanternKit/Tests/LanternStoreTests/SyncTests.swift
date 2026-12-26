@@ -1765,3 +1765,16 @@ struct HeldDrawTests {
         #expect(sync.state.views["a"] == nil)
     }
 }
+
+@MainActor
+struct AnsweringACommand {
+    /// The Mac adds Enter itself, and refuses a reply with a line break in it.
+    @Test(arguments: [("y", "y"), ("", ""), ("4/0Ab-c_d\n", "4/0Ab-c_d"), ("a b\r\n", "a b")])
+    func theReplyGoesWithoutLineBreaks(typed: String, sent: String) async throws {
+        let r = Rig()
+        let mac = FakeSession(epoch: 1)
+        r.sync.onSession(mac)
+        try await r.sync.shellInput("a", id: "ph-1", typed)
+        #expect(mac.ops("shell_input") == [.shellInput(.init(id: "ph-1", slot: "a", text: sent))])
+    }
+}
