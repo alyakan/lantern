@@ -798,8 +798,12 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
             placeholder={placeholder}
             onChange={(e) => {
               setNote(null);
-              setText(terminal ? `!${e.target.value}` : e.target.value);
-              setCaret(e.target.selectionStart ?? e.target.value.length);
+              const at = e.target.selectionStart ?? e.target.value.length;
+              // "!command" pasted into a terminal already open is that command, as it is in an empty box.
+              const bangs = terminal ? e.target.value.length - e.target.value.replace(/^!+/, "").length : 0;
+              if (bangs > 0) caretTo.current = Math.max(0, at - bangs);
+              setText(terminal ? `!${e.target.value.slice(bangs)}` : e.target.value);
+              setCaret(Math.max(0, at - bangs));
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
             onPaste={(e) => {

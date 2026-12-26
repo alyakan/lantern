@@ -337,6 +337,17 @@ describe("MessageInput", () => {
       expect(onRun).toHaveBeenCalledWith("ls -la");
     });
 
+    it("pasting \"!command\" into a terminal already open doesn't run it with a second \"!\"", () => {
+      const onRun = vi.fn();
+      render(<MessageInput status="idle" onSend={() => {}} onStop={() => {}} onRun={onRun} />);
+      const box = screen.getByPlaceholderText("Ask Claude…");
+      fireEvent.change(box, { target: { value: "!" } });
+      fireEvent.change(box, { target: { value: "!ls -la" } });
+      expect(box).toHaveValue("ls -la");
+      fireEvent.click(screen.getByRole("button", { name: "Run" }));
+      expect(onRun).toHaveBeenCalledWith("ls -la");
+    });
+
     it("is a plain \"!\" without a way to run commands", () => {
       const onSend = vi.fn();
       const { container } = render(<MessageInput status="idle" onSend={onSend} onStop={() => {}} />);
