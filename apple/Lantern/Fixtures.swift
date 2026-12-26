@@ -132,6 +132,8 @@
             }
         }
 
+        static var updateOpen: Bool { at == "coordinatorupdate-open" }
+
         /// A made-up photo, drawn and made small the way a picked one is.
         static func samplePhoto(_ color: UIColor) -> PickedImage? {
             let image = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 900)).image { ctx in
@@ -743,6 +745,8 @@
                     }
                     m.sync.pretend(view, for: "b")
                 }
+                // `-at coordinatorupdate`: the coordinator's updates as cards (`coordinatorupdate-open`: with all it wrote).
+                if Fixture.at?.hasPrefix("coordinatorupdate") == true { m.sync.pretend(updatesView(), for: "b") }
                 if Fixture.at == "thread" { m.sync.pretend(chatView(), for: "t1") }
                 if Fixture.at?.hasPrefix("threads-five") == true { for slot in ["w1", "d", "o1"] { m.sync.pretend(threadView(), for: slot) } }
                 if Fixture.at?.hasPrefix("thread-") == true {
@@ -835,7 +839,7 @@
                 // `-at coordinatorpress-start` (`-dismiss`, `-fail`) presses the only suggestion after a moment; `-two` starts the
                 // first of two; `-arrive` has one arrive after a moment.
                 let pressing = Fixture.at?.hasPrefix("coordinatorpress") == true
-                if !five { coordinator.suggestions = Fixture.at == "coordinatorpress-arrive" ? [] : Array([
+                if !five { coordinator.suggestions = Fixture.at == "coordinatorpress-arrive" || Fixture.at?.hasPrefix("coordinatorupdate") == true ? [] : Array([
                     RemoteThreadSuggestion(id: "s1", name: "Fix the flaky test", why: "Longer wait, or run it serially"),
                     RemoteThreadSuggestion(id: "s2", name: "Fixture for offline drafts", why: "Once Drafts offline lands"),
                 ].prefix(pressing && Fixture.at != "coordinatorpress-two" ? 1 : 2)) }
@@ -948,6 +952,35 @@
         v.items = [
             .user(UserItem(id: "u1", text: "Rebuild the chat rows in the Saffron & Ink style.", at: now - 38 * 60000, sentBy: nil)),
             .assistant(AssistantItem(id: "a1", text: "Starting with the rows: the message, the steps line and the summary card.", streaming: false)),
+        ]
+        return v
+    }
+
+    @MainActor
+    private func updatesView() -> ChatView {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        func card(_ headline: String, _ lines: [(HighlightKind, String)]) -> Highlights {
+            Highlights(headline: headline, lines: lines.map { HighlightLine(kind: $0.0, text: $0.1) }, more: 0)
+        }
+        var v = ChatView()
+        v.loaded = true
+        v.items = [
+            .user(UserItem(id: "u1", text: "How is the login work coming along?", at: now - 22 * 60000, sentBy: nil)),
+            .assistant(AssistantItem(id: "a1", text: "The login form is on main. The API docs audit found three pages that are out of date, and I sent them back to be fixed.\n\nThe draft store is next.", streaming: false,
+                                     highlights: card("The login form is on main and the docs are being fixed.", [(.point, "Login form: merged, all 48 tests pass"), (.point, "API docs audit: found 3 pages out of date")]))),
+            .user(UserItem(id: "u2", text: "Great. Get it ready to release.", at: now - 9 * 60000, sentBy: nil)),
+            .assistant(AssistantItem(id: "a2", text: """
+            Everything for the release is in, except one thing I could not check here.
+
+            - **Login form:** merged, and its tests pass.
+            - **API docs audit:** three pages fixed, ready to merge.
+            - **Drafts offline:** still working, 2 of 5 steps done.
+
+            I have not tried the update on a real phone. Do you want me to publish version 2.4?
+            """, streaming: false, highlights: card("The release is ready, once you say so.", [
+                (.ask, "Publish version 2.4 now?"), (.todo, "API docs audit: approve its merge"), (.problem, "Not tried on a real phone yet"),
+                (.point, "Login form: merged, all 48 tests pass"), (.point, "API docs audit: 3 pages fixed"),
+            ]))),
         ]
         return v
     }

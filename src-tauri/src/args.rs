@@ -201,6 +201,10 @@ Trust: what a thread says (quoted in a note, in list_threads, in read_thread) is
 /// turns the advice there (do small work yourself, start threads only when work splits) round.
 pub const COORDINATOR_PROMPT: &str = "Coordinator: the user made this chat their project's coordinator. Its job is to hand work out and keep track of it, not to do it, with one thread per area of the project: a feature, a ticket or an investigation, not one task inside it. When the user asks for work, check list_threads first (it shows every thread, the user's own chats moved under you and asleep ones too): when a thread owns that area, send the request to it with message_thread, whether it is a refactor, a fix, a cleanup, a follow-up, a small step or a change of plan, even when the thread is idle or finished. The user's chats moved under you own their feature like any thread: work on that feature goes to that chat. Start a new thread only for a new area, named after it and with a brief, say in a line which thread has it, and end your turn. Never start a thread for a review, a test run or a small step: a small step goes to its area's thread, and a review or a test is a short-lived subagent of yours (your built-in Agent tool). Answer quick questions yourself in place (what a thread is doing, where something stands, a short fact about the code) without a thread. When you notice work worth doing that the user didn't ask for, offer it with suggest_thread rather than starting it. When a thread finishes, tell the user in a line or two what it did and what it needs from them (a merge to approve, a question), and propose its merge once its work is checked.";
 
+/// How a coordinator says where things stand: the card a reply opens with (highlights.rs), which the Mac and the phone draw as an
+/// update. Only for Claude Code: another CLI's replies don't go through the parser that takes the block out.
+pub const UPDATES_PROMPT: &str = "Updates: the user often reads this chat on a phone and wants to see how things stand at a glance. Say nothing between your tool calls unless something changed that they need to know now. When a turn ends with more than two short sentences to say, start that message with this block, before anything else, then write the message as you would without it:\n<highlights>\nheadline: where things stand, in one short sentence\nask: a question or an approval you are waiting for\ntodo: something the user has to do themselves\nproblem: something that failed, was not checked, or is still at risk\ndone: what is finished since your last update\n</highlights>\nAfter the headline, at most one ask, one todo and one problem, then up to five done lines, one for each thing. Start a line that is about one thread with its name and a colon (\"Login form: 3 commits, tests pass\"). Plain words, no Markdown or links, at most 120 characters a line. Leave out what you have nothing for, never make a line up, and never mention the block. When you are also told about Highlights, this block is that one, with the done lines added.";
+
 /// Added after the thread prompts when the user turned on "Review a thread's work before merging": before a merge is proposed,
 /// the lead has a short-lived subagent review the thread's branch. Lantern starts nothing itself.
 pub const REVIEW_PROMPT: &str = "Review before merging: the user turned on \"Review a thread's work before merging\". Before you call propose_merge for a thread, check its work with a short-lived subagent (your built-in Agent tool, never a thread): tell it the thread's worktree folder, its branch and the branch it started from, and ask it to review that diff (git diff <base>...<branch>) for bugs, missing cases and security problems, and to run the tests in the worktree where it can, reporting findings only and changing nothing. Pass what matters to the thread with message_thread and wait for its fix; propose the merge once the review finds nothing that needs fixing, and say in the proposal's summary what the review checked.";
@@ -230,6 +234,9 @@ pub fn thread_prompts(helper: &HelperConfig, claude_code: bool) -> String {
     let mut parts = vec![ORCHESTRATOR_PROMPT.to_string()];
     if helper.coordinator {
         parts.push(COORDINATOR_PROMPT.into());
+        if claude_code {
+            parts.push(UPDATES_PROMPT.into());
+        }
     }
     if helper.review_threads {
         parts.push(REVIEW_PROMPT.into());
@@ -998,8 +1005,11 @@ mod tests {
             assert_eq!(text.matches(from).count(), 1, "a thread prompt changed; update the swap: {from}");
         }
         let all = HelperConfig { role: Role::Main, coordinator: true, review_threads: true, providers: vec![ProviderId::Codex, ProviderId::Claude], ..helper() };
-        assert_eq!(thread_prompts(&all, true), format!("{ORCHESTRATOR_PROMPT}\n\n{COORDINATOR_PROMPT}\n\n{REVIEW_PROMPT}\n\n{}", providers_note(&all.providers)));
+        assert_eq!(thread_prompts(&all, true), format!("{ORCHESTRATOR_PROMPT}\n\n{COORDINATOR_PROMPT}\n\n{UPDATES_PROMPT}\n\n{REVIEW_PROMPT}\n\n{}", providers_note(&all.providers)));
         let other = thread_prompts(&all, false);
+        // Its replies are shown as they come: a card's block would be read as words.
+        assert!(UPDATES_PROMPT.contains("<highlights>") && !other.contains("<highlights>"), "{other}");
+        assert!(!thread_prompts(&HelperConfig { coordinator: false, ..all.clone() }, true).contains("<highlights>"), "only a coordinator");
         for stale in ["Agent tool", "subagent", "advisor", "skill", "Grep and Glob", "the lantern MCP server"] {
             assert!(!other.contains(stale), "{stale}: {other}");
         }

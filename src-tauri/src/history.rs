@@ -1177,6 +1177,23 @@ mod tests {
         assert_eq!(r.edits, vec![("/Users/me/src/acme-api/retry.ts".to_string(), Some("a\n".to_string()))]);
     }
 
+    /// A coordinator's update is a card again when its chat is read back, and its block is never shown as words.
+    #[test]
+    fn a_replayed_reply_keeps_its_card() {
+        let reply = "<highlights>\nheadline: The login form is merged.\ndone: Login form: 48 tests pass\n</highlights>\nAll of it.";
+        let lines = [
+            serde_json::json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": "How is it going?"}}),
+            serde_json::json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": reply}]}}),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
+        let events = replay(&path).events;
+        let card = events.iter().find_map(|e| if let UiEvent::Highlights { block_id, card } = e { Some((block_id, card)) } else { None }).expect("a card");
+        assert_eq!((card.1.headline.as_str(), card.1.lines.len()), ("The login form is merged.", 1));
+        assert!(events.contains(&UiEvent::AssistantText { parent: None, block_id: card.0.clone(), text: "All of it.".into() }), "{events:?}");
+    }
+
     /// Opt-in check against the real transcripts on this machine:
     /// `LANTERN_HISTORY_FOLDER=/path/to/repo cargo test --lib real_transcripts -- --ignored --nocapture`
     #[test]

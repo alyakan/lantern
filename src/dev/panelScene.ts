@@ -139,6 +139,26 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
     await to({ kind: "edit_applied", parent: null, tool_use_id: `p-e${i}`, path, created: false, hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 3, lines: ["-export const value = 1;", "+export const value = 2;", "+// kept in step with the server", "+export const name = 'feature';"] }] });
     await to({ kind: "tool_finished", parent: null, tool_use_id: `p-e${i}`, is_error: false, output: "ok" });
   }
+  // `&update`: it ends on an update, drawn as a card.
+  if (new URLSearchParams(location.search).has("update")) {
+    await to({ kind: "user_text", text: "Great. Get it ready to release.", at: Date.now() });
+    await to({
+      kind: "highlights",
+      block_id: "p-update",
+      card: {
+        headline: "The release is ready, once you say so.",
+        lines: [
+          { kind: "ask", text: "Publish version 2.4 now?" },
+          { kind: "todo", text: "Settings tabs: approve its merge" },
+          { kind: "problem", text: "Not tried on a real phone yet" },
+          { kind: "point", text: "Login form: merged, all 48 tests pass" },
+          { kind: "point", text: "API docs audit: 3 pages fixed" },
+        ],
+        more: 0,
+      },
+    });
+    await to({ kind: "assistant_text", parent: null, block_id: "p-update", text: "Everything for the release is in, except one thing I could not check here.\n\n- **Login form:** merged, and its tests pass.\n- **API docs audit:** three pages fixed.\n- **Settings tabs:** ready to merge.\n\nI have not tried the update on a real phone. Do you want me to publish version 2.4?" });
+  }
   // `&rest`: the coordinator's own turn is over, so its box can change the account.
   if (new URLSearchParams(location.search).has("rest")) await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
 }

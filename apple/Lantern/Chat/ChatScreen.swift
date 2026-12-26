@@ -161,7 +161,7 @@ struct ChatScreen: View {
             let now = Int(context.date.timeIntervalSince1970 * 1000)
             let _ = stallTick
             let items = view.map { drawn.hold.items($0, now: Int(Date().timeIntervalSince1970 * 1000)) } ?? []
-            let rows = timeline(items, now: now, working: working).filter { row in
+            let rows = timeline(items, now: now, working: working, threads: updateThreads(chat)).filter { row in
                 if case let .prompt(p) = row, elsewhere.contains(p.id) { return false }
                 return true
             }
@@ -734,6 +734,12 @@ struct ChatScreen: View {
                 ProgressView().tint(theme.muted)
             }
         }
+    }
+
+    /// The names of a coordinator's threads, which its updates are drawn with; nil for any other chat.
+    private func updateThreads(_ chat: RemoteChat?) -> [String]? {
+        guard chat?.coordinator == true else { return nil }
+        return model.sync.state.chats.filter { $0.lead == slot && $0.slot != slot }.compactMap(\.title)
     }
 
     private func actions(_ rows: [TimelineRow]) -> ChatActions {

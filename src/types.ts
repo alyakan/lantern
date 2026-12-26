@@ -150,6 +150,13 @@ export interface AgentTodo {
   active_form: string;
 }
 
+/** The short card a reply opens with (highlights.rs): a sentence, and up to a few lines under it. `more`: how many it had no room for. */
+export interface HighlightCard {
+  headline: string;
+  lines?: { kind: "ask" | "todo" | "problem" | "point"; text: string }[];
+  more?: number;
+}
+
 export type UiEvent =
   | { kind: "provider_changed"; provider: ProviderInfo; key: string }
   | { kind: "session_started"; session_id: string; model: string; cwd: string; permission_mode: string; claude_version: string }
@@ -157,6 +164,7 @@ export type UiEvent =
   | { kind: "thinking"; parent: string | null }
   | { kind: "text_delta"; parent: string | null; block_id: string; text: string }
   | { kind: "assistant_text"; parent: string | null; block_id: string; text: string }
+  | { kind: "highlights"; block_id: string; card: HighlightCard }
   | { kind: "tool_started"; parent: string | null; tool_use_id: string; name: string; summary: string }
   | { kind: "edit_applied"; parent: string | null; tool_use_id: string; path: string; created: boolean; hunks: Hunk[] }
   | { kind: "tool_finished"; parent: string | null; tool_use_id: string; is_error: boolean; output: string }

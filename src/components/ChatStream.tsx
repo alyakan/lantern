@@ -13,6 +13,7 @@ import { ActivityGroup } from "./ActivityGroup";
 import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
 import { StartedLine } from "./StartedLine";
+import { UpdateCard } from "./UpdateCard";
 import { TurnNote } from "./TurnNote";
 import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
 import { askedAbout, isDeckAnswers } from "../lib/deck";
@@ -146,6 +147,8 @@ export interface StreamHandlers {
   /** In a chat with threads: the open thread of that name (null: none, e.g. closed since), and how to go to it. */
   threadNamed?: (name: string) => string | null;
   onOpenThread?: (slot: string) => void;
+  /** The chat is its project's coordinator: a reply with a card is drawn as an update. */
+  coordinator?: boolean;
 }
 
 interface Props extends StreamHandlers {
@@ -350,12 +353,20 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
     case "assistant": {
       if (onSendDeck && deckSent !== undefined)
         return <ChatDeck id={row.id} text={row.text} prompt={answers?.text ?? null} sent={deckSent} canMark={deckOpen} live={streaming} onSend={onSendDeck} folder={folder} {...handlers} />;
+      // A card that came before its words, in a chat that doesn't draw it: nothing to show yet.
+      if (row.card && !handlers.coordinator && !row.text.trim()) return null;
       const regen = latest ? resendOf(answers) : undefined;
       const actions: MessageAction[] = regen ? [{ label: "Regenerate", title: REGENERATE_TITLE, onClick: regen }] : [];
       return (
         <>
           <div className={`msg assistant${streaming ? " streaming" : ""}`}>
-            <MdStream>{row.text}</MdStream>
+            {handlers.coordinator && row.card ? (
+              <UpdateCard card={row.card} find={handlers.threadNamed} onOpen={handlers.onOpenThread}>
+                {row.text.trim() ? <MdStream>{row.text}</MdStream> : null}
+              </UpdateCard>
+            ) : (
+              <MdStream>{row.text}</MdStream>
+            )}
           </div>
           {!streaming && <MessageActions text={row.text} align="start" actions={actions} />}
         </>

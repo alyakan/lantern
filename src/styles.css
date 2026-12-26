@@ -4158,6 +4158,29 @@ button.thread-line:focus-visible { outline: 2px solid var(--accent-ink); outline
 .report-body .auto-turn-line { line-height: 1.55; white-space: pre-wrap; }
 .report-body .auto-turn-line.clamped { -webkit-line-clamp: 4; }
 
+/* A coordinator's update: a sentence, what is done, what needs you, and all it wrote folded under them. */
+.update { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.msg.assistant .update-headline { margin: 0 0 2px; font-size: calc(17px * var(--font-scale)); font-weight: 650; line-height: 1.35; color: var(--text); text-wrap: pretty; }
+.update-group { padding: 11px 8px 7px; border: 0.5px solid var(--line); border-radius: var(--radius-float); background: var(--field); }
+.update-group.is-needs { border: 1px solid color-mix(in srgb, var(--attn) 60%, transparent); }
+.msg.assistant .update-group h4 { display: flex; align-items: center; gap: 6px; margin: 0 8px 4px; font-size: calc(12.5px * var(--font-scale)); font-weight: 600; color: var(--add); }
+.msg.assistant .update-group.is-needs h4 { color: var(--attn-text); }
+.msg.assistant .update-group.is-open h4, .update-icon.is-open { color: var(--del); }
+.update-icon { flex: none; }
+.msg.assistant .update-group ul { margin: 0; padding: 0; list-style: none; }
+.msg.assistant .update-group li { margin: 0; }
+.update-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 8px; border: none; border-radius: var(--radius-chip); background: none; color: var(--text); font: inherit; font-size: calc(14px * var(--font-scale)); line-height: 1.45; text-align: left; }
+.update-line > span:not(.from-lead-chev) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+button.update-line { color: var(--text-2); }
+.update-line b { margin-right: 4px; font-weight: 600; color: var(--text); }
+.update-line .from-lead-chev { margin-right: 4px; color: var(--faint); }
+button.update-line:hover { background: var(--bg-hover); }
+button.update-line:focus-visible, .update-more:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.update-more { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin-left: -6px; padding: 3px 6px; border: none; border-radius: var(--radius-chip); background: none; color: var(--muted-text); font-size: calc(12.5px * var(--font-scale)); }
+.update-more:hover { background: var(--bg-hover); color: var(--text); }
+.update-more .from-lead-chev { transform: rotate(45deg); }
+.update-more[aria-expanded="true"] .from-lead-chev { transform: rotate(-135deg); }
+
 /* A coordinator's threads, listed under it on a hairline rail once its chevron unfolds them; a thread ready to merge says so in green. */
 .sb-coord-threads > .sb-agents { margin: 2px 0 4px 14px; padding-left: 8px; border-left: 1px solid var(--line); }
 /* The chevron at the end of a coordinator's row: always there, sized to the row's title; the × comes in beside it on hover. */

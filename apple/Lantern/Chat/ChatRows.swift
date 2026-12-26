@@ -68,6 +68,9 @@ struct TimelineRowView: View {
             // while the row's size changes (the words would show twice, a step apart), so each just is there.
             MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
                 .transition(.identity)
+        case let .update(update):
+            UpdateCard(row: update, open: actions.thread)
+                .transition(.identity)
         case let .page(page):
             PageCard(row: page, chat: actions)
                 .transition(.identity)

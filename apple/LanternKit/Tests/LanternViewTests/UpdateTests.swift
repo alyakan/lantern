@@ -1,0 +1,41 @@
+import LanternProtocol
+import LanternSync
+import Testing
+@testable import LanternView
+
+@Suite("A coordinator's updates")
+struct UpdateTests {
+    private func reply(_ lines: [(HighlightKind, String)], text: String = "All of it.") -> Item {
+        .assistant(AssistantItem(id: "a", text: text, streaming: false, highlights: Highlights(headline: "The release is ready.", lines: lines.map { HighlightLine(kind: $0.0, text: $0.1) }, more: 1)))
+    }
+
+    private func update(_ item: Item, _ threads: [String]?) -> UpdateRow? {
+        for row in timeline([item], threads: threads) { if case let .update(u) = row { return u } }
+        return nil
+    }
+
+    @Test func aCoordinatorsCardIsItsUpdate() throws {
+        let u = try #require(update(reply([(.ask, "Publish?"), (.problem, "Docs: not checked"), (.point, "Login form: merged")]), ["Docs", "Login form"]))
+        #expect(u.headline == "The release is ready.")
+        #expect(u.needs == [UpdateLine(kind: .ask, thread: nil, text: "Publish?"), UpdateLine(kind: .problem, thread: "Docs", text: "not checked")])
+        #expect(u.done == [UpdateLine(kind: .done, thread: "Login form", text: "merged")])
+        #expect(u.more == 1 && u.hasWords)
+    }
+
+    @Test func anyOtherReplyStaysAReply() {
+        #expect(update(reply([(.ask, "Publish?")]), nil) == nil, "not a coordinator")
+        #expect(update(.assistant(AssistantItem(id: "a", text: "Done.", streaming: false)), ["Docs"]) == nil, "no card")
+    }
+
+    @Test func aLineIsAboutAThreadOnlyWhenItStartsWithItsName() throws {
+        let lines = ["Login: fixed", "login form \u{2014} merged", "Login form tests pass", "Other: fixed", "Login form:"]
+        let u = try #require(update(reply(lines.map { (.point, $0) }), ["Login", "Login form"]))
+        #expect(u.done.map(\.thread) == ["Login", "Login form", nil, nil, nil])
+        #expect(u.done.map(\.text) == ["fixed", "merged", "Login form tests pass", "Other: fixed", "Login form:"])
+    }
+
+    @Test func aTurnThatEndsOnOneKeepsNoLineOfItsOwn() {
+        let turn = Item.turn(TurnItem(id: "t", isError: false, stopped: false, result: nil, durationMs: 4000))
+        #expect(timeline([reply([]), turn], threads: []).map(\.kind) == [.update])
+    }
+}

@@ -5,9 +5,11 @@
 
 const OPEN: &str = "<highlights>";
 const CLOSE: &str = "</highlights>";
-const KEYS: [&str; 6] = ["headline", "ask", "todo", "problem", "point", "more"];
+const KEYS: [&str; 7] = ["headline", "ask", "todo", "problem", "done", "point", "more"];
 /// What a front has room for beyond its headline; what is over is counted with `more`.
 const SHOWN: usize = 3;
+/// And the most lines of what is done (a coordinator's update has one for each thread), after those.
+const DONE: usize = 5;
 /// The longest a line of a card may be, and the whole block: a model that runs on gets no card.
 const LINE: usize = 240;
 const BLOCK: usize = 1600;
@@ -482,7 +484,8 @@ fn card(inner: &str) -> Option<Highlights> {
             "ask" => HighlightKind::Ask,
             "todo" => HighlightKind::Todo,
             "problem" => HighlightKind::Problem,
-            "point" => HighlightKind::Point,
+            // What is done is a point to a phone that knows no better.
+            "done" | "point" => HighlightKind::Point,
             _ => return None,
         };
         if !text.is_empty() {
@@ -511,8 +514,9 @@ fn fit(mut lines: Vec<HighlightLine>) -> (Vec<HighlightLine>, u32) {
         ranked.push((rank, line));
     }
     ranked.sort_by_key(|(rank, _)| *rank);
-    let over = ranked.iter().skip(SHOWN).filter(|(_, l)| l.kind != HighlightKind::Point).count() as u32;
-    let mut lines: Vec<HighlightLine> = ranked.into_iter().take(SHOWN).map(|(_, line)| line).collect();
+    let (points, asks): (Vec<_>, Vec<_>) = ranked.into_iter().map(|(_, line)| line).partition(|l| l.kind == HighlightKind::Point);
+    let over = asks.len().saturating_sub(SHOWN) as u32;
+    let mut lines: Vec<HighlightLine> = asks.into_iter().take(SHOWN).chain(points.into_iter().take(DONE)).collect();
     lines.sort_by_key(|l| l.kind);
     (lines, over)
 }
@@ -694,11 +698,14 @@ mod tests {
 
     #[test]
     fn three_lines_at_most_one_of_each_kind_first_and_a_failure_never_the_one_left_out() {
-        assert_eq!(shown("point: faster\nproblem: tests fail\ntodo: restart\nask: ship?"), (vec!["ship?".into(), "restart".into(), "tests fail".into()], 0));
+        assert_eq!(shown("point: faster\nproblem: tests fail\ntodo: restart\nask: ship?"), (vec!["ship?".into(), "restart".into(), "tests fail".into(), "faster".into()], 0));
         assert_eq!(shown("ask: ship?\nask: rename?\ntodo: restart\nproblem: tests fail"), (vec!["ship?".into(), "restart".into(), "tests fail".into()], 1));
         // With a line to spare, a second failure has it before a second question.
         assert_eq!(shown("ask: ship?\nask: rename?\nproblem: tests fail\nproblem: not checked"), (vec!["ship?".into(), "tests fail".into(), "not checked".into()], 1));
-        assert_eq!(shown("todo: a\ntodo: b\ntodo: c\ntodo: d\npoint: e"), (vec!["a".into(), "b".into(), "c".into()], 1));
+        // What is done comes after those, and is never counted as left out.
+        assert_eq!(shown("todo: a\ntodo: b\ntodo: c\ntodo: d\ndone: e"), (vec!["a".into(), "b".into(), "c".into(), "e".into()], 1));
+        assert_eq!(shown("ask: a\nask: b\ndone: c\ntodo: d"), (vec!["a".into(), "b".into(), "d".into(), "c".into()], 0), "all shown, none counted");
+        assert_eq!(shown("done: 1\ndone: 2\ndone: 3\ndone: 4\ndone: 5\ndone: 6\nask: ship?"), (vec!["ship?".into(), "1".into(), "2".into(), "3".into(), "4".into(), "5".into()], 0));
     }
 
     #[test]

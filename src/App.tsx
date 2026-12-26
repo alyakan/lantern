@@ -3334,7 +3334,7 @@ export default function App() {
   // New when the runs change, so a step whose test run just came is drawn again with it.
   const testRuns = state.testRuns;
   const testRunFor = useCallback((id: string) => testRuns.find((r) => r.id === id), [testRuns]);
-  const streamHandlers = useMemo(() => ({ ...steadyHandlers, testRunFor }), [steadyHandlers, testRunFor]);
+  const streamHandlers = useMemo(() => ({ ...steadyHandlers, testRunFor, coordinator: state.coordinator }), [steadyHandlers, testRunFor, state.coordinator]);
   // Edit, Retry and Regenerate: only in a chat that's idle (not mid-turn, not ended) and not Step by step, whose pages
   // have their own flow.
   // As this render has it, for a message that goes once its pictures have been read.

@@ -13,7 +13,7 @@ public extension TimelineRow {
     var arrival: Arrival {
         switch kind {
         case .user: .own
-        case .assistant, .summary: .reply
+        case .assistant, .summary, .update: .reply
         case .steps, .shell: .steps
         case .page, .deck, .prompt, .desktop, .report, .started: .card
         case .turn, .compact, .day, .hook, .note: .quiet
@@ -27,6 +27,7 @@ public extension TimelineRow {
         case let .user(u, _): (u.sending ? 1 : 0) | (u.held ? 2 : 0) | (u.failed != nil ? 4 : 0)
         case .assistant: 0
         case .summary: 1
+        case .update: 2
         case let .prompt(p): ["open": 0, "allowed": 1, "denied": 2, "withdrawn": 3][p.state.rawValue] ?? 0
         case let .steps(s): s.chips.contains { $0.running } ? 1 : 0
         case let .hook(h): h.going ? 1 : 0

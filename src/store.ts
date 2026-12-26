@@ -1,6 +1,6 @@
 import type { RevertOutcome } from "./api";
 import { isRefusal } from "./lib/refusal";
-import type { AgentTodo, Hunk, ModelCost, ModelOption, Mode, ProviderInfo, Rule, RuleScope, SlashCommand, ThreadSuggestion, UiEvent, TestRun } from "./types";
+import type { AgentTodo, HighlightCard, Hunk, ModelCost, ModelOption, Mode, ProviderInfo, Rule, RuleScope, SlashCommand, ThreadSuggestion, UiEvent, TestRun } from "./types";
 import { agentName, isGateway, keepsPictures, providerIdOf, reportsUsd } from "./lib/provider";
 import { countChanges } from "./lib/diff";
 import { readFlavourNote, readSettingsNote, type Flavour } from "./lib/flavour";
@@ -131,7 +131,8 @@ export type ChatItem =
       /** Its agent keeps no transcript Lantern reads: the pictures are only what this window still holds of them. */
       windowOnly?: boolean;
     }
-  | { type: "assistant"; id: string; text: string }
+  /** `card`: the short card it opens with, drawn in a coordinator's chat (see UpdateCard). */
+  | { type: "assistant"; id: string; text: string; card?: HighlightCard }
   /** The post-hook (see lib/chatHooks.ts) was sent: what follows it, up to the turn's end, is Claude doing it. `text` is the hook's words. */
   | { type: "hook"; id: string; text: string; at?: number }
   /** Where the conversation was compacted: `running` while it is, `done` once it was, `ended` when the turn ended without it. */
@@ -794,6 +795,11 @@ function applyEvent(state: State, ev: UiEvent): State {
     case "assistant_text": {
       const s = wake(state, ev.parent);
       return { ...s, thinking: false, items: upsertText(s.items, ev.parent, ev.block_id, () => ev.text) };
+    }
+    case "highlights": {
+      // Before its words, for a reply on its way: the row is made here then.
+      const items = upsertText(state.items, null, ev.block_id, (t) => t);
+      return { ...state, items: items.map((it) => (it.type === "assistant" && it.id === ev.block_id ? { ...it, card: ev.card } : it)) };
     }
     case "tool_started": {
       const s = wake(state, ev.parent);

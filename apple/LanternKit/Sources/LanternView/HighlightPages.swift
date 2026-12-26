@@ -181,7 +181,8 @@ private func page(_ reply: Reply, _ memo: HighlightMemo?) -> HighlightPage {
         asked: reply.message.map(askedLine) ?? "",
         headline: card?.headline ?? said.headline,
         next: said.next,
-        lines: card?.lines ?? [],
+        // A coordinator's card may have more lines of what is done than a page has room for: they come last.
+        lines: Array((card?.lines ?? []).prefix(3)),
         more: card?.more ?? 0,
         whole: whole,
         streaming: reply.parts.contains(where: \.streaming),

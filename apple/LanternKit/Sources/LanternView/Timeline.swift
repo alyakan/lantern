@@ -524,7 +524,7 @@ public struct HookRow: Equatable, Sendable {
 }
 
 public enum RowKind: String, Sendable {
-    case user, assistant, page, deck, summary, steps, prompt, desktop, turn, shell, compact, day, hook, report, started, note
+    case user, assistant, update, page, deck, summary, steps, prompt, desktop, turn, shell, compact, day, hook, report, started, note
 }
 
 /// One row of a chat as the phone draws it.
@@ -533,6 +533,8 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
     case user(UserItem, showTime: Bool)
     /// The files its turn edited: a path in the words that names one opens its diff.
     case assistant(AssistantItem, files: [String])
+    /// A coordinator's update: Claude's own card for it, over the words.
+    case update(UpdateRow)
     case page(PageRow)
     case deck(DeckRow)
     case summary(SummaryRow)
@@ -558,6 +560,7 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         switch self {
         case let .user(u, _): "u-\(u.id)"
         case let .assistant(a, _): "a-\(a.id)"
+        case let .update(u): "a-\(u.item.id)"
         case let .page(p): "a-\(p.item.id)"
         case let .deck(d): "a-\(d.item.id)"
         case let .summary(s): "a-\(s.item.id)"
@@ -579,6 +582,7 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         switch self {
         case .user: .user
         case .assistant: .assistant
+        case .update: .update
         case .page: .page
         case .deck: .deck
         case .summary: .summary
@@ -597,7 +601,8 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
     }
 }
 
-public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 * 1000), working: Bool = false, calendar: Calendar = .current) -> [TimelineRow] {
+/// `threads`: the names of a coordinator's threads, whose updates are drawn as cards; nil for any other chat.
+public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 * 1000), working: Bool = false, threads: [String]? = nil, calendar: Calendar = .current) -> [TimelineRow] {
     let (items, hooks) = apart(all)
     let files = filesByItem(items)
     let folded = foldedNotes(items)
@@ -684,6 +689,8 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
                 rows.append(.deck(DeckRow(item: a, state: deckState(items, i, deck), files: files[i])))
             } else if !a.streaming, let page = readPage(a.text) {
                 rows.append(.page(PageRow(item: a, page: page, live: livePage(items, i), files: files[i])))
+            } else if let threads, let update = updateOf(a, threads: threads, files: files[i]) {
+                rows.append(.update(update))
             } else if let s = summaryOf(items, i) {
                 rows.append(.summary(SummaryRow(item: a, chips: s.chips, durationMs: s.durationMs, files: files[i], result: s.result)))
             } else {
@@ -698,7 +705,7 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
             // steps ends with it. Only a turn with neither keeps a line of its own; an error's does, and so does a stop's.
             if !t.isError, !t.stopped {
                 let own = rows.indices.filter { $0 >= turnStart && rows[$0].kind != .hook }
-                if own.contains(where: { rows[$0].kind == .summary }) { continue }
+                if own.contains(where: { rows[$0].kind == .summary || rows[$0].kind == .update }) { continue }
                 if let last = own.last(where: { rows[$0].kind == .steps }), case var .steps(s) = rows[last] {
                     s.took = tookOf(t.durationMs)
                     rows[last] = .steps(s)
