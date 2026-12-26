@@ -193,8 +193,9 @@ exec "$turn" {ARG} run {queue} {tool} "$@"
         }
         write_script(&base.join("gradlew"), &format!("#!/bin/sh\n{bare}turn={exe}\n[ -x \"$turn\" ] || exec \"$@\"\nexec \"$turn\" {ARG} run {queue} \"$@\"\n"))?;
         // `./gradlew` is run by its path, which PATH never sees: a shell function of that exact name stands in for it.
-        // A file of the user's own for this, from before Lantern, still runs.
-        let theirs = std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty() && Path::new(f) != turns.env_file());
+        // A file of the user's own for this, from before Lantern, still runs. Not another Lantern's, when this one was started in
+        // one of its chats: it would put this one's stand-ins on PATH a second time.
+        let theirs = std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty() && Path::new(f) != turns.env_file() && std::env::var_os(CHAT_ENV).is_none());
         let mut env = match theirs {
             // Gone by now, it must not end the shell, and every command with it.
             Some(file) => format!("if [ -r {0} ]; then . {0}; fi\n", quoted(&file)?),
