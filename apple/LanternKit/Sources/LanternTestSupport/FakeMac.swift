@@ -26,6 +26,10 @@ public final class FakeMac: Transport {
         /// What it pushes in the same breath as its Welcome, before the phone has asked anything (as the real Mac sends the chats,
         /// the plan and the usage the moment it lets a phone in).
         public var afterWelcome: [ServerMessage] = []
+        /// How long an address takes to open. One that takes longer than the phone gives it is unreachable, as a real one is.
+        public var openDelay: [String: Duration] = [:]
+        /// How long the Mac takes over everything it sends: a busy one.
+        public var answerDelay: Duration = .zero
 
         public init(reachable: [String]? = nil, protocolVersion: Int = 1, hosts: [String] = [], features: [String] = [], dropAfterWelcome: Bool = false, answer: ((Request) throws -> JSONValue?)? = nil) {
             self.reachable = reachable
@@ -44,6 +48,8 @@ public final class FakeMac: Transport {
         var outbox: [[UInt8]] = []
         var draining = false
         var broken = false
+        var deaf = false
+        var saidHello = false
 
         init(link: QueueLink) {
             self.link = link
@@ -59,6 +65,20 @@ public final class FakeMac: Transport {
     /// How long the phone said each address (in `opened`'s order) had to answer.
     public private(set) var openWaits: [Duration] = []
     private var live: [Live] = []
+    /// The most sockets that stood open at once without having said hello (the real Mac has a slot for only a few).
+    public private(set) var mostUnfinished = 0
+    /// The links neither side has closed.
+    public var openLinks: Int { live.filter { !$0.link.isClosed }.count }
+    /// The links open now stop answering, without closing; links opened after are fine.
+    public func deafen() {
+        for c in live { c.deaf = true }
+    }
+
+    /// The Mac closes one link (the first opened is 0).
+    public func drop(_ i: Int) {
+        if live.indices.contains(i) { live[i].link.end() }
+    }
+
     /// Stops answering without closing anything, as a link does that died while the phone was away.
     public var silent = false
     /// Writing to the links open now fails on the phone (sockets the system let go of while the app was away); links opened
@@ -76,10 +96,15 @@ public final class FakeMac: Transport {
         opened.append("\(host):\(port)")
         openWaits.append(within)
         if let reachable = o.reachable, !reachable.contains(host) { throw TransportError.unreachable("Couldn't reach \(host).") }
+        if let delay = o.openDelay[host] {
+            try await Task.sleep(for: min(delay, within))
+            if delay > within { throw TransportError.unreachable("\(host) didn't answer.") }
+        }
         var me: Live!
         let link = QueueLink(send: { [weak self] frame in try self?.received(frame, on: me) }, close: {})
         me = Live(link: link)
         live.append(me)
+        mostUnfinished = max(mostUnfinished, live.filter { !$0.link.isClosed && !$0.saidHello }.count)
         return link
     }
 
@@ -99,13 +124,14 @@ public final class FakeMac: Transport {
             let msg = try JSONDecoder().decode(ClientMessage.self, from: Data(plain))
             switch msg {
             case let .hello(hello):
+                conn.saidHello = true
                 hellos.append(hello)
                 send(.welcome(.init(appVersion: "test", epoch: o.epoch, features: o.features, hosts: o.hosts, macName: o.macName, protocol: o.protocolVersion)), on: conn)
                 for msg in o.afterWelcome { send(msg, on: conn) }
                 if o.dropAfterWelcome { Task { conn.link.end() } }
             case let .request(r):
                 requests.append(r.request)
-                if silent { return }
+                if silent || conn.deaf { return }
                 if let raw = o.rawAnswer?(r.request, r.id) { return sendRaw(raw, on: conn) }
                 var ok: JSONValue?
                 var error: String?
@@ -143,6 +169,7 @@ public final class FakeMac: Transport {
         conn.draining = true
         Task {
             await Task.yield()
+            if o.answerDelay > .zero { try? await Task.sleep(for: o.answerDelay) }
             let out = conn.outbox
             conn.outbox = []
             conn.draining = false

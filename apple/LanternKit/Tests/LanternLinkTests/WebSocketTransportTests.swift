@@ -130,4 +130,15 @@ struct WebSocketTransportTests {
         }
         #expect(ContinuousClock.now - started < .seconds(2))
     }
+
+    /// A racer that lost is let go at once, not when its own time runs out.
+    @Test func anOpenThatIsNoLongerWantedStopsAtOnce() async throws {
+        // An address nothing answers at.
+        let opening = Task { _ = try? await WebSocketTransport().open(host: "10.255.255.1", port: 47123, within: .seconds(5)) }
+        try await Task.sleep(for: .milliseconds(200))
+        let started = ContinuousClock.now
+        opening.cancel()
+        await opening.value
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
 }

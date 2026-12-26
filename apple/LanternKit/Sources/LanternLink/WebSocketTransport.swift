@@ -18,7 +18,12 @@ public struct WebSocketTransport: Transport {
         // The link is what the session holds, and it holds the socket: nothing else keeps it alive once it is open.
         let link = socket.makeLink()
         do {
-            try await socket.open(within: within)
+            // One no longer wanted (another address got in) stops at once, rather than holding a place on the Mac.
+            try await withTaskCancellationHandler {
+                try await socket.open(within: within)
+            } onCancel: {
+                Task { @MainActor in socket.failOpening(CancellationError()) }
+            }
         } catch {
             throw TransportError.unreachable(error is CancellationError ? "\(host) didn't answer." : "Couldn't reach \(host).")
         }
@@ -67,7 +72,7 @@ private final class Socket {
         }
     }
 
-    private func failOpening(_ error: any Error) {
+    func failOpening(_ error: any Error) {
         guard let c = opening else { return }
         opening = nil
         connection.cancel()

@@ -40,6 +40,14 @@ nonisolated public struct Found: Equatable, Sendable {
 
 public protocol Discovery {
     func find(within: Duration) async -> [Found]
+    /// The same search, telling each Mac as it is found rather than all of them at the end.
+    func find(within: Duration, saw: @escaping (Found) -> Void) async
+}
+
+extension Discovery {
+    public func find(within: Duration, saw: @escaping (Found) -> Void) async {
+        for found in await find(within: within) { saw(found) }
+    }
 }
 
 /// The id a Mac's Bonjour record carries (the Mac's start_remote: the first 10 characters of its key).
@@ -86,11 +94,17 @@ nonisolated public func savedHosts(worked: String, told: [String], before: [Stri
 public final class Connection {
     /// The pauses between tries after the link drops.
     public static let backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)]
-    /// How long a local address gets to answer: on its own network it takes milliseconds, and from anywhere else it never does.
+    /// Pairing tries one address after another, so each gets only so long. How long a local address gets to answer: on its own
+    /// network it takes milliseconds, and from anywhere else it never does.
     static let openWait: Duration = .milliseconds(1500)
     /// A Tailscale address gets longer: from cold its tunnel may take a few seconds to find a way through to the Mac.
     static let tailnetWait: Duration = .milliseconds(6000)
     static let findWait: Duration = .milliseconds(1500)
+    /// Connecting again dials every address at once, so none waits for another and each can be patient: a busy Mac may take
+    /// seconds to answer.
+    static let patience: Duration = .seconds(10)
+    /// How long Bonjour looks beside the addresses kept.
+    static let searchWait: Duration = .seconds(3)
     /// How soon a Keychain that wouldn't give the Mac's details is asked again.
     static let keychainRetry: Duration = .seconds(2)
     /// A connection that lasted less than this before it dropped counts as a failed try: the next one waits its turn.
@@ -119,6 +133,13 @@ public final class Connection {
     public var probeWait: Duration = .seconds(3)
     /// How often an app in front checks that the Mac still answers (see `watch`): a dead link is found within about half a minute.
     public var heartbeat: Duration = .seconds(15)
+    /// The wait when the app comes to the front, before another link is dialled beside one that hasn't answered.
+    public var resumeWait: Duration = .seconds(1)
+    /// How long a late link, and the ones dialled beside it, have before the Mac is said to be out of reach.
+    public var giveUpWait: Duration = .seconds(20)
+    /// How long after one address the next is dialled, and how long one handshake has alone (see Race).
+    public var stagger: Duration = .milliseconds(250)
+    public var headStart: Duration = .milliseconds(1500)
     /// How long the Mac has for each step of the handshake.
     public var stepWait: Duration = Session.stepWait
     public var now: () -> ContinuousClock.Instant = { .now }
@@ -133,6 +154,15 @@ public final class Connection {
     private var lastHost: String?
     private var wakeUp: (() -> Void)?
     private var watchGen = 0
+    /// The try going on now, and when it started.
+    private var race: (dial: Race, since: ContinuousClock.Instant)?
+    /// The link that didn't answer in time: still the one in use while another is dialled beside it.
+    private var late: Session?
+    private var pairing = false
+
+    public var network: (any NetworkWatching)? {
+        didSet { network?.watch { [weak self] in self?.networkChanged() } }
+    }
 
     public init(transport: any Transport, store: any MacStore, deviceName: String, appVersion: String) {
         self.transport = transport
@@ -175,7 +205,9 @@ public final class Connection {
     public func pair(_ offer: PairingOffer) async throws {
         gen += 1
         let my = gen
-        hangUp()
+        abandon()
+        pairing = true
+        defer { pairing = false }
         do {
             try await pairWith(offer, my)
         } catch {
@@ -220,15 +252,20 @@ public final class Connection {
     public func start() async {
         if looping || session != nil { return }
         gen += 1
-        let my = gen
+        await dialOut(gen)
+    }
+
+    /// Reads the Mac this phone keeps and dials it until it is in (see `loop`). `gen` is this run's.
+    private func dialOut(_ my: Int) async {
         // Claimed before the Keychain is read, so a second start meanwhile does nothing.
         loopGen = my
         let paired: PairedMac?
         do {
             paired = try await store.load()
         } catch {
+            // Beside a link that is still in use there is nothing to say: that link is given up in its own time.
+            guard my == gen, session == nil else { return release(my) }
             // The Keychain can refuse while the phone is locked: it is asked again shortly, rather than given up on.
-            guard my == gen else { return release(my) }
             onState(.offline(reason: "Couldn't read your Mac's details on this phone yet.", retryIn: Self.keychainRetry))
             await pause(Self.keychainRetry)
             release(my)
@@ -239,7 +276,8 @@ public final class Connection {
         guard my == gen else { return release(my) }
         guard let paired else {
             release(my)
-            return onState(.unpaired)
+            if session == nil { onState(.unpaired) }
+            return
         }
         Task { await self.loop(paired, my) }
     }
@@ -252,34 +290,75 @@ public final class Connection {
     }
 
     /// The app came back to the foreground: a phone's connections don't survive being away, so try again now. One that still
-    /// looks up may have died meanwhile without either side hearing: it is asked something small, and dialled again if nothing
-    /// comes from the Mac, rather than letting every action wait and fail.
+    /// looks up may have died meanwhile without either side hearing: it is asked something small, and another is dialled beside
+    /// it if nothing comes from the Mac soon, rather than letting every action wait and fail.
     public func resume() {
+        guard !pairing else { return }
         if let session {
-            Task {
-                // One that closed while it was asked is the dialling loop's to replace, not one to follow chats over.
-                if await self.probe(session), self.session === session, session.isOpen { self.onStillUp?(session) }
-            }
+            if late === session { return redial(olderThan: .seconds(1)) }
+            Task { await self.check(session, within: min(self.resumeWait, self.probeWait)) { [weak self] in self?.onStillUp?(session) } }
             return
         }
-        if looping { wakeUp?() } else { Task { await self.start() } }
+        if looping { redial(olderThan: .seconds(1)) } else { Task { await self.start() } }
     }
 
-    /// Asks `session` something small; one the Mac doesn't answer is hung up and dialled again from the shortest pause.
-    private func probe(_ session: Session) async -> Bool {
-        let up = await session.alive(within: probeWait)
-        guard self.session === session else { return false }
-        if !up {
-            hangUp()
-            // It was up until now: the dialling that follows starts from the shortest pause.
-            tries = 0
-            Task { await self.start() }
+    /// The phone's network became a different one: whatever was being dialled is dialled afresh, and a link that is up is
+    /// checked with another dialled beside it at once.
+    public func networkChanged() {
+        guard !pairing else { return }
+        if let session {
+            if late === session { return redial(olderThan: .zero) }
+            return doubt(session) { [weak self] in self?.onStillUp?(session) }
         }
-        return up
+        if looping { redial(olderThan: .zero) } else { Task { await self.start() } }
+    }
+
+    /// Tries again now, from the shortest pause. A try going on for longer than `olderThan` is started over.
+    private func redial(olderThan: Duration) {
+        tries = 0
+        if let race, now() - race.since >= olderThan { race.dial.cancel() }
+        wakeUp?()
+    }
+
+    /// Asks `session` something small; one the Mac doesn't answer in `wait` is doubted. `stillUp` is told if it answers.
+    private func check(_ session: Session, within wait: Duration, stillUp: @escaping () -> Void) async {
+        guard self.session === session, late !== session else { return }
+        let up = await session.alive(within: wait)
+        guard self.session === session else { return }
+        if !up { return doubt(session, stillUp: stillUp) }
+        if session.isOpen { stillUp() }
+    }
+
+    /// `session` may be dead, or only late: it stays in use while another link is dialled beside it. If it answers first, the
+    /// other is dropped; if the other gets in first, the phone moves over to it; if neither does for `giveUpWait`, the Mac is
+    /// out of reach.
+    private func doubt(_ session: Session, stillUp: @escaping () -> Void) {
+        guard self.session === session, late !== session else { return }
+        late = session
+        tries = 0
+        let my = gen
+        Task {
+            // Asked again. Only an answer settles it: a link that can't even carry the question is left to the one beside it.
+            guard await session.alive(within: self.giveUpWait, most: self.giveUpWait) else { return }
+            guard my == self.gen, self.late === session, self.session === session, session.isOpen else { return }
+            self.late = nil
+            self.race?.dial.cancel()
+            self.wakeUp?()
+            stillUp()
+        }
+        Task {
+            try? await Task.sleep(for: self.giveUpWait)
+            guard my == self.gen, self.late === session, self.session === session else { return }
+            self.late = nil
+            self.hangUp()
+            self.onState(.offline(reason: "Your Mac didn't answer.", retryIn: Self.backoff[0]))
+            self.wakeUp?()
+        }
+        if looping { wakeUp?() } else { Task { await self.dialOut(my) } }
     }
 
     /// While the app is in front, checks every so often that the Mac still answers. A link can die without either side hearing
-    /// (the Mac slept, or this phone changed network): a silent link is hung up and dialled again, which brings the chats up to date.
+    /// (the Mac slept, or this phone changed network): a silent link has another dialled beside it (see `doubt`).
     public func watch(inFront: Bool) {
         watchGen += 1
         let my = watchGen
@@ -289,9 +368,10 @@ public final class Connection {
                 await self.wait(self.heartbeat)
                 guard my == self.watchGen else { return }
                 guard let session = self.session, session.isOpen else { continue }
-                let up = await self.probe(session)
+                await self.check(session, within: self.probeWait) { [weak self] in
+                    if let self, my == self.watchGen { self.onHeartbeat?(session) }
+                }
                 guard my == self.watchGen else { return }
-                if up, self.session === session, session.isOpen { self.onHeartbeat?(session) }
             }
         }
     }
@@ -305,7 +385,7 @@ public final class Connection {
         var kept = paired
         kept.hosts = Array(([host] + paired.hosts.filter { $0 != host }).prefix(maxHosts))
         try? await store.save(kept)
-        if session != nil { return nil }
+        if session != nil, late == nil { return nil }
         // A fresh run: the one going holds the addresses it loaded when it started.
         stop()
         Task { await self.start() }
@@ -314,6 +394,14 @@ public final class Connection {
 
     public func stop() {
         gen += 1
+        abandon()
+    }
+
+    /// Lets go of the link in use and of whatever was being dialled.
+    private func abandon() {
+        late = nil
+        race?.dial.cancel()
+        wakeUp?()
         hangUp()
     }
 
@@ -331,6 +419,7 @@ public final class Connection {
 
     private func up(_ session: Session, host: String) {
         hangUp()
+        late = nil
         lastHost = host
         self.session = session
         onState(.connected(welcome: session.welcome, host: host))
@@ -342,6 +431,13 @@ public final class Connection {
             guard self.session === session else { return }
             self.session = nil
             guard my == self.gen else { return }
+            // One already being replaced: the link dialled beside it takes over.
+            if self.late === session {
+                self.late = nil
+                self.onState(.connecting)
+                self.wakeUp?()
+                return
+            }
             // A Mac that lets the phone in and shuts it out again at once mustn't be dialled in a tight loop, each round asking
             // for everything again: a drop that soon waits like a failed try.
             if self.now() - since < Self.steady {
@@ -384,29 +480,45 @@ public final class Connection {
         }
     }
 
+    /// Dials until in, while there is no link, or while the one there is is late.
     private func loop(_ paired: PairedMac, _ my: Int) async {
         loopGen = my
         defer { release(my) }
-        while my == gen, session == nil {
-            onState(.connecting)
+        while my == gen, session == nil || late != nil {
+            if session == nil { onState(.connecting) }
             let tried = await attempt(paired)
             guard my == gen else {
-                if case let .success((session, _)) = tried { session.close() }
+                if case let .success(arrived) = tried { arrived.link.close() }
                 return
             }
             switch tried {
-            case let .success((session, host)):
-                up(session, host: host)
+            case let .success(arrived):
+                if let old = session {
+                    // It answered just as the other got in: it stays.
+                    guard late === old else { return arrived.link.close() }
+                    // Closed and heard out before the new one is handed over, so that what waited on it (a message on its way)
+                    // is told it was lost, and goes again on the new one.
+                    session = nil
+                    late = nil
+                    await old.end()
+                    guard my == gen else { return arrived.link.close() }
+                }
+                let session = Session(link: arrived.link, channel: arrived.channel, welcome: arrived.welcome) { [weak self] in self?.onPushed($0) }
+                up(session, host: arrived.host)
                 // After `up`, which is where a run that was stopped or forgotten meanwhile has been ruled out above.
-                Task { await self.keepHosts(paired, worked: host, told: session.welcome.hosts) }
+                Task { await self.keepHosts(paired, worked: arrived.host, told: arrived.welcome.hosts) }
                 return
             case let .failure(error):
+                // Called off (to start over, or because the late link answered): the loop's condition says which.
+                if error is CancellationError { continue }
                 if case LinkError.protocolMismatch = error {
+                    late = nil
+                    hangUp()
                     return onState(.offline(reason: error.localizedDescription, retryIn: nil))
                 }
                 let wait = Self.backoff[min(tries, Self.backoff.count - 1)]
                 tries += 1
-                onState(.offline(reason: error.localizedDescription, retryIn: wait))
+                if session == nil { onState(.offline(reason: error.localizedDescription, retryIn: wait)) }
                 await pause(wait)
             }
         }
@@ -424,31 +536,22 @@ public final class Connection {
         try? await store.save(updated)
     }
 
-    /// One try at every place the Mac may be: a session once in, else why not.
-    private func attempt(_ paired: PairedMac) async -> Result<(Session, String), any Error> {
-        let places = await candidates(paired.macKey, paired.hosts, paired.port)
-        if places.isEmpty {
-            return .failure(LinkError.failed("Can't find \(paired.macName). Check that it's awake, and that Tailscale is on if you're away from home."))
-        }
+    /// One try at every place the Mac may be, all at once (see Race): the link it let in, else why not.
+    private func attempt(_ paired: PairedMac) async -> Result<Arrived, any Error> {
         guard let deviceKey = try? Base64URL.decode(paired.deviceKey), let device = try? Keypair(privateKey: deviceKey), let macKey = try? Base64URL.decode(paired.macKey) else {
             return .failure(LinkError.failed("This phone's pairing is damaged. Pair it again."))
         }
-        // Nothing answered at all: said in words, not as a transport's error.
-        var last: any Error = LinkError.failed("Can't reach \(paired.macName). It may be asleep or offline. Away from home, check that Tailscale is on here and on the Mac, and that Remote control is on in Lantern.")
-        for (host, port) in places {
-            do {
-                return .success((try await open(host, port, device: device, macKey: macKey), host))
-            } catch LinkError.protocolMismatch(let theirs) {
-                return .failure(LinkError.protocolMismatch(theirs: theirs))
-            } catch NoiseError.macKeyMismatch {
-                last = LinkError.failed("Something at \(host) answered as another Mac, so this phone didn't talk to it.")
-            } catch LinkError.unreachable {
-                continue
-            } catch {
-                last = error
-            }
+        // The address that worked last time is dialled first.
+        let places = ((lastHost.map { [$0] } ?? []) + paired.hosts).map { Place(host: $0, port: paired.port) }
+        let timing = Race.Timing(patience: Self.patience, stagger: stagger, headStart: headStart, search: Self.searchWait)
+        let options = HandshakeOptions(deviceName: deviceName, appVersion: appVersion, fixedEphemeral: fixedEphemeral, stepWait: stepWait)
+        let dial = Race(places: places, macName: paired.macName, macId: macId(paired.macKey), transport: transport, discovery: discovery, timing: timing) {
+            try await comeIn($0, device: device, macKey: macKey, options)
         }
-        return .failure(last)
+        race = (dial, now())
+        let outcome = await dial.run()
+        if race?.dial === dial { race = nil }
+        return outcome
     }
 }
 

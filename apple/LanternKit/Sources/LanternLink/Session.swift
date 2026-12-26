@@ -139,6 +139,9 @@ public final class Session {
     private var answers: [Int: CheckedContinuation<JSONValue?, any Error>] = [:]
     private var hearing: [Int: () -> Void] = [:]
     private var reader: Task<Void, Never>?
+    /// How many asks haven't come back to whoever made them, and who waits for that to be none (see `end`).
+    private var asking = 0
+    private var drained: [CheckedContinuation<Void, Never>] = []
     /// Whether the connection is still open (it closes for good, never opening again).
     public private(set) var isOpen = true
 
@@ -161,6 +164,14 @@ public final class Session {
         guard isOpen else { throw LinkError.linkLost(closedWords) }
         ids += 1
         let id = ids
+        asking += 1
+        defer {
+            asking -= 1
+            if asking == 0 {
+                for c in drained { c.resume() }
+                drained = []
+            }
+        }
         return try await withCheckedThrowingContinuation { c in
             answers[id] = c
             Task {
@@ -238,7 +249,16 @@ public final class Session {
     }
 
     public func close() {
+        isOpen = false
         link.close()
+    }
+
+    /// Closes, and returns once everything that was waiting on an answer has been told there is none.
+    public func end() async {
+        close()
+        await done()
+        // Whoever asked runs on to its next wait before this is taken up again: they share the main actor.
+        if asking > 0 { await withCheckedContinuation { drained.append($0) } }
     }
 
     private func read() async {

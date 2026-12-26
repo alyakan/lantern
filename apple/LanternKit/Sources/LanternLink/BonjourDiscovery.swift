@@ -16,6 +16,12 @@ public struct BonjourDiscovery: Discovery {
     public func find(within: Duration) async -> [Found] {
         await Search(type: type).run(within: within)
     }
+
+    public func find(within: Duration, saw: @escaping (Found) -> Void) async {
+        let search = Search(type: type)
+        search.saw = saw
+        _ = await search.run(within: within)
+    }
 }
 
 private final class Search {
@@ -25,6 +31,7 @@ private final class Search {
     private var seen: Set<String> = []
     private var finished = false
     private let type: String
+    var saw: ((Found) -> Void)?
 
     init(type: String) {
         self.type = type
@@ -59,7 +66,9 @@ private final class Search {
     private func resolved(_ place: (host: String, port: Int), id: String) {
         guard !finished else { return }
         let f = Found(host: place.host, port: place.port, id: id)
-        if !found.contains(f) { found.append(f) }
+        guard !found.contains(f) else { return }
+        found.append(f)
+        saw?(f)
     }
 }
 

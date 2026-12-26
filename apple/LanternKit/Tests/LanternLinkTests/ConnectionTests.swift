@@ -250,14 +250,15 @@ struct StayingConnectedTests {
         #expect(r.states.first { $0.kind == "offline" }?.reason?.contains("Can't reach Test Mac") == true)
     }
 
-    @Test func prefersWhereBonjourFoundItsOwnMacAndIgnoresOtherMacs() async {
+    @Test func dialsWhereBonjourFoundItsOwnMacAndIgnoresOtherMacs() async {
         let r = Rig(.connect)
         r.store.mac = paired(r.k)
         let mine = macId(Base64URL.encode(r.k.macKey))
         r.conn.discovery = StaticDiscovery([Found(host: "192.168.1.99", port: 47123, id: "someoneelse"), Found(host: "192.168.1.50", port: 47123, id: mine)])
+        // The address kept doesn't answer: the one Bonjour found for this Mac does.
+        r.mac.o.reachable = ["192.168.1.50"]
         await r.conn.start()
-        #expect(await until { !r.mac.opened.isEmpty })
-        #expect(r.mac.opened.first == "192.168.1.50:47123")
+        #expect(await until { r.last?.host == "192.168.1.50" })
         #expect(!r.mac.opened.contains("192.168.1.99:47123"))
         r.conn.stop()
     }
