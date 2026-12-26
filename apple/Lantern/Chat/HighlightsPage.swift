@@ -46,7 +46,7 @@ struct HighlightsPage: View {
             let sync = model.sync.state
             let chat = sync.chats.first { $0.slot == slot }
             let view = sync.views[slot]
-            let mark = chatMarkOf(sync.chats, slot: slot, view: view, waiting: sync.waiting, connected: model.isConnected, now: now)
+            let mark = chatMarkOf(sync.chats, slot: slot, view: view, waiting: sync.waiting, connected: model.looksConnected, now: now)
             let deck = highlightDeck(view ?? ChatView(), working: chat?.status == .working || chat?.status == .needsYou, most: Self.most, memo: memo)
             let ask = mark.needsYou ? highlightAsk(sync.chats, slot: slot, view: view, waiting: sync.waiting, now: now) : nil
             VStack(spacing: 0) {
@@ -144,7 +144,7 @@ struct HighlightsPage: View {
         if mark.needsYou { return "Needs you" }
         if let words = live.shown { return words }
         if mark.working { return "Working" }
-        guard model.isConnected else { return "Your Mac is out of reach" }
+        guard model.looksConnected else { return "Your Mac is out of reach" }
         guard let at = chat?.activeAt, at > 0 else { return "Resting" }
         let since = ago(at, now: now)
         return since == "now" ? "Done just now" : "Done \(since) ago"

@@ -295,7 +295,7 @@ struct ChatScreen: View {
     }
 
     private func liveWords(_ view: ChatView?) -> String? {
-        pillWords(model.sync.state.chats, slot: slot, view: view, connected: model.isConnected, now: Int(Date().timeIntervalSince1970 * 1000))
+        pillWords(model.sync.state.chats, slot: slot, view: view, connected: model.looksConnected, now: Int(Date().timeIntervalSince1970 * 1000))
     }
 
     private func highlightsPage(asleep: Bool) -> some View {
@@ -661,7 +661,7 @@ struct ChatScreen: View {
             let threads = open > 0 ? "\(open) \(open == 1 ? "thread" : "threads")" : nil
             let under = [chat.coordinator == true ? nil : chat.project, threads, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             let sync = model.sync.state
-            let mark = chatMarkOf(sync.chats, slot: slot, view: view, waiting: sync.waiting, connected: model.isConnected, now: Int(Date().timeIntervalSince1970 * 1000))
+            let mark = chatMarkOf(sync.chats, slot: slot, view: view, waiting: sync.waiting, connected: model.looksConnected, now: Int(Date().timeIntervalSince1970 * 1000))
             ChatTitleButton(title: nameOf(chat) ?? "Chat", mark: mark, live: live.shown, resting: under) { highlights = true }
                 .matchedTransitionSource(id: "highlights", in: zoom)
         }

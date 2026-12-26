@@ -162,7 +162,7 @@ struct WorkView: View {
             .animation(.calm(.smooth(duration: 0.3)), value: showShipped)
             .animation(.calm(.smooth(duration: 0.3)), value: openStacks)
             .sensoryFeedback(.selection, trigger: only)
-        } else if case let .offline(reason, _) = model.state {
+        } else if case let .offline(reason, _) = model.shown {
             OfflineView(reason: reason)
         } else if model.sync.has("work") || !s.chatsLoaded {
             ProgressView().controlSize(.large).tint(theme.muted)

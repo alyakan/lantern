@@ -191,4 +191,6 @@ struct ChatTitleButton: View {
 
 extension AppModel {
     var isConnected: Bool { if case .connected = state { true } else { false } }
+    /// What a screen says (see `shown`): a link just dropped still looks connected for a moment. Acting goes by `isConnected`.
+    var looksConnected: Bool { if case .connected = shown { true } else { false } }
 }

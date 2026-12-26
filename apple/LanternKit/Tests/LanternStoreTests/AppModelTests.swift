@@ -75,4 +75,70 @@ struct AppModelTests {
         #expect(m.sync.state.chats.isEmpty && m.sync.state.epoch == nil)
         #expect(secrets.values["lantern.pinned-chats"] == nil)
     }
+
+    @Test func aLinkThatDropsAndComesBackSoonIsNeverShownAsGone() async {
+        let mac = FakeMac(.pair)
+        let m = model(mac)
+        #expect(await m.pair(link()) == nil)
+        await until { m.isConnectedNow }
+        // The Mac can't be reached for a moment, so the phone is really without a link.
+        m.connection.wait = { _ in try? await Task.sleep(for: .seconds(3600)) }
+        mac.o.reachable = []
+        mac.dropAll()
+        await until { !m.isConnectedNow }
+        guard case .connected = m.shown else { Issue.record("shown \(m.shown) at once")
+            return
+        }
+    }
+
+    @Test func aMacThatStaysAwayIsShownAsGoneAfterAWhile() async {
+        let mac = FakeMac(.pair)
+        let m = model(mac)
+        m.shownGrace = .milliseconds(100)
+        #expect(await m.pair(link()) == nil)
+        await until { m.isConnectedNow }
+        m.connection.wait = { _ in try? await Task.sleep(for: .seconds(3600)) }
+        mac.o.reachable = []
+        mac.dropAll()
+        await until { !m.isConnectedNow }
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(m.shown == m.state)
+        guard case .offline = m.shown else { Issue.record("shown \(m.shown)")
+            return
+        }
+    }
+}
+
+@MainActor
+@Suite("A link replaced under the app")
+struct ReplacedLinkTests {
+    /// The Mac takes a message once per id, so one that was on its way goes again on the new link under the same id.
+    @Test func aMessageOnItsWayGoesAgainOnTheNewLinkUnderTheSameId() async {
+        var o = FakeMac.Options(features: ["sendline"], answer: { r in r == .listWaiting ? .array([]) : nil })
+        o.afterWelcome = [.chats(.init(chats: [RemoteChat(activeAt: 5, lastSeq: 1, slot: "a", status: .idle)]))]
+        let mac = FakeMac(.connect, o)
+        let k = MacCase.connect.phone
+        let store = MemoryStore(PairedMac(macKey: Base64URL.encode(k.macKey), deviceKey: Base64URL.encode(k.device.privateKey), hosts: ["192.168.1.20"], port: 47123, macName: "Test Mac"))
+        let m = model(mac, store: store)
+        m.connection.fixedEphemeral = k.ephemeral
+        m.connection.probeWait = .milliseconds(20)
+        m.connection.resumeWait = .milliseconds(20)
+        await m.start()
+        await until { m.sync.state.chats.count == 1 }
+        var ids: [String] { mac.requests.compactMap { if case let .send(s) = $0 { s.clientId } else { nil } } }
+        mac.deafen()
+        let sending = Task { await m.sync.send("a", "hello") }
+        await until { ids.count == 1 }
+        m.connection.resume()
+        for _ in 0 ..< 400 where ids.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }
+        await sending.value
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(ids.count == 2)
+        #expect(Set(ids).count == 1)
+        m.connection.stop()
+    }
+}
+
+extension AppModel {
+    fileprivate var isConnectedNow: Bool { if case .connected = state { true } else { false } }
 }

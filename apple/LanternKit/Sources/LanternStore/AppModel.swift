@@ -23,6 +23,12 @@ public final class AppModel {
     /// Where the connection stands.
     public private(set) var state: ConnectionState = .connecting
 
+    /// Where the connection is said to stand: a link that dropped is not said to be gone while it may be back in a moment (see
+    /// `take`). What the app does goes by `state`.
+    public private(set) var shown: ConnectionState = .connecting
+    @ObservationIgnored public var shownGrace: Duration = .seconds(4)
+    @ObservationIgnored private var holding: Task<Void, Never>?
+
     @ObservationIgnored private let now: () -> Double
     @ObservationIgnored private let outbox: any OutboxStore
     /// The chats the marks were last settled for, so a change in anything else is no reason to settle again.
@@ -30,7 +36,7 @@ public final class AppModel {
 
     public init(
         transport: any Transport, store: any MacStore, secrets: any SecretStore = ExpoKeychain.app, discovery: (any Discovery)? = nil,
-        deviceName: String, appVersion: String, now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 },
+        network: (any NetworkWatching)? = nil, deviceName: String, appVersion: String, now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 },
         outboxFile: URL? = nil, outboxLocked: @escaping @MainActor @Sendable () -> Bool = { false }, photoFolder: URL? = nil
     ) {
         self.now = now
@@ -47,6 +53,7 @@ public final class AppModel {
         newChat = NewChatPrefs(store: secrets)
         connection = Connection(transport: transport, store: store, deviceName: deviceName, appVersion: appVersion)
         connection.discovery = discovery
+        connection.network = network
         connection.onPushed = { [weak self] in self?.sync.onPushed($0) }
         connection.onSession = { [weak self] in
             self?.sync.onSession($0)
@@ -54,7 +61,7 @@ public final class AppModel {
         }
         connection.onStillUp = { [weak self] in self?.sync.onStillUp($0) }
         connection.onHeartbeat = { [weak self] in self?.sync.onHeartbeat($0) }
-        connection.onState = { [weak self] in self?.state = $0 }
+        connection.onState = { [weak self] in self?.take($0) }
         sync.onChange = { [weak self] in self?.settleMarks() }
         sync.highlighted = highlightChats.all
         highlightChats.changed = { [weak self] in
@@ -81,6 +88,27 @@ public final class AppModel {
         seen.settle(chats.map { ($0.slot, $0.activeAt) })
         pins.settle(chats.map(\.slot))
         highlightChats.settle(chats.map(\.slot))
+    }
+
+    /// What was connected stays shown so for `shownGrace` after the link goes: most are back within it, and a banner that
+    /// comes and goes says nothing.
+    private func take(_ new: ConnectionState) {
+        state = new
+        switch new {
+        case .connected, .unpaired:
+            holding?.cancel()
+            holding = nil
+            shown = new
+        case .connecting, .offline:
+            guard case .connected = shown else { return shown = new }
+            guard holding == nil else { return }
+            holding = Task { [weak self, shownGrace] in
+                try? await Task.sleep(for: shownGrace)
+                guard !Task.isCancelled, let self else { return }
+                holding = nil
+                shown = state
+            }
+        }
     }
 
     /// Connects to the paired Mac (or says there is none).
@@ -123,6 +151,7 @@ public final class AppModel {
     /// Shows the screens a state without a Mac behind it (screenshots and previews only).
     public func pretend(_ state: ConnectionState) {
         self.state = state
+        shown = state
     }
 
     /// Forgets the Mac: this phone is unpaired (the Mac still lists it until it is removed there), and what it kept of that Mac

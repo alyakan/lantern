@@ -234,7 +234,7 @@ struct HomeView: View {
     private func emptyState(all: [Row], shown: [Row]) -> some View {
         let s = model.sync.state
         if !s.chatsLoaded {
-            if case let .offline(reason, _) = model.state {
+            if case let .offline(reason, _) = model.shown {
                 OfflineView(reason: reason)
             } else {
                 ProgressView().controlSize(.large).tint(theme.muted)
@@ -335,7 +335,7 @@ struct ConnectionBanner: View {
 
     var body: some View {
         Group {
-            switch model.state {
+            switch model.shown {
             case .offline where model.sync.state.chatsLoaded:
                 pill(icon: "wifi.exclamationmark", text: "Can't reach your Mac", action: "Try again") { model.connection.resume() }
             case .connecting where model.sync.state.chatsLoaded:
@@ -344,7 +344,7 @@ struct ConnectionBanner: View {
                 EmptyView()
             }
         }
-        .animation(.calm(.smooth(duration: 0.3)), value: model.state)
+        .animation(.calm(.smooth(duration: 0.3)), value: model.shown)
     }
 
     private func pill(icon: String?, text: String, action: String?, run: @escaping () -> Void) -> some View {
