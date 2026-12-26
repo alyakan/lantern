@@ -13,6 +13,7 @@ struct ReadyToMergeSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var story: RemoteThreadStory?
     @State private var pictures: [String: UIImage] = [:]
     @State private var merging = false
@@ -56,6 +57,8 @@ struct ReadyToMergeSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
+        // At the largest text its three buttons would fill half a screen.
+        .halfOrFullSheet(full: textSize.isAccessibilitySize)
         .task {
             await reload()
             #if DEBUG
@@ -156,8 +159,9 @@ struct ReadyToMergeSheet: View {
                         Text(merging ? "Merging…" : "Merge to main")
                             .font(.lantern(.body).weight(.semibold))
                             .foregroundStyle(theme.onAccent)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 48)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: 48)
                             .background(theme.accent, in: Capsule())
                     }
                     .buttonStyle(.plain)
@@ -165,7 +169,7 @@ struct ReadyToMergeSheet: View {
                 } else {
                     Text("Update Lantern on your Mac to merge from here.").font(.lantern(.footnote)).foregroundStyle(theme.ink2).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(spacing: 10) {
+                pair {
                     secondary("Send back…") { sendingBack = true }
                     secondary("Later") { dismiss() }
                 }
@@ -177,7 +181,7 @@ struct ReadyToMergeSheet: View {
                     Text("Tidied up: the thread is closed and its worktree and branch are gone.").font(.lantern(.footnote)).foregroundStyle(theme.ink2)
                 } else {
                     if let tidy = sheet.tidy { Text(tidy).font(.lantern(.footnote)).foregroundStyle(theme.ink2) }
-                    HStack(spacing: 10) {
+                    pair {
                         secondary(tidying ? "Tidying up…" : "Tidy up") { tidyUp() }.disabled(tidying)
                         secondary("Keep it") { dismiss() }
                     }
@@ -188,10 +192,18 @@ struct ReadyToMergeSheet: View {
         }
     }
 
+    /// Two buttons side by side, one under the other at the sizes where their words would be cut.
+    private func pair(@ViewBuilder _ buttons: () -> some View) -> some View {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout { buttons() }
+    }
+
     private func secondary(_ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.lantern(.callout).weight(.medium)).foregroundStyle(theme.ink)
-                .frame(maxWidth: .infinity).frame(height: 44)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(theme.raised, in: Capsule())
         }
         .buttonStyle(.plain)

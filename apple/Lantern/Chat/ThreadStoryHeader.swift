@@ -88,7 +88,6 @@ struct ThreadStoryHeader: View {
         .sheet(isPresented: $mergeSheet) {
             ReadyToMergeSheet(slot: slot).themed()
                 .environment(model)
-                .halfOrFullSheet()
                 .presentationDragIndicator(.visible)
         }
         #if DEBUG

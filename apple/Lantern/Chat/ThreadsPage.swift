@@ -169,7 +169,7 @@ struct ThreadsList: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sensoryFeedback(.success, trigger: markedCount)
         .sheet(item: $opened) { ArtifactAlone(slot: slot, artifact: $0.artifact).themed().environment(model) }
-        .sheet(item: $merging) { ReadyToMergeSheet(slot: $0.id).themed().environment(model).halfOrFullSheet() }
+        .sheet(item: $merging) { ReadyToMergeSheet(slot: $0.id).themed().environment(model) }
         .background { ShelfFollower(slot: slot) }
         #if DEBUG
             // `-at threads-five-resolve` (`-refused`): resolves a thread after a moment, so the row's wait can be seen.

@@ -457,7 +457,6 @@ struct ChatScreen: View {
             ReadyToMergeSheet(slot: thread.id)
                 .themed()
                 .environment(model)
-                .halfOrFullSheet()
         }
     }
 
