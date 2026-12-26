@@ -54,6 +54,41 @@ nonisolated private final class EchoServer: @unchecked Sendable {
     func stop() { listener.cancel() }
 }
 
+nonisolated private final class SilentServer: @unchecked Sendable {
+    let listener: NWListener
+    let queue = DispatchQueue(label: "silent")
+    private var held: [NWConnection] = []
+
+    init() throws {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: params)
+    }
+
+    func start() async throws -> Int {
+        listener.newConnectionHandler = { [self] c in
+            held.append(c)
+            c.start(queue: queue)
+        }
+        return try await withCheckedThrowingContinuation { cont in
+            let once = OnceBox()
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready: once.run { cont.resume(returning: Int(listener.port!.rawValue)) }
+                case let .failed(e): once.run { cont.resume(throwing: e) }
+                default: break
+                }
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        listener.cancel()
+        queue.async { self.held.forEach { $0.cancel() } }
+    }
+}
+
 nonisolated final class OnceBox: @unchecked Sendable {
     private var done = false
     private let lock = NSLock()
@@ -133,8 +168,11 @@ struct WebSocketTransportTests {
 
     /// A racer that lost is let go at once, not when its own time runs out.
     @Test func anOpenThatIsNoLongerWantedStopsAtOnce() async throws {
-        // An address nothing answers at.
-        let opening = Task { _ = try? await WebSocketTransport().open(host: "10.255.255.1", port: 47123, within: .seconds(5)) }
+        // A server that takes the connection and never makes a WebSocket of it.
+        let server = try SilentServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        let opening = Task { _ = try? await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .seconds(5)) }
         try await Task.sleep(for: .milliseconds(200))
         let started = ContinuousClock.now
         opening.cancel()

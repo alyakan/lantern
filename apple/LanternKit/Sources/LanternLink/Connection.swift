@@ -352,8 +352,13 @@ public final class Connection {
             self.late = nil
             self.hangUp()
             self.onState(.offline(reason: "Your Mac didn't answer.", retryIn: Self.backoff[0]))
-            self.wakeUp?()
+            // None may be dialling: the one started beside this link stops if the Keychain refused it.
+            self.ensureDialling(my)
         }
+        ensureDialling(my)
+    }
+
+    private func ensureDialling(_ my: Int) {
         if looping { wakeUp?() } else { Task { await self.dialOut(my) } }
     }
 

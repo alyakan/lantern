@@ -146,6 +146,20 @@ struct DialingTests {
         r.conn.stop()
     }
 
+    /// Anyone on the Wi-Fi can advertise the Mac's id (the start of its public key): what they name must not crowd out the
+    /// address kept. The key still keeps them out, so all they could do is stop the phone getting in.
+    @Test func manyBonjourRecordsOfTheMacsIdLeaveRoomForTheAddressKept() async {
+        let mac = FakeMac(.connect, options { $0.openDelay = [a: .milliseconds(400)] })
+        let silent = Silent(prefix: "192.168.9.", else: mac)
+        let r = rig([a], transport: silent)
+        let mine = macId(Base64URL.encode(r.k.macKey))
+        r.conn.discovery = EarlySearch(found: (1 ... 20).map { Found(host: "192.168.9.\($0)", port: 47123, id: mine) })
+        await r.conn.start()
+        #expect(await until({ r.last?.host == a }, tries: 800))
+        #expect(silent.opened <= 2)
+        r.conn.stop()
+    }
+
     @Test func stoppingClosesEveryLinkBeingTried() async {
         let r = rig([a, b], options { $0.answerDelay = .seconds(1) })
         await r.conn.start()
@@ -224,6 +238,22 @@ struct LateLinkTests {
         await sleep(200)
         #expect(r.mac.opened.count == 2)
         #expect(r.mac.openLinks == 1)
+        r.conn.stop()
+    }
+
+    /// The Keychain can refuse for a moment (a locked phone) just when another link was to be dialled beside a late one.
+    @Test func aLateLinkGivenUpIsStillDialledAgainWhenTheKeychainRefusedBeforeIt() async {
+        let r = rig()
+        await connect(r)
+        r.conn.probeWait = .milliseconds(20)
+        r.conn.resumeWait = .milliseconds(20)
+        r.conn.giveUpWait = .milliseconds(200)
+        r.mac.deafen()
+        r.store.locked = true
+        r.conn.resume()
+        #expect(await until { r.conn.current() == nil })
+        r.store.locked = false
+        #expect(await until { r.conn.current() != nil })
         r.conn.stop()
     }
 
@@ -344,5 +374,22 @@ struct NetworkChangeTests {
         var filter = PathFilter()
         let said = ["wifi", "wifi", "cellular", "cellular", "wifi"].map { filter.isChange($0) }
         #expect(said == [false, false, true, false, true])
+    }
+}
+
+/// Addresses starting `prefix` take the connection and say nothing; the rest go to a fake Mac.
+private final class Silent: Transport {
+    let prefix: String
+    let mac: FakeMac
+    private(set) var opened = 0
+    init(prefix: String, else mac: FakeMac) {
+        self.prefix = prefix
+        self.mac = mac
+    }
+
+    func open(host: String, port: Int, within: Duration) async throws -> any Link {
+        guard host.hasPrefix(prefix) else { return try await mac.open(host: host, port: port, within: within) }
+        opened += 1
+        return QueueLink(send: { _ in }, close: {})
     }
 }

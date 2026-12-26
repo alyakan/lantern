@@ -25,6 +25,9 @@ struct Arrived {
 final class Race {
     /// The most sockets open and not yet in (the Mac's HANDSHAKES_AT_ONCE is 4, and another device may want one).
     static let unfinished = 3
+    /// The most places taken from Bonjour in one try. Its records are anyone's to make (the id in them is no secret), and they
+    /// are dialled at once: this many leaves room for the addresses kept.
+    static let found = 2
 
     struct Timing {
         /// How long each address has to open.
@@ -55,6 +58,7 @@ final class Race {
     private var entering: [(id: Int, link: any Link)] = []
     private var ids = 0
     private var searching = false
+    private var finds = 0
     private var tasks: [Task<Void, Never>] = []
     private var nextDial: Task<Void, Never>?
     private var nextEntry: Task<Void, Never>?
@@ -100,7 +104,8 @@ final class Race {
             await discovery.find(within: timing.search) { found in
                 guard !self.over, found.id == self.macId else { return }
                 let place = Place(host: found.host, port: found.port)
-                guard !self.known.contains(place) else { return }
+                guard !self.known.contains(place), self.finds < Self.found else { return }
+                self.finds += 1
                 self.known.append(place)
                 // Where it is now: before the addresses kept from another time.
                 self.waiting.insert(place, at: 0)

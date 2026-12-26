@@ -42,6 +42,19 @@ struct BonjourTests {
         #expect(!mine.host.contains("%"))
     }
 
+    @Test func tellsAMacAsItFindsItNotWhenItsLookIsOver() async throws {
+        let id = String(UUID().uuidString.prefix(10))
+        let advert = try FakeAdvert(id: id)
+        _ = try await advert.start()
+        defer { advert.stop() }
+        let started = ContinuousClock.now
+        var told: Duration?
+        await BonjourDiscovery().find(within: .seconds(4)) { found in
+            if found.id == id { told = ContinuousClock.now - started }
+        }
+        #expect(try #require(told) < .seconds(3))
+    }
+
     @Test func findsNothingQuietlyWhenNothingAdvertises() async {
         let found = await BonjourDiscovery(type: "_lantern-nothing._tcp").find(within: .milliseconds(300))
         #expect(found.isEmpty)
