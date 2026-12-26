@@ -745,7 +745,7 @@
                     }
                     m.sync.pretend(view, for: "b")
                 }
-                // `-at coordinatorupdate`: the coordinator's updates as cards (`coordinatorupdate-open`: with all it wrote).
+                // `-at coordinatorupdate`: the coordinator's updates as cards (`coordinatorupdate-open`: the last one then opens into its page).
                 if Fixture.at?.hasPrefix("coordinatorupdate") == true { m.sync.pretend(updatesView(), for: "b") }
                 if Fixture.at == "thread" { m.sync.pretend(chatView(), for: "t1") }
                 if Fixture.at?.hasPrefix("threads-five") == true { for slot in ["w1", "d", "o1"] { m.sync.pretend(threadView(), for: slot) } }
