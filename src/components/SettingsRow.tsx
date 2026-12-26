@@ -1,16 +1,29 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /**
  * A setting's help: one line under the row, and the whole sentence behind **More** when it is long. The text stays in the page
- * (a screen reader reads it all); only the drawing is cut at two lines until it is opened.
+ * (a screen reader reads it all); only the drawing is cut at two lines until it is opened. More comes only when something is
+ * cut, measured on screen: the same words fit a wide window and not a narrow one.
  */
 export function SettingsHint({ children }: { children: ReactNode }) {
   const long = typeof children === "string" && children.length > 120;
+  const text = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = text.current;
+    if (!el || !long || open) return;
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [children, long, open]);
   return (
     <div className="settings-hint">
-      <span className={`settings-hint-text${long && !open ? " clamped" : ""}`}>{children}</span>
-      {long && (
+      <span ref={text} className={`settings-hint-text${long && !open ? " clamped" : ""}`}>{children}</span>
+      {long && (cut || open) && (
         <button type="button" className="settings-hint-more" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Less" : "More"}
         </button>
