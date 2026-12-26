@@ -21,6 +21,12 @@ pub trait Outside: Send + Sync {
     fn open(&self, port: u16, put_back: bool) -> BoxFut<Result<Reach, Fail>>;
     /// Takes it off again. Whether it was on the internet.
     fn close(&self, port: u16) -> BoxFut<Result<bool, Fail>>;
+    /// `close`, running `before_off` once it has found a public Funnel of this way's and is about to take it off: never when
+    /// there is nothing to close, or it couldn't tell. One that can't say when does it first.
+    fn close_telling(&self, port: u16, before_off: Box<dyn FnOnce() + Send>) -> BoxFut<Result<bool, Fail>> {
+        before_off();
+        self.close(port)
+    }
     /// Whether a Lantern answers on 127.0.0.1:`port`.
     fn hello(&self, port: u16) -> BoxFut<bool> {
         Box::pin(server::says_hello(port))

@@ -48,11 +48,14 @@ impl Outside for World {
         })
     }
     fn close(&self, port: u16) -> BoxFut<Result<bool, Fail>> {
+        self.close_telling(port, Box::new(|| {}))
+    }
+    fn close_telling(&self, port: u16, before_off: Box<dyn FnOnce() + Send>) -> BoxFut<Result<bool, Fail>> {
         Box::pin(async move {
             if cfg!(test) {
                 return Ok(false);
             }
-            funnel::close_phone(port).await
+            funnel::close_phone(port, before_off).await
         })
     }
     fn addresses(&self) -> Vec<String> {
@@ -197,24 +200,22 @@ impl Anywhere {
     async fn take_down(&self) -> bool {
         let _one = self.funnel.lock().await;
         let seen_open = self.store.saved().anywhere_was_open;
-        // Forgotten before it is asked: a quit cut off once Tailscale has closed it isn't taken for a removal afterwards.
-        self.store.set_anywhere_was_open(false);
-        match self.outside.close(self.port).await {
+        // Forgotten just before `off` runs: a quit cut off once Tailscale has closed it isn't taken for a removal afterwards,
+        // and one cut off before anything was asked still knows it was seen open.
+        let store = self.store.clone();
+        match self.outside.close_telling(self.port, Box::new(move || store.set_anywhere_was_open(false))).await {
             Ok(was_public) => {
                 // Seen open, not closed by Lantern since, and not public now: the person removed it.
                 if !was_public && seen_open && self.store.saved().anywhere {
                     self.store.anywhere_removed();
                 } else {
+                    self.store.set_anywhere_was_open(false);
                     self.store.set_anywhere_opened(false);
                 }
                 *self.health.lock().unwrap() = Health::default();
                 true
             }
             Err(f) => {
-                // Nothing was asked to close yet, so what was seen still counts.
-                if !f.started {
-                    self.store.set_anywhere_was_open(seen_open);
-                }
                 self.unwell(f.why);
                 false
             }
@@ -420,12 +421,18 @@ mod tests {
                 Ok(Reach::Open("https://mac.tail0.ts.net:10000".into()))
             })
         }
-        fn close(&self, _: u16) -> BoxFut<Result<bool, Fail>> {
+        fn close(&self, port: u16) -> BoxFut<Result<bool, Fail>> {
+            self.close_telling(port, Box::new(|| {}))
+        }
+        fn close_telling(&self, _: u16, before_off: Box<dyn FnOnce() + Send>) -> BoxFut<Result<bool, Fail>> {
             let me = self.clone();
             Box::pin(async move {
                 me.closes.fetch_add(1, SeqCst);
                 if me.hangs.load(SeqCst) {
                     std::future::pending::<()>().await;
+                }
+                if me.public.load(SeqCst) {
+                    before_off();
                 }
                 let was = me.public.swap(false, SeqCst);
                 if me.stalls.load(SeqCst) {
@@ -651,6 +658,26 @@ mod tests {
         w.start();
         w.until_link(Link::On).await;
         assert!(w.r.store.saved().anywhere, "still on");
+    }
+
+    /// The person removes it and quits before Lantern has looked again, and Tailscale is too slow to say anything: it was never
+    /// asked to close, so what was seen open still counts, and the next launch doesn't open it again.
+    #[tokio::test]
+    async fn one_removed_just_before_a_quit_that_times_out_stays_removed() {
+        let mut w = way().await;
+        w.it.set(true).unwrap();
+        w.until_link(Link::On).await;
+        assert!(w.r.store.saved().anywhere_was_open, "seen open");
+        w.task.take().unwrap().abort();
+        w.tailscale.public.store(false, SeqCst);
+        w.tailscale.hangs.store(true, SeqCst);
+        w.it.quit(Duration::from_millis(200)).await;
+        w.tailscale.hangs.store(false, SeqCst);
+        w.it = Arc::new(Anywhere::with(w.r.store.clone(), w.port, Box::new(w.tailscale.clone()), pace()));
+        w.start();
+        until("off", || !w.r.store.saved().anywhere).await;
+        a_while().await;
+        assert_eq!(w.tailscale.puts.load(SeqCst), 1, "not opened again");
     }
 
     #[tokio::test]

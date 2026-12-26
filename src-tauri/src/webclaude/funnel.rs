@@ -175,8 +175,8 @@ pub async fn open_phone(local_port: u16, put_back: bool) -> Result<Reach, Fail> 
     open_on(cli().as_deref(), PHONE_PORT, local_port, put_back).await
 }
 
-pub async fn close_phone(local_port: u16) -> Result<bool, Fail> {
-    close_on(cli().as_deref(), PHONE_PORT, local_port).await
+pub async fn close_phone(local_port: u16, before_off: impl FnOnce() + Send) -> Result<bool, Fail> {
+    close_on(cli().as_deref(), PHONE_PORT, local_port, before_off).await
 }
 
 async fn open_with(cli: Option<&Path>, local_port: u16, put_back: bool) -> Result<Reach, Fail> {
@@ -219,16 +219,20 @@ pub async fn close(local_port: u16) -> Result<bool, Fail> {
 }
 
 async fn close_with(cli: Option<&Path>, local_port: u16) -> Result<bool, Fail> {
-    close_on(cli, FUNNEL_PORT, local_port).await
+    close_on(cli, FUNNEL_PORT, local_port, || {}).await
 }
 
-pub(crate) async fn close_on(cli: Option<&Path>, https_port: u16, local_port: u16) -> Result<bool, Fail> {
+/// `before_off` runs just before a public Funnel is taken off, and not otherwise.
+pub(crate) async fn close_on(cli: Option<&Path>, https_port: u16, local_port: u16, before_off: impl FnOnce() + Send) -> Result<bool, Fail> {
     // Not "nothing to close": while Tailscale.app is updated its command is away, and its Funnel comes back with it.
     let cli = cli.ok_or_else(|| "Lantern can't find Tailscale on this Mac.".to_string())?;
     let node = node(cli).await?;
     let local = format!("http://127.0.0.1:{local_port}");
     let PortState::Ours { public } = port_state(cli, &node, https_port, &local).await? else { return Ok(false) };
     let port = format!("--https={https_port}");
+    if public {
+        before_off();
+    }
     match run(cli, &["funnel", &port, "off"], 15).await {
         Ok(said) if said.ok => Ok(public),
         Ok(said) => Err(Fail { why: format!("Tailscale couldn't stop Funnel: {}", said.words()), started: public }),
@@ -314,12 +318,25 @@ mod tests {
         let only_connector = r#"echo '{"TCP":{"443":{"HTTPS":true}},"Web":{"mac.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47124"}}}},"AllowFunnel":{"mac.ts.net:443":true}}'"#;
         let t = Script::new(only_connector);
         assert_eq!(open_on(Some(&t.cli()), PHONE_PORT, 47125, true).await, Ok(Reach::Open("https://mac.ts.net:10000".into())));
-        assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125).await, Ok(false), "nothing of the phone's to close");
+        assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125, || {}).await, Ok(false), "nothing of the phone's to close");
         assert_eq!(t.changes().trim(), "funnel --bg --https=10000 http://127.0.0.1:47125");
 
         let t = Script::new(BOTH);
-        assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125).await, Ok(true));
+        assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125, || {}).await, Ok(true));
         assert_eq!(t.changes().trim(), "funnel --https=10000 off");
+    }
+
+    /// What runs before `off` is what records that Lantern itself closed it: not when there was nothing to close.
+    #[tokio::test]
+    async fn it_says_off_is_coming_only_when_it_is_about_to_run() {
+        let t = Script::new(BOTH);
+        let told = std::sync::Mutex::new(None);
+        assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125, || *told.lock().unwrap() = Some(t.changes())).await, Ok(true));
+        assert_eq!(told.lock().unwrap().as_deref(), Some(""), "told, before anything was changed");
+        for serving in ["echo '{}'", "echo nonsense"] {
+            let t = Script::new(serving);
+            let _ = close_on(Some(&t.cli()), PHONE_PORT, 47125, || panic!("nothing was going to be closed: {serving}")).await;
+        }
     }
 
     #[tokio::test]
@@ -339,7 +356,7 @@ mod tests {
             let t = Script::new(theirs);
             let why = open_on(Some(&t.cli()), PHONE_PORT, 47125, true).await.unwrap_err().why;
             assert!(why.contains("port 10000"), "{why}");
-            assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125).await, Ok(false));
+            assert_eq!(close_on(Some(&t.cli()), PHONE_PORT, 47125, || {}).await, Ok(false));
             assert_eq!(t.changes(), "");
         }
     }
