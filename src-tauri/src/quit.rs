@@ -193,4 +193,13 @@ mod tests {
         // Its sender goes without a word once the watchdog is called off.
         assert_eq!(gave_up.recv_timeout(Duration::from_secs(5)), Err(RecvTimeoutError::Disconnected));
     }
+
+    /// Cargo only warns when a patch stops applying (after a Tauri update), and the freeze would be back.
+    #[test]
+    fn the_copy_of_tauri_runtime_wry_that_answers_off_the_workers_is_the_one_in_use() {
+        let lock = include_str!("../Cargo.lock");
+        let entries: Vec<_> = lock.split("[[package]]").filter(|p| p.contains("name = \"tauri-runtime-wry\"")).collect();
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].contains("source ="), "it comes from crates.io: see vendor/tauri-runtime-wry/LANTERN.md");
+    }
 }

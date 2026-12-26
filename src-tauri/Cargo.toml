@@ -85,3 +85,7 @@ tokio = { version = "1.53.1", features = ["test-util"] }
 # The protocol types describe themselves as JSON Schema, which the native phone app's Swift types are written from
 # (src/swift_types): only in tests, so the app itself never carries it.
 schemars = "1"
+
+# Our copy, with one change: a stuck main thread no longer takes every worker with it (vendor/tauri-runtime-wry/LANTERN.md).
+[patch.crates-io]
+tauri-runtime-wry = { path = "vendor/tauri-runtime-wry" }

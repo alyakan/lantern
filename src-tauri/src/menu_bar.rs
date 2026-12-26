@@ -186,6 +186,19 @@ impl Action {
     }
 }
 
+/// The item's title (None: the lantern alone) and tooltip.
+#[derive(Clone, Debug, PartialEq)]
+struct Said {
+    title: Option<String>,
+    tooltip: String,
+}
+
+/// Which of the title and the tooltip have to be set, given what the item says now. Setting even the same title makes macOS
+/// draw the item again, and once that never came back (0.1.198): it is only asked for when there is something new.
+fn changes(now: Option<&Said>, new: &Said) -> (bool, bool) {
+    (now.is_none_or(|n| n.title != new.title), now.is_none_or(|n| n.tooltip != new.tooltip))
+}
+
 /// The menu bar item's state, managed by the app.
 #[derive(Default)]
 pub struct MenuBar {
@@ -194,6 +207,8 @@ pub struct MenuBar {
     hidden_at: Mutex<Option<Instant>>,
     /// The tint the icon has now (None: not set yet).
     shown: Mutex<Option<Level>>,
+    /// The title and tooltip the item has now (None: not known, so they are set).
+    said: Mutex<Option<Said>>,
     polling: AtomicBool,
 }
 
@@ -242,8 +257,16 @@ pub fn refresh(app: &AppHandle) {
     let home = home();
     let (free, total) = (storage::free_bytes(&home), disk_total(&home));
     let title = (cfg.mode == Mode::Full).then(|| readout(&cfg, ram.as_ref(), free)).filter(|t| !t.is_empty());
-    let _ = tray.set_title(title.as_deref());
-    let _ = tray.set_tooltip(Some(tooltip(ram.as_ref(), free, total)));
+    let new = Said { title, tooltip: tooltip(ram.as_ref(), free, total) };
+    let (title_changed, tooltip_changed) = changes(st.said.lock().unwrap_or_else(|e| e.into_inner()).as_ref(), &new);
+    // Not under the lock: each waits for the main thread, which takes it in `apply`.
+    if title_changed {
+        let _ = tray.set_title(new.title.as_deref());
+    }
+    if tooltip_changed {
+        let _ = tray.set_tooltip(Some(&new.tooltip));
+    }
+    *st.said.lock().unwrap_or_else(|e| e.into_inner()) = Some(new);
     let lvl = if cfg.alerts { level(&cfg, ram.map(|r| r.pressure), free) } else { Level::Ok };
     let mut shown = st.shown.lock().unwrap_or_else(|e| e.into_inner());
     if *shown != Some(lvl) {
@@ -353,6 +376,8 @@ fn ensure_tray(app: &AppHandle) {
 /// Puts the menu bar item as the user chose: on the main thread, where the Mac wants it built.
 fn apply(app: &AppHandle, cfg: Config) {
     *state(app).config.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
+    // The item is about to change under it: the next reading sets everything.
+    *state(app).said.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if cfg.mode == Mode::Off {
         hide_panel(app);
         if let Some(tray) = app.tray_by_id(TRAY_ID) {
@@ -530,6 +555,17 @@ mod tests {
         let ram = light(10, 16, Pressure::Warning);
         assert_eq!(tooltip(Some(&ram), Some(8_300_000_000), Some(494_000_000_000)), "Lantern\nMemory: 10.0 GB of 16.0 GB used, pressure warning\nDisk: 8.3 GB free of 494.0 GB");
         assert_eq!(tooltip(None, None, None), "Lantern");
+    }
+
+    #[test]
+    fn the_item_is_only_drawn_again_when_it_says_something_new() {
+        let said = |title: Option<&str>, tooltip: &str| Said { title: title.map(String::from), tooltip: tooltip.into() };
+        let now = said(Some("63%"), "a");
+        assert_eq!(changes(None, &now), (true, true));
+        assert_eq!(changes(Some(&now), &said(Some("63%"), "a")), (false, false));
+        assert_eq!(changes(Some(&now), &said(Some("64%"), "a")), (true, false));
+        assert_eq!(changes(Some(&now), &said(Some("63%"), "b")), (false, true));
+        assert_eq!(changes(Some(&now), &said(None, "a")), (true, false));
     }
 
     #[test]
