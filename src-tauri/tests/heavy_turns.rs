@@ -274,10 +274,11 @@ fn what_a_job_leaves_running_does_not_keep_its_turn() {
 #[test]
 fn a_heavy_job_inside_a_heavy_job_does_not_wait_for_its_parent() {
     let mut rig = Rig::new(1);
-    // As a script phase would, and as one that starts its tools with nothing in the environment.
-    for inside in ["TAG=inner gradle build", "env -i PATH=\"$PATH\" LOG=\"$LOG\" TAG=bare cargo build"] {
+    // A job has no stand-ins on its PATH: one can still be reached by its path. With the job's mark, as a script phase has
+    // it, and with nothing in the environment.
+    for (inside, tool) in [("TAG=inner \"$AGAIN\" build", "gradle"), ("env -i PATH=\"$PATH\" LOG=\"$LOG\" TAG=bare \"$AGAIN\" build", "cargo")] {
         let mut outer = rig.tool("a", "xcodebuild", &["build"]);
-        outer.env("INSIDE", inside);
+        outer.env("INSIDE", inside).env("AGAIN", rig.stand_in(tool));
         let job = rig.spawn(outer);
         assert_eq!(rig.finished(job).0, Some(0), "{inside}");
     }
@@ -525,8 +526,6 @@ fn a_claude_chats_process_gets_the_stand_ins_and_the_hook() {
     assert!(env["LANTERN_TURN_CHAT"].is_some_and(|mine| mine != theirs), "{env:?} {theirs}");
     assert_eq!(env["CLAUDE_ENV_FILE"], rig.turns.env_file().to_str());
     assert_eq!(env["LANTERN_TURN_HELD"], None);
-    // A chat of a Lantern that a chat started has passed nothing yet.
-    assert_eq!(env["LANTERN_TURN_PASSED_cargo"], None);
 
     let mut args = vec!["--settings".to_string(), r#"{"enabledPlugins":{"x":false},"hooks":{"SubagentStart":[{"hooks":[]}]}}"#.to_string()];
     rig.turns.add_hook(&mut args);
@@ -675,7 +674,7 @@ fn what_a_job_starts_after_its_time_is_still_part_of_it() {
     // Long enough for the inner job to arrive while the other chat's turn still counts.
     rig.set("max_hold_ms", 5000);
     let mut outer = rig.tool("a", "xcodebuild", &["build"]);
-    outer.env("INSIDE", "while [ ! -e ../gate-a ]; do sleep 0.05; done; env -i PATH=\"$PATH\" LOG=\"$LOG\" TAG=inner gradle build");
+    outer.env("INSIDE", "while [ ! -e ../gate-a ]; do sleep 0.05; done; env -i PATH=\"$PATH\" LOG=\"$LOG\" TAG=inner \"$AGAIN\" build").env("AGAIN", rig.stand_in("gradle"));
     let outer = rig.spawn(outer);
     rig.started("start a");
     rig.build("b");
@@ -929,20 +928,76 @@ fn a_wrapper_with_no_real_tool_behind_it_fails_as_it_would_have() {
         let mut cmd = rig.tool("a", "cargo", &["metadata"]);
         cmd.env("PATH", format!("{}:{}:/usr/bin:/bin", rig.stand_ins(), dir.display()));
         let job = rig.spawn(cmd);
-        let code = soon(&mut rig, job, variant);
-        assert_eq!(code, 127, "{variant}");
+        // The wrapper's own "found nothing", as without Lantern.
+        assert_eq!(soon(&mut rig, job, variant), 98, "{variant}");
     }
 }
 
-/// A tool that is itself a script (Gradle's is) may run itself again: that is no loop, and it must go on working.
+/// A tool may run itself by name, however deep, as it would without Lantern.
 #[test]
-fn a_script_tool_that_runs_itself_again_still_runs() {
+fn a_tool_that_runs_itself_by_name_twenty_deep_still_runs() {
     let mut rig = Rig::new(1);
-    let mut outer = rig.tool("a", "gradle", &["build"]);
-    outer.env("INSIDE", "TAG=inner gradle assemble");
-    let job = rig.spawn(outer);
-    assert_eq!(soon(&mut rig, job, "gradle in gradle"), 0);
-    assert!(rig.logged("end inner gradle") && !rig.lines().iter().any(|l| l.starts_with("inside failed")), "{:?}", rig.lines());
+    script(&rig.dir.path().join("stubs").join("gradle"), "#!/bin/sh\necho \"start ${DEPTH:-0} gradle\" >> \"$LOG\"\n[ \"${DEPTH:-0}\" -ge 20 ] && exit 0\nexport DEPTH=$((${DEPTH:-0}+1))\n$HOW gradle build\n");
+    for how in ["exec", ""] {
+        std::fs::write(rig.log(), "").unwrap();
+        let mut cmd = rig.tool("a", "gradle", &["build"]);
+        cmd.env("HOW", how);
+        let job = rig.spawn(cmd);
+        assert_eq!(soon(&mut rig, job, "gradle in gradle"), 0, "{how:?}: {:?}", rig.lines());
+        assert_eq!(rig.lines().len(), 21, "{how:?}: {:?}", rig.lines());
+    }
+}
+
+/// A job's own call of its tool goes through a wrapper of the user's, as it would have.
+#[test]
+fn a_jobs_nested_call_goes_through_the_users_wrapper() {
+    let mut rig = Rig::new(1);
+    let dir = rig.dir.path().join("wrap");
+    std::fs::create_dir_all(&dir).unwrap();
+    let real = rig.dir.path().join("stubs").join("cargo");
+    script(&dir.join("cargo"), &format!("#!/bin/sh\necho \"start wrapper $1\" >> \"$LOG\"\nexec '{}' \"$@\"\n", real.display()));
+    let mut cmd = rig.tool("a", "cargo", &["build"]);
+    // The real one is on PATH too, behind the wrapper, as it usually is.
+    cmd.env("PATH", format!("{}:{}:{}:/usr/bin:/bin", rig.stand_ins(), dir.display(), rig.dir.path().join("stubs").display())).env("INSIDE", "cargo inner");
+    let job = rig.spawn(cmd);
+    assert_eq!(rig.finished(job).0, Some(0));
+    assert!(rig.logged("start wrapper build") && rig.logged("start wrapper inner"), "{:?}", rig.lines());
+}
+
+/// What a tool and all it starts have as PATH is what they would have had without Lantern, byte for byte: an empty entry,
+/// a relative one and one at the end too. Nor are they told where the stand-ins are.
+#[test]
+fn a_tools_path_is_what_it_would_have_been() {
+    let mut rig = Rig::new(1);
+    let stubs = rig.dir.path().join("stubs");
+    let seen = "#!/bin/sh\nprintf '%s|%s' \"$PATH\" \"${LANTERN_TURN_PATH-unset}\" > \"$LOG.seen\"\n";
+    for tool in ["cargo", "xcrun"] {
+        script(&stubs.join(tool), seen);
+    }
+    let folder = rig.dir.path().join("a");
+    std::fs::create_dir_all(&folder).unwrap();
+    script(&folder.join("gradlew"), seen);
+    let usual = format!("{}::bin:/usr/bin:/bin:", stubs.display());
+    let chat = format!("{}:{usual}", rig.stand_ins());
+    let file = PathBuf::from(format!("{}.seen", rig.log().display()));
+    let check = |rig: &mut Rig, mut cmd: Command, what: &str| {
+        let _ = std::fs::remove_file(&file);
+        cmd.env("PATH", &chat);
+        let job = rig.spawn(cmd);
+        assert_eq!(rig.finished(job).0, Some(0), "{what}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{usual}|unset"), "{what}");
+    };
+    // With Lantern's program, and without it.
+    for program in [env!("CARGO_BIN_EXE_lantern"), "/no/lantern"] {
+        Turns::install(&rig.dir.path().join("app's data"), Path::new(program)).unwrap();
+        for (tool, args) in [("cargo", &["build"][..]), ("cargo", &["run"]), ("xcrun", &["simctl", "boot", "x"]), ("xcrun", &["--version"])] {
+            let cmd = rig.tool("a", tool, args);
+            check(&mut rig, cmd, &format!("{program}: {tool} {args:?}"));
+        }
+        let mut cmd = rig.command("a", "/bin/zsh");
+        cmd.args(["-f", "-c", ". \"$0\"; ./gradlew assemble"]).arg(rig.turns.env_file());
+        check(&mut rig, cmd, &format!("{program}: ./gradlew"));
+    }
 }
 
 /// A chat whose Claude is gone has no command to keep a turn for: its hook stops waiting.
@@ -981,16 +1036,4 @@ fn without_lanterns_program_a_wrapper_still_finds_the_real_tool() {
         assert_eq!(soon(&mut rig, job, variant), 0, "{variant}");
         assert_eq!(rig.lines(), ["start a cargo", "end a cargo"], "{variant}");
     }
-}
-
-/// A folder the note can't name (a line break is in it) still can't make it go round for ever.
-#[test]
-fn a_wrapper_the_note_cant_name_still_ends() {
-    let mut rig = Rig::new(1);
-    let dir = rig.dir.path().join("wrap\nodd");
-    wrapper(&dir, "cargo", "exec");
-    let mut cmd = rig.tool("a", "cargo", &["metadata"]);
-    cmd.env("PATH", format!("{}:{}:/usr/bin:/bin", rig.stand_ins(), dir.display()));
-    let job = rig.spawn(cmd);
-    assert_eq!(soon(&mut rig, job, "a wrapper with no name for the note"), 127);
 }

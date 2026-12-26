@@ -3,16 +3,21 @@
 //!
 //! How: stand-ins for those of `cargo`, `xcodebuild`, `gradle` and `xcrun` a chat has are first on its PATH. A stand-in waits
 //! for its turn, then becomes the real tool (the same process, the same arguments), so stdin, stdout, signals and the exit code
-//! are the tool's own. Where a Claude chat can't be shown a permission card (Auto), a PreToolUse hook also waits before a
-//! command that names one, so the wait isn't counted against the command's time limit.
+//! are the tool's own. It takes every stand-in off PATH first: the tool and all it starts have the PATH they would have had
+//! without Lantern. Where a Claude chat can't be shown a permission card (Auto), a PreToolUse hook also waits before a command
+//! that names one, so the wait isn't counted against the command's time limit.
 //!
 //! The queue may make a job later, never make it fail, and never hold the other chats for long; in doubt, the job runs. A
 //! chat's stand-ins wait 45 seconds in all in ten minutes, then run their tools at once, at a lower priority; only the hook
 //! waits longer. A chat's jobs share its turn, which stops counting after 15 minutes. Anything wrong with the queue's files
 //! runs the job. Only Claude chats are covered.
 //!
-//! Known limit: a stand-in is a shell script, and macOS takes `DYLD_*` variables away from those (`/bin/sh` is protected),
-//! so one set for a tool a stand-in catches doesn't reach it, and the script can't see that it was set.
+//! Known limits:
+//! - What a job starts is part of it and not queued by itself. So heavy work started by a call that takes no turn (`cargo
+//!   run`, `cargo xtask`, plugins such as `cargo tauri build` or `cargo watch`) isn't queued at all.
+//! - An `ask` rule of the user's own can show a card in Auto too, and the hook may then hold it back for up to five minutes.
+//! - A stand-in is a shell script, and macOS takes `DYLD_*` variables away from those (`/bin/sh` is protected), so one set
+//!   for a tool a stand-in catches doesn't reach it, and the script can't see that it was set.
 
 pub mod classify;
 mod queue;
@@ -41,12 +46,6 @@ const CHAT_ENV: &str = "LANTERN_TURN_CHAT";
 const PATH_ENV: &str = "LANTERN_TURN_PATH";
 /// How much lower the priority of a job whose wait ran out is.
 const LATE_NICE: libc::c_int = 10;
-/// With a tool's name after it: what the stand-ins above a job ran for that tool, the process that did it first.
-const PASSED_ENV: &str = "LANTERN_TURN_PASSED_";
-/// How many passes before nothing already run is run again, and before nothing is run at all.
-const SEVERAL: usize = 8;
-const PASSES: usize = 16;
-
 /// The argument that makes Lantern's program run as the stand-ins' other half (see `main`). It must be the first one.
 pub const ARG: &str = "--heavy-turn";
 
@@ -97,14 +96,11 @@ impl Turns {
         for name in [HELD_ENV, CHAT_ENV, PATH_ENV] {
             cmd.env_remove(name);
         }
-        for tool in TOOLS {
-            cmd.env_remove(format!("{PASSED_ENV}{tool}"));
-        }
         if !self.enabled() {
             return;
         }
         let rest = path.map(OsString::from).or_else(|| std::env::var_os("PATH")).unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-        let there = TOOLS.iter().filter(|tool| find(tool, Some(rest.clone()), &[]).is_some());
+        let there = TOOLS.iter().filter(|tool| find(tool, Some(rest.clone())).is_some());
         let Ok(mine) = std::env::join_paths(there.map(|tool| self.bin().join(tool))) else { return };
         if mine.is_empty() {
             return;
@@ -148,54 +144,54 @@ impl Turns {
         private_dir(&turns.bin())?;
         private_dir(&turns.queue())?;
         let (exe, queue, gradlew) = (quoted(exe.as_os_str())?, quoted(turns.queue().as_os_str())?, quoted(base.join("gradlew").as_os_str())?);
+        // Shell words for `without_stand_ins`: every other entry of PATH stays as it was, empty and relative ones too.
+        let bare = format!(
+            r#"lantern_rest=$PATH:
+lantern_kept=
+lantern_sep=
+while [ -n "$lantern_rest" ]; do
+  lantern_dir=${{lantern_rest%%:*}}
+  lantern_rest=${{lantern_rest#*:}}
+  case $lantern_dir in /*) [ ! -e "$lantern_dir/{MARKER}" ] || continue ;; esac
+  lantern_kept=$lantern_kept$lantern_sep$lantern_dir
+  lantern_sep=:
+done
+PATH=$lantern_kept
+unset {PATH_ENV}
+"#
+        );
         for tool in TOOLS {
             let dir = turns.bin().join(tool);
             private_dir(&dir)?;
             write_script(&dir.join(MARKER), "")?;
             // `xcrun` is run by build systems all the time: what can't be heavy never starts Lantern's program.
-            // Come back to a second time it does, to leave out what was run before.
-            let light = if tool == "xcrun" { "case \" $* \" in *simctl*|*xcodebuild*) ;; *) [ -n \"${LANTERN_TURN_PASSED_xcrun-}\" ] || run_real \"$@\" ;; esac\n" } else { "" };
+            let light = if tool == "xcrun" { "case \" $* \" in *simctl*|*xcodebuild*) ;; *) run_real \"$@\" ;; esac\n" } else { "" };
             // `run_real` is `find` in shell words, for when Lantern's program isn't wanted or isn't there.
             // An empty entry of PATH is the folder the job runs in.
             let script = format!(
                 r#"#!/bin/sh
 # Lantern: heavy jobs take turns. Written at each start of Lantern; changes are lost.
-run_real() {{
-  set -f
-  old=$IFS
-  IFS=:
-  for d in $PATH; do
-    [ -n "$d" ] || d=.
-    [ ! -e "$d/{MARKER}" ] && [ -f "$d/{tool}" ] && [ -x "$d/{tool}" ] && [ ! "$d/{tool}" -ef "$0" ] || continue
-    IFS=$old
-    # Noted, so that a wrapper that comes back here isn't run a second time.
-    export {PASSED_ENV}{tool}="$$
-$d/{tool}"
-    exec "$d/{tool}" "$@"
+# The tool, and all it starts, have the PATH they would have had without Lantern.
+{bare}run_real() {{
+  lantern_rest=$PATH:
+  while [ -n "$lantern_rest" ]; do
+    lantern_dir=${{lantern_rest%%:*}}
+    lantern_rest=${{lantern_rest#*:}}
+    [ -n "$lantern_dir" ] || lantern_dir=.
+    [ ! -e "$lantern_dir/{MARKER}" ] && [ -f "$lantern_dir/{tool}" ] && [ -x "$lantern_dir/{tool}" ] && [ ! "$lantern_dir/{tool}" -ef "$0" ] || continue
+    exec "$lantern_dir/{tool}" "$@"
   done
   echo '{tool}: command not found' >&2
   exit 127
 }}
-turn={exe}
-# Without Lantern's program the PATH is made what it was, so nothing looks here again.
-if [ ! -x "$turn" ]; then
-  set -f
-  old=$IFS
-  IFS=:
-  kept=
-  for d in $PATH; do
-    [ -e "${{d:-.}}/{MARKER}" ] || kept="$kept:$d"
-  done
-  IFS=$old
-  PATH=${{kept#:}}
-  run_real "$@"
-fi
-{light}exec "$turn" {ARG} run {queue} {tool} "$@"
+{light}turn={exe}
+[ -x "$turn" ] || run_real "$@"
+exec "$turn" {ARG} run {queue} {tool} "$@"
 "#
             );
             write_script(&dir.join(tool), &script)?;
         }
-        write_script(&base.join("gradlew"), &format!("#!/bin/sh\nturn={exe}\n[ -x \"$turn\" ] || exec \"$@\"\nexec \"$turn\" {ARG} run {queue} \"$@\"\n"))?;
+        write_script(&base.join("gradlew"), &format!("#!/bin/sh\n{bare}turn={exe}\n[ -x \"$turn\" ] || exec \"$@\"\nexec \"$turn\" {ARG} run {queue} \"$@\"\n"))?;
         // `./gradlew` is run by its path, which PATH never sees: a shell function of that exact name stands in for it.
         // A file of the user's own for this, from before Lantern, still runs.
         let theirs = std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty() && Path::new(f) != turns.env_file());
@@ -305,21 +301,18 @@ fn say(line: std::fmt::Arguments) {
 /// Becomes `tool` with `args`, after its turn has come.
 fn run(queue: &Path, tool: &OsStr, args: Vec<OsString>) -> i32 {
     let name = tool.to_string_lossy().into_owned();
+    // The script has done this already; the job must not get a stand-in back whoever runs this.
+    let path = std::env::var_os("PATH").map(|path| without_stand_ins(&path));
     // A path (`./gradlew`) is run as it was given; a name is looked up past the stand-ins.
-    let passed = format!("{PASSED_ENV}{name}");
-    let found = if name.contains('/') {
-        Some((PathBuf::from(tool), None))
-    } else {
-        next(&name, std::env::var_os("PATH"), std::env::var(&passed).ok(), std::process::id()).map(|(program, note)| (program, Some(note)))
-    };
-    let Some((program, note)) = found else {
+    let program = if name.contains('/') { Some(PathBuf::from(tool)) } else { find(&name, path.clone()) };
+    let Some(program) = program else {
         say(format_args!("{name}: command not found"));
         return 127;
     };
     let mut command = Command::new(&program);
-    command.args(&args);
-    if let Some(note) = note {
-        command.env(passed, note);
+    command.args(&args).env_remove(PATH_ENV);
+    if let Some(path) = path {
+        command.env("PATH", path);
     }
     if let Some(kind) = classify::classify(&name, &args) {
         let mark = std::env::var(HELD_ENV).ok().and_then(|m| m.parse().ok());
@@ -512,11 +505,16 @@ fn hook(queue: &Path) {
     }
 }
 
-/// The `name` a shell would run were there no stand-ins: the first on PATH that is neither one of them nor a link to one,
-/// nor one of `not`.
-fn find(name: &str, path: Option<OsString>, not: &[&Path]) -> Option<PathBuf> {
+/// `path` without the folders of stand-ins, every other entry as it was: what a job would have had without Lantern.
+fn without_stand_ins(path: &OsStr) -> OsString {
+    let kept = std::env::split_paths(path).filter(|dir| !(dir.is_absolute() && dir.join(MARKER).exists()));
+    // Entries that came from splitting can be joined again.
+    std::env::join_paths(kept).unwrap_or_else(|_| path.to_owned())
+}
+
+/// The `name` a shell would run were there no stand-ins: the first on PATH that is neither one of them nor a link to one.
+fn find(name: &str, path: Option<OsString>) -> Option<PathBuf> {
     let stand_ins = |dir: &Path| dir.join(MARKER).exists();
-    let not: Vec<PathBuf> = not.iter().filter_map(|p| std::fs::canonicalize(p).ok()).collect();
     std::env::split_paths(&path?).find_map(|dir| {
         // An empty entry is the folder the job runs in, as in a shell.
         let dir = if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir };
@@ -525,41 +523,6 @@ fn find(name: &str, path: Option<OsString>, not: &[&Path]) -> Option<PathBuf> {
             return None;
         }
         let linked = std::fs::canonicalize(&file).ok()?;
-        (!linked.parent().is_some_and(stand_ins) && !not.contains(&linked)).then_some(file)
+        (!linked.parent().is_some_and(stand_ins)).then_some(file)
     })
-}
-
-fn is_script(file: &Path) -> bool {
-    let mut start = [0; 2];
-    std::fs::File::open(file).and_then(|mut f| f.read_exact(&mut start)).is_ok() && &start == b"#!"
-}
-
-/// Which `name` to run, and the note of the passes to hand on to it. A wrapper of the user's own that looks for "the real
-/// one", skipping only its own folder, finds the stand-in, which would find the wrapper again, for ever. So what the
-/// stand-ins above ran is noted (`before`): where the last of it was a script, or this is the very process that ran it, it
-/// is passed over. The note only ever narrows the search of PATH; nothing is run because the note names it.
-fn next(name: &str, path: Option<OsString>, before: Option<String>, me: u32) -> Option<(PathBuf, String)> {
-    let before = before.unwrap_or_default();
-    let mut lines = before.lines();
-    let same = lines.next().and_then(|pid| pid.parse().ok()) == Some(me);
-    let ran: Vec<&Path> = lines.map(Path::new).collect();
-    // Whatever the note fails to leave out, it can't go round for ever.
-    if ran.len() >= PASSES {
-        return None;
-    }
-    let not: &[&Path] = match ran.last() {
-        Some(_) if ran.len() >= SEVERAL => &ran,
-        Some(last) if same || is_script(last) => std::slice::from_ref(last),
-        _ => &[],
-    };
-    // With no other it is the same one again, as Gradle (a script) may run Gradle: but not for ever.
-    let program = find(name, path.clone(), not).or_else(|| find(name, path, &[]))?;
-    // Noted by where it really is: the job may have changed folder by the time the note is read.
-    let real = std::fs::canonicalize(&program).unwrap_or_else(|_| program.clone());
-    let mut note = me.to_string();
-    for one in ran.iter().copied().chain([real.as_path()]) {
-        note.push('\n');
-        note.push_str(&one.to_string_lossy());
-    }
-    Some((program, note))
 }
