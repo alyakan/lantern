@@ -93,7 +93,8 @@ struct AnywhereTests {
     /// Both stand open together, and both handshakes run: the one on the Wi-Fi started first and wins, the other is closed.
     @Test func theDirectOneWinsWhenBothSocketsAreOpen() async {
         let r = rig { $0.answerDelay = .milliseconds(100) }
-        r.conn.anywhereAfter = .zero
+        // Behind by enough that a loaded machine can't swap them, and still dialled before the first is in.
+        r.conn.anywhereAfter = .milliseconds(50)
         r.conn.headStart = .seconds(2)
         await r.conn.start()
         #expect(await until({ r.last?.kind == "connected" }, tries: 800))

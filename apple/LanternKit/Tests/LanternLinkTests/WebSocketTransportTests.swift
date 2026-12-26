@@ -132,6 +132,30 @@ struct WebSocketTransportTests {
         link.close()
     }
 
+    @Test func saysWhileSomethingBiggerIsStillGoingOut() async throws {
+        let server = try EchoServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        let link = try await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .seconds(2))
+        #expect(link.lastSent == nil)
+        for _ in 1 ... 8 { try link.send([UInt8](repeating: 7, count: 60000)) }
+        #expect(await until { link.lastSent != nil })
+        link.close()
+    }
+
+    /// A link that died can still take a small frame off the phone, so one leaving alone says nothing about the link.
+    @Test func oneSmallFrameLeavingIsNoSignOfProgress() async throws {
+        let server = try EchoServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        let link = try await WebSocketTransport().open(host: "127.0.0.1", port: port, within: .seconds(2))
+        try link.send([1, 2, 3])
+        #expect(await link.next(within: .seconds(2)) == [3, 2, 1])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(link.lastSent == nil)
+        link.close()
+    }
+
     @Test func endsWhenTheMacHangsUp() async throws {
         let server = try EchoServer()
         let port = try await server.start()

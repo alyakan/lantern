@@ -178,6 +178,8 @@ public final class Connection {
     private var race: (dial: Race, since: ContinuousClock.Instant)?
     /// The link that didn't answer in time: still the one in use while another is dialled beside it.
     private var late: Session?
+    /// Goes up with each doubt's timer armed, and when one is called off: only the latest may give up.
+    private var doubts = 0
     private var pairing = false
 
     public var network: (any NetworkWatching)? {
@@ -350,8 +352,8 @@ public final class Connection {
     }
 
     /// `session` may be dead, or only late: it stays in use while another link is dialled beside it. If it answers first, the
-    /// other is dropped; if the other gets in first, the phone moves over to it; if neither does for `giveUpWait`, the Mac is
-    /// out of reach.
+    /// other is dropped; if the other gets in first, the phone moves over to it (see `letFinish`); if neither does for
+    /// `giveUpWait`, the Mac is out of reach.
     private func doubt(_ session: Session, stillUp: @escaping () -> Void) {
         guard self.session === session, late !== session else { return }
         late = session
@@ -359,23 +361,52 @@ public final class Connection {
         let my = gen
         Task {
             // Asked again. Only an answer settles it: a link that can't even carry the question is left to the one beside it.
-            guard await session.alive(within: self.giveUpWait, most: self.giveUpWait) else { return }
+            // One that was busy with an upload couldn't say in time, so it is asked once more while that moves.
+            while !(await session.alive(within: self.giveUpWait, most: self.giveUpWait)) {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard my == self.gen, self.late === session, session.isOpen, let moved = session.uploadMoved, ContinuousClock.now - moved < self.giveUpWait else { return }
+            }
             guard my == self.gen, self.late === session, self.session === session, session.isOpen else { return }
             self.late = nil
             self.race?.dial.cancel()
             self.wakeUp?()
             stillUp()
         }
+        armGiveUp(session)
+        ensureDialling(my)
+    }
+
+    /// After `giveUpWait` with `session` still late and nothing in its place, the Mac is out of reach; an upload still on its way
+    /// out puts that off. Each arming puts the ones before it out of use, so an answered doubt's can't cut the next one short.
+    private func armGiveUp(_ session: Session) {
+        doubts += 1
+        let mine = doubts
+        let my = gen
+        var from = ContinuousClock.now
         Task {
-            try? await Task.sleep(for: self.giveUpWait)
-            guard my == self.gen, self.late === session, self.session === session else { return }
+            while true {
+                try? await Task.sleep(until: from + self.giveUpWait, clock: .continuous)
+                guard my == self.gen, mine == self.doubts, self.late === session, self.session === session else { return }
+                guard let moved = session.uploadMoved, moved > from else { break }
+                from = moved
+            }
             self.late = nil
             self.hangUp()
             self.onState(.offline(reason: "Your Mac didn't answer.", retryIn: Self.backoff[0]))
             // None may be dialling: the one started beside this link stops if the Keychain refused it.
             self.ensureDialling(my)
         }
-        ensureDialling(my)
+    }
+
+    /// Another link is in, and `old` still has something on its way that changes the Mac: it gets `giveUpWait` to be answered,
+    /// longer while an upload keeps moving. New asks go on over `old` meanwhile: over two links they could arrive out of order.
+    private func letFinish(_ old: Session, beside link: any Link) async {
+        var from = ContinuousClock.now
+        while session === old, late === old, old.isOpen, old.isChanging, !link.isClosed {
+            if let moved = old.uploadMoved, moved > from { from = moved }
+            if ContinuousClock.now - from >= giveUpWait { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     private func ensureDialling(_ my: Int) {
@@ -523,10 +554,22 @@ public final class Connection {
                 if let old = session {
                     // It answered just as the other got in: it stays.
                     guard late === old else { return arrived.link.close() }
-                    // Closed and heard out before the new one is handed over, so that what waited on it (a message on its way)
-                    // is told it was lost, and goes again on the new one.
-                    session = nil
-                    late = nil
+                    // A link is in, so there is no giving up on the Mac while `old` is heard out.
+                    doubts += 1
+                    await letFinish(old, beside: arrived.link)
+                    guard my == gen else { return arrived.link.close() }
+                    if session === old {
+                        guard late === old else { return arrived.link.close() }
+                        // The one beside it went while it waited: another is dialled.
+                        if arrived.link.isClosed {
+                            armGiveUp(old)
+                            continue
+                        }
+                        session = nil
+                        late = nil
+                    }
+                    // Closed and heard out before the new one is handed over, so that what still waited on it (a message on
+                    // its way) is told it was lost, and goes again on the new one.
                     await old.end()
                     guard my == gen else { return arrived.link.close() }
                 }

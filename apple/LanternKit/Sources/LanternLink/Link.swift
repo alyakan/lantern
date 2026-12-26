@@ -12,6 +12,9 @@ public protocol Link: AnyObject {
     var isClosed: Bool { get }
     /// Returns once the connection is gone, from either side.
     func untilClosed() async
+    /// When part of something bigger last left this phone with more still to go (nil: never). A link carrying an upload moves
+    /// it on; a dead one stops.
+    var lastSent: ContinuousClock.Instant? { get }
 }
 
 public protocol Transport {
@@ -40,6 +43,7 @@ public final class QueueLink: Link {
     private var closing: [CheckedContinuation<Void, Never>] = []
     private var ids = 0
     public private(set) var isClosed = false
+    public private(set) var lastSent: ContinuousClock.Instant?
 
     public init(send: @escaping ([UInt8]) throws -> Void, close: @escaping () -> Void) {
         onSend = send
@@ -69,6 +73,11 @@ public final class QueueLink: Link {
     private func expire(_ id: Int) {
         guard let i = waiting.firstIndex(where: { $0.id == id }) else { return }
         waiting.remove(at: i).resume.resume(returning: nil)
+    }
+
+    /// A frame left this phone, with more waiting behind it.
+    public func wentOut() {
+        lastSent = .now
     }
 
     /// A frame from the Mac.

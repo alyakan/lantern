@@ -142,6 +142,11 @@ public final class Session {
     /// How many asks haven't come back to whoever made them, and who waits for that to be none (see `end`).
     private var asking = 0
     private var drained: [CheckedContinuation<Void, Never>] = []
+    /// The asks on their way that change something on the Mac, and those of them that carry photos.
+    private var changes = 0
+    private var uploads = 0
+    private var uploadBegan = ContinuousClock.now
+    private var uploadEnded: ContinuousClock.Instant?
     /// Whether the connection is still open (it closes for good, never opening again).
     public private(set) var isOpen = true
 
@@ -151,6 +156,36 @@ public final class Session {
         self.welcome = welcome
         self.onPushed = onPushed
         reader = Task { await self.read() }
+    }
+
+    /// Whether something asked of the Mac that changes it is still waiting for its answer: cutting the link now would leave the
+    /// user not knowing whether it happened.
+    var isChanging: Bool { changes > 0 }
+
+    /// When an upload last got further (or ended), nil when this link never had one. A link that is sending one can't be heard
+    /// from until it has left, so this is what tells it from a dead one.
+    var uploadMoved: ContinuousClock.Instant? {
+        uploads > 0 ? max(uploadBegan, link.lastSent ?? uploadBegan) : uploadEnded
+    }
+
+    /// Asking again only shows the same: nothing is lost with a link that drops one of these.
+    private static func onlyReads(_ request: Request) -> Bool {
+        switch request {
+        case .listChats, .listWaiting, .subscribe, .unsubscribe, .earlier, .permissionImage, .messagePicture, .closeCheck, .threadStory, .threadPicture,
+             .projects, .controls, .conversationSettings, .setHighlights, .diff, .changes, .reviewDiff, .artifacts, .artifactRead, .fileFind, .fileRead,
+             .stepOutput, .storage, .todos, .desk, .work, .webCards, .pulls, .dashboards, .insights:
+            true
+        default:
+            false
+        }
+    }
+
+    private static func carriesPhotos(_ request: Request) -> Bool {
+        switch request {
+        case let .send(s): s.images?.isEmpty == false
+        case let .newChat(n): n.images?.isEmpty == false
+        default: false
+        }
     }
 
     /// Returns once the connection has closed.
@@ -165,7 +200,18 @@ public final class Session {
         ids += 1
         let id = ids
         asking += 1
+        let change = !Self.onlyReads(request), upload = Self.carriesPhotos(request)
+        if change { changes += 1 }
+        if upload {
+            if uploads == 0 { uploadBegan = .now }
+            uploads += 1
+        }
         defer {
+            if change { changes -= 1 }
+            if upload {
+                uploads -= 1
+                uploadEnded = .now
+            }
             asking -= 1
             if asking == 0 {
                 for c in drained { c.resume() }

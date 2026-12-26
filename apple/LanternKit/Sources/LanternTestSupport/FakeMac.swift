@@ -52,6 +52,8 @@ public final class FakeMac: Transport {
         var broken = false
         var deaf = false
         var saidHello = false
+        var holding = false
+        var held: [[UInt8]] = []
 
         init(link: QueueLink) {
             self.link = link
@@ -74,6 +76,25 @@ public final class FakeMac: Transport {
     /// The links open now stop answering, without closing; links opened after are fine.
     public func deafen() {
         for c in live { c.deaf = true }
+    }
+
+    /// The links open now are busy: what the Mac says on them is kept back until `release`. Links opened after are fine.
+    public func hold() {
+        for c in live { c.holding = true }
+    }
+
+    public func release() {
+        for c in live where c.holding {
+            c.holding = false
+            let held = c.held
+            c.held = []
+            deliver(held, on: c)
+        }
+    }
+
+    /// Something left the phone on a busy link, as an upload still on its way does.
+    public func progress() {
+        for c in live where c.holding { c.link.wentOut() }
     }
 
     /// The Mac closes one link (the first opened is 0).
@@ -175,6 +196,7 @@ public final class FakeMac: Transport {
 
     /// Hands frames to the phone soon, in order (never inside the phone's own send).
     private func deliver(_ frames: [[UInt8]], on conn: Live) {
+        if conn.holding { return conn.held += frames }
         conn.outbox += frames
         guard !conn.draining else { return }
         conn.draining = true

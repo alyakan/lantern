@@ -412,3 +412,144 @@ private final class Silent: Transport {
         return QueueLink(send: { _ in }, close: {})
     }
 }
+
+/// How a request ended.
+private final class Asked {
+    var error: (any Error)?
+    var done = false
+}
+
+private func ask(_ session: Session, _ request: Request) -> Asked {
+    let asked = Asked()
+    Task {
+        do { _ = try await session.ask(request) } catch { asked.error = error }
+        asked.done = true
+    }
+    return asked
+}
+
+private let message = Request.send(.init(clientId: "c1", slot: "s", text: "hi"))
+private let photo = Request.send(.init(clientId: "c2", images: [.init(data: "x", mediaType: "image/jpeg")], slot: "s", text: ""))
+
+/// Connected, quick to doubt, with a `request` on its way over a link that then goes busy.
+private func busy(_ request: Request, giveUp: Duration) async -> (Rig, Session, Asked) {
+    let r = rig()
+    await connect(r)
+    r.conn.probeWait = .milliseconds(50)
+    r.conn.resumeWait = .milliseconds(50)
+    r.conn.giveUpWait = giveUp
+    let old = r.conn.current()!
+    r.mac.hold()
+    let asked = ask(old, request)
+    #expect(await until { !r.mac.requests.isEmpty })
+    return (r, old, asked)
+}
+
+@Suite("A link that is busy", .serialized)
+struct BusyLinkTests {
+    /// Its timer left running would give the next doubt only what was left of the first one's wait.
+    @Test func anAnsweredDoubtDoesntCutTheNextOneShort() async {
+        let r = rig()
+        await connect(r)
+        r.conn.probeWait = .milliseconds(50)
+        r.conn.resumeWait = .milliseconds(50)
+        r.conn.giveUpWait = .seconds(1)
+        let session = r.conn.current()
+        var stillUp = 0
+        r.conn.onStillUp = { _ in stillUp += 1 }
+        r.mac.o.answerDelay = .milliseconds(150)
+        r.conn.resume()
+        #expect(await until({ stillUp == 1 }))
+        await sleep(500)
+        r.mac.o.answerDelay = .zero
+        r.mac.o.reachable = []
+        r.mac.deafen()
+        r.conn.resume()
+        await sleep(600)
+        #expect(r.conn.current() === session)
+        #expect(!r.since.contains("offline"))
+        r.conn.stop()
+    }
+
+    @Test func whatIsOnItsWayOverTheOldLinkIsLetFinish() async {
+        let (r, old, asked) = await busy(message, giveUp: .seconds(3))
+        r.conn.resume()
+        #expect(await until { r.mac.opened.count == 2 })
+        await sleep(300)
+        #expect(r.conn.current() === old)
+        r.mac.release()
+        #expect(await until { asked.done })
+        #expect(asked.error == nil)
+        await sleep(200)
+        #expect(r.conn.current() === old)
+        #expect(r.mac.openLinks == 1)
+        #expect(!r.since.contains("connecting") && !r.since.contains("offline"))
+        r.conn.stop()
+    }
+
+    @Test func anOldLinkThatNeverAnswersIsLeftAfterTheWait() async {
+        let (r, old, asked) = await busy(message, giveUp: .milliseconds(600))
+        r.conn.resume()
+        #expect(await until { r.mac.opened.count == 2 })
+        await sleep(200)
+        #expect(r.conn.current() === old)
+        #expect(await until({ r.conn.current() != nil && r.conn.current() !== old }, tries: 600))
+        #expect(await until { asked.done })
+        #expect(asked.error as? LinkError != nil)
+        #expect(!r.since.contains("offline"))
+        r.conn.stop()
+    }
+
+    @Test func whatOnlyReadsIsNotWaitedFor() async {
+        let (r, old, _) = await busy(.listWaiting, giveUp: .seconds(5))
+        r.conn.resume()
+        #expect(await until({ r.conn.current() != nil && r.conn.current() !== old }, tries: 300))
+        r.conn.stop()
+    }
+
+    @Test func anUploadStillGoingOutIsNotCutUntilItStops() async {
+        let (r, old, asked) = await busy(photo, giveUp: .milliseconds(300))
+        r.conn.resume()
+        #expect(await until { r.mac.opened.count == 2 })
+        for _ in 1 ... 10 {
+            await sleep(80)
+            r.mac.progress()
+        }
+        #expect(r.conn.current() === old)
+        #expect(!asked.done)
+        #expect(await until({ r.conn.current() != nil && r.conn.current() !== old }, tries: 600))
+        #expect(!r.since.contains("offline"))
+        r.conn.stop()
+    }
+
+    @Test func anUploadStillGoingOutPutsOffGivingUpWithNothingBesideIt() async {
+        let (r, old, asked) = await busy(photo, giveUp: .milliseconds(300))
+        r.mac.o.reachable = []
+        r.conn.resume()
+        for _ in 1 ... 12 {
+            await sleep(80)
+            r.mac.progress()
+        }
+        #expect(r.conn.current() === old)
+        #expect(!r.since.contains("offline"))
+        r.mac.release()
+        #expect(await until { asked.done })
+        #expect(asked.error == nil)
+        await sleep(600)
+        #expect(r.conn.current() === old)
+        #expect(!r.since.contains("offline"))
+        r.conn.stop()
+    }
+
+    @Test func theOneBesideItGoingWhileItWaitsStillEndsInOfflineInTime() async {
+        let (r, _, _) = await busy(message, giveUp: .milliseconds(400))
+        r.conn.resume()
+        #expect(await until { r.mac.opened.count == 2 })
+        await sleep(100)
+        r.mac.o.reachable = []
+        r.mac.drop(1)
+        #expect(await until({ r.conn.current() == nil }, tries: 600))
+        #expect(await until { r.last?.kind == "offline" })
+        r.conn.stop()
+    }
+}

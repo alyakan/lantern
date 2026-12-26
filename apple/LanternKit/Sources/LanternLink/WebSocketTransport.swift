@@ -49,6 +49,8 @@ private final class Socket {
     private var opening: CheckedContinuation<Void, any Error>?
     private var timer: Task<Void, Never>?
     private var ready = false
+    /// Frames handed to Network and not yet taken by it.
+    private var unsent = 0
 
     init(_ connection: NWConnection) {
         self.connection = connection
@@ -113,8 +115,19 @@ private final class Socket {
     private func send(_ frame: [UInt8]) throws {
         guard ready else { throw TransportError.closed("The connection to your Mac closed.") }
         let meta = NWProtocolWebSocket.Metadata(opcode: .binary)
+        unsent += 1
         connection.send(content: Data(frame), contentContext: .init(identifier: "frame", metadata: [meta]), completion: .contentProcessed { [weak self] error in
-            if error != nil { Task { @MainActor in self?.link?.close() } }
+            Task { @MainActor in
+                guard let self else { return }
+                self.unsent -= 1
+                if error != nil {
+                    self.link?.close()
+                } else if self.unsent > 0 {
+                    // Network takes the next only as the last ones leave, so a big upload is heard of frame by frame. One
+                    // small frame it takes even on a dead link, which is why that says nothing.
+                    self.link?.wentOut()
+                }
+            }
         })
     }
 
