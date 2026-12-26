@@ -196,7 +196,8 @@ exec "$turn" {ARG} run {queue} {tool} "$@"
         // A file of the user's own for this, from before Lantern, still runs.
         let theirs = std::env::var_os("CLAUDE_ENV_FILE").filter(|f| !f.is_empty() && Path::new(f) != turns.env_file());
         let mut env = match theirs {
-            Some(file) => format!(". {}\n", quoted(&file)?),
+            // Gone by now, it must not end the shell, and every command with it.
+            Some(file) => format!("if [ -r {0} ]; then . {0}; fi\n", quoted(&file)?),
             None => String::new(),
         };
         env.push_str(&format!("if [ -n \"${{{PATH_ENV}-}}\" ]; then export PATH=\"${PATH_ENV}:$PATH\"; fi\n"));
