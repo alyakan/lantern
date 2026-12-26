@@ -666,3 +666,47 @@ exit 0`);
     expect(stage(p, { FAKE_GH_DOWNLOAD: "0" }).status).not.toBe(0);
   });
 });
+
+describe("end-app.sh, which swap-mac.sh waits for the old Lantern with", () => {
+  /** Starts an app that quits the way `body` says, then runs `script` with its pid in $PID. */
+  const withApp = (body, script) =>
+    spawnSync("bash", ["-c", `source "${path.join(here, "end-app.sh")}"
+bash -c '${body}' & PID=$!
+sleep 0.5
+${script}
+kill -KILL $PID 2>/dev/null; true`], { encoding: "utf8", timeout: 30_000 });
+
+  it("lets an app that quits by itself go, without a signal", () => {
+    const r = withApp("sleep 1", 'end_app $PID 10 1; echo "rc=$?"');
+    expect(r.stdout.trim()).toBe("rc=0");
+  });
+
+  it("ends an app that is frozen, and what it had started", () => {
+    const r = withApp("sleep 60 & wait", 'CHILD=$(pgrep -P $PID); end_app $PID 1 2; echo "rc=$?"; wait_gone $PID 0 && echo app gone; wait_gone $CHILD 3 && echo child gone');
+    expect(r.stdout).toContain("hadn't quit after 1 seconds");
+    expect(r.stdout).toContain("rc=0\napp gone\nchild gone");
+  });
+
+  it("doesn't end the swap itself, which the Ship card starts as a child of the app", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "end-app-"));
+    dirs.push(dir);
+    const [app, swap, out] = ["app.sh", "swap.sh", "out.txt"].map((f) => path.join(dir, f));
+    fs.writeFileSync(swap, `source "${path.join(here, "end-app.sh")}"\nend_app $PPID 0 1\necho survived\n`);
+    fs.writeFileSync(app, `bash "${swap}" >"${out}" 2>&1 &\nwait\n`);
+    // Reaped by node as soon as it goes; the swap is left to finish by itself.
+    await new Promise((resolve) => spawn("bash", [app], { stdio: "ignore" }).on("exit", resolve));
+    await expect.poll(() => fs.readFileSync(out, "utf8"), { timeout: 10_000 }).toContain("survived");
+  }, 15_000);
+
+  it("kills an app that doesn't listen to being ended", () => {
+    const r = withApp('trap "" TERM; while true; do sleep 0.2; done', 'end_app $PID 1 1; echo "rc=$?"; wait_gone $PID 0 && echo app gone');
+    expect(r.stdout).toContain("rc=0\napp gone");
+  });
+
+  it("is asked before swap-mac.sh replaces anything, and a Lantern that won't go stops the swap", () => {
+    const swap = fs.readFileSync(path.join(here, "swap-mac.sh"), "utf8");
+    const waits = swap.indexOf('end_app "$OLD_PID" 40 || exit 1');
+    expect(waits).toBeGreaterThan(0);
+    expect(waits).toBeLessThan(swap.indexOf("mv /Applications/Lantern.app /Applications/Lantern.app.old"));
+  });
+});

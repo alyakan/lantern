@@ -6,17 +6,21 @@ V="$1"
 [ -n "$V" ] || { echo "usage: swap-mac.sh <version>"; exit 1; }
 # One release at a time. The Ship card starts this detached with the lock already handed to it (see lock.sh).
 source "$(dirname "$0")/lock.sh"
+source "$(dirname "$0")/end-app.sh"
 release_lock_take "swapping in Lantern $V"
 STAGED=/tmp/lantern-install-$V/Lantern.app
 [ -d "$STAGED" ] || { echo "stage it first: stage-mac.sh $V"; exit 1; }
 LOG=/tmp/lantern-swap-$V.log
 exec > "$LOG" 2>&1
 sleep 3
-osascript -e 'tell application "Lantern" to quit'
-for i in $(seq 1 40); do
-  pgrep -f "/Applications/Lantern.app/Contents/MacOS/lantern" >/dev/null || break
-  sleep 1
-done
+APP=/Applications/Lantern.app/Contents/MacOS/lantern
+OLD_PID=$(app_pid "$APP")
+if [ -n "$OLD_PID" ]; then
+  # In the background: osascript waits for the app's answer, which a frozen one never gives.
+  osascript -e 'tell application "Lantern" to quit' &
+  # Longer than Lantern gives itself to quit (GIVE_UP in quit.rs).
+  end_app "$OLD_PID" 40 || exit 1
+fi
 sleep 2
 rm -rf /Applications/Lantern.app.old
 mv /Applications/Lantern.app /Applications/Lantern.app.old || exit 1
@@ -32,8 +36,12 @@ release_env_clean
 osascript -e 'tell application "Finder" to open POSIX file "/Applications/Lantern.app"' || open -a /Applications/Lantern.app
 sleep 5
 defaults read /Applications/Lantern.app/Contents/Info CFBundleShortVersionString
-# The app itself (launchd's child, no arguments); its helpers and claude children carry the same path.
-APP_PID=$(ps -axo pid=,ppid=,command= | awk '$2==1 && $3=="/Applications/Lantern.app/Contents/MacOS/lantern" && NF==3 {print $1}')
-[ -n "$APP_PID" ] && echo "CLAUDE vars in app env: $(ps eww -o command= -p "$APP_PID" | tr ' ' '\n' | grep -c '^CLAUDE')"
+for i in $(seq 1 30); do
+  APP_PID=$(app_pid "$APP")
+  [ -n "$APP_PID" ] && break
+  sleep 1
+done
+[ -n "$APP_PID" ] || { echo "Lantern $V is in place but did not open"; exit 1; }
+echo "CLAUDE vars in app env: $(ps eww -o command= -p "$APP_PID" | tr ' ' '\n' | grep -c '^CLAUDE')"
 rm -rf /Applications/Lantern.app.old
 echo done

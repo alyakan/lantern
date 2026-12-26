@@ -62,6 +62,7 @@ pub mod titles;
 pub mod desk;
 pub mod desk_agent;
 pub mod pulls;
+pub mod quit;
 pub mod status;
 pub mod linear;
 pub mod trash;
@@ -7290,11 +7291,31 @@ pub fn run() {
                 ship::run::end_live_steps();
                 if let Some(state) = app.try_state::<AppState>() {
                     state.remote.awake.stop();
-                    tauri::async_runtime::block_on(state.asides.stop_all());
-                    tauri::async_runtime::block_on(state.desk_agents.stop_all());
-                    tauri::async_runtime::block_on(slots::shut_down_all(state.slots.drain()));
+                    // Whatever holds this thread up, Lantern still goes (with the chats' last saves).
+                    let stuck = app.clone();
+                    let watchdog = quit::watchdog(quit::GIVE_UP, move || {
+                        if let Some(state) = stuck.try_state::<AppState>() {
+                            state.conversations.flush();
+                        }
+                        // Not `exit`: that runs handlers which may wait for the thread that is stuck.
+                        unsafe { libc::_exit(0) };
+                    });
+                    // Never `block_on` here: the workers may be waiting for this thread (see quit.rs).
+                    let (done, stopped) = std::sync::mpsc::channel();
+                    let chats = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(state) = chats.try_state::<AppState>() {
+                            tokio::join!(state.asides.stop_all(), state.desk_agents.stop_all(), slots::shut_down_all(state.slots.drain()));
+                        }
+                        let _ = done.send(());
+                    });
+                    if !quit::wait_turning(&stopped, quit::STOP_WAIT, quit::turn_run_loop) {
+                        eprintln!("Some chats hadn't stopped after {} seconds; quitting without them.", quit::STOP_WAIT.as_secs());
+                    }
                     // The chats' last saves are made on a thread of their own: on disk before Lantern goes.
                     state.conversations.flush();
+                    // An update going in below is never cut short.
+                    drop(watchdog);
                 }
                 // An update the user didn't restart for goes in now, for the next launch.
                 if let Some(updates) = app.try_state::<updates::Updates>() {
