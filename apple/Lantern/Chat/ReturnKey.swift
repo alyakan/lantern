@@ -1,6 +1,6 @@
 import UIKit
 
-/// Lets the message box take Return before its field acts on it.
+/// Lets the message box take Return, and Backspace, before its field acts on it.
 ///
 /// SwiftUI's vertical `TextField` leaves itself when a hardware keyboard's Return comes up, whatever `onKeyPress` answered,
 /// and nothing it offers stops that. Taking the field back afterwards loses what is typed in between and puts the cursor
@@ -8,11 +8,13 @@ import UIKit
 /// own class (as key-value observing does it), which hands Return to the box, and passes on whatever the box has no use for.
 /// The box's edit is then made inside the key press itself, so the next key lands after it however fast it comes. Were
 /// SwiftUI to stop going through these calls, Return would do what it did before; nothing else depends on them.
+/// Backspace is taken the same way: a field says nothing of one that has no letter to take away.
 @MainActor enum ReturnKey {
-    /// `take` answers true when it made Return's edit itself. Set again each time the box looks its view up, so it is
-    /// always the newest one.
-    static func ask(_ view: UITextView, take: @escaping () -> Bool) {
+    /// `take` answers true when it made Return's edit itself, `back` when it made Backspace's. Set again each time the box
+    /// looks its view up, so they are always the newest ones.
+    static func ask(_ view: UITextView, take: @escaping () -> Bool, back: @escaping () -> Bool) {
         objc_setAssociatedObject(view, &takeKey, Take(take), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(view, &backKey, Take(back), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         guard let base: AnyClass = object_getClass(view) else { return }
         let name = NSStringFromClass(base)
         guard !name.hasSuffix(suffix), let made = NSClassFromString(name + suffix) ?? subclass(of: base, named: name + suffix) else { return }
@@ -21,6 +23,7 @@ import UIKit
 
     private static let suffix = "_LanternReturn"
     nonisolated(unsafe) private static var takeKey: UInt8 = 0
+    nonisolated(unsafe) private static var backKey: UInt8 = 0
     /// The Return presses the box took: their release must not reach the field either, which acts on it.
     nonisolated(unsafe) private static var takenKey: UInt8 = 0
 
@@ -29,8 +32,8 @@ import UIKit
         init(_ run: @escaping () -> Bool) { self.run = run }
     }
 
-    private static func taken(_ view: UIView) -> Bool {
-        guard let take = objc_getAssociatedObject(view, &takeKey) as? Take else { return false }
+    private static func taken(_ view: UIView, _ key: UnsafeRawPointer) -> Bool {
+        guard let take = objc_getAssociatedObject(view, key) as? Take else { return false }
         // Running it sets the next one in its place.
         return withExtendedLifetime(take) { take.run() }
     }
@@ -56,7 +59,7 @@ import UIKit
                     var held = objc_getAssociatedObject(view, &takenKey) as? Set<UIPress> ?? []
                     var rest = all
                     if began {
-                        for press in all where isReturn(press) && taken(view) {
+                        for press in all where isReturn(press) && taken(view, &takeKey) {
                             held.insert(press)
                             rest.remove(press)
                         }
@@ -77,11 +80,24 @@ import UIKit
             let original = unsafeBitCast(method_getImplementation(method), to: Insert.self)
             let block: @convention(block) (UIView, NSString) -> Void = { view, text in
                 MainActor.assumeIsolated {
-                    if text == "\n", taken(view) { return }
+                    if text == "\n", taken(view, &takeKey) { return }
                     original(view, insert, text)
                 }
             }
             class_addMethod(made, insert, imp_implementationWithBlock(block), method_getTypeEncoding(method))
+        }
+        // Backspace, from either keyboard.
+        typealias Delete = @convention(c) (UIView, Selector) -> Void
+        let delete = #selector(UITextView.deleteBackward)
+        if let method = class_getInstanceMethod(base, delete) {
+            let original = unsafeBitCast(method_getImplementation(method), to: Delete.self)
+            let block: @convention(block) (UIView) -> Void = { view in
+                MainActor.assumeIsolated {
+                    if taken(view, &backKey) { return }
+                    original(view, delete)
+                }
+            }
+            class_addMethod(made, delete, imp_implementationWithBlock(block), method_getTypeEncoding(method))
         }
         objc_registerClassPair(made)
         return made

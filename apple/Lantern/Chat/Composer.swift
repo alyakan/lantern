@@ -56,10 +56,20 @@ struct Composer: View {
     #endif
 
     private var terminal: Bool { isTerminal(text, canRun: canRun) }
+    /// What the field holds: the text, without the "!" of a terminal (as on the Mac).
+    private var shown: String { terminal ? commandOf(text) : text }
+    private var typed: Binding<String> {
+        Binding { shown } set: {
+            text = boxText($0, over: text, canRun: canRun)
+            // (Also seen to when the text has changed, before it is drawn; this is for a "!" that changed nothing.)
+            if terminal, $0.first == "!" { Task { matchField() } }
+        }
+    }
+
     private var attached: [PickedImage] { photos?.wrappedValue ?? [] }
     private var ready: Bool {
         guard !preparing else { return false }
-        return !(terminal ? commandOf(text) : sentList(text)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
+        return !(terminal ? shown : sentList(text)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!terminal && (!attached.isEmpty || !held.isEmpty))
     }
 
     /// The least height of the box, and the side of the square each of its two buttons takes.
@@ -98,6 +108,7 @@ struct Composer: View {
         // person's own change counts, with the field focused: a draft put back is neither a paste nor typed. Typing by hand
         // ends dictation; so does a "!".
         .onChange(of: text) { old, now in
+            if terminal || isTerminal(old, canRun: canRun) { matchField() }
             let ours = now == listWrote
             listWrote = nil
             let change = boxChange(
@@ -220,7 +231,7 @@ struct Composer: View {
     private var textView: UITextView? {
         if focused, let view = UIResponder.firstNow() as? UITextView, view.isEditable {
             box.view = view
-            ReturnKey.ask(view) { takeReturn() }
+            ReturnKey.ask(view, take: takeReturn, back: takeBackspace)
         }
         guard let view = box.view, view.window != nil else { return nil }
         return view
@@ -271,10 +282,33 @@ struct Composer: View {
     /// Return, before the field acts on it: on a list line the next item starts (or an empty one ends the list) inside the
     /// key press itself, so the field keeps the keyboard and the next key lands after it.
     private func takeReturn() -> Bool {
-        guard !composing, let view = textView, let was = view.text, let edit = listReturn(text: was, selection: view.selectedRange) else { return false }
+        guard !terminal, !composing, let view = textView, let was = view.text, let edit = listReturn(text: was, selection: view.selectedRange) else { return false }
         apply(edit, from: was)
         return true
     }
+
+    /// Backspace, before the field acts on it: at the start of a terminal there is only the "!" (not shown) to take away.
+    private func takeBackspace() -> Bool {
+        guard terminal, !composing, textView?.selectedRange == NSRange(location: 0, length: 0) else { return false }
+        leaveTerminal()
+        return true
+    }
+
+    /// Puts what the box should show into its field: a "!" typed or pasted there goes, and a command that was run is cleared.
+    /// While the field is typed in, SwiftUI leaves it the words it has when they aren't the box's text. Into the text view
+    /// itself, as `apply` does, so the cursor stays with its letter.
+    private func matchField() {
+        guard !composing, let view = textView, let was = view.text, was != shown else { return }
+        let change = fieldChange(from: was, to: shown)
+        guard let start = view.position(from: view.beginningOfDocument, offset: change.range.location),
+              let end = view.position(from: start, offset: change.range.length), let range = view.textRange(from: start, to: end) else { return }
+        let cursor = view.selectedRange
+        let moved = change.range.location < cursor.location ? change.text.utf16.count - change.range.length : 0
+        view.replace(range, withText: change.text)
+        view.selectedRange = NSRange(location: min(max(0, cursor.location + moved), view.text.utf16.count), length: 0)
+    }
+
+    private func leaveTerminal() { text = withoutBang(text) }
 
     private func take(_ items: [PhotosPickerItem]) async {
         var images: [UIImage] = []
@@ -413,12 +447,27 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: 0) {
             // A "!" first makes the box a terminal, as on the Mac: what is typed runs in the chat's folder, after a swipe.
             if terminal {
-                Label("Terminal: runs in this chat's folder on your Mac", systemImage: "terminal")
-                    .font(.lantern(.caption).weight(.semibold))
-                    .foregroundStyle(theme.accentInk)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .transition(.slides(from: .bottom))
+                HStack(alignment: .top, spacing: 0) {
+                    Label("Terminal: runs in this chat's folder on your Mac", systemImage: "terminal")
+                        .font(.lantern(.caption).weight(.semibold))
+                        .foregroundStyle(theme.accentInk)
+                        .padding(.top, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { leaveTerminal() } label: {
+                        Image(systemName: "xmark")
+                            .font(.lantern(.caption).weight(.semibold))
+                            .foregroundStyle(theme.muted)
+                            // As the box's other buttons: at the largest text it would run over the corner.
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                            .frame(width: Self.height, height: 34)
+                            // A finger's height, without making the line taller.
+                            .contentShape(Rectangle().inset(by: -5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Leave the terminal")
+                }
+                .padding(.leading, 16)
+                .transition(.slides(from: .bottom))
             }
             if !terminal {
                 HeldCards(held: $held, inset: 12)
@@ -440,14 +489,14 @@ struct Composer: View {
                         .modifier(OnWordsLine(terminal: false))
                         .transition(.grows(from: 0.6))
                 }
-                let prompt = dropping ? "Drop to add to your message" : dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude")
+                let prompt = terminal ? "Type a command" : dropping ? "Drop to add to your message" : dictation.listening ? (dictation.ready ? "Listening…" : "Getting ready…") : placeholder ?? (working ? "Add to what Claude is doing" : "Reply to Claude")
                 // The placeholder is drawn here, not by the field, so it can stay away while a message flies out of the box: the box is
                 // empty the moment the bubble lifts, and the words come back only once the bubble has gone.
                 let flying = flights?.inAir == true
-                TextField("", text: $text, axis: .vertical)
+                TextField("", text: typed, axis: .vertical)
                     .accessibilityLabel(prompt)
                     .overlay(alignment: .topLeading) {
-                        if text.isEmpty {
+                        if shown.isEmpty {
                             Text(prompt)
                                 .font(terminal ? .lantern(.mono) : .lantern(.body))
                                 .foregroundStyle(Color(uiColor: .placeholderText))

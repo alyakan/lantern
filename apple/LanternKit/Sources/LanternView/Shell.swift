@@ -16,6 +16,17 @@ public func commandOf(_ text: String) -> String {
     isTerminal(text) ? String(String.UnicodeScalarView(text.unicodeScalars.dropFirst())) : text
 }
 
+/// What the box's text becomes when its field, which shows a terminal without its "!", holds `typed`. A command that brings a "!"
+/// of its own (one pasted into a terminal) isn't given a second.
+public func boxText(_ typed: String, over text: String, canRun: Bool) -> String {
+    isTerminal(text, canRun: canRun) ? "!" + withoutBang(typed) : typed
+}
+
+/// A terminal left: its words as an ordinary message.
+public func withoutBang(_ text: String) -> String {
+    String(String.UnicodeScalarView(text.unicodeScalars.drop { $0 == "!" }))
+}
+
 // How much of a command's output the phone keeps is the sync's `shellKeepChars` (a dev server can print for hours): the end of it.
 /// How many lines of it a card shows until it is opened.
 public let shellShownLines = 40

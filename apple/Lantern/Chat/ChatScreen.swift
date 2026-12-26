@@ -23,7 +23,7 @@ struct ChatScreen: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.panelOpened) private var panelOpened
     #if DEBUG
-        @State private var draft = Fixture.requested == .terminal ? "!git status --short" : ""
+        @State private var draft = Fixture.requested == .terminal ? (Fixture.at == "empty" ? "!" : "!git status --short") : ""
         @State private var running: RunRequest? = Fixture.requested == .terminal && Fixture.at == "run" ? RunRequest(command: "npm test -- mobile/src/net") : nil
     #else
         @State private var draft = ""

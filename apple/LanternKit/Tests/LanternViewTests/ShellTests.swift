@@ -17,6 +17,17 @@ struct ShellTests {
         #expect(commandOf("plain") == "plain")
     }
 
+    @Test func theFieldShowsATerminalWithoutItsBang() {
+        #expect(boxText("!", over: "", canRun: true) == "!")
+        #expect(boxText("git", over: "!", canRun: true) == "!git")
+        #expect(boxText("", over: "!g", canRun: true) == "!", "emptied, it is still a terminal")
+        #expect(boxText("!curl x", over: "!", canRun: true) == "!curl x", "a pasted command's own")
+        #expect(boxText("hello", over: "hell", canRun: true) == "hello")
+        #expect(boxText("!!", over: "!", canRun: false) == "!!", "only text on a Mac that runs none")
+        #expect(withoutBang("!git status") == "git status")
+        #expect(withoutBang("!!x!") == "x!")
+    }
+
     /// A Mac that can't run commands closes the link on `op: shell`: there "!" is just text, sent as a message.
     @Test func onAMacThatCantRunCommandsTheBoxIsNeverATerminal() {
         #expect(isTerminal("!ls", canRun: true))
