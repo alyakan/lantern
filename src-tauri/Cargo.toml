@@ -64,6 +64,11 @@ objc2 = "0.6"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# Without debug info: with it, macOS keeps every build's object files beside the binary and never clears the old ones (22 GB in an
+# afternoon of test runs). A panic still says its file and line.
+[profile.dev]
+debug = false
+
 [profile.release]
 codegen-units = 1
 lto = true
