@@ -732,6 +732,17 @@
                 fill(m)
                 m.sync.flush()
                 m.sync.pretend(chatView(), for: "b")
+                // `-at coordinatorunloaded`: the chat didn't load, and has nothing to draw; `coordinatorunsent`: nothing but a message still to go.
+                if Fixture.at == "coordinatorunloaded" || Fixture.at == "coordinatorunsent" {
+                    var view = ChatView()
+                    view.loadError = "The connection to your Mac closed."
+                    if Fixture.at == "coordinatorunsent" {
+                        var mine = UserItem(id: "local-1", text: "Did we ever fix the export that cuts off its last page?\n\nIt did it again this morning.", at: Int(Date().timeIntervalSince1970 * 1000), sentBy: nil)
+                        mine.held = true
+                        view.items = [.user(mine)]
+                    }
+                    m.sync.pretend(view, for: "b")
+                }
                 if Fixture.at == "thread" { m.sync.pretend(chatView(), for: "t1") }
                 if Fixture.at?.hasPrefix("threads-five") == true { for slot in ["w1", "d", "o1"] { m.sync.pretend(threadView(), for: slot) } }
                 if Fixture.at?.hasPrefix("thread-") == true {

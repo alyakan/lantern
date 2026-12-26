@@ -172,7 +172,6 @@ struct ChatScreen: View {
         .background(theme.ground)
         .chatMotion(flights)
         .modifier(TakesPictures(on: takesPictures, over: $dropping, taken: $dropped))
-        .overlay { loading(view, held: drawn.hold.holding && drawn.nothing) }
         .navigationTitle(barTitle)
         .navigationBarBackButtonHidden(underWork)
         .navigationBarTitleDisplayMode(.inline)
@@ -531,6 +530,10 @@ struct ChatScreen: View {
                     .disabled(fetching)
                     .frame(maxWidth: .infinity)
                 }
+                // A message still to go is in the chat before the chat itself is: what went wrong is a line above it.
+                if view?.loaded != true, let why = view?.loadError, !rows.isEmpty {
+                    LoadTrouble(why: why) { model.sync.retryLoad(slot) }
+                }
                 let shownRows = foldedRows(rows, chat: chat)
                 if shownRows.count < rows.count {
                     Button { rawShown = true } label: {
@@ -579,6 +582,8 @@ struct ChatScreen: View {
         .simultaneousGesture(TapGesture().onEnded { putKeyboardAway() })
         .followsFoot($position, tracker: foot, plan: plan)
         .flightWatch(flights, plan: plan, rows: rows)
+        // Only while there is no row to draw it over, and laid out in the room above the box, its cards and the keyboard.
+        .overlay { if rows.isEmpty { loading(view, held: drawn.hold.holding && drawn.nothing) } }
         // Never `safeAreaBar` here (see BarBackdrop).
         .safeAreaInset(edge: .bottom, spacing: 0) {
             overTheBox()
@@ -712,12 +717,18 @@ struct ChatScreen: View {
     private func loading(_ view: ChatView?, held: Bool) -> some View {
         if view?.loaded != true || held {
             if let why = view?.loadError {
-                ContentUnavailableView {
-                    Label("Couldn't load this chat", systemImage: "exclamationmark.bubble")
-                } description: {
-                    Text(why)
-                } actions: {
-                    Button("Try again") { model.sync.retryLoad(slot) }
+                // With the keyboard up over a card there is no room for the page: the line says the same.
+                ViewThatFits(in: .vertical) {
+                    ContentUnavailableView {
+                        Label("Couldn't load this chat", systemImage: "exclamationmark.bubble")
+                    } description: {
+                        Text(why)
+                    } actions: {
+                        Button("Try again") { model.sync.retryLoad(slot) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    LoadTrouble(why: why) { model.sync.retryLoad(slot) }
+                        .padding(.horizontal, 16)
                 }
             } else {
                 ProgressView().tint(theme.muted)
@@ -996,6 +1007,31 @@ private func putKeyboardAway() {
     // A double-tap that selects words in a message is a tap too: it mustn't take away the selection it just made.
     if ChatTextView.tapIsOnSelection { return }
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
+/// The chat didn't load, in a line of its own: where there are messages to go above, or no room for the page that says it.
+private struct LoadTrouble: View {
+    let why: String
+    let retry: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Text("Couldn't load this chat")
+                .font(.lantern(.footnote).weight(.semibold))
+                .foregroundStyle(theme.ink2)
+            Text(why)
+                .font(.lantern(.footnote))
+                .foregroundStyle(theme.muted)
+            Button("Try again", action: retry)
+                .font(.lantern(.footnote).weight(.semibold))
+                .foregroundStyle(theme.accentInk)
+                .frame(minHeight: 44)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+    }
 }
 
 /// At the chat's foot while the Mac sends what this phone missed, so a chat that is behind doesn't look stuck. A quick catch-up
