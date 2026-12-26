@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { findButton } from "./testButtons";
 import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { SavedChat } from "./lib/restore";
@@ -686,7 +687,7 @@ describe("unsent pictures across a restart", () => {
     expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Ask Claude…"));
     // The mock's history names the chat; it is the one on screen. Closing it discards its unsent text, so it asks first.
-    fireEvent.click(await screen.findByRole("button", { name: /^Close Add retries/ }));
+    fireEvent.click(await findButton(/^Close Add retries/));
     const ask = screen.queryByRole("group", { name: /^Close Add retries/ });
     if (ask) fireEvent.click(within(ask).getAllByRole("button").find((b) => /close/i.test(b.textContent ?? ""))!);
     await waitFor(() => expect(stored.current).toEqual({}));

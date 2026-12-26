@@ -36,7 +36,9 @@ async function launch(): Promise<Call[]> {
 const last = (calls: Call[], cmd: string) => [...calls].reverse().find(([c]) => c === cmd)?.[1];
 
 /** The mock plays a turn on timers that outlive the test: wait for it to end, so it can't reach the next test's chat. */
-const settle = () => waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull(), { timeout: 15000 });
+// Found by its label, not its role: this runs again at every change to the page, and a search of the whole app by role is so slow
+// that the reply it waits for can't get on.
+const settle = () => waitFor(() => expect(document.querySelector('button[aria-label="Stop"]')).toBeNull(), { timeout: 15000 });
 
 beforeEach(() => {
   vi.resetModules();

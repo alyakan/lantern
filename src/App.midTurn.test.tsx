@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { findButton } from "./testButtons";
 import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { CONTINUE_TEXT } from "./lib/pendingSwitch";
@@ -62,7 +63,7 @@ async function startWorking(calls: Call[]) {
   await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
   type("keep going until done");
   await waitFor(() => expect(sent(calls)).toHaveLength(1));
-  await screen.findByRole("button", { name: "Stop" });
+  await findButton(/^Stop$/);
 }
 
 async function pick(chip: RegExp, row: RegExp) {
@@ -103,8 +104,8 @@ describe("sending from the Mac while Claude works", () => {
     internals.invoke = (cmd, args, options) => (cmd === "take_dropped_pictures" ? new Promise((resolve) => (give = resolve)) : answer(cmd, args, options));
     type("first chat");
     await waitFor(() => expect(sent(calls)).toHaveLength(1));
-    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
-    await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 });
+    fireEvent.click(await findButton(/^Allow/));
+    await within(chat()).findByRole("button", { name: "Regenerate" });
     fireEvent.change(box(), { target: { value: "about this" } });
     const drop = (window as unknown as { mockDropFiles: (files: unknown[]) => Promise<void> }).mockDropFiles;
     await act(async () => void (await drop([{ path: "/Users/you/a.png", name: "a.png" }])));
@@ -229,8 +230,8 @@ describe("sending from the Mac while Claude works", () => {
     await typeWithPicture("what is this");
     await waitFor(() => expect(of(calls, "send_message")).toHaveLength(1));
     // The mock's first turn asks before it edits.
-    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
-    fireEvent.click(await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 }));
+    fireEvent.click(await findButton(/^Allow/));
+    fireEvent.click(await within(chat()).findByRole("button", { name: "Regenerate" }));
     await waitFor(() => expect(of(calls, "send_message")).toHaveLength(2));
     const [first, second] = of(calls, "send_message").map((c) => c[1] as { images?: unknown[]; record?: string; text: string });
     expect(second.images).toEqual(first.images);
@@ -245,8 +246,8 @@ describe("sending from the Mac while Claude works", () => {
     await waitFor(() => expect(box().getAttribute("placeholder") ?? "").toBe("Ask Claude…"));
     await typeWithPicture("what is this");
     await waitFor(() => expect(of(calls, "send_message")).toHaveLength(1));
-    fireEvent.click(await screen.findByRole("button", { name: /^Allow/ }, { timeout: 5000 }));
-    const regenerate = await within(chat()).findByRole("button", { name: "Regenerate" }, { timeout: 5000 });
+    fireEvent.click(await findButton(/^Allow/));
+    const regenerate = await within(chat()).findByRole("button", { name: "Regenerate" });
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
     const answer = internals.invoke;
     let resolve!: (pictures: unknown[]) => void;
@@ -618,7 +619,7 @@ describe("sending from the Mac while Claude works", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(sends(calls)).toHaveLength(2);
     await fromClaude({ kind: "session_started", session_id: "mock-s1", model: "opus", cwd: FOLDER, permission_mode: "acceptEdits", claude_version: "2.1.284" });
-    await screen.findByRole("button", { name: "Stop" });
+    await findButton(/^Stop$/);
     expect(sends(calls)).toHaveLength(2);
     expect(within(screen.getByLabelText("Queued messages")).getByText("/clear")).toBeInTheDocument();
     await fromClaude(done);
