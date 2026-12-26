@@ -3945,6 +3945,8 @@ button.permission-quiet { color: var(--text-2); }
 .settings-page .general-section > .general-title + *, .settings-page .general-section > :first-child:not(.general-title) { border-top-left-radius: var(--radius-card); border-top-right-radius: var(--radius-card); }
 .settings-page .general-section > :last-child:not(.general-title) { border-bottom-left-radius: var(--radius-card); border-bottom-right-radius: var(--radius-card); }
 .settings-page .general-section > :not(.general-title) + :not(.general-title) { border-top: 1px solid var(--line); }
+/* A button that is a row of its own fills the row: only the group has round corners. */
+.settings-page .general-section > button { border: 0; border-radius: 0; text-align: left; color: var(--accent-ink); }
 /* A row: its words first, its switch or select at the end. */
 .settings-page .general-option { justify-content: space-between; gap: 12px; min-height: 22px; font-size: calc(13.5px * var(--font-scale)); }
 .settings-page .general-option > input[type="checkbox"] { order: 2; }
