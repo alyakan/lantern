@@ -244,10 +244,6 @@ fn command(cfg: &SessionConfig) -> Command {
     if let Some(p) = &cfg.path_env {
         cmd.env("PATH", p);
     }
-    // Heavy jobs take turns: the stand-ins are first on its PATH (see turns/).
-    if let Some(t) = crate::turns::installed() {
-        t.on_path(&mut cmd, cfg.path_env.as_deref());
-    }
     cmd
 }
 

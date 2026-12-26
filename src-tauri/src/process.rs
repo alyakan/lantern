@@ -16,12 +16,12 @@ fn info_of(pid: u32) -> Option<libc::proc_bsdinfo> {
 
 /// The parent of `pid`, if it is running.
 #[cfg(target_os = "macos")]
-fn parent_of(pid: u32) -> Option<u32> {
+pub(crate) fn parent_of(pid: u32) -> Option<u32> {
     info_of(pid).map(|info| info.pbi_ppid)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn parent_of(_pid: u32) -> Option<u32> {
+pub(crate) fn parent_of(_pid: u32) -> Option<u32> {
     None
 }
 

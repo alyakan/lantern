@@ -3,12 +3,13 @@
 //!
 //! How: stand-ins for those of `cargo`, `xcodebuild`, `gradle` and `xcrun` a chat has are first on its PATH. A stand-in waits
 //! for its turn, then becomes the real tool (the same process, the same arguments), so stdin, stdout, signals and the exit code
-//! are the tool's own. In a Claude chat a PreToolUse hook also waits before a command that names one, so the wait isn't counted
-//! against the command's time limit.
+//! are the tool's own. Where a Claude chat can't be shown a permission card (Auto), a PreToolUse hook also waits before a
+//! command that names one, so the wait isn't counted against the command's time limit.
 //!
 //! The queue may make a job later, never make it fail, and never hold the other chats for long; in doubt, the job runs. A
-//! stand-in waits 45 seconds at most and then runs the tool all the same, at a lower priority; only the hook waits longer. A
-//! chat's jobs share its turn, which stops counting after 15 minutes. Anything wrong with the queue's files runs the job.
+//! chat's stand-ins wait 45 seconds in all in ten minutes, then run their tools at once, at a lower priority; only the hook
+//! waits longer. A chat's jobs share its turn, which stops counting after 15 minutes. Anything wrong with the queue's files
+//! runs the job. Only Claude chats are covered.
 //!
 //! Known limit: a stand-in is a shell script, and macOS takes `DYLD_*` variables away from those (`/bin/sh` is protected),
 //! so one set for a tool a stand-in catches doesn't reach it, and the script can't see that it was set.
@@ -40,6 +41,11 @@ const CHAT_ENV: &str = "LANTERN_TURN_CHAT";
 const PATH_ENV: &str = "LANTERN_TURN_PATH";
 /// How much lower the priority of a job whose wait ran out is.
 const LATE_NICE: libc::c_int = 10;
+/// With a tool's name after it: what the stand-ins above a job ran for that tool, the process that did it first.
+const PASSED_ENV: &str = "LANTERN_TURN_PASSED_";
+/// How many passes before nothing already run is run again, and before nothing is run at all.
+const SEVERAL: usize = 8;
+const PASSES: usize = 16;
 
 /// The argument that makes Lantern's program run as the stand-ins' other half (see `main`). It must be the first one.
 pub const ARG: &str = "--heavy-turn";
@@ -91,11 +97,14 @@ impl Turns {
         for name in [HELD_ENV, CHAT_ENV, PATH_ENV] {
             cmd.env_remove(name);
         }
+        for tool in TOOLS {
+            cmd.env_remove(format!("{PASSED_ENV}{tool}"));
+        }
         if !self.enabled() {
             return;
         }
         let rest = path.map(OsString::from).or_else(|| std::env::var_os("PATH")).unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
-        let there = TOOLS.iter().filter(|tool| find(tool, Some(rest.clone())).is_some());
+        let there = TOOLS.iter().filter(|tool| find(tool, Some(rest.clone()), &[]).is_some());
         let Ok(mine) = std::env::join_paths(there.map(|tool| self.bin().join(tool))) else { return };
         if mine.is_empty() {
             return;
@@ -144,7 +153,8 @@ impl Turns {
             private_dir(&dir)?;
             write_script(&dir.join(MARKER), "")?;
             // `xcrun` is run by build systems all the time: what can't be heavy never starts Lantern's program.
-            let light = if tool == "xcrun" { "case \" $* \" in *simctl*|*xcodebuild*) ;; *) run_real \"$@\" ;; esac\n" } else { "" };
+            // Come back to a second time it does, to leave out what was run before.
+            let light = if tool == "xcrun" { "case \" $* \" in *simctl*|*xcodebuild*) ;; *) [ -n \"${LANTERN_TURN_PASSED_xcrun-}\" ] || run_real \"$@\" ;; esac\n" } else { "" };
             // `run_real` is `find` in shell words, for when Lantern's program isn't wanted or isn't there.
             // An empty entry of PATH is the folder the job runs in.
             let script = format!(
@@ -158,14 +168,29 @@ run_real() {{
     [ -n "$d" ] || d=.
     [ ! -e "$d/{MARKER}" ] && [ -f "$d/{tool}" ] && [ -x "$d/{tool}" ] && [ ! "$d/{tool}" -ef "$0" ] || continue
     IFS=$old
+    # Noted, so that a wrapper that comes back here isn't run a second time.
+    export {PASSED_ENV}{tool}="$$
+$d/{tool}"
     exec "$d/{tool}" "$@"
   done
   echo '{tool}: command not found' >&2
   exit 127
 }}
-{light}turn={exe}
-[ -x "$turn" ] || run_real "$@"
-exec "$turn" {ARG} run {queue} {tool} "$@"
+turn={exe}
+# Without Lantern's program the PATH is made what it was, so nothing looks here again.
+if [ ! -x "$turn" ]; then
+  set -f
+  old=$IFS
+  IFS=:
+  kept=
+  for d in $PATH; do
+    [ -e "${{d:-.}}/{MARKER}" ] || kept="$kept:$d"
+  done
+  IFS=$old
+  PATH=${{kept#:}}
+  run_real "$@"
+fi
+{light}exec "$turn" {ARG} run {queue} {tool} "$@"
 "#
             );
             write_script(&dir.join(tool), &script)?;
@@ -281,13 +306,21 @@ fn say(line: std::fmt::Arguments) {
 fn run(queue: &Path, tool: &OsStr, args: Vec<OsString>) -> i32 {
     let name = tool.to_string_lossy().into_owned();
     // A path (`./gradlew`) is run as it was given; a name is looked up past the stand-ins.
-    let program = if name.contains('/') { Some(PathBuf::from(tool)) } else { find(&name, std::env::var_os("PATH")) };
-    let Some(program) = program else {
+    let passed = format!("{PASSED_ENV}{name}");
+    let found = if name.contains('/') {
+        Some((PathBuf::from(tool), None))
+    } else {
+        next(&name, std::env::var_os("PATH"), std::env::var(&passed).ok(), std::process::id()).map(|(program, note)| (program, Some(note)))
+    };
+    let Some((program, note)) = found else {
         say(format_args!("{name}: command not found"));
         return 127;
     };
     let mut command = Command::new(&program);
     command.args(&args);
+    if let Some(note) = note {
+        command.env(passed, note);
+    }
     if let Some(kind) = classify::classify(&name, &args) {
         let mark = std::env::var(HELD_ENV).ok().and_then(|m| m.parse().ok());
         let me = std::process::id();
@@ -318,19 +351,27 @@ fn chat(otherwise: &str) -> String {
 /// is no ticket to hold (the setting went off, or the queue can't be used).
 fn wait_for_turn(queue: &Path, kind: Kind) -> Option<(Held, bool)> {
     let chat = chat(&std::env::var(SESSION_ENV).unwrap_or_default());
+    // Whose wait this is: a job of no known chat has one of its own.
+    let spender = if chat.is_empty() { format!("job-{}", std::process::id()) } else { chat.clone() };
     let (started, longest) = (Instant::now(), queue::wait(queue));
+    let mut counted = queue::now_ms();
     let mut turn = Place::take(queue, kind, &chat).ok()?;
     let mut told = false;
     loop {
         match turn {
-            Turn::Mine(held) => return Some((held, false)),
+            Turn::Mine(held) => {
+                queue::turn_came(queue, &spender);
+                return Some((held, false));
+            }
             Turn::Waiting(place) => {
-                let left = longest.saturating_sub(started.elapsed());
+                // What the chat has left, and never more than one wait for this job, should its window end meanwhile.
+                let left = queue::spend(queue, &spender, &mut counted).min(longest.saturating_sub(started.elapsed()));
                 if left.is_zero() {
+                    queue::use_up(queue, &spender);
                     return place.run_late().ok().map(|held| (held, true));
                 }
                 if !told {
-                    say(format_args!("Lantern: waiting for its turn. Another build, test or simulator boot is running on this Mac and heavy jobs take turns, so this {} starts by itself when that one ends, or after {} seconds at the latest. Don't stop it, retry it or start a second copy.", kind.words(), longest.as_secs()));
+                    say(format_args!("Lantern: waiting for its turn. Another build, test or simulator boot is running on this Mac and heavy jobs take turns, so this {} starts by itself when that one ends, or after {} seconds at the latest. Don't stop it, retry it or start a second copy.", kind.words(), left.as_secs_f64().ceil()));
                     told = true;
                 }
                 std::thread::sleep(queue::POLL.min(left));
@@ -408,6 +449,20 @@ fn wait_for_exit(pid: libc::pid_t) {
     }
 }
 
+/// The processes above this one, short of the first: each of them is waiting for the hook, Claude among them.
+fn above() -> Vec<libc::pid_t> {
+    // SAFETY: only asks who the parent is.
+    let parent = unsafe { libc::getppid() };
+    std::iter::successors(Some(parent), |&pid| crate::process::parent_of(pid as u32).map(|p| p as libc::pid_t)).take_while(|&pid| pid > 1).take(64).collect()
+}
+
+/// No process has this number any more (one that may not be signalled is still there).
+fn gone(pid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only asks whether it is there.
+    let asked = unsafe { libc::kill(pid, 0) };
+    asked == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
 /// Claude Code's PreToolUse hook on Bash: waits for a turn before a heavy command starts, and keeps it for the command.
 /// It decides nothing about permissions: what it prints only tells Claude that it waited.
 fn hook(queue: &Path) {
@@ -416,6 +471,11 @@ fn hook(queue: &Path) {
         return;
     }
     let call: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+    // It runs before the permission check, and waiting here would keep a card from the user. Only where no card follows is
+    // the wait made here; anywhere else, or where that isn't said, the stand-in makes it.
+    if !matches!(call["permission_mode"].as_str(), Some("auto" | "bypassPermissions" | "dontAsk")) {
+        return;
+    }
     let chat = chat(call["session_id"].as_str().unwrap_or_default());
     // Only for what a stand-in of this chat's will catch: a name it has one for, or `./gradlew` as the env file has it.
     let mine = std::env::var_os(PATH_ENV).unwrap_or_default();
@@ -424,7 +484,7 @@ fn hook(queue: &Path) {
     if chat.is_empty() || queue::off(queue) || queue::has_turn(queue, &chat) {
         return;
     }
-    let parent = unsafe { libc::getppid() };
+    let above = above();
     let (started, longest) = (Instant::now(), queue::hook_wait(queue));
     let Ok(mut turn) = Place::take(queue, kind, &chat) else { return };
     let mut waited = false;
@@ -434,9 +494,11 @@ fn hook(queue: &Path) {
             Turn::Waiting(place) => {
                 waited = true;
                 std::thread::sleep(queue::POLL);
-                // Claude gave up on the command (Stop, or the chat closed), the wait has been long enough, or another of
-                // the chat's jobs has its turn now.
-                if unsafe { libc::getppid() } != parent || queue::off(queue) || started.elapsed() >= longest || queue::has_turn(queue, &chat) {
+                // Claude gave up on the command (Stop, or the chat closed) or has gone, the wait has been long enough, or
+                // another of the chat's jobs has its turn now.
+                // SAFETY: only asks who the parent is.
+                let orphaned = above.first() != Some(&unsafe { libc::getppid() }) || above.iter().any(|&pid| gone(pid));
+                if orphaned || queue::off(queue) || started.elapsed() >= longest || queue::has_turn(queue, &chat) {
                     return;
                 }
                 let Ok(next) = place.look() else { return };
@@ -450,9 +512,11 @@ fn hook(queue: &Path) {
     }
 }
 
-/// The `name` a shell would run were there no stand-ins: the first on PATH that is neither one of them nor a link to one.
-fn find(name: &str, path: Option<OsString>) -> Option<PathBuf> {
+/// The `name` a shell would run were there no stand-ins: the first on PATH that is neither one of them nor a link to one,
+/// nor one of `not`.
+fn find(name: &str, path: Option<OsString>, not: &[&Path]) -> Option<PathBuf> {
     let stand_ins = |dir: &Path| dir.join(MARKER).exists();
+    let not: Vec<PathBuf> = not.iter().filter_map(|p| std::fs::canonicalize(p).ok()).collect();
     std::env::split_paths(&path?).find_map(|dir| {
         // An empty entry is the folder the job runs in, as in a shell.
         let dir = if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir };
@@ -461,6 +525,41 @@ fn find(name: &str, path: Option<OsString>) -> Option<PathBuf> {
             return None;
         }
         let linked = std::fs::canonicalize(&file).ok()?;
-        (!linked.parent().is_some_and(stand_ins)).then_some(file)
+        (!linked.parent().is_some_and(stand_ins) && !not.contains(&linked)).then_some(file)
     })
+}
+
+fn is_script(file: &Path) -> bool {
+    let mut start = [0; 2];
+    std::fs::File::open(file).and_then(|mut f| f.read_exact(&mut start)).is_ok() && &start == b"#!"
+}
+
+/// Which `name` to run, and the note of the passes to hand on to it. A wrapper of the user's own that looks for "the real
+/// one", skipping only its own folder, finds the stand-in, which would find the wrapper again, for ever. So what the
+/// stand-ins above ran is noted (`before`): where the last of it was a script, or this is the very process that ran it, it
+/// is passed over. The note only ever narrows the search of PATH; nothing is run because the note names it.
+fn next(name: &str, path: Option<OsString>, before: Option<String>, me: u32) -> Option<(PathBuf, String)> {
+    let before = before.unwrap_or_default();
+    let mut lines = before.lines();
+    let same = lines.next().and_then(|pid| pid.parse().ok()) == Some(me);
+    let ran: Vec<&Path> = lines.map(Path::new).collect();
+    // Whatever the note fails to leave out, it can't go round for ever.
+    if ran.len() >= PASSES {
+        return None;
+    }
+    let not: &[&Path] = match ran.last() {
+        Some(_) if ran.len() >= SEVERAL => &ran,
+        Some(last) if same || is_script(last) => std::slice::from_ref(last),
+        _ => &[],
+    };
+    // With no other it is the same one again, as Gradle (a script) may run Gradle: but not for ever.
+    let program = find(name, path.clone(), not).or_else(|| find(name, path, &[]))?;
+    // Noted by where it really is: the job may have changed folder by the time the note is read.
+    let real = std::fs::canonicalize(&program).unwrap_or_else(|_| program.clone());
+    let mut note = me.to_string();
+    for one in ran.iter().copied().chain([real.as_path()]) {
+        note.push('\n');
+        note.push_str(&one.to_string_lossy());
+    }
+    Some((program, note))
 }

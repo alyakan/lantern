@@ -16,8 +16,9 @@ const LINE = "Waiting for another build to finish";
 
 type Call = [string, Record<string, unknown> | undefined];
 
-/** Opens the app on a project, recording every command it sends; `waiting` names the chats the backend says are waiting. */
-async function launch(waiting: (slots: string[]) => string[] = () => []): Promise<Call[]> {
+/** Opens the app on a project, recording every command it sends; `waiting` names the chats the backend says are waiting,
+ * and `refuses` says which changes of the setting it can't make. */
+async function launch(waiting: (slots: string[]) => string[] = () => [], refuses: (on: unknown) => boolean = () => false): Promise<Call[]> {
   const { installMockBackend } = await import("./dev/mockBackend");
   installMockBackend();
   const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
@@ -28,6 +29,7 @@ async function launch(waiting: (slots: string[]) => string[] = () => []): Promis
     calls.push([cmd, args]);
     if (typeof args?.slot === "string") slots.add(args.slot);
     if (cmd === "heavy_turns_waiting") return Promise.resolve(waiting([...slots]));
+    if (cmd === "set_heavy_turns" && refuses(args?.on)) return Promise.reject("Couldn't change whether heavy jobs take turns: disk full");
     return answer(cmd, args, options);
   };
   const { default: App } = await import("./App");
@@ -56,6 +58,18 @@ describe("heavy jobs take turns", () => {
     fireEvent.click(box);
     await waitFor(() => expect(calledWith(calls, "set_heavy_turns").pop()).toEqual({ on: false }));
     expect(JSON.parse(localStorage.getItem("settings.heavyTurns") ?? "null")).toBe(false);
+  });
+
+  it("puts the switch back and says why when the Mac can't change it", async () => {
+    const calls = await launch(undefined, (on) => on === false);
+    await waitFor(() => expect(calledWith(calls, "set_heavy_turns")).toEqual([{ on: true }]));
+    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+    const box = await screen.findByRole("checkbox", { name: "Heavy jobs take turns" });
+    fireEvent.click(box);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change whether heavy jobs take turns: disk full");
+    expect(box).toBeChecked();
+    expect(JSON.parse(localStorage.getItem("settings.heavyTurns") ?? "null")).toBe(true);
+    expect(calledWith(calls, "set_heavy_turns")).toEqual([{ on: true }, { on: false }]);
   });
 
   it("says the chat is waiting its turn, and only that chat", async () => {

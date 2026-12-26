@@ -338,6 +338,8 @@ export interface GeneralSettingsProps {
   /** Builds, tests and simulator boots from chats run one at a time (more with more memory). */
   heavyTurns?: boolean;
   onHeavyTurns?: (on: boolean) => void;
+  /** Why the last change of it didn't happen. */
+  heavyTurnsError?: string | null;
   notify: NotifyPrefs;
   onNotify: (prefs: NotifyPrefs) => void;
   theme: ThemeId;
@@ -358,7 +360,7 @@ const NOTIFY_EVENTS: { key: "finished" | "waiting" | "failed"; label: string }[]
 ];
 
 /** General: when Lantern tells you about Claude (notifications, a pause), the toasts' sound, and how it behaves while you're away. */
-function GeneralPage({ keepAwake, onKeepAwake, heavyTurns = true, onHeavyTurns, notify, onNotify, sortByActivity, onSortByActivity }: GeneralSettingsProps) {
+function GeneralPage({ keepAwake, onKeepAwake, heavyTurns = true, onHeavyTurns, heavyTurnsError, notify, onNotify, sortByActivity, onSortByActivity }: GeneralSettingsProps) {
   const sound = useChimeOn();
   const restorePoints = useRestorePoints();
   const sleepAfter = useSleepMinutes();
@@ -422,8 +424,13 @@ function GeneralPage({ keepAwake, onKeepAwake, heavyTurns = true, onHeavyTurns, 
             lead
             label="Heavy jobs take turns"
             control={<input type="checkbox" checked={heavyTurns} onChange={(e) => onHeavyTurns(e.target.checked)} />}
-            hint="Builds, tests and simulator boots that chats start (Xcode, Gradle, Cargo) take turns: one at a time on a Mac with 16 GB or less, more with more memory. A job that has waited a while runs anyway. This covers Claude chats, and Codex and Gemini chats only in part. A chat started while this is off isn't covered until it restarts."
+            hint="Builds, tests and simulator boots that Claude chats start (Xcode, Gradle, Cargo) take turns: one at a time on a Mac with 16 GB or less, more with more memory. A job that has waited a while runs anyway. Codex and Gemini chats aren't covered. While this is on, a variable starting with DYLD_ set for one of these tools doesn't reach it. A chat started while this is off isn't covered until it restarts."
           />
+        )}
+        {heavyTurnsError && (
+          <div className="settings-error" role="alert">
+            {heavyTurnsError}
+          </div>
         )}
         <SettingsRow
           label="Put a chat to sleep after it has been idle for"

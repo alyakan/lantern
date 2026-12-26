@@ -435,11 +435,24 @@ fn the_env_file_breaks_no_shells_commands() {
     }
 }
 
+/// A Bash call as Claude Code tells the hook of it.
+fn call(session: &str, command: &str, mode: Option<&str>) -> serde_json::Value {
+    let mut call = serde_json::json!({"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}});
+    if let Some(mode) = mode {
+        call["permission_mode"] = mode.into();
+    }
+    call
+}
+
 /// The hook as Claude Code runs it: a shell running the script, the call on its stdin.
 fn hook(rig: &mut Rig, chat: &str, session: &str, command: &str) -> usize {
+    hook_in(rig, chat, session, command, Some("auto"))
+}
+
+fn hook_in(rig: &mut Rig, chat: &str, session: &str, command: &str, mode: Option<&str>) -> usize {
     let mut cmd = rig.command(chat, "/bin/sh");
     cmd.arg(rig.turns.hook_script()).stdin(Stdio::piped());
-    let call = serde_json::json!({"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}});
+    let call = call(session, command, mode);
     let i = rig.spawn(cmd);
     rig.jobs[i].stdin.take().unwrap().write_all(call.to_string().as_bytes()).unwrap();
     i
@@ -494,9 +507,9 @@ fn a_turn_the_hook_kept_is_given_back_when_no_command_takes_it() {
     rig.started("start b");
 }
 
-/// What a chat's process starts with: the stand-ins first, and Claude's env file and hook beside the hooks it had.
+/// What a Claude chat's process starts with: the stand-ins first, and the env file and hook beside the hooks it had.
 #[test]
-fn a_chats_process_gets_the_stand_ins_and_a_claude_chats_the_hook_too() {
+fn a_claude_chats_process_gets_the_stand_ins_and_the_hook() {
     let rig = Rig::new(1);
     let mut cmd = tokio::process::Command::new("/bin/claude");
     let had = format!("{}:/usr/bin", rig.dir.path().join("stubs").display());
@@ -506,12 +519,14 @@ fn a_chats_process_gets_the_stand_ins_and_a_claude_chats_the_hook_too() {
     assert_eq!(env["PATH"], Some(format!("{}:{had}", rig.stand_ins()).as_str()));
     assert_eq!(env["LANTERN_TURN_PATH"], Some(rig.stand_ins().as_str()));
     // Each chat's jobs take turns with the others', and never with its own.
-    let mut other = tokio::process::Command::new("/bin/codex");
+    let mut other = tokio::process::Command::new("/bin/claude");
     rig.turns.on_path(&mut other, Some(&had));
     let theirs = other.as_std().get_envs().find(|(k, _)| *k == "LANTERN_TURN_CHAT").and_then(|(_, v)| v).unwrap().to_str().unwrap();
     assert!(env["LANTERN_TURN_CHAT"].is_some_and(|mine| mine != theirs), "{env:?} {theirs}");
     assert_eq!(env["CLAUDE_ENV_FILE"], rig.turns.env_file().to_str());
     assert_eq!(env["LANTERN_TURN_HELD"], None);
+    // A chat of a Lantern that a chat started has passed nothing yet.
+    assert_eq!(env["LANTERN_TURN_PASSED_cargo"], None);
 
     let mut args = vec!["--settings".to_string(), r#"{"enabledPlugins":{"x":false},"hooks":{"SubagentStart":[{"hooks":[]}]}}"#.to_string()];
     rig.turns.add_hook(&mut args);
@@ -685,7 +700,7 @@ fn a_locked_queue_holds_a_job_only_briefly() {
     assert!(started.elapsed() < Duration::from_secs(25), "{:?}", started.elapsed());
 }
 
-/// Codex's sandbox can't write the queue: its jobs run at once, and are never failed or held.
+/// A sandboxed command (Claude Code can run them so) can't write the queue: it runs at once, never failed or held.
 #[test]
 fn a_job_that_cant_write_the_queue_runs_at_once() {
     let mut rig = Rig::new(1);
@@ -729,7 +744,7 @@ fn the_hook_does_not_wait_for_a_tool_the_chat_has_no_stand_in_for() {
     let mut cmd = rig.command("b", "/bin/sh");
     cmd.arg(rig.turns.hook_script()).stdin(Stdio::piped()).env("LANTERN_TURN_PATH", rig.stand_in("cargo").parent().unwrap());
     let h = rig.spawn(cmd);
-    let call = serde_json::json!({"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "gradle build"}});
+    let call = call("s", "gradle build", Some("auto"));
     rig.jobs[h].stdin.take().unwrap().write_all(call.to_string().as_bytes()).unwrap();
     assert_eq!(printed(&mut rig, h), "");
 }
@@ -773,4 +788,209 @@ fn with_the_setting_off_a_new_chat_gets_nothing() {
     let mut args = vec!["--verbose".to_string()];
     rig.turns.add_hook(&mut args);
     assert_eq!(args, ["--verbose"]);
+}
+
+/// `make test` with three builds in it waits once, not three times: a command has its own time limit.
+#[test]
+fn a_chats_calls_share_one_wait() {
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    // The wait as it ships.
+    std::fs::remove_file(rig.turns.queue().join("wait_ms")).unwrap();
+    let mut all = rig.command("b", "/bin/sh");
+    all.args(["-c", "cargo build && cargo test && cargo clippy"]);
+    let started = Instant::now();
+    let b = rig.spawn(all);
+    let (code, said) = rig.finished(b);
+    let took = started.elapsed();
+    assert_eq!(code, Some(0));
+    assert!(took > Duration::from_secs(40) && took < Duration::from_secs(60), "{took:?}");
+    assert_eq!(said.matches("waiting for its turn").count(), 1, "{said:?}");
+    assert_eq!(rig.lines().iter().filter(|l| l.starts_with("end b")).count(), 3, "{:?}", rig.lines());
+}
+
+/// Once its wait is used up a chat's jobs start at once, until ten minutes have passed or it gets a turn again.
+#[test]
+fn a_used_up_wait_comes_back_with_time_or_with_a_turn() {
+    let mut rig = Rig::new(1);
+    rig.set("wait_ms", 1500);
+    rig.set("window_ms", 8000);
+    // Whether a call said it waited, and the priority its tool ran at.
+    let call = |rig: &mut Rig| {
+        let out = rig.dir.path().join("nice");
+        let mut cmd = rig.tool("b", "cargo", &["build"]);
+        cmd.env("NICE_OUT", &out);
+        let job = rig.spawn(cmd);
+        let (code, said) = rig.finished(job);
+        assert_eq!(code, Some(0));
+        (said.contains("waiting for its turn"), std::fs::read_to_string(out).unwrap().trim().parse::<i32>().unwrap())
+    };
+    // The priority these tests run at: Lantern may have lowered the whole run.
+    // SAFETY: only asks for this process's own priority.
+    let usual = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    let low = usual.max(10);
+    rig.build("a");
+    rig.started("start a");
+    let (waited, late) = call(&mut rig);
+    assert!(waited && late == low, "the first call waits, then runs low: {waited} {late}");
+    let (waited, at_once) = call(&mut rig);
+    assert!(!waited && at_once == late, "it is used up: {waited} {at_once}");
+    std::thread::sleep(Duration::from_millis(8500));
+    assert!(call(&mut rig).0, "ten minutes on, it waits again");
+
+    // A turn of its own gives it back too.
+    rig.open("a");
+    let queue = rig.turns.queue();
+    rig.until("a's turn to end", || !std::fs::read_dir(&queue).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("t-")));
+    let (waited, turn) = call(&mut rig);
+    assert!(!waited && turn == usual, "a turn of its own, at the usual priority: {waited} {turn}");
+    rig.build("c");
+    rig.started("start c");
+    assert!(call(&mut rig).0, "it had a turn since");
+}
+
+/// A command that may go on to show the user a card must reach it: the hook leaves such a one to the stand-in.
+#[test]
+fn the_hook_does_not_wait_where_a_card_can_follow() {
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    for mode in [None, Some("default"), Some("acceptEdits"), Some("plan"), Some("someNewMode")] {
+        let h = hook_in(&mut rig, "b", "session-b", "cargo test", mode);
+        assert_eq!(printed(&mut rig, h), "", "{mode:?}");
+        assert!(rig.turns.waiting().is_empty(), "{mode:?}");
+    }
+    assert!(!rig.logged("end a"), "{:?}", rig.lines());
+}
+
+#[test]
+fn the_hook_waits_where_no_card_can_follow() {
+    for mode in ["auto", "bypassPermissions", "dontAsk"] {
+        let mut rig = Rig::new(1);
+        rig.build("a");
+        rig.started("start a");
+        let h = hook_in(&mut rig, "b", "session-b", "cargo test", Some(mode));
+        rig.waits(1);
+        std::thread::sleep(HELD);
+        assert!(rig.jobs[h].try_wait().unwrap().is_none(), "{mode}");
+        rig.open("a");
+        assert!(printed(&mut rig, h).contains("waited"), "{mode}");
+    }
+}
+
+/// A wrapper like a user's own: it runs the first `name` on PATH that isn't in its own folder, which is the stand-in.
+/// `exec` or as a child. It gives up after thirty rounds, so a loop fails the test and doesn't run on.
+fn wrapper(dir: &Path, name: &str, exec: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    let body = format!(
+        "#!/bin/sh\n[ \"${{ROUNDS:-0}}\" -lt 30 ] || exit 99\nexport ROUNDS=$((${{ROUNDS:-0}}+1))\nself=$(cd \"$(dirname \"$0\")\" && pwd)\nIFS=:\nfor d in $PATH; do\n  [ \"$d\" = \"$self\" ] && continue\n  if [ -x \"$d/{name}\" ]; then {exec} \"$d/{name}\" \"$@\"; exit $?; fi\ndone\nexit 98\n"
+    );
+    script(&dir.join(name), &body);
+}
+
+/// The job ends within half a minute, or the test fails.
+fn soon(rig: &mut Rig, i: usize, what: &str) -> i32 {
+    let end = Instant::now() + Duration::from_secs(30);
+    while rig.jobs[i].try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "{what} went round; log: {:?}", rig.lines());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    rig.jobs[i].wait().unwrap().code().unwrap_or(-1)
+}
+
+#[test]
+fn a_wrapper_that_looks_for_the_real_tool_does_not_go_round() {
+    let mut rig = Rig::new(1);
+    for (variant, exec) in [("exec", "exec"), ("child", "")] {
+        let dir = rig.dir.path().join(format!("wrap-{variant}"));
+        wrapper(&dir, "cargo", exec);
+        wrapper(&dir, "xcrun", exec);
+        let path = format!("{}:{}:{}:/usr/bin:/bin", rig.stand_ins(), dir.display(), rig.dir.path().join("stubs").display());
+        for (tool, args) in [("cargo", &["build"][..]), ("cargo", &["metadata"]), ("xcrun", &["simctl", "boot", "x"]), ("xcrun", &["--version"])] {
+            std::fs::write(rig.log(), "").unwrap();
+            let mut cmd = rig.tool("a", tool, args);
+            cmd.env("PATH", &path);
+            let job = rig.spawn(cmd);
+            let what = format!("{variant} {tool} {args:?}");
+            assert_eq!(soon(&mut rig, job, &what), 0, "{what}");
+            assert_eq!(rig.lines(), [format!("start a {tool}"), format!("end a {tool}")], "{what}");
+        }
+    }
+}
+
+/// With no real tool behind it the wrapper would have found nothing: it still does, and soon.
+#[test]
+fn a_wrapper_with_no_real_tool_behind_it_fails_as_it_would_have() {
+    let mut rig = Rig::new(1);
+    for (variant, exec) in [("exec", "exec"), ("child", "")] {
+        let dir = rig.dir.path().join(format!("wrap-{variant}"));
+        wrapper(&dir, "cargo", exec);
+        let mut cmd = rig.tool("a", "cargo", &["metadata"]);
+        cmd.env("PATH", format!("{}:{}:/usr/bin:/bin", rig.stand_ins(), dir.display()));
+        let job = rig.spawn(cmd);
+        let code = soon(&mut rig, job, variant);
+        assert_eq!(code, 127, "{variant}");
+    }
+}
+
+/// A tool that is itself a script (Gradle's is) may run itself again: that is no loop, and it must go on working.
+#[test]
+fn a_script_tool_that_runs_itself_again_still_runs() {
+    let mut rig = Rig::new(1);
+    let mut outer = rig.tool("a", "gradle", &["build"]);
+    outer.env("INSIDE", "TAG=inner gradle assemble");
+    let job = rig.spawn(outer);
+    assert_eq!(soon(&mut rig, job, "gradle in gradle"), 0);
+    assert!(rig.logged("end inner gradle") && !rig.lines().iter().any(|l| l.starts_with("inside failed")), "{:?}", rig.lines());
+}
+
+/// A chat whose Claude is gone has no command to keep a turn for: its hook stops waiting.
+#[test]
+fn a_hook_whose_claude_has_gone_stops_waiting() {
+    let mut rig = Rig::new(1);
+    rig.build("a");
+    rig.started("start a");
+    let input = rig.dir.path().join("call.json");
+    std::fs::write(&input, call("s", "cargo test", Some("auto")).to_string()).unwrap();
+    // The outer shell stands for claude: it runs the hook's script and waits for it.
+    let mut claude = rig.command("b", "/bin/sh");
+    claude.args(["-c", "/bin/sh \"$0\" < \"$1\"; true"]).arg(rig.turns.hook_script()).arg(&input).stdout(Stdio::null()).stderr(Stdio::null());
+    let claude = rig.spawn(claude);
+    rig.waits(1);
+    rig.jobs[claude].kill().unwrap();
+    rig.jobs[claude].wait().unwrap();
+    rig.until("the orphaned hook to leave the line", || rig.turns.waiting().is_empty());
+    assert!(!rig.logged("end a"), "{:?}", rig.lines());
+    let kept = std::fs::read_dir(rig.turns.queue()).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().starts_with("r-"));
+    assert!(!kept, "no turn is kept for a command that will not come");
+}
+
+/// With Lantern's program gone the stand-ins run the tools as they would have run: a wrapper doesn't find them again.
+#[test]
+fn without_lanterns_program_a_wrapper_still_finds_the_real_tool() {
+    let mut rig = Rig::new(1);
+    Turns::install(&rig.dir.path().join("app's data"), Path::new("/no/lantern")).unwrap();
+    for (variant, exec) in [("exec", "exec"), ("child", "")] {
+        let dir = rig.dir.path().join(format!("wrap-{variant}"));
+        wrapper(&dir, "cargo", exec);
+        std::fs::write(rig.log(), "").unwrap();
+        let mut cmd = rig.tool("a", "cargo", &["build"]);
+        cmd.env("PATH", format!("{}:{}:{}:/usr/bin:/bin", rig.stand_ins(), dir.display(), rig.dir.path().join("stubs").display()));
+        let job = rig.spawn(cmd);
+        assert_eq!(soon(&mut rig, job, variant), 0, "{variant}");
+        assert_eq!(rig.lines(), ["start a cargo", "end a cargo"], "{variant}");
+    }
+}
+
+/// A folder the note can't name (a line break is in it) still can't make it go round for ever.
+#[test]
+fn a_wrapper_the_note_cant_name_still_ends() {
+    let mut rig = Rig::new(1);
+    let dir = rig.dir.path().join("wrap\nodd");
+    wrapper(&dir, "cargo", "exec");
+    let mut cmd = rig.tool("a", "cargo", &["metadata"]);
+    cmd.env("PATH", format!("{}:{}:/usr/bin:/bin", rig.stand_ins(), dir.display()));
+    let job = rig.spawn(cmd);
+    assert_eq!(soon(&mut rig, job, "a wrapper with no name for the note"), 127);
 }

@@ -460,11 +460,7 @@ fn command(cfg: &SessionConfig, agent: AcpAgent) -> Command {
         Some(dir) => format!("{dir}:{inherited}"),
         None => inherited,
     };
-    cmd.env("PATH", &path);
-    // Heavy jobs take turns: the stand-ins are first on its PATH (see turns/).
-    if let Some(t) = crate::turns::installed() {
-        t.on_path(&mut cmd, Some(&path));
-    }
+    cmd.env("PATH", path);
     // Without this Gemini CLI starts a second copy of itself as a child (to raise Node's memory limit), which is another
     // process to stop and another pile of memory.
     if agent == AcpAgent::Gemini {

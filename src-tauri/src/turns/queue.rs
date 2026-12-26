@@ -8,9 +8,13 @@
 //!
 //! A running job holds nobody up when its wait ran out, or once its chat's turn is older than `MAX_HOLD`. It stays
 //! listed all the same, so that what it starts is known to be part of it.
+//!
+//! `budgets` holds how long each chat's jobs have waited in the last `WINDOW`: a command has a time limit and may start
+//! several builds, so a chat's jobs share one wait, and once it is used up they run at once, until the window is over or
+//! the chat has a turn.
 
 use super::Kind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::os::fd::AsRawFd;
@@ -18,8 +22,10 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// How long a job that has started waits for its turn, on its own time, before it runs without one.
+/// How long a chat's jobs that have started wait for a turn, on their own time, before they run without one.
 const WAIT: Duration = Duration::from_secs(45);
+/// How long that wait is for.
+const WINDOW: Duration = Duration::from_secs(10 * 60);
 /// How long the hook waits, before a command's time starts: not for ever, as a command may go on to ask the user.
 pub const HOOK_WAIT: Duration = Duration::from_secs(5 * 60);
 /// How long a kept turn waits for its command, which may never come (it was denied, or failed before the tool).
@@ -64,6 +70,16 @@ pub struct Held {
     ticket: Ticket,
 }
 
+/// What a chat has spent of its wait.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct Spent {
+    /// When its window began.
+    from_ms: u64,
+    waited_ms: u64,
+    /// Up to when the waiting is counted: jobs that wait side by side are one wait.
+    counted_ms: u64,
+}
+
 /// What one look at the queue found.
 struct State {
     waiting: Vec<(u64, Ticket, bool)>,
@@ -104,7 +120,7 @@ impl State {
     }
 }
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or_default()
 }
 
@@ -117,7 +133,7 @@ fn time(dir: &Path, name: &str, otherwise: Duration) -> Duration {
     setting(dir, name).map_or(otherwise, Duration::from_millis)
 }
 
-/// How long a job waits before it runs anyway.
+/// How long a chat's jobs wait before they run anyway.
 pub fn wait(dir: &Path) -> Duration {
     time(dir, "wait_ms", WAIT)
 }
@@ -304,6 +320,50 @@ pub fn part_of_a_job(dir: &Path, mark: Option<u64>, above: impl Fn(u32) -> bool)
 /// Whether `chat` has a turn now, by a job that runs or one kept for it.
 pub fn has_turn(dir: &Path, chat: &str) -> bool {
     lock(dir).and_then(|_lock| read(dir)).is_ok_and(|state| state.kept(chat).is_some() || state.turn_of(chat).is_some())
+}
+
+/// Changes what the chats have spent, under the lock, dropping what is past its window.
+fn budgets<T>(dir: &Path, change: impl FnOnce(&mut HashMap<String, Spent>, u64) -> T) -> std::io::Result<T> {
+    let _lock = lock(dir)?;
+    let path = dir.join("budgets");
+    let mut all: HashMap<String, Spent> = std::fs::read(&path).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+    let (now, window) = (now_ms(), time(dir, "window_ms", WINDOW).as_millis() as u64);
+    all.retain(|_, spent| now.checked_sub(spent.from_ms).is_some_and(|age| age < window));
+    let out = change(&mut all, now);
+    let next = dir.join("budgets.new");
+    std::fs::write(&next, serde_json::to_vec(&all)?)?;
+    std::fs::rename(&next, &path)?;
+    Ok(out)
+}
+
+/// Counts what a job of `chat`'s has waited since `counted`, which is moved on, and gives what the chat has left.
+/// Nothing is left where that can't be written down, so the job runs.
+pub fn spend(dir: &Path, chat: &str, counted: &mut u64) -> Duration {
+    let allowed = wait(dir);
+    budgets(dir, |all, now| {
+        let spent = all.entry(chat.to_string()).or_insert(Spent { from_ms: now, waited_ms: 0, counted_ms: 0 });
+        spent.waited_ms += now.saturating_sub((*counted).max(spent.counted_ms));
+        (spent.counted_ms, *counted) = (now, now);
+        allowed.saturating_sub(Duration::from_millis(spent.waited_ms))
+    })
+    .unwrap_or_default()
+}
+
+/// A job of `chat`'s runs without its turn: the chat's next ones don't wait either.
+pub fn use_up(dir: &Path, chat: &str) {
+    let allowed = wait(dir).as_millis() as u64;
+    let _ = budgets(dir, |all, now| {
+        let spent = all.entry(chat.to_string()).or_insert(Spent { from_ms: now, waited_ms: 0, counted_ms: now });
+        spent.waited_ms = spent.waited_ms.max(allowed);
+    });
+}
+
+/// A job of `chat`'s has a turn: a chat that had used its wait up may wait again.
+pub fn turn_came(dir: &Path, chat: &str) {
+    let allowed = wait(dir).as_millis() as u64;
+    if dir.join("budgets").exists() {
+        let _ = budgets(dir, |all, _| all.retain(|one, spent| one != chat || spent.waited_ms < allowed));
+    }
 }
 
 /// The jobs waiting now.

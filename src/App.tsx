@@ -299,9 +299,25 @@ export default function App() {
   const keepAwake = keepAwakeSaved !== false;
   const [heavyTurnsSaved, setHeavyTurns] = usePersistentState<boolean>("settings.heavyTurns", true);
   const heavyTurns = heavyTurnsSaved !== false;
-  useEffect(() => {
-    api.setHeavyTurns(heavyTurns).catch(() => {});
-  }, [heavyTurns]);
+  const [heavyTurnsError, setHeavyTurnsError] = useState<string | null>(null);
+  // Where the Mac can't change it the switch goes back, so it never says what isn't so.
+  const sendHeavyTurns = useCallback(
+    (on: boolean) => {
+      setHeavyTurnsError(null);
+      api.setHeavyTurns(on).catch((e) => {
+        setHeavyTurns(!on);
+        setHeavyTurnsError(String(e));
+      });
+    },
+    [setHeavyTurns],
+  );
+  const changeHeavyTurns = (on: boolean) => {
+    setHeavyTurns(on);
+    sendHeavyTurns(on);
+  };
+  // The saved choice is told once, at start.
+  const savedHeavyTurns = useRef(heavyTurns);
+  useEffect(() => sendHeavyTurns(savedHeavyTurns.current), [sendHeavyTurns]);
   const [savedTheme, setTheme] = usePersistentState<ThemeId>("settings.theme", readTheme());
   // What was saved may be anything (storage is editable, and a theme may have gone): only a known theme is used.
   const theme = isThemeId(savedTheme) ? savedTheme : "system";
@@ -4566,7 +4582,7 @@ export default function App() {
               if (removed) setAccountByFolder(Object.fromEntries(Object.entries(accountByFolder).filter(([, id]) => id !== removed)));
             },
           }}
-          general={{ keepAwake, onKeepAwake: setKeepAwake, heavyTurns, onHeavyTurns: setHeavyTurns, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
+          general={{ keepAwake, onKeepAwake: setKeepAwake, heavyTurns, onHeavyTurns: changeHeavyTurns, heavyTurnsError, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
           routines={{
             ...routines,
             loadProjects: () => api.recentFolders().then((recent) => sidebarProjects({ recent, hidden: hiddenFolders, open: openByProject, order: projectOrder }).map((p) => ({ folder: p.folder, label: p.label }))),
