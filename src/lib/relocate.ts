@@ -73,6 +73,8 @@ export const NOT_FOLDER_KEYED = [
   "settings.harnessPresets",
   // Keep the Mac awake while Claude works (Settings → General).
   "settings.keepAwake",
+  // Heavy jobs take turns (Settings → General).
+  "settings.heavyTurns",
   // The pre- and post-hook for every project (Settings → Hooks).
   "settings.chatHooks",
   "settings.theme",

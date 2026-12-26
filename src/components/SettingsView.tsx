@@ -335,6 +335,9 @@ export interface GeneralSettingsProps {
   /** Keep the Mac from idle sleep while a chat or agent works. */
   keepAwake: boolean;
   onKeepAwake: (on: boolean) => void;
+  /** Builds, tests and simulator boots from chats run one at a time (more with more memory). */
+  heavyTurns?: boolean;
+  onHeavyTurns?: (on: boolean) => void;
   notify: NotifyPrefs;
   onNotify: (prefs: NotifyPrefs) => void;
   theme: ThemeId;
@@ -355,7 +358,7 @@ const NOTIFY_EVENTS: { key: "finished" | "waiting" | "failed"; label: string }[]
 ];
 
 /** General: when Lantern tells you about Claude (notifications, a pause), the toasts' sound, and how it behaves while you're away. */
-function GeneralPage({ keepAwake, onKeepAwake, notify, onNotify, sortByActivity, onSortByActivity }: GeneralSettingsProps) {
+function GeneralPage({ keepAwake, onKeepAwake, heavyTurns = true, onHeavyTurns, notify, onNotify, sortByActivity, onSortByActivity }: GeneralSettingsProps) {
   const sound = useChimeOn();
   const restorePoints = useRestorePoints();
   const sleepAfter = useSleepMinutes();
@@ -414,6 +417,14 @@ function GeneralPage({ keepAwake, onKeepAwake, notify, onNotify, sortByActivity,
         <h3 id="general-memory" className="general-title">
           Memory
         </h3>
+        {onHeavyTurns && (
+          <SettingsRow
+            lead
+            label="Heavy jobs take turns"
+            control={<input type="checkbox" checked={heavyTurns} onChange={(e) => onHeavyTurns(e.target.checked)} />}
+            hint="Builds, tests and simulator boots that chats start (Xcode, Gradle, Cargo) run one at a time on a Mac with 16 GB or less, more with more memory, so the Mac stays usable. A chat waiting its turn says so."
+          />
+        )}
         <SettingsRow
           label="Put a chat to sleep after it has been idle for"
           control={

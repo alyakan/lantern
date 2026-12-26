@@ -109,6 +109,7 @@ import { phoneWork } from "./lib/phoneWork";
 import { actFor, chatBranch, phonePulls, pullMessage, pullTarget, type PullAct, type PullChat } from "./lib/pulls";
 import { markStepSent, stepMessage, stepSentTo, targetFor, unknownViewer, withLinear, yourWork } from "./lib/yourWork";
 import { anythingWorking } from "./lib/awake";
+import { useHeavyWaiting } from "./lib/heavyTurns";
 import { useRoutines } from "./lib/useRoutines";
 import { type Routine, routineTitle } from "./lib/routines";
 import { checkItems, type InboxItem, inboxItems } from "./lib/inbox";
@@ -296,6 +297,11 @@ export default function App() {
   // Keep the Mac from idle sleep while anything works (see anythingWorking); anything but off means on.
   const [keepAwakeSaved, setKeepAwake] = usePersistentState<boolean>("settings.keepAwake", true);
   const keepAwake = keepAwakeSaved !== false;
+  const [heavyTurnsSaved, setHeavyTurns] = usePersistentState<boolean>("settings.heavyTurns", true);
+  const heavyTurns = heavyTurnsSaved !== false;
+  useEffect(() => {
+    api.setHeavyTurns(heavyTurns).catch(() => {});
+  }, [heavyTurns]);
   const [savedTheme, setTheme] = usePersistentState<ThemeId>("settings.theme", readTheme());
   // What was saved may be anything (storage is editable, and a theme may have gone): only a known theme is used.
   const theme = isThemeId(savedTheme) ? savedTheme : "system";
@@ -3199,6 +3205,7 @@ export default function App() {
   useEffect(() => {
     api.keepAwake(working, keepAwake).catch(() => {});
   }, [working, keepAwake]);
+  const waitingTurns = useHeavyWaiting(working);
 
   const announced = useRef<Record<string, string>>({});
   // Chats that finished in the background and haven't been looked at since: a blue dot, like an unread message.
@@ -4053,7 +4060,16 @@ export default function App() {
     <Box
       key={`input-${slot}-${restoreEpoch}-${boxEpochs[slot] ?? 0}`}
       todos={side || planInBar ? [] : s.todos}
-      above={side ? undefined : <AboveBox />}
+      above={
+        <>
+          {!side && <AboveBox />}
+          {waitingTurns.includes(slot) && (
+            <p className="heavy-waiting" role="status">
+              Waiting for another build to finish
+            </p>
+          )}
+        </>
+      }
       status={s.status}
       waiting={s.status === "running" && hasPendingPrompt(s.items)}
       provider={s.provider}
@@ -4550,7 +4566,7 @@ export default function App() {
               if (removed) setAccountByFolder(Object.fromEntries(Object.entries(accountByFolder).filter(([, id]) => id !== removed)));
             },
           }}
-          general={{ keepAwake, onKeepAwake: setKeepAwake, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
+          general={{ keepAwake, onKeepAwake: setKeepAwake, heavyTurns, onHeavyTurns: setHeavyTurns, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
           routines={{
             ...routines,
             loadProjects: () => api.recentFolders().then((recent) => sidebarProjects({ recent, hidden: hiddenFolders, open: openByProject, order: projectOrder }).map((p) => ({ folder: p.folder, label: p.label }))),

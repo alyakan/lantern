@@ -433,6 +433,10 @@ export const api = {
   sidebarMenu: (hidden: boolean, compact: boolean) => invoke<void>("sidebar_menu", { hidden, compact }),
   /** Anything is working (and the user allows it): the Mac is kept from idle sleep until it isn't. */
   keepAwake: (working: boolean, allowed: boolean) => invoke<void>("keep_awake", { working, allowed }),
+  /** The "Heavy jobs take turns" setting. Off, nothing a chat starts is held. */
+  setHeavyTurns: (on: boolean) => invoke<void>("set_heavy_turns", { on }),
+  /** The chats with a build, test or simulator boot waiting its turn. */
+  heavyTurnsWaiting: () => invoke<string[]>("heavy_turns_waiting"),
   /** One line in sleep.log about a chat the window put to sleep (see lib/idleSleep.ts `sleepNote`). */
   sleepLog: (line: string) => invoke<void>("sleep_log", { line }),
   /** A menu bar item backed by an action was chosen: the action's id (see src/lib/actions.ts). */

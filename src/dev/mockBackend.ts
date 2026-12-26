@@ -2657,6 +2657,8 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           pendingPermission[String(a.slot)]?.(Boolean(a.allow));
           delete pendingPermission[String(a.slot)];
           return null;
+        case "heavy_turns_waiting":
+          return [];
         case "add_permission_rule": {
           const { scope, ...rule } = a.rule as { scope: string };
           addedRules.push({ scope, folder: scope === "folder" ? FOLDER : null, ...rule });
@@ -2674,6 +2676,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "set_subagents":
         case "set_agent_limit":
         case "keep_awake":
+        case "set_heavy_turns":
         case "sleep_log":
         case "sidebar_menu":
           return null;
