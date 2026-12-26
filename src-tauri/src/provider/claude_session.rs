@@ -191,6 +191,11 @@ fn command_with(cfg: &SessionConfig, prompt_file: Option<&std::path::Path>) -> R
     if cfg.endpoint.is_some() {
         unset_auto(&mut args);
     }
+    // Heavy jobs take turns (turns/): a hook before them here, the stand-ins on its PATH below. A read-only thread has no shell.
+    let turns = crate::turns::installed().filter(|_| !worker);
+    if let Some(t) = turns {
+        t.add_hook(&mut args);
+    }
     if let Some(path) = prompt_file {
         prompt_in_file(&mut args, path)?;
     }
@@ -226,6 +231,10 @@ fn command_with(cfg: &SessionConfig, prompt_file: Option<&std::path::Path>) -> R
     }
     if let Some(p) = &cfg.path_env {
         cmd.env("PATH", p);
+    }
+    if let Some(t) = turns {
+        t.on_path(&mut cmd, cfg.path_env.as_deref());
+        t.for_claude(&mut cmd);
     }
     // A chat on another Claude account runs on that account's folder, which is where its login is.
     // Its login is what runs: a key or token in Lantern's own environment would otherwise outrank it and bill another account.

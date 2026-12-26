@@ -165,6 +165,11 @@ impl Slots {
         self.slots.lock().unwrap().remove(id)
     }
 
+    /// Each chat that runs an agent, with its process id.
+    pub fn pids(&self) -> Vec<(String, u32)> {
+        self.slots.lock().unwrap().iter().map(|(id, s)| (id.clone(), s.claude_pid.load(std::sync::atomic::Ordering::SeqCst))).filter(|(_, pid)| *pid != 0).collect()
+    }
+
     /// The folders of the chats whose claude is running (or being started or stopped, which can't be told from here, so
     /// it counts): a worktree or project one of them is in is in use. A stopped agent's chat has no session, so its folder
     /// isn't in the list.

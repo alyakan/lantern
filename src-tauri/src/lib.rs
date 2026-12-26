@@ -66,6 +66,7 @@ pub mod quit;
 pub mod status;
 pub mod linear;
 pub mod trash;
+pub mod turns;
 pub mod revert;
 pub mod checkpoint;
 pub mod ui_event;
@@ -179,6 +180,20 @@ fn sidebar_menu(app: tauri::AppHandle, hidden: bool, compact: bool) -> Result<()
 #[tauri::command]
 fn keep_awake(awake: State<'_, awake::Awake>, working: bool, allowed: bool) {
     awake.update(working, allowed);
+}
+
+/// The "Heavy jobs take turns" setting (see turns/). Off, nothing is held, in chats already running too.
+#[tauri::command]
+fn set_heavy_turns(on: bool) -> Result<(), String> {
+    turns::installed().map_or(Ok(()), |t| t.set_enabled(on)).map_err(|e| format!("Couldn't change whether heavy jobs take turns: {e}"))
+}
+
+/// The chats with a build, test or simulator boot waiting its turn. Off the main thread: it reads the queue's files.
+#[tauri::command]
+async fn heavy_turns_waiting(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let Some(turns) = turns::installed() else { return Ok(Vec::new()) };
+    let waiting = turns.waiting();
+    Ok(state.slots.pids().into_iter().filter(|(_, pid)| waiting.iter().any(|w| process::descends_from(w.pid, *pid))).map(|(id, _)| id).collect())
 }
 
 /// The window says what a chat looked like when it put it to sleep (see lib/idleSleep.ts `sleepNote`): one line in sleep.log.
@@ -6973,6 +6988,10 @@ pub fn run() {
             // killed left of them, swept now.
             if let Ok(dir) = app.path().app_data_dir() {
                 provider::claude_session::use_private_prompt_dir(dir.join("prompts"));
+                // The stand-ins that make heavy jobs take turns, written anew as this program may have moved.
+                if let Ok(exe) = std::env::current_exe() {
+                    turns::start(&dir.join("turns"), &exe);
+                }
             }
             std::thread::spawn(|| {
                 let gone = provider::claude_session::sweep_prompt_files(&provider::claude_session::prompt_dirs());
@@ -7092,6 +7111,8 @@ pub fn run() {
             account_login,
             sidebar_menu,
             keep_awake,
+            set_heavy_turns,
+            heavy_turns_waiting,
             sleep_log,
             list_providers,
             list_endpoints,
