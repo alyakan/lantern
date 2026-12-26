@@ -31,7 +31,7 @@ pub fn notes_with(notes: Option<&str>, handoff: Option<&str>) -> Option<String> 
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct Conversation {
+pub struct Conversation<E = Value> {
     pub id: String,
     pub folder: String,
     pub provider: ProviderId,
@@ -66,9 +66,58 @@ pub struct Conversation {
     #[serde(skip)]
     pub auto: crate::auto_turns::AutoState,
     pub updated_ms: u64,
-    pub events: Vec<Value>,
+    pub events: Vec<E>,
+}
+impl<E> Conversation<E> {
+    /// The same conversation with other events.
+    fn with_events<F>(self, events: Vec<F>) -> Conversation<F> {
+        let Conversation { id, folder, provider, endpoint, picked, ran_on, native_id, past_ids, afresh, handoff, model, effort, auto, updated_ms, events: _ } = self;
+        Conversation { id, folder, provider, endpoint, picked, ran_on, native_id, past_ids, afresh, handoff, model, effort, auto, updated_ms, events }
+    }
+}
+/// What a listing and the search read of a saved event: the rest (a file's contents, a command's output) is most of a conversation's
+/// size, and is skipped as the file is read.
+#[derive(Deserialize)]
+struct Said {
+    #[serde(default)]
+    kind: Value,
+    #[serde(default)]
+    text: Value,
+    #[serde(default)]
+    key: Value,
+    #[serde(default)]
+    parent: Value,
+}
+impl Said {
+    fn value(self) -> Value {
+        serde_json::json!({ "kind": self.kind, "text": self.text, "key": self.key, "parent": self.parent })
+    }
+}
+/// Conversation file `path` with only what was said in it (see `Said`).
+fn read_said(path: &std::path::Path) -> Option<Conversation> {
+    let mut c = serde_json::from_slice::<Conversation<Said>>(&std::fs::read(path).ok()?).ok()?;
+    let events = std::mem::take(&mut c.events).into_iter().map(Said::value).collect();
+    Some(c.with_events(events).noted())
 }
 impl Conversation {
+    /// Read from its file: one saved before the endpoints it ran on were kept has the one it is on, and those its events name.
+    fn noted(mut self) -> Self {
+        self.note_endpoints_seen();
+        self.note_endpoint();
+        self
+    }
+    fn said(&self) -> Arc<Vec<Words>> {
+        Arc::new(self.events.iter().filter_map(|e| {
+            let user = match e["kind"].as_str()? {
+                "user_text" => true,
+                "assistant_text" if e["parent"].is_null() => false,
+                "agent_message" => false,
+                _ => return None,
+            };
+            Some(Words { user, text: e["text"].as_str()?.to_string() })
+        }).collect())
+    }
+    fn prompts(&self) -> usize { self.events.iter().filter(|e| e["kind"] == "user_text").count() }
     /// The session it is on is `id` from now on.
     fn go_on_as(&mut self, id: &str) {
         if self.native_id != id && !self.native_id.is_empty() && !self.past_ids.contains(&self.native_id) {
@@ -156,7 +205,6 @@ impl Conversation {
         let tail: String = words.chars().rev().take(limit * 3 / 4).collect::<String>().chars().rev().collect();
         format!("{head}\n\n[Middle exchanges omitted from this handoff; the full history is kept by Lantern.]\n\n{tail}")
     }
-    pub fn has_user_messages(&self) -> bool { self.events.iter().any(|e|e["kind"] == "user_text") }
     /// Its first message cut to 80 characters, ending in '…' when it was cut (so a key left in part at the cut can be told by whoever
     /// hides it, see `endpoints::hide_cut`).
     pub fn title(&self) -> String {
@@ -168,16 +216,49 @@ impl Conversation {
         title
     }
 }
+/// A saved conversation as it is listed.
+#[derive(Clone)]
+pub struct Listed { pub id: String, pub folder: String, pub updated_ms: u64, pub title: String, pub prompts: usize }
+
+/// Something said in a conversation: by `user`, or in a reply (or by a thread's coordinator).
+struct Words { user: bool, text: String }
+
+/// A saved conversation as the store holds it: everything but its events, which are read from its file when they are asked for.
+/// Held in memory, those of a few hundred chats were 6 GB, most of it swapped to a disk that was full.
+struct Kept {
+    head: Conversation,
+    title: String,
+    prompts: usize,
+    /// What was said in it, for the search: small beside the rest (24 MB of 1.4 GB, on the Mac this was measured on).
+    said: Arc<Vec<Words>>,
+    /// All of it, until it is on disk (always, for a store that has no folder).
+    unsaved: Option<Arc<Conversation>>,
+}
+impl Kept {
+    fn of(c: Conversation) -> Self {
+        let (title, prompts, said) = (c.title(), c.prompts(), c.said());
+        Self { title, prompts, said, head: c.with_events(vec![]), unsaved: None }
+    }
+    /// All of it, not on disk yet.
+    fn whole(c: Arc<Conversation>) -> Self {
+        let head = Conversation { id: c.id.clone(), folder: c.folder.clone(), provider: c.provider, endpoint: c.endpoint.clone(), picked: c.picked, ran_on: c.ran_on.clone(), native_id: c.native_id.clone(), past_ids: c.past_ids.clone(), afresh: c.afresh, handoff: c.handoff.clone(), model: c.model.clone(), effort: c.effort.clone(), auto: c.auto.clone(), updated_ms: c.updated_ms, events: vec![] };
+        Self { head, title: c.title(), prompts: c.prompts(), said: c.said(), unsaved: Some(c) }
+    }
+    fn listed(&self) -> Listed {
+        Listed { id: self.head.id.clone(), folder: self.head.folder.clone(), updated_ms: self.head.updated_ms, title: self.title.clone(), prompts: self.prompts }
+    }
+}
+
 #[derive(Default)]
 struct Data {
-    chats: HashMap<String, Arc<Conversation>>,
+    chats: HashMap<String, Kept>,
     slots: HashMap<String, Conversation>,
     /// Each saved conversation's run of automatic turns, by its id: what `chats` has of it may be older.
     autos: HashMap<String, crate::auto_turns::AutoState>,
     /// Where each reply still streaming began in its chat's saved events, by slot and block (see `observe`).
     streaming: HashMap<(String, String), usize>,
 }
-pub struct Store { writer: Option<mpsc::Sender<Job>>, data: Mutex<Data>, on_switch: Mutex<Option<OnSwitch>> }
+pub struct Store { root: Option<PathBuf>, writer: Option<mpsc::Sender<Job>>, data: Arc<Mutex<Data>>, on_switch: Mutex<Option<OnSwitch>> }
 
 /// Told a chat's slot now holds another conversation (or a new one), so whoever tied something to the conversation in that
 /// slot (web Claude's canvas link) lets go of it.
@@ -197,7 +278,7 @@ fn auto_path(root: &std::path::Path, id: &str) -> PathBuf {
 /// chat, and it was done on the event path under the store's lock, at the end of every turn, every message and every
 /// answered prompt: the whole app waited, other chats' events too. Saves that pile up meanwhile are coalesced, the latest
 /// of each conversation winning.
-fn writer(root: PathBuf) -> mpsc::Sender<Job> {
+fn writer(root: PathBuf, data: Arc<Mutex<Data>>) -> mpsc::Sender<Job> {
     let (tx, rx) = mpsc::channel::<Job>();
     let spawned = std::thread::Builder::new().name("conversations".into()).spawn(move || {
         while let Ok(first) = rx.recv() {
@@ -209,7 +290,12 @@ fn writer(root: PathBuf) -> mpsc::Sender<Job> {
                     Job::Flush(done) => flushed.push(done),
                 }
             }
-            for c in due.values() { write(&root, c); }
+            for (id, c) in due {
+                if !write(&root, &c) { continue; }
+                // On disk, so its events are let go of here; not when it changed again meanwhile (that one is saved next).
+                let gone = data.lock().unwrap().chats.get_mut(&id).and_then(|k| k.unsaved.take_if(|u| Arc::ptr_eq(u, &c)));
+                drop(gone);
+            }
             for (id, auto) in &autos { write_auto(&root, id, auto); }
             for done in flushed { let _ = done.send(()); }
         }
@@ -218,8 +304,9 @@ fn writer(root: PathBuf) -> mpsc::Sender<Job> {
     tx
 }
 
-fn write(root: &std::path::Path, c: &Conversation) {
-    if !crate::history::valid_id(&c.id) { return; }
+/// Whether it is on disk now.
+fn write(root: &std::path::Path, c: &Conversation) -> bool {
+    if !crate::history::valid_id(&c.id) { return false; }
     let saved = (|| -> Result<(), Box<dyn std::error::Error>> {
         use std::io::Write;
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -233,7 +320,8 @@ fn write(root: &std::path::Path, c: &Conversation) {
         std::fs::rename(tmp, path)?;
         Ok(())
     })();
-    if let Err(e) = saved { eprintln!("Saving conversation {}: {e}", c.id); }
+    if let Err(e) = &saved { eprintln!("Saving conversation {}: {e}", c.id); }
+    saved.is_ok()
 }
 
 /// Saves conversation `id`'s run of automatic turns (none: its file goes), as a conversation is saved: whole or not at all.
@@ -265,26 +353,58 @@ impl Store {
         if let Some(root) = &root {
             if let Ok(files) = std::fs::read_dir(root) {
                 for file in files.flatten().filter(|f| f.path().extension().is_some_and(|x| x == "json")) {
-                    let Ok(bytes) = std::fs::read(file.path()) else { continue };
                     let name = file.file_name().to_string_lossy().into_owned();
                     if let Some(id) = name.strip_suffix(".auto.json") {
+                        let Ok(bytes) = std::fs::read(file.path()) else { continue };
                         if let Ok(auto) = serde_json::from_slice::<crate::auto_turns::AutoState>(&bytes) { data.autos.insert(id.to_string(), auto); }
-                    } else if let Ok(mut c) = serde_json::from_slice::<Conversation>(&bytes) {
-                        // (One saved before they were kept has the one it is on, and those its events name.)
-                        c.note_endpoints_seen();
-                        c.note_endpoint();
-                        data.chats.insert(c.id.clone(), Arc::new(c));
+                    } else if let Some(c) = read_said(&file.path()) {
+                        // Its events are read again from the file of its id, so a file by another name is kept whole.
+                        let unsaved = if name == format!("{}.json", c.id) { None } else { std::fs::read(file.path()).ok().and_then(|b| serde_json::from_slice::<Conversation>(&b).ok()).map(|c| Arc::new(c.noted())) };
+                        data.chats.insert(c.id.clone(), Kept { unsaved, ..Kept::of(c) });
                     }
                 }
             }
         }
-        Self { writer: root.map(writer), data: Mutex::new(data), on_switch: Mutex::new(None) }
+        let data = Arc::new(Mutex::new(data));
+        Self { writer: root.clone().map(|r| writer(r, data.clone())), root, data, on_switch: Mutex::new(None) }
     }
+    /// Saved conversation `id`, whole: its events are read from disk, so ask only for one that is to be shown or gone on from.
     pub fn get(&self, id: &str) -> Option<Conversation> {
-        let d = self.data.lock().unwrap();
-        d.chats.get(id).map(|c| Conversation { auto: d.autos.get(id).cloned().unwrap_or_default(), ..(**c).clone() })
+        let (unsaved, auto) = {
+            let d = self.data.lock().unwrap();
+            (d.chats.get(id)?.unsaved.clone(), d.autos.get(id).cloned().unwrap_or_default())
+        };
+        let c = match unsaved {
+            Some(c) => (*c).clone(),
+            None => self.read(id)?,
+        };
+        Some(Conversation { auto, ..c })
     }
-    pub fn all(&self) -> Vec<Conversation> { self.data.lock().unwrap().chats.values().map(|c| (**c).clone()).collect() }
+    fn read(&self, id: &str) -> Option<Conversation> {
+        let path = self.root.as_ref()?.join(format!("{id}.json"));
+        for wait in [0, 50, 200] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            match std::fs::read(&path) {
+                Ok(bytes) => match serde_json::from_slice::<Conversation>(&bytes) {
+                    Ok(c) => return Some(c.noted()),
+                    Err(e) => { eprintln!("Reading conversation {id}: {e}"); return None; }
+                },
+                // Too many files open, say: a chat taken for unknown would be saved again without its history.
+                Err(e) => eprintln!("Reading conversation {id}: {e}"),
+            }
+        }
+        None
+    }
+    /// What saved conversation `id` is, without its events.
+    pub fn head(&self, id: &str) -> Option<Conversation> {
+        self.data.lock().unwrap().chats.get(id).map(|k| k.head.clone())
+    }
+    /// Every saved conversation, as it is listed.
+    pub fn listed(&self) -> Vec<Listed> { self.data.lock().unwrap().chats.values().map(Kept::listed).collect() }
+    /// What a search over them goes through (see `merge_search`).
+    pub fn searched(&self) -> Searched {
+        Searched(self.data.lock().unwrap().chats.values().map(|k| (k.listed(), k.said.clone())).collect())
+    }
     /// Waits (a few seconds at most) until every save asked for so far is on disk: at quit, so the last turn isn't lost.
     pub fn flush(&self) {
         let Some(writer) = &self.writer else { return };
@@ -296,7 +416,7 @@ impl Store {
     /// `c` is the conversation as it stands now: kept, and saved by the writer (off the caller's path).
     fn keep(&self, d: &mut Data, c: Conversation) {
         let c = Arc::new(c);
-        d.chats.insert(c.id.clone(), c.clone());
+        d.chats.insert(c.id.clone(), Kept::whole(c.clone()));
         if let Some(writer) = &self.writer { let _ = writer.send(Job::Save(c)); }
     }
     pub fn on_switch(&self, f: OnSwitch) { *self.on_switch.lock().unwrap() = Some(f); }
@@ -373,7 +493,7 @@ impl Store {
         let d = self.data.lock().unwrap();
         let open = d.slots.get(slot);
         let is = |c: &Conversation, s: &str| c.id == s || c.native_id == s;
-        let saved = session.filter(|s| !open.is_some_and(|c| is(c, s))).and_then(|s| d.chats.get(s).or_else(|| d.chats.values().find(|c| is(c, s))));
+        let saved = session.filter(|s| !open.is_some_and(|c| is(c, s))).and_then(|s| d.chats.get(s).or_else(|| d.chats.values().find(|k| is(&k.head, s)))).map(|k| &k.head);
         let mut ids: Vec<String> = saved.map(|c| c.ran_on.clone()).unwrap_or_default();
         for id in open.iter().flat_map(|c| &c.ran_on) {
             if !ids.contains(id) {
@@ -392,7 +512,7 @@ impl Store {
         let set_up = |c: &&Conversation| !c.id.is_empty() || !c.ran_on.is_empty() || c.endpoint.is_some();
         let mut found: Vec<&Conversation> = slot.and_then(|s| d.slots.get(s)).filter(set_up).into_iter().collect();
         for s in sessions {
-            found.extend(d.chats.values().filter(|c| is(c, s)).map(|c| &**c));
+            found.extend(d.chats.values().map(|k| &k.head).filter(|c| is(c, s)));
             found.extend(d.slots.values().filter(|c| set_up(c) && is(c, s)));
         }
         if found.is_empty() {
@@ -691,7 +811,7 @@ impl Store {
                 if v["type"] == "session_meta" {
                     let (Some(id), Some(folder)) = (payload["id"].as_str(), payload["cwd"].as_str()) else { break };
                     if !crate::history::valid_id(id) { break; }
-                    if self.data.lock().unwrap().chats.values().any(|c| c.id == id || c.native_id == id) { break; }
+                    if self.data.lock().unwrap().chats.values().any(|k| k.head.id == id || k.head.native_id == id) { break; }
                     chat = Some(Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: folder.into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: crate::history::modified_ms(&path), events: vec![] });
                 } else if v["type"] == "turn_context" {
                     if let Some(c) = chat.as_mut() {
@@ -710,7 +830,7 @@ impl Store {
                 }
             }
             if let Some(c) = chat.filter(|c| c.events.iter().any(|e|e["kind"] == "user_text")) {
-                self.data.lock().unwrap().chats.insert(c.id.clone(), Arc::new(c));
+                self.data.lock().unwrap().chats.insert(c.id.clone(), Kept::whole(Arc::new(c)));
             }
         }
     }
@@ -730,20 +850,23 @@ pub struct ConversationConfiguration {
     pub effort_levels: Vec<String>,
 }
 
-pub fn merge_search(archived: Vec<Conversation>, query: &str, scope: &crate::history_search::Scope<'_>, result: &mut crate::history_search::Results) {
+/// The saved conversations a search goes through, and what was said in each.
+pub struct Searched(Vec<(Listed, Arc<Vec<Words>>)>);
+
+/// Adds the saved conversations that have `query` to `result`. Stops where it is once `cancelled`.
+pub fn merge_search(archived: Searched, query: &str, scope: &crate::history_search::Scope<'_>, result: &mut crate::history_search::Results, cancelled: &dyn Fn() -> bool) {
         if query.trim().chars().count() >= 2 && !result.cancelled {
             let needle = query.trim().to_lowercase();
-            for c in archived {
-                let folder = scope.moved.get(&c.folder).cloned().unwrap_or_else(||c.folder.clone());
-                if !std::path::Path::new(&folder).is_dir() || !c.has_user_messages() { continue; }
-                let title = scope.renamed.get(&c.id).or_else(|| scope.titles.get(&c.id)).cloned().unwrap_or_else(||c.title());
-                if !title.to_lowercase().contains(&needle) && !c.words().to_lowercase().contains(&needle) { continue; }
-                result.chats.retain(|h| h.id != c.id);
-                let snippets = c.events.iter().filter(|e| e["kind"] == "user_text" || e["kind"] == "assistant_text").filter_map(|e| {
-                    let text = e["text"].as_str()?;
-                    text.to_lowercase().contains(&needle).then(|| crate::history_search::Snippet { role: if e["kind"] == "user_text" { "user" } else { "assistant" }, pieces: crate::history_search::highlight_text(text, query, true) })
-                }).take(2).collect();
-                result.chats.push(crate::history_search::ChatHit { id: c.id, title: crate::history_search::highlight_text(&title, query, false), project: std::path::Path::new(&folder).file_name().unwrap_or_default().to_string_lossy().into(), folder, updated_ms: c.updated_ms, snippets });
+            for (listed, said) in archived.0 {
+                if cancelled() { result.cancelled = true; return; }
+                let folder = scope.moved.get(&listed.folder).cloned().unwrap_or_else(||listed.folder.clone());
+                if !std::path::Path::new(&folder).is_dir() || listed.prompts == 0 { continue; }
+                let title = scope.renamed.get(&listed.id).or_else(|| scope.titles.get(&listed.id)).cloned().unwrap_or(listed.title);
+                let mut hits = said.iter().filter(|w| w.text.to_lowercase().contains(&needle)).peekable();
+                if !title.to_lowercase().contains(&needle) && hits.peek().is_none() { continue; }
+                let snippets = hits.take(2).map(|w| crate::history_search::Snippet { role: if w.user { "user" } else { "assistant" }, pieces: crate::history_search::highlight_text(&w.text, query, true) }).collect();
+                result.chats.retain(|h| h.id != listed.id);
+                result.chats.push(crate::history_search::ChatHit { id: listed.id, title: crate::history_search::highlight_text(&title, query, false), project: std::path::Path::new(&folder).file_name().unwrap_or_default().to_string_lossy().into(), folder, updated_ms: listed.updated_ms, snippets });
             }
             result.chats.sort_by_key(|c| std::cmp::Reverse(c.updated_ms));
             if result.chats.len() > 200 { result.partial = true; result.chats.truncate(200); }
@@ -870,12 +993,12 @@ mod regression_tests {
         assert!(imported.words().contains("Fixed with backoff"));
         assert_eq!(imported.replay().len(), 2);
         store.import_codex(dir.path());
-        assert_eq!(store.all().len(), 1);
+        assert_eq!(store.listed().len(), 1);
         let other = Store::load(None);
         let mut switched = chat("bbbb"); switched.native_id = "aaaa".into();
         other.attach("s1", switched);
         other.import_codex(dir.path());
-        assert_eq!(other.all().len(), 1);
+        assert_eq!(other.listed().len(), 1);
     }
 
     #[test]
@@ -887,10 +1010,77 @@ mod regression_tests {
         let titles = HashMap::new(); let moved = HashMap::new();
         let scope = crate::history_search::Scope { titles: &titles, renamed: &renamed, moved: &moved };
         let mut result = crate::history_search::Results::default();
-        merge_search(vec![c.clone(),c], "RETRY", &scope, &mut result);
+        let store = Store::load(None);
+        store.attach("s1", c.clone());
+        merge_search(store.searched(), "RETRY", &scope, &mut result, &|| false);
+        merge_search(store.searched(), "RETRY", &scope, &mut result, &|| false);
         assert_eq!(result.chats.len(), 1);
         assert_eq!(result.chats[0].title[0].text, "Backoff work");
         assert_eq!(result.chats[0].snippets[0].role, "user");
+    }
+
+    fn in_memory(store: &Store, id: &str) -> bool { store.data.lock().unwrap().chats[id].unsaved.is_some() }
+
+    /// The events of a saved chat are on disk, not in memory: it is listed, searched and opened from there, as whole as it was.
+    #[test]
+    fn a_saved_conversations_events_are_let_go_of_and_read_back_when_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("conversations");
+        let store = Store::load(Some(root.clone()));
+        let mut c = chat("aaaa");
+        c.folder = dir.path().display().to_string();
+        c.events = vec![
+            json!({"kind": "provider_changed", "key": "gateway:pc"}),
+            json!({"kind": "user_text", "text": "Fix the retry bug", "images": 0}),
+            json!({"kind": "edit_applied", "path": "a.rs", "original": "the old text", "hunks": []}),
+            json!({"kind": "assistant_text", "parent": null, "block_id": "b", "text": "Backed off."}),
+            json!({"kind": "user_text", "text": "Thanks", "images": 0}),
+        ];
+        store.attach("s1", c.clone());
+        assert_eq!(store.get("aaaa").unwrap().events, c.events, "read before it is saved");
+        store.flush();
+        let check = |store: &Store| {
+            assert!(!in_memory(store, "aaaa"));
+            assert!(store.head("aaaa").unwrap().events.is_empty());
+            assert_eq!(store.get("aaaa").unwrap().events, c.events);
+            let listed = store.listed();
+            assert_eq!((listed[0].title.as_str(), listed[0].prompts, listed[0].folder.as_str()), ("Fix the retry bug", 2, c.folder.as_str()));
+            let (titles, renamed, moved) = Default::default();
+            let scope = crate::history_search::Scope { titles: &titles, renamed: &renamed, moved: &moved };
+            let find = |words: &str, cancelled: bool| {
+                let mut result = crate::history_search::Results::default();
+                merge_search(store.searched(), words, &scope, &mut result, &|| cancelled);
+                result.chats.len()
+            };
+            assert_eq!((find("backed OFF", false), find("the old text", false), find("backed off", true)), (1, 0, 0));
+        };
+        check(&store);
+        let again = Store::load(Some(root.clone()));
+        check(&again);
+        assert_eq!(again.endpoints_of(None, &["aaaa"]).unwrap(), vec!["pc".to_string()], "what its events name is known without them");
+
+        // Changed again: whole in memory until that is on disk too.
+        again.attach("s1", again.get("aaaa").unwrap());
+        again.observe("s1", &mut UiEvent::UserText { text: "One more".into(), at: None, sent_by: None, images: 0, record: None });
+        assert_eq!(again.get("aaaa").unwrap().events.len(), 6);
+        again.flush();
+        assert!(!in_memory(&again, "aaaa"));
+        assert_eq!((again.get("aaaa").unwrap().events.len(), again.listed()[0].prompts), (6, 3));
+    }
+
+    /// A full disk: what couldn't be saved stays in memory, whole.
+    #[test]
+    fn a_conversation_that_couldnt_be_saved_is_kept_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("conversations");
+        std::fs::write(&root, "a file where the folder should be").unwrap();
+        let store = Store::load(Some(root));
+        let mut c = chat("aaaa");
+        c.events = vec![json!({"kind": "user_text", "text": "hi", "images": 0})];
+        store.attach("s1", c.clone());
+        store.flush();
+        assert!(in_memory(&store, "aaaa"));
+        assert_eq!(store.get("aaaa").unwrap().events, c.events);
     }
 
     #[test]
@@ -1062,7 +1252,7 @@ mod regression_tests {
         see(&store, vec![runs_on("gateway:pc")]);
         let store = reopened(&store);
         let c = store.get("aaaa").unwrap();
-        assert_eq!((c.session_here(), c.handoff.as_deref(), c.has_user_messages()), (None, Some("what was said"), true));
+        assert_eq!((c.session_here(), c.handoff.as_deref(), c.prompts() > 0), (None, Some("what was said"), true));
         // As such a chat was saved by the wakes that failed: still nothing to go on from.
         see(&store, vec![runs_on("gateway:pc"), UiEvent::SessionEnded { code: Some(1), stderr_tail: "No conversation found".into() }]);
         let store = reopened(&store);

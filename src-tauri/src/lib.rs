@@ -1442,12 +1442,12 @@ impl remote::gateway::Host for RemoteHost {
             let renamed = state.renames.all();
             let moved: std::collections::HashMap<String, String> = state.relocations.list().into_iter().flat_map(|e| e.aliases.into_iter().map(move |old| (old, e.folder.clone()))).collect();
             let search = state.chat_search.clone();
-            let archived = state.conversations.all();
+            let archived = state.conversations.searched();
             // History's search, beside the window's own (it isn't cancelled by one, nor cancels one).
             let found = tauri::async_runtime::spawn_blocking(move || {
                 let scope = history_search::Scope { titles: &titles, renamed: &renamed, moved: &moved };
                 let mut found = history_search::search(&root, &terms, &scope, &history_search::Options::default(), &search.index, &|| false);
-                conversations::merge_search(archived, &terms, &scope, &mut found);
+                conversations::merge_search(archived, &terms, &scope, &mut found, &|| false);
                 found
             })
             .await
@@ -3843,7 +3843,7 @@ async fn start_agent(app: &AppHandle, state: &State<'_, AppState>, slot: &str, c
 
 #[tauri::command]
 fn conversation_metadata(state: State<'_, AppState>, session_id: String) -> Option<String> {
-    state.conversations.get(&session_id).map(|c| c.endpoint.map(|e| format!("gateway:{e}")).unwrap_or_else(||c.provider.name().into()))
+    state.conversations.head(&session_id).map(|c| c.endpoint.map(|e| format!("gateway:{e}")).unwrap_or_else(||c.provider.name().into()))
 }
 
 /// One settings contract for desktop and paired phones. Operations are executed by the
@@ -6221,12 +6221,12 @@ async fn list_sessions(state: State<'_, AppState>, folder: String) -> Result<Vec
     let titles = state.titles.all();
     let renamed = state.renames.all();
     let aliases = aliases_for(&state, &folder);
-    let archived = state.conversations.all();
+    let archived = state.conversations.listed();
     tauri::async_runtime::spawn_blocking(move || {
         let mut all = history::list_sessions_with_aliases(&root, std::path::Path::new(&folder), &aliases, &titles, &renamed);
-        for c in archived.into_iter().filter(|c| c.has_user_messages() && (c.folder == folder || aliases.iter().any(|a| a.to_string_lossy() == c.folder))) {
+        for c in archived.into_iter().filter(|c| c.prompts > 0 && (c.folder == folder || aliases.iter().any(|a| a.to_string_lossy() == c.folder))) {
             all.retain(|s| s.id != c.id);
-            all.push(history::SessionSummary { id: c.id.clone(), title: renamed.get(&c.id).or_else(||titles.get(&c.id)).cloned().unwrap_or_else(||c.title()), updated_ms: c.updated_ms, prompts: c.events.iter().filter(|e| e["kind"] == "user_text").count() });
+            all.push(history::SessionSummary { id: c.id.clone(), title: renamed.get(&c.id).or_else(||titles.get(&c.id)).cloned().unwrap_or(c.title), updated_ms: c.updated_ms, prompts: c.prompts });
         }
         all.sort_by_key(|c| std::cmp::Reverse(c.updated_ms)); all
     }).await.map_err(|e| e.to_string())
@@ -6243,11 +6243,11 @@ async fn search_history(state: State<'_, AppState>, query: String) -> Result<his
     let moved: std::collections::HashMap<String, String> = state.relocations.list().into_iter().flat_map(|e| e.aliases.into_iter().map(move |old| (old, e.folder.clone()))).collect();
     let search = state.chat_search.clone();
     let this = search.generation.fetch_add(1, Ordering::SeqCst) + 1;
-    let archived = state.conversations.all();
+    let archived = state.conversations.searched();
     tauri::async_runtime::spawn_blocking(move || {
         let scope = history_search::Scope { titles: &titles, renamed: &renamed, moved: &moved };
         let mut result = history_search::search(&root, &query, &scope, &history_search::Options::default(), &search.index, &|| search.generation.load(Ordering::Relaxed) != this);
-        conversations::merge_search(archived, &query, &scope, &mut result);
+        conversations::merge_search(archived, &query, &scope, &mut result, &|| search.generation.load(Ordering::Relaxed) != this);
         result
     })
     .await
@@ -6524,10 +6524,10 @@ async fn desk_sources(state: &AppState, chats: Vec<desk::PastChat>) -> Vec<desk:
 #[tauri::command]
 async fn recent_folders(state: State<'_, AppState>) -> Result<Vec<history::RecentFolder>, String> {
     let root = projects_root()?;
-    let archived = state.conversations.all();
+    let archived = state.conversations.listed();
     tauri::async_runtime::spawn_blocking(move || {
         let mut folders = history::recent_folders(&root, 8);
-        for c in archived.into_iter().filter(|c| c.has_user_messages() && std::path::Path::new(&c.folder).is_dir()) {
+        for c in archived.into_iter().filter(|c| c.prompts > 0 && std::path::Path::new(&c.folder).is_dir()) {
             if let Some(f) = folders.iter_mut().find(|f| f.path == c.folder) { f.updated_ms = f.updated_ms.max(c.updated_ms); }
             else { folders.push(history::RecentFolder { path: c.folder, updated_ms: c.updated_ms }); }
         }
@@ -6747,7 +6747,7 @@ async fn old_locations(state: State<'_, AppState>, folder: String) -> Result<Vec
 #[tauri::command]
 async fn known_folders(state: State<'_, AppState>) -> Result<Vec<history::FolderSessions>, String> {
     let root = projects_root()?;
-    let archived = state.conversations.all();
+    let archived = state.conversations.listed();
     tauri::async_runtime::spawn_blocking(move || {
         let mut folders = history::session_folders(&root);
         for c in archived {
