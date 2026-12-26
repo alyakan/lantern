@@ -111,7 +111,7 @@ struct HighlightsPage: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(theme.ink)
                     .contentTransition(.opacity)
-                Text(chat?.title ?? "Chat")
+                Text(chat.flatMap(nameOf) ?? "Chat")
                     .font(.subheadline)
                     .foregroundStyle(theme.muted)
             }

@@ -156,7 +156,7 @@ struct ChatScreen: View {
         let elsewhere = [dockedPrompt(in: view)?.id, pinnedAsk(in: view)?.id]
         // Under Work's page the bar isn't this chat's to fill.
         let barChat = underWork ? nil : chat
-        let barTitle: String = underWork ? "" : chat?.title ?? "Chat"
+        let barTitle: String = underWork ? "" : chat.flatMap(nameOf) ?? "Chat"
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = Int(context.date.timeIntervalSince1970 * 1000)
             let _ = stallTick
@@ -650,14 +650,14 @@ struct ChatScreen: View {
             InboxButton(slot: slot, switchTo: switchTo)
         }
         ToolbarItem(placement: .principal) {
-            // At rest its second line is the project, and what it runs on when that isn't the default. A coordinator says how many
-            // threads it has open, as Claude's projects do: "lantern · 3 threads".
+            // At rest its second line is the project, and what it runs on when that isn't the default. A coordinator is called by its
+            // project already, so there it is how many threads it has open: "3 threads".
             let open = chat.coordinator == true ? model.sync.state.chats.filter { $0.lead == slot && $0.slot != slot && $0.resolved != true }.count : 0
             let threads = open > 0 ? "\(open) \(open == 1 ? "thread" : "threads")" : nil
-            let under = [chat.project, threads, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            let under = [chat.coordinator == true ? nil : chat.project, threads, settingsLine(chat: chat, controls: nil, switching: nil)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             let sync = model.sync.state
             let mark = chatMarkOf(sync.chats, slot: slot, view: view, waiting: sync.waiting, connected: model.isConnected, now: Int(Date().timeIntervalSince1970 * 1000))
-            ChatTitleButton(title: chat.title ?? "Chat", mark: mark, live: live.shown, resting: under) { highlights = true }
+            ChatTitleButton(title: nameOf(chat) ?? "Chat", mark: mark, live: live.shown, resting: under) { highlights = true }
                 .matchedTransitionSource(id: "highlights", in: zoom)
         }
         let threads = threadsState

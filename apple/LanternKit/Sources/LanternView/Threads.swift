@@ -287,6 +287,13 @@ public func coordinatorFirst(_ rows: [Row]) -> [Row] {
     rows.filter(\.coordinator) + rows.filter { !$0.coordinator }
 }
 
+/// What a chat is called at its top, and by what points back to it: a coordinator is its project, so it has the project's name, and
+/// any other chat (a thread too) has its own. Nil for a chat with neither.
+public func nameOf(_ chat: RemoteChat) -> String? {
+    if chat.coordinator == true, chat.lead == nil, let project = clean(chat.project) { return project }
+    return clean(chat.title)
+}
+
 /// The chat a thread was started from, for its link back: nil for a chat that isn't a thread, or whose chat was closed.
 public struct ThreadParent: Equatable, Sendable {
     public let slot: String
@@ -300,7 +307,7 @@ public struct ThreadParent: Equatable, Sendable {
 
 public func threadParentOf(_ chats: [RemoteChat], slot: String) -> ThreadParent? {
     guard let lead = chats.first(where: { $0.slot == slot })?.lead, lead != slot, let parent = chats.first(where: { $0.slot == lead }) else { return nil }
-    return ThreadParent(slot: parent.slot, title: clean(parent.title) ?? "New chat")
+    return ThreadParent(slot: parent.slot, title: nameOf(parent) ?? "New chat")
 }
 
 /// What a chat screen shows for the chat that was opened: the chat at its root, and the threads pushed on top of it.

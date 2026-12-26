@@ -137,6 +137,17 @@ struct ThreadsTests {
         #expect(threadParentOf([chat("main", title: nil), chat("w1", lead: "main")], slot: "w1")?.title == "New chat")
     }
 
+    @Test func aCoordinatorIsCalledByItsProjectAndEveryOtherChatByItsOwnName() {
+        let lead = chat("main", title: "Coordinator", coordinator: true)
+        #expect(nameOf(lead) == "lantern")
+        #expect(nameOf(chat("w1", title: "Login form", lead: "main")) == "Login form")
+        #expect(nameOf(chat("plain", title: "Fix the build")) == "Fix the build")
+        #expect(threadParentOf([lead, chat("w1", lead: "main")], slot: "w1")?.title == "lantern")
+        var nameless = lead
+        nameless.project = ""
+        #expect(nameOf(nameless) == "Coordinator")
+    }
+
     /// However a thread is opened (its chat's list, a notification, Needs you), it is on top of the chat that started it, so Back
     /// goes to that chat and not to the chat list.
     @Test func aThreadOpensOnTopOfTheChatThatStartedIt() {

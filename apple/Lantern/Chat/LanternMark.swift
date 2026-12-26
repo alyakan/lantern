@@ -142,7 +142,7 @@ struct ChatTitleButton: View {
     let title: String
     let mark: ChatMark
     let live: String?
-    /// What the second line says while nothing goes on.
+    /// What the second line says while nothing goes on; empty, there is no second line.
     let resting: String
     let open: () -> Void
     @Environment(\.theme) private var theme
@@ -159,11 +159,12 @@ struct ChatTitleButton: View {
                     Group {
                         if mark.needsYou {
                             Text("Needs you").fontWeight(.semibold).foregroundStyle(theme.accentInk)
-                        } else {
-                            Text(live ?? resting).foregroundStyle(theme.muted)
+                        } else if let words = live ?? (resting.isEmpty ? nil : resting) {
+                            Text(words).foregroundStyle(theme.muted)
                         }
                     }
                     .font(.caption)
+                    .transition(.opacity)
                     .contentTransition(.opacity)
                 }
                 .lineLimit(1)
@@ -173,6 +174,8 @@ struct ChatTitleButton: View {
             .frame(height: 44)
             .contentShape(Capsule())
             .glassEffect(.regular.interactive(), in: Capsule())
+            // The name moves up as a second line comes under it.
+            .animation(.calm(.smooth(duration: 0.3)), value: resting.isEmpty && live == nil && !mark.needsYou)
         }
         .buttonStyle(.plain)
         // The bar has one line's height whatever the text size: bigger words would leave it.

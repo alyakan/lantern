@@ -806,7 +806,8 @@
                 }
                 return list
             }()
-            let threads = five ? fiveThreads : lining && Fixture.at != "line-none" ? lineThreads : coordinating ? [
+            // `coordinatoralone`: it has no threads open.
+            let threads = Fixture.at == "coordinatoralone" ? [] : five ? fiveThreads : lining && Fixture.at != "line-none" ? lineThreads : coordinating ? [
                 { var c = thread("t1", "Drafts offline", .working, ago: 6 * min, preview: "Writing the draft store"); c.progress = RemoteThreadProgress(done: 2, step: "Write the draft store", total: 5); return c }(),
                 { var c = thread("t2", "API docs audit", .idle, ago: 12 * min, preview: "3 commits · tests pass"); c.readyToMerge = true; return c }(),
                 { var c = thread("t3", "Login form", .needsYou, ago: 2 * min, preview: "Should the form remember the email?"); c.progress = RemoteThreadProgress(done: 1, total: 3); return c }(),
