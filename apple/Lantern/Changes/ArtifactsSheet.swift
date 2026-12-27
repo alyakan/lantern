@@ -161,31 +161,28 @@ struct ArtifactView: View {
     let artifact: Artifact
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
-    @State private var download = ArtifactDownload()
+    @State private var download = ArtifactDownload(device: thisDevice)
     /// Bumped by Try again.
     @State private var asks = 0
     /// It has taken more than about half a second.
     @State private var slow = false
     /// The words of notes or a diagram, in the parts they are drawn in.
     @State private var words: [TextPart]?
-    /// The page of an HTML or SVG artifact, the one the web view has finished drawing, and whether it gave up on it.
-    @State private var page: URL?
+    /// The page of an HTML or SVG artifact that the web view has finished drawing, and whether it gave up on one.
     @State private var drawn: URL?
     @State private var tooHeavy = false
 
     private var stamp: String { "\(artifact.modified):\(artifact.size)" }
     private var isPage: Bool { artifact.kind == .html || artifact.kind == .svg }
-    private var shows: Bool { isPage ? page != nil : words != nil }
-
-    /// What the words are drawn from: the file that has them, and for a page the colours around them.
-    private struct Drawing: Equatable {
-        var file: URL?
-        var css: String
-    }
+    private var shows: Bool { isPage ? download.file != nil : words != nil }
+    /// What a page has before the artifact in its file: its policy, and the sheet's colours in light and dark.
+    private var head: String? { isPage ? artifactPageHead(css: sheetPageVariables()) : nil }
 
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The page's own colour (sheetPageVariables), so the page and its sheet are one surface.
+            .background(theme.page(overApp: true).ignoresSafeArea())
             .navigationTitle(artifactHeading(artifact.name))
             .navigationBarTitleDisplayMode(.inline)
             // Cancelled when the page is left, which stops the asking; run again when the connection is back, which carries on.
@@ -195,7 +192,7 @@ struct ArtifactView: View {
                 guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
                 slow = true
             }
-            .task(id: Drawing(file: download.file, css: isPage ? pageVariables(theme.palette) : "")) { await draw() }
+            .task(id: download.file) { await readWords() }
     }
 
     @ViewBuilder private var content: some View {
@@ -248,7 +245,7 @@ struct ArtifactView: View {
     }
 
     @ViewBuilder private var loaded: some View {
-        if isPage, let page {
+        if isPage, let page = download.file {
             VStack(spacing: 0) {
                 Text(artifactWebNote)
                     .font(.lantern(.caption))
@@ -256,6 +253,8 @@ struct ArtifactView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
+                    // Said once above the page: at the largest sizes it would take the page's room.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 ArtifactPage(file: page, drawn: { drawn = page }, lost: { tooHeavy = true })
                     .overlay {
                         if drawn != page, slow { ProgressView().tint(theme.muted).accessibilityLabel("Drawing the page") }
@@ -308,23 +307,19 @@ struct ArtifactView: View {
 
     private func load() async {
         #if DEBUG
-            if Fixture.requested != nil { return await download.fetch(Fixture.artifactSource(artifact.name), stamp: stamp) }
+            if Fixture.requested != nil { return await download.fetch(Fixture.artifactSource(artifact.name), stamp: stamp, head: head) }
         #endif
         // Not connected: it waits, and this runs again when it is.
         guard model.isConnected else { return }
-        await download.fetch(model.sync.artifactSource(slot, artifact.name), stamp: stamp)
+        await download.fetch(model.sync.artifactSource(slot, artifact.name), stamp: stamp, head: head)
     }
 
-    private func draw() async {
-        guard let file = download.file else { return }
-        if isPage {
-            let next = await download.page(css: pageVariables(theme.palette))
-            if let next, !Task.isCancelled { page = next }
-        } else {
-            let diagram = artifact.kind == .mermaid
-            let next = await Task.detached { artifactParts(file, diagram: diagram) }.value
-            if !Task.isCancelled { words = next }
-        }
+    /// Notes and a diagram's source, read into the parts they are drawn in (a page is drawn from the file as it is).
+    private func readWords() async {
+        guard !isPage, let file = download.file else { return }
+        let diagram = artifact.kind == .mermaid
+        let next = await Task.detached { artifactParts(file, diagram: diagram) }.value
+        if !Task.isCancelled { words = next }
     }
 }
 

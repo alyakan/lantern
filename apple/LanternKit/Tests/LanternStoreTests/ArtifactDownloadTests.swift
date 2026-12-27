@@ -1,7 +1,7 @@
 import Foundation
 import LanternLink
 import LanternProtocol
-import LanternStore
+@testable import LanternStore
 import LanternView
 import Testing
 
@@ -47,6 +47,32 @@ private func text(_ url: URL?) -> String? {
 }
 
 private let page = "<p>été 😀 \u{FEFF}é€ and some more words to make several pieces of it</p>"
+/// What a page for the web view has before the artifact.
+private let head = artifactPageHead(css: ":root{}")
+
+/// The disk has no room: as writing a file says it.
+private let noRoom = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)
+
+extension ArtifactDownload {
+    /// Writes fail as on a full disk from the write of that number (from 1) on, until `room` is made again.
+    fileprivate func fillTheDisk(atWrite n: Int) {
+        var writes = 0
+        let write = write
+        self.write = { bytes, at, file in
+            writes += 1
+            if writes >= n { throw noRoom }
+            try write(bytes, at, file)
+        }
+    }
+
+    fileprivate func makeRoom() {
+        write = ArtifactDownload.writing
+    }
+}
+
+private func files(beside file: URL?) -> [String] {
+    file.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.deletingLastPathComponent().path) } ?? []
+}
 
 @MainActor
 @Suite struct ArtifactDownloadTests {
@@ -130,33 +156,82 @@ private let page = "<p>été 😀 \u{FEFF}é€ and some more words to make seve
         #expect(first.map { !FileManager.default.fileExists(atPath: $0.path) } == true)
     }
 
-    @Test func thePageFileIsTheSamePageAsBeforeAndGoesWithTheDownload() async {
+    /// One copy of a page: the policy and colours go first, the pieces straight after them, and that file is what is drawn.
+    @Test func aPageIsOneFileWithThePolicyBeforeItsWords() async {
         var folder: URL?
         do {
-            let mac = MacPage(page, size: 1000)
+            let mac = MacPage(page)
             let d = ArtifactDownload()
-            await d.fetch(mac.source, stamp: "1")
-            let file = await d.page(css: ":root{--text:red}")
-            #expect(text(file) == artifactDocument(page, css: ":root{--text:red}"))
-            let dark = await d.page(css: ":root{--text:blue}")
-            #expect(text(dark) == artifactDocument(page, css: ":root{--text:blue}"))
-            #expect(dark != file)
-            folder = dark?.deletingLastPathComponent()
+            await d.fetch(mac.source, stamp: "1", head: head)
+            #expect(text(d.file) == head + page)
+            #expect(d.file?.pathExtension == "html")
+            #expect(files(beside: d.file).count == 1)
+            #expect(d.received == page.utf8.count && d.total == page.utf8.count)
+            folder = d.file?.deletingLastPathComponent()
         }
         await settle()
         #expect(folder.map { !FileManager.default.fileExists(atPath: $0.path) } == true)
     }
 
-    /// The screen can appear, go and appear again while a big page is still being written.
-    @Test func askingForThePageAgainWhileItIsWrittenWritesItOnce() async {
-        let mac = MacPage(String(repeating: "<p>words</p>", count: 200_000), size: 1 << 20)
+    @Test func aPageStartedOverKeepsItsPolicy() async {
+        let mac = MacPage(page)
+        let new = String(page.reversed())
+        mac.before[3] = { mac.change(to: new, as: "v2") }
         let d = ArtifactDownload()
-        await d.fetch(mac.source, stamp: "1")
-        async let first = d.page(css: ":root{}")
-        async let second = d.page(css: ":root{}")
-        let (a, b) = await (first, second)
-        #expect(a != nil && a == b)
-        #expect(a.map { FileManager.default.fileExists(atPath: $0.path) } == true)
+        await d.fetch(mac.source, stamp: "1", head: head)
+        #expect(text(d.file) == head + new)
+        #expect(files(beside: d.file).count == 1)
+    }
+
+    @Test func aPageFromAnOldMacHasThePolicyToo() async {
+        let d = ArtifactDownload()
+        await d.fetch(ArtifactSource(pieces: false, piece: { _, _ in throw noRoom }, whole: { page }), stamp: "1", head: head)
+        #expect(text(d.file) == head + page)
+        #expect(d.received == page.utf8.count && d.total == page.utf8.count)
+    }
+
+    @Test func aFullDiskIsSaidAndTryAgainCarriesOnWithWhatIsThere() async {
+        let mac = MacPage(page)
+        let d = ArtifactDownload(device: "iPad")
+        // The head, two pieces, and then no room.
+        d.fillTheDisk(atWrite: 4)
+        await d.fetch(mac.source, stamp: "1", head: head)
+        #expect(d.problem == "Not enough room on this iPad to open it.")
+        #expect(d.file == nil && !d.isFetching)
+        let had = d.received, asked = mac.asked.count
+        #expect(had > 0 && asked == 3)
+        d.makeRoom()
+        await d.fetch(mac.source, stamp: "1", head: head)
+        #expect(mac.asked.dropFirst(asked).first?.from == had)
+        #expect(text(d.file) == head + page)
+        #expect(d.problem == nil)
+    }
+
+    @Test func noRoomForEvenTheHeadAsksTheMacForNothing() async {
+        let mac = MacPage(page)
+        let d = ArtifactDownload()
+        d.fillTheDisk(atWrite: 1)
+        await d.fetch(mac.source, stamp: "1", head: head)
+        #expect(d.problem == "Not enough room on this phone to open it.")
+        #expect(d.file == nil && mac.asked.isEmpty)
+        d.makeRoom()
+        await d.fetch(mac.source, stamp: "1", head: head)
+        #expect(text(d.file) == head + page)
+    }
+
+    @Test func aFullDiskIsKnownHoweverItIsSaid() async {
+        let full = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        let wrapped = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [NSUnderlyingErrorKey: full])
+        for error in [noRoom, full, wrapped, NSError(domain: NSPOSIXErrorDomain, code: Int(EDQUOT))] {
+            let d = ArtifactDownload()
+            d.write = { _, _, _ in throw error }
+            await d.fetch(MacPage(page).source, stamp: "1")
+            #expect(d.problem == "Not enough room on this phone to open it.", "\(error)")
+        }
+        let d = ArtifactDownload()
+        d.write = { _, _, _ in throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES)) }
+        await d.fetch(MacPage(page).source, stamp: "1")
+        #expect(d.problem == "Couldn't open it. Try again.")
     }
 
     @Test func aNewMacIsAskedInPiecesAndAnOldOneForTheWhole() async {

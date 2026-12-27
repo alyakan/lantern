@@ -10,18 +10,22 @@ public extension RGBA {
 
 /// The phone's colours as the variables `lantern.css` gives a page on the Mac, so an artifact written for one looks right on the
 /// other: `:root{--text:…;--bg:…}`.
-public func pageVariables(_ p: Palette) -> String {
+public func pageVariables(_ p: Palette, overApp: Bool = false) -> String {
     let dark = p == .dark
+    // A page on a sheet in the dark is the sheet's colour, a step up from the ground (the app's Theme.page(overApp:)), and what
+    // stands on it another step up.
+    let lifted = overApp && dark
+    let ground = lifted ? p.surface : p.ground, card = lifted ? p.raised : p.surface
     let series = dark
         ? ["#5aa2ff", "#f0914a", "#5fd08a", "#b48bf0", "#4ccfd0", "#f074b0", "#e3c341"]
         : ["#1d6fd6", "#c4570c", "#1f8a4c", "#8a4fc7", "#0f8a8f", "#c2307a", "#8a7a10"]
     var vars: [(String, String)] = [
         ("--color-scheme", dark ? "dark" : "light"),
-        ("--bg", p.ground.hex),
-        ("--pane", p.ground.hex),
-        ("--sidebar", p.surface.hex),
-        ("--field", p.surface.hex),
-        ("--bg-subtle", p.surface.hex),
+        ("--bg", ground.hex),
+        ("--pane", ground.hex),
+        ("--sidebar", card.hex),
+        ("--field", card.hex),
+        ("--bg-subtle", card.hex),
         ("--bg-hover", p.raised.hex),
         ("--code-bg", p.codeBackground.hex),
         ("--line", p.line.hex),
@@ -43,4 +47,10 @@ public func pageVariables(_ p: Palette) -> String {
     ]
     for (i, c) in series.enumerated() { vars.append(("--series-\(i + 1)", c)) }
     return ":root{" + vars.map { "\($0.0):\($0.1)" }.joined(separator: ";") + "}"
+}
+
+/// The colours of an artifact's page on a sheet, light and dark in one: the web view takes those of the appearance it is drawn
+/// in, so a page written to a file once changes with the phone.
+public func sheetPageVariables() -> String {
+    pageVariables(.light, overApp: true) + "@media (prefers-color-scheme:dark){" + pageVariables(.dark, overApp: true) + "}"
 }

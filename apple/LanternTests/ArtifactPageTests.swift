@@ -1,3 +1,4 @@
+import LanternDesign
 import LanternView
 import SwiftUI
 import Testing
@@ -29,7 +30,8 @@ import WebKit
         <img id="picture" src="beside.png"><a id="link" href="beside.html">beside</a>
         <meta http-equiv="refresh" content="0;url=beside.html">
         """
-        try Data(artifactDocument(words, css: ":root{}").utf8).write(to: page)
+        // As a download writes it: the policy and colours, the words straight after them, and no end of its own.
+        try Data((artifactPageHead(css: sheetPageVariables()) + words).utf8).write(to: page)
 
         var drawn = false
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -47,6 +49,32 @@ import WebKit
         #expect(web.url?.lastPathComponent == "page.html")
         #expect(try await web.evaluateJavaScript("document.title") as? String == "as written")
         #expect(try await web.evaluateJavaScript("document.getElementById('picture').naturalWidth") as? Int == 0)
+    }
+
+    /// The colours of both appearances are in the file, so the page follows the phone without being written or drawn again.
+    @Test func itsGroundIsTheSheetsAndFollowsTheAppearance() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "page-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appending(path: "page.html")
+        try Data((artifactPageHead(css: sheetPageVariables()) + "<p>words</p>").utf8).write(to: page)
+
+        var drawn = 0
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = UIHostingController(rootView: ArtifactPage(file: page, drawn: { drawn += 1 }, lost: {}))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        for _ in 0 ..< 100 where drawn == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        let web = try #require(webView(in: window))
+        let ground = "getComputedStyle(document.body).backgroundColor"
+        #expect(try await web.evaluateJavaScript(ground) as? String == "rgb(255, 255, 255)")
+        window.overrideUserInterfaceStyle = .dark
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await web.evaluateJavaScript(ground) as? String == "rgb(28, 28, 30)")
+        #expect(drawn == 1)
     }
 
     /// iOS also ends a web view's process while the app is in the background, which says nothing about the page.

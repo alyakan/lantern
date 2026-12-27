@@ -83,17 +83,16 @@ public let artifactsEmpty = "Nothing here yet. Ask Claude to put a page, a diagr
 /// What a page may do in the web view: show what it carries and style itself, nothing else (no scripts, no requests, no forms).
 public let artifactPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'"
 
-/// What a page for the web view has before the artifact and after it: the policy first, then the phone's colours (`css`, from
-/// LanternDesign's pageVariables) and plain defaults. A big artifact is written between the two in a file, never held whole.
-public func artifactPageEnds(css: String) -> (head: String, tail: String) {
+/// What a page for the web view has before the artifact: the policy first, then the phone's colours (`css`, from LanternDesign's
+/// pageVariables) and plain defaults. A big artifact is written straight after it in a file, never held whole.
+public func artifactPageHead(css: String) -> String {
     let base = "html{color-scheme:var(--color-scheme)}body{margin:0;padding:16px;background:var(--pane);color:var(--text);font:16px/1.5 var(--ui);overflow-wrap:anywhere}img,svg,canvas,video{max-width:100%;height:auto}a{color:var(--accent-ink)}pre,code{font-family:var(--mono)}table{border-collapse:collapse}th,td{border:1px solid var(--line);padding:4px 8px}"
-    return ("<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(artifactPolicy)\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>\(css)\(base)</style></head><body>", "</body></html>")
+    return "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(artifactPolicy)\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>\(css)\(base)</style></head><body>"
 }
 
 /// The page for the web view, with the artifact as the Mac sent it.
 public func artifactDocument(_ body: String, css: String) -> String {
-    let ends = artifactPageEnds(css: css)
-    return ends.head + body + ends.tail
+    artifactPageHead(css: css) + body + "</body></html>"
 }
 
 /// Whether a load the web view asks for is the page itself, or a place in it (nothing else may load or open from it).

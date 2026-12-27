@@ -20,6 +20,27 @@ import Testing
         #expect(light != dark)
     }
 
+    /// A sheet in the dark is a step up from the ground, and its page is that colour too, so the two read as one surface. Light
+    /// and dark come in one, the dark for a web view drawn in the dark, so a page's file is written once.
+    @Test func aSheetsPageHasTheSheetsGroundInBothAppearances() {
+        let both = sheetPageVariables().components(separatedBy: "@media (prefers-color-scheme:dark){")
+        #expect(both.count == 2)
+        #expect(both.last?.hasSuffix("}}") == true)
+        let light = both.first ?? "", dark = both.last ?? ""
+        for name in ["--bg", "--pane"] {
+            #expect(light.contains("\(name):\(Palette.light.ground.hex);"))
+            #expect(dark.contains("\(name):\(Palette.dark.surface.hex);"))
+        }
+        // What stands on the page stands another step up.
+        for name in ["--sidebar", "--field", "--bg-subtle"] {
+            #expect(light.contains("\(name):\(Palette.light.surface.hex);"))
+            #expect(dark.contains("\(name):\(Palette.dark.raised.hex);"))
+        }
+        #expect(dark.contains("--color-scheme:dark;"))
+        // A page that is not on a sheet (a card's picture) is as it was.
+        #expect(pageVariables(.dark).contains("--pane:\(Palette.dark.ground.hex);"))
+    }
+
     @Test func aDiagramIsColouredFromThePalette() {
         for palette in [Palette.light, .dark] {
             let vars = mermaidThemeVariables(palette)

@@ -423,14 +423,14 @@
         }()
 
         /// The artifact `-at page|notes|flow` opens. A big one, brought in pieces: `loading` stops halfway and waits, `loadfail`
-        /// stops halfway with the Mac silent, `bigpage` arrives whole; `bignotes` and `bigflow` are long notes and a long diagram.
+        /// stops halfway with the Mac silent, `full` with no room left on the phone, `bigpage` arrives whole; `bignotes` and `bigflow` are long notes and a long diagram.
         static var openArtifact: Artifact? {
             let now = Int(Date().timeIntervalSince1970 * 1000)
             func big(_ name: String, _ kind: ArtifactKind) -> Artifact {
                 Artifact(name: name, kind: kind, modified: now - 4 * 60000, size: artifactText(name).utf8.count)
             }
             return switch at {
-            case "loading", "loadfail", "bigpage": big("reports/quarterly-report.html", .html)
+            case "loading", "loadfail", "full", "bigpage": big("reports/quarterly-report.html", .html)
             case "bignotes": big("research-notes.md", .markdown)
             case "bigflow": big("every-state.mmd", .mermaid)
             case "page": artifactItems[0]
@@ -447,6 +447,8 @@
                 if from >= all.count / 2 {
                     if at == "loading" { try await Task.sleep(for: .seconds(3600)) }
                     if at == "loadfail" { throw LinkError.noReply }
+                    // As a write says it when the phone has no room (the download knows it by this).
+                    if at == "full" { throw CocoaError(.fileWriteOutOfSpace) }
                 }
                 var end = min(from + 262_144, all.count)
                 while end < all.count, all[end] & 0xC0 == 0x80 { end -= 1 }
