@@ -36,6 +36,48 @@ struct DictationTests {
     @Test func ignoresEmptyResults() {
         #expect(dictate(beginDictation("hi"), "  ", isFinal: true).shown == "hi")
     }
+
+    /// What the box says after these guesses, one after another. "|" at the end: the recognizer said the stretch had ended.
+    private func said(_ guesses: [String], last: String? = nil, box: String = "") -> String {
+        var d = beginDictation(box)
+        for g in guesses { d = dictate(d, g.replacingOccurrences(of: "|", with: ""), isFinal: false, ended: g.hasSuffix("|")) }
+        if let last { d = dictate(d, last, isFinal: true) }
+        return d.shown
+    }
+
+    @Test func aPauseKeepsWhatWasSaidBeforeIt() {
+        #expect(said(["I want", "I want the app to", "I want the app to help.|", "And", "And then it"]) == "I want the app to help. And then it")
+        #expect(said(["Yes.|", "And then we go"]) == "Yes. And then we go")
+        #expect(said(["First one.|", "Second one.|", "Third"], last: "Third one.", box: "Note:") == "Note: First one. Second one. Third one.")
+    }
+
+    @Test func aPauseKeepsItAlsoWhenTheRecognizerDidntSayTheStretchEnded() {
+        #expect(said(["I want the app to help me", "And", "And then it"]) == "I want the app to help me And then it")
+        #expect(said(["I want the app to help me", "I", "I also need"]) == "I want the app to help me I also need")
+    }
+
+    @Test func aStretchThatOnlyChangesIsNotWrittenTwice() {
+        #expect(said(["wreck a nice", "recognize", "recognize speech"]) == "recognize speech")
+        #expect(said(["hello there", "hello", "hello their friend"]) == "hello their friend")
+        #expect(said(["Fix the bug.|", "Fix the bug", "Fix the bug in the parser"]) == "Fix the bug in the parser")
+        #expect(said(["Fix the bug.|", "Fix the bug.", "Then test"]) == "Fix the bug. Then test")
+        #expect(said(["Fix the bug.|"], last: "Fix the bug.") == "Fix the bug.")
+    }
+
+    @Test func aRecognizerThatGoesBackToTheWholeTextDoesntRepeatIt() {
+        #expect(said(["I want the app to help", "I", "I want the app to help me read"]) == "I want the app to help me read")
+        #expect(said(["First one.|", "Second"], last: "First one. Second one.", box: "Note:") == "Note: First one. Second one.")
+    }
+
+    @Test func anEmptyResultNeverTakesWordsAway() {
+        #expect(said(["Fix the bug", ""]) == "Fix the bug")
+        #expect(said(["Fix the bug"], last: "") == "Fix the bug")
+    }
+
+    @Test func aPauseWorksInLanguagesWrittenWithoutSpacesAndFromRightToLeft() {
+        #expect(said(["今日は天気がいいです|", "散歩に"]) == "今日は天気がいいです 散歩に")
+        #expect(said(["أريد أن أذهب|", "إلى البيت"]) == "أريد أن أذهب إلى البيت")
+    }
 }
 
 @Suite("Which language to listen in")

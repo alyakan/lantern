@@ -5,12 +5,16 @@ import Foundation
 
 /// Where dictation stands.
 public struct Dictated: Equatable, Sendable {
-    /// What was in the box before, plus every stretch the recognizer has finished with.
-    public var kept: String
+    /// What was in the box before.
+    var before: String
+    /// Every stretch that is finished: the recognizer said so, or began again after a pause.
+    var done = ""
     /// The stretch it is still working on (it changes as more is heard).
-    public var heard: String
+    var heard = ""
+    /// The recognizer said this stretch has ended: what comes next is a new one.
+    var ended = false
     /// What the box says as a result.
-    public var shown: String
+    public var shown: String { join(join(before, done), heard) }
 }
 
 /// How long it listens to nothing before it stops by itself.
@@ -24,16 +28,48 @@ private func join(_ a: String, _ b: String) -> String {
 }
 
 /// Nothing heard yet, over what the box already holds.
-public func beginDictation(_ box: String) -> Dictated { Dictated(kept: box, heard: "", shown: box) }
+public func beginDictation(_ box: String) -> Dictated { Dictated(before: box) }
 
-/// What a result from the recognizer does to the box.
-public func dictate(_ state: Dictated, _ transcript: String, isFinal: Bool) -> Dictated {
+/// What a result from the recognizer does to the box. `ended`: the recognizer says this stretch is over, though it listens on.
+///
+/// After a pause the recognizer begins its text again with only the new words, without a final result for the old ones, so a
+/// text that starts over is added after what was heard and never put in its place.
+public func dictate(_ state: Dictated, _ transcript: String, isFinal: Bool, ended: Bool = false) -> Dictated {
     var words = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
     while words.hasPrefix("!") { words.removeFirst() }
     words = words.trimmingCharacters(in: .whitespaces)
-    let kept = isFinal ? join(state.kept, words) : state.kept
-    let heard = isFinal ? "" : words
-    return Dictated(kept: kept, heard: heard, shown: join(kept, heard))
+    var next = state
+    if !words.isEmpty {
+        let new = letters(words), done = letters(state.done)
+        if done.count >= 4, new.starts(with: done) {
+            // It is back to the whole text, the finished stretches included.
+            next.done = ""
+        } else if startsOver(letters(state.heard), new, ended: state.ended) {
+            next.done = join(state.done, state.heard)
+        }
+        next.heard = words
+        next.ended = ended || state.ended && letters(state.heard) == new
+    }
+    if isFinal {
+        next.done = join(next.done, next.heard)
+        next.heard = ""
+        next.ended = false
+    }
+    return next
+}
+
+/// Only what is said, to compare two guesses by: they differ in capitals and punctuation all the time.
+private func letters(_ text: String) -> [Character] { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+/// Whether `new` is a new stretch and not a better guess at `old`. After an ended stretch it is, unless it goes on from the
+/// same words. Without that word from the recognizer, a guess that suddenly lost half its length is: a better guess hardly
+/// ever does, unless little was said yet and it begins the same.
+private func startsOver(_ old: [Character], _ new: [Character], ended: Bool) -> Bool {
+    if old.isEmpty { return false }
+    let same = zip(old, new).prefix { $0 == $1 }.count
+    if ended { return same * 2 <= old.count }
+    guard new.count * 2 <= old.count else { return false }
+    return old.count >= 12 || old.count >= 6 && same * 2 <= new.count
 }
 
 /// The language to listen in, out of the ones the recognizer has.

@@ -64,8 +64,8 @@ final class Dictation {
         state = beginDictation(box)
         lastWritten = box
         listening = true
-        task = recognizer.recognitionTask(with: request, resultHandler: hearing { [weak self] words, isFinal, failed in
-            self?.heard(words, isFinal: isFinal, failed: failed)
+        task = recognizer.recognitionTask(with: request, resultHandler: hearing { [weak self] words, isFinal, ended, failed in
+            self?.heard(words, isFinal: isFinal, ended: ended, failed: failed)
         })
         arm()
     }
@@ -88,14 +88,14 @@ final class Dictation {
 
     func dismiss() { problem = nil }
 
-    private func heard(_ words: String?, isFinal: Bool, failed: Bool) {
+    private func heard(_ words: String?, isFinal: Bool, ended: Bool, failed: Bool) {
         guard let current = state else { return }
         if let words {
             if !ready {
                 ready = true
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
-            let next = dictate(current, words, isFinal: isFinal)
+            let next = dictate(current, words, isFinal: isFinal, ended: ended)
             state = next
             lastWritten = next.shown
             write?(next.shown)
@@ -157,11 +157,13 @@ private nonisolated func feeding(_ request: SFSpeechAudioBufferRecognitionReques
     return { buffer, _ in request.append(buffer) }
 }
 
-private nonisolated func hearing(_ heard: @escaping @MainActor (String?, Bool, Bool) -> Void) -> (SFSpeechRecognitionResult?, Error?) -> Void {
+private nonisolated func hearing(_ heard: @escaping @MainActor (String?, Bool, Bool, Bool) -> Void) -> (SFSpeechRecognitionResult?, Error?) -> Void {
     { result, error in
         let words = result?.bestTranscription.formattedString
         let isFinal = result?.isFinal ?? false
+        // Set on the last guess at a stretch, when a pause ended it: the next result begins again with only the new words.
+        let ended = result?.speechRecognitionMetadata != nil
         let failed = error != nil
-        Task { @MainActor in heard(words, isFinal, failed) }
+        Task { @MainActor in heard(words, isFinal, ended, failed) }
     }
 }
