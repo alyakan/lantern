@@ -12,6 +12,7 @@ use super::secure::{self, Channel, Handshake, Keypair};
 use super::ship_phone;
 use super::transport::Link;
 use crate::artifacts::Pieces;
+use crate::artifact_pictures::Pictures;
 use crate::permission::bridge::Pending;
 use crate::ui_event::UiEvent;
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -117,6 +118,9 @@ const ARTIFACT_VERSION_MAX: usize = 64;
 /// How many pieces of artifacts one phone may have being read at once: it asks one at a time, and a page left just before
 /// may leave one behind.
 const PIECES_AT_ONCE: usize = 4;
+/// And how many pieces of the pictures on a page: counted apart, so a page's pictures never have its words refused. A phone asks
+/// for fewer (and each piece is at most artifact_pictures::PIECE), which bounds what waits ahead of a chat's message.
+const PICTURES_AT_ONCE: usize = 4;
 /// The longest Pull requests step key a phone may send back (the window makes them: a row and a step, with numbers).
 const PULL_KEY_MAX: usize = 300;
 
@@ -1033,7 +1037,7 @@ impl Gateway {
 
     /// One piece of an artifact's text (Request::ArtifactPiece). `held` is this connection's: the whole cleaned text is kept
     /// between pieces, and read off the async threads, one reading at a time.
-    async fn artifact_piece(&self, held: Arc<tokio::sync::Mutex<Pieces>>, slot: String, name: String, from: u64, version: Option<String>) -> Result<serde_json::Value, String> {
+    async fn artifact_piece(&self, held: Arc<tokio::sync::Mutex<Pieces>>, slot: String, name: String, from: u64, version: Option<String>, pictures: bool) -> Result<serde_json::Value, String> {
         self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
         artifact_name(&name)?;
         if version.as_ref().is_some_and(|v| v.len() > ARTIFACT_VERSION_MAX) {
@@ -1041,10 +1045,26 @@ impl Gateway {
         }
         let folder = self.host.artifact_folder(slot).await?;
         let mut held = held.lock_owned().await;
-        let piece = tokio::task::spawn_blocking(move || held.read(&folder, &name, from, version.as_deref(), std::time::Instant::now()))
+        let piece = tokio::task::spawn_blocking(move || held.read_as(&folder, &name, from, version.as_deref(), pictures, std::time::Instant::now()))
             .await
             .map_err(|_| "Your Mac couldn't read that artifact.".to_string())??;
         serde_json::to_value(protocol::RemoteArtifactPiece { text: piece.text, next: piece.next, total: piece.total, version: piece.version }).map_err(|e| e.to_string())
+    }
+
+    /// One piece of a picture lying beside a page (Request::ArtifactPicture), read (and narrowed to the phone's width) off the
+    /// async threads. Asked for under the same conditions as the page.
+    async fn artifact_picture(&self, held: Pictures, slot: String, name: String, from: u64, version: Option<String>, width: u32) -> Result<serde_json::Value, String> {
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+        artifact_name(&name)?;
+        if version.as_ref().is_some_and(|v| v.len() > ARTIFACT_VERSION_MAX) {
+            return Err("That isn't an artifact.".into());
+        }
+        let folder = self.host.artifact_folder(slot).await?;
+        let piece = tokio::task::spawn_blocking(move || held.read(&folder, &name, from, version.as_deref(), width, std::time::Instant::now()))
+            .await
+            .map_err(|_| "Your Mac couldn't read that picture.".to_string())??;
+        let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &piece.data);
+        serde_json::to_value(protocol::RemoteArtifactPicture { data, next: piece.next, total: piece.total, version: piece.version, media_type: piece.media_type.into() }).map_err(|e| e.to_string())
     }
 
     /// Does a step of the user's work for `device` (Request::WorkStep). The phone names the item and the state it saw it in, nothing
@@ -1508,7 +1528,7 @@ impl Gateway {
             let mut drawers = self.drawers.lock().unwrap();
             if widgets { drawers.insert(device.clone()) } else { drawers.remove(&device) };
         }
-        let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, widgets, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new(), pieces: Arc::default() };
+        let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, widgets, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new(), pieces: Arc::default(), pictures: Pictures::default() };
         let _ = session.run(&mut link, &mut channel, &mut killed).await;
         self.conns.lock().unwrap().remove(&id);
         self.store.seen(&device, (self.now)());
@@ -1674,6 +1694,8 @@ struct Session<'a> {
     last_chats: Vec<RemoteChat>,
     /// The artifacts it is reading in pieces: let go when the connection is.
     pieces: Arc<tokio::sync::Mutex<Pieces>>,
+    /// The pictures made for it that are being sent in pieces.
+    pictures: Pictures,
 }
 
 impl Drop for Session<'_> {
@@ -1740,6 +1762,8 @@ impl<'a> Session<'a> {
         // Pieces of artifacts being read, beside the loop and counted apart: a page is never refused for the other slow
         // things, nor they for it.
         let mut reading: FuturesUnordered<Slow<'a>> = FuturesUnordered::new();
+        // And the pictures on a page, counted apart again.
+        let mut picturing: FuturesUnordered<Slow<'a>> = FuturesUnordered::new();
         self.send_chats(link, channel, true)?;
         self.send_plan(link, channel)?;
         self.send_desk(link, channel)?;
@@ -1774,9 +1798,14 @@ impl<'a> Session<'a> {
                             }
                         }
                         Request::ArtifactPiece { .. } if reading.len() >= PIECES_AT_ONCE => respond(link, channel, id, Err("Your Mac is still reading. Try again.".into()))?,
-                        Request::ArtifactPiece { slot, name, from, version } => {
+                        Request::ArtifactPiece { slot, name, from, version, pictures } => {
                             let held = self.pieces.clone();
-                            reading.push(Box::pin(async move { (id, gw.artifact_piece(held, slot, name, from, version).await) }));
+                            reading.push(Box::pin(async move { (id, gw.artifact_piece(held, slot, name, from, version, pictures == Some(true)).await) }));
+                        }
+                        Request::ArtifactPicture { .. } if picturing.len() >= PICTURES_AT_ONCE => respond(link, channel, id, Err("Your Mac is still reading. Try again.".into()))?,
+                        Request::ArtifactPicture { slot, name, from, version, width } => {
+                            let held = self.pictures.clone();
+                            picturing.push(Box::pin(async move { (id, gw.artifact_picture(held, slot, name, from, version, width).await) }));
                         }
                         Request::Diff { slot, path, scope } => slow.push(Box::pin(async move { (id, gw.file_diff(slot, path, scope).await) })),
                         Request::Changes { slot, scope } => slow.push(Box::pin(async move { (id, gw.changes(slot, scope).await) })),
@@ -1837,6 +1866,7 @@ impl<'a> Session<'a> {
                 }
                 Some((id, answer)) = slow.next(), if !slow.is_empty() => respond(link, channel, id, answer)?,
                 Some((id, answer)) = reading.next(), if !reading.is_empty() => respond(link, channel, id, answer)?,
+                Some((id, answer)) = picturing.next(), if !picturing.is_empty() => respond(link, channel, id, answer)?,
                 (id, answer) = async { looking.as_mut().expect("looking").await }, if looking.is_some() => {
                     looking = next_look.take().map(|(id, slot, request_id, replay)| self.look(id, slot, request_id, replay));
                     respond(link, channel, id, answer)?;
@@ -1856,6 +1886,7 @@ impl<'a> Session<'a> {
                     if let Ok(mut held) = self.pieces.try_lock() {
                         held.sweep(std::time::Instant::now());
                     }
+                    self.pictures.sweep(std::time::Instant::now());
                     self.send_chats(link, channel, false)?;
                     self.send_plan(link, channel)?;
                     self.send_desk(link, channel)?;
@@ -2369,7 +2400,8 @@ impl<'a> Session<'a> {
                 host.artifact_read(slot, name).await.map(serde_json::Value::String)
             }
             // Answered beside the loop (see `run`); here for completeness.
-            Request::ArtifactPiece { slot, name, from, version } => self.gw.artifact_piece(self.pieces.clone(), slot, name, from, version).await,
+            Request::ArtifactPiece { slot, name, from, version, pictures } => self.gw.artifact_piece(self.pieces.clone(), slot, name, from, version, pictures == Some(true)).await,
+            Request::ArtifactPicture { slot, name, from, version, width } => self.gw.artifact_picture(self.pictures.clone(), slot, name, from, version, width).await,
             Request::FileFind { slot, query } => {
                 self.chat_known(&slot)?;
                 if query.len() > FILE_ASK_MAX || query.chars().any(char::is_control) {
@@ -4080,7 +4112,7 @@ pub(crate) mod tests {
     }
 
     fn piece_of(name: &str, from: u64, version: Option<&str>) -> Request {
-        Request::ArtifactPiece { slot: "z".into(), name: name.into(), from, version: version.map(String::from) }
+        Request::ArtifactPiece { slot: "z".into(), name: name.into(), from, version: version.map(String::from), pictures: None }
     }
 
     async fn piece(p: &mut Phone, name: &str, from: u64, version: Option<&str>) -> protocol::RemoteArtifactPiece {
@@ -4165,10 +4197,83 @@ pub(crate) mod tests {
             let (ok, error, _) = p.ask(piece_of(bad, 0, None)).await;
             assert!(ok.is_none() && error.is_some_and(|e| e != "not yet"), "{bad:?}");
         }
-        let (ok, _, _) = p.ask(Request::ArtifactPiece { slot: "unknown".into(), name: "a.md".into(), from: 0, version: None }).await;
+        let (ok, _, _) = p.ask(Request::ArtifactPiece { slot: "unknown".into(), name: "a.md".into(), from: 0, version: None, pictures: None }).await;
         assert!(ok.is_none());
         let (ok, error, _) = p.ask(piece_of("a.md", 0, Some(&"v".repeat(200)))).await;
         assert!(ok.is_none() && error.is_some_and(|e| e != "not yet"), "a version mark is short");
+    }
+
+    fn picture_of(name: &str, from: u64, version: Option<&str>) -> Request {
+        Request::ArtifactPicture { slot: "z".into(), name: name.into(), from, version: version.map(String::from), width: 1200 }
+    }
+
+    fn put(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) {
+        std::fs::write(dir.path().join(crate::artifacts::DIR).join(name), bytes).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_shows_pictures_gets_a_page_that_links_them_and_one_that_does_not_gets_it_as_before() {
+        let raw = "<img src=\"a.png\" alt=\"before\">";
+        let (_r, dir, _, mut p) = with_artifacts(&[("p.html", raw)]).await;
+        put(&dir, "a.png", &crate::artifact_pictures::tests::png(3, 2));
+        let ask = |pictures| Request::ArtifactPiece { slot: "z".into(), name: "p.html".into(), from: 0, version: None, pictures };
+        let linked: protocol::RemoteArtifactPiece = serde_json::from_value(p.ask(ask(Some(true))).await.0.unwrap()).unwrap();
+        assert!(linked.text.contains("<img src=\"lantern-picture://p/a.png\" alt=\"before\">"), "{}", linked.text);
+        for pictures in [None, Some(false)] {
+            let plain: protocol::RemoteArtifactPiece = serde_json::from_value(p.ask(ask(pictures)).await.0.unwrap()).unwrap();
+            assert_eq!(plain.text, crate::artifacts::defuse(raw));
+            assert_ne!(plain.version, linked.version);
+        }
+        assert!(protocol::FEATURES.contains(&protocol::ARTIFACT_PICTURES));
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_read_in_pieces_only_for_an_open_chat_and_a_plain_name() {
+        use base64::Engine;
+        let (_r, dir, _, mut p) = with_artifacts(&[("a.md", "a")]).await;
+        let bytes = crate::artifact_pictures::tests::padded(crate::artifact_pictures::tests::png(3, 2), crate::artifact_pictures::PIECE * 2 + 77);
+        put(&dir, "a.png", &bytes);
+        std::fs::write(dir.path().join("secret.png"), crate::artifact_pictures::tests::png(3, 2)).unwrap();
+        let (mut got, mut from, mut version) = (Vec::new(), 0, None::<String>);
+        loop {
+            let (ok, error, _) = p.ask(picture_of("a.png", from, version.as_deref())).await;
+            let piece: protocol::RemoteArtifactPicture = serde_json::from_value(ok.unwrap_or_else(|| panic!("no piece: {error:?}"))).unwrap();
+            assert_eq!(piece.media_type, "image/png");
+            got.extend(base64::engine::general_purpose::STANDARD.decode(&piece.data).unwrap());
+            (from, version) = (piece.next, Some(piece.version));
+            if from == piece.total {
+                break;
+            }
+        }
+        assert!(got == bytes, "not the picture's own bytes");
+        let long = "x".repeat(ARTIFACT_NAME_MAX + 1) + ".png";
+        for bad in ["", "a\nb.png", "a\\b.png", "a\u{0}.png", "../secret.png", "/etc/x.png", "a.md", "nothing.png", long.as_str()] {
+            let (ok, error, _) = p.ask(picture_of(bad, 0, None)).await;
+            assert!(ok.is_none() && error.is_some_and(|e| e != "not yet"), "{bad:?}");
+        }
+        let (ok, _, _) = p.ask(Request::ArtifactPicture { slot: "unknown".into(), name: "a.png".into(), from: 0, version: None, width: 1200 }).await;
+        assert!(ok.is_none());
+        let (ok, error, _) = p.ask(picture_of("a.png", 0, Some(&"v".repeat(200)))).await;
+        assert!(ok.is_none() && error.is_some_and(|e| e != "not yet"), "a version mark is short");
+    }
+
+    #[tokio::test]
+    async fn what_else_a_phone_says_is_answered_while_a_picture_is_being_read() {
+        let (r, dir, _, mut p) = with_artifacts(&[("a.md", "a")]).await;
+        put(&dir, "a.png", &crate::artifact_pictures::tests::png(3, 2));
+        let (go, gate) = tokio::sync::oneshot::channel();
+        *r.host.artifact_gate.lock().unwrap() = Some(gate);
+        p.send(&ClientMessage::Request { id: 900, request: picture_of("a.png", 0, None) });
+        let (waiting, error, before) = p.ask(Request::ListWaiting).await;
+        assert!(waiting.is_some() && error.is_none(), "{error:?}");
+        assert!(!before.iter().any(|m| matches!(m, ServerMessage::Response { id: 900, .. })), "the picture came first");
+        go.send(()).unwrap();
+        loop {
+            if let ServerMessage::Response { id: 900, ok, error } = p.next().await.expect("the picture") {
+                assert!(ok.is_some(), "{error:?}");
+                break;
+            }
+        }
     }
 
     #[tokio::test]

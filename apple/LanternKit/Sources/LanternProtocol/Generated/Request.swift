@@ -147,6 +147,10 @@ public enum Request: Codable, Sendable, Hashable {
     /// another, the answer starts that one over from the beginning, under its own mark. The phone asks for the next piece once
     /// the last has arrived. Only sent to a Mac whose Welcome lists "artifactpieces".
     case artifactPiece(ArtifactPiece)
+    /// One piece of a picture lying beside a page, answered with a RemoteArtifactPicture: `name` is its path from
+    /// `.lantern/artifacts/`, `from` and `version` are as for ArtifactPiece, and `width` is the most pixels the phone shows a
+    /// picture across (a wider one is narrowed first). Only sent to a Mac whose Welcome lists "artifactpictures".
+    case artifactPicture(ArtifactPicture)
     /// The files of the chat's folder whose path best matches `query` (by name first), as a list of paths from the folder:
     /// at most files.rs PHONE_FIND_MAX, never one where keys or passwords are kept (files.rs `phone_secret`). Only sent to a
     /// Mac whose Welcome lists "files".
@@ -1421,12 +1425,16 @@ public enum Request: Codable, Sendable, Hashable {
     public struct ArtifactPiece: Codable, Sendable, Hashable {
         public var from: Int
         public var name: String
+        /// The phone shows the pictures lying beside a page: its `<img>`s that name one link `lantern-picture:` instead of being
+        /// switched off, and it asks for each with ArtifactPicture. Only sent to a Mac whose Welcome lists "artifactpictures".
+        public var pictures: Bool?
         public var slot: String
         public var version: String?
 
-        public init(from: Int, name: String, slot: String, version: String? = nil) {
+        public init(from: Int, name: String, pictures: Bool? = nil, slot: String, version: String? = nil) {
             self.from = from
             self.name = name
+            self.pictures = pictures
             self.slot = slot
             self.version = version
         }
@@ -1434,6 +1442,7 @@ public enum Request: Codable, Sendable, Hashable {
         enum CodingKeys: String, CodingKey {
             case from
             case name
+            case pictures
             case slot
             case version
         }
@@ -1442,6 +1451,7 @@ public enum Request: Codable, Sendable, Hashable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             from = try c.decode(Int.self, forKey: .from)
             name = try c.decode(String.self, forKey: .name)
+            pictures = try c.decodeIfPresent(Bool.self, forKey: .pictures)
             slot = try c.decode(String.self, forKey: .slot)
             version = try c.decodeIfPresent(String.self, forKey: .version)
         }
@@ -1450,8 +1460,51 @@ public enum Request: Codable, Sendable, Hashable {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(from, forKey: .from)
             try c.encode(name, forKey: .name)
+            try c.encodeIfPresent(pictures, forKey: .pictures)
             try c.encode(slot, forKey: .slot)
             try c.encodeIfPresent(version, forKey: .version)
+        }
+    }
+
+    public struct ArtifactPicture: Codable, Sendable, Hashable {
+        public var from: Int
+        public var name: String
+        public var slot: String
+        public var version: String?
+        public var width: Int
+
+        public init(from: Int, name: String, slot: String, version: String? = nil, width: Int) {
+            self.from = from
+            self.name = name
+            self.slot = slot
+            self.version = version
+            self.width = width
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case from
+            case name
+            case slot
+            case version
+            case width
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            from = try c.decode(Int.self, forKey: .from)
+            name = try c.decode(String.self, forKey: .name)
+            slot = try c.decode(String.self, forKey: .slot)
+            version = try c.decodeIfPresent(String.self, forKey: .version)
+            width = try c.decode(Int.self, forKey: .width)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(from, forKey: .from)
+            try c.encode(name, forKey: .name)
+            try c.encode(slot, forKey: .slot)
+            try c.encodeIfPresent(version, forKey: .version)
+            try c.encode(width, forKey: .width)
         }
     }
 
@@ -2269,6 +2322,7 @@ public enum Request: Codable, Sendable, Hashable {
         case "artifacts": self = .artifacts(try Artifacts(from: decoder))
         case "artifact_read": self = .artifactRead(try ArtifactRead(from: decoder))
         case "artifact_piece": self = .artifactPiece(try ArtifactPiece(from: decoder))
+        case "artifact_picture": self = .artifactPicture(try ArtifactPicture(from: decoder))
         case "file_find": self = .fileFind(try FileFind(from: decoder))
         case "file_read": self = .fileRead(try FileRead(from: decoder))
         case "step_output": self = .stepOutput(try StepOutput(from: decoder))
@@ -2438,6 +2492,9 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .artifactPiece(payload):
             try c.encode("artifact_piece", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .artifactPicture(payload):
+            try c.encode("artifact_picture", forKey: .tag)
             try payload.encode(to: encoder)
         case let .fileFind(payload):
             try c.encode("file_find", forKey: .tag)

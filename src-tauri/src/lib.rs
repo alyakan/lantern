@@ -27,6 +27,7 @@ pub mod menu;
 pub mod menu_bar;
 pub mod merge_tests;
 pub mod navigation;
+pub mod artifact_pictures;
 pub mod artifacts;
 pub mod dashboard;
 pub mod dashboard_run;

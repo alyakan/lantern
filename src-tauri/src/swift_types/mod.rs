@@ -56,6 +56,7 @@ pub(crate) fn protocol_schemas() -> Vec<(String, Schema)> {
         root::<RemoteProjectRun>(),
         root::<RemoteArtifact>(),
         root::<RemoteArtifactPiece>(),
+        root::<RemoteArtifactPicture>(),
         root::<RemotePulls>(),
         root::<RemotePullSection>(),
         root::<RemotePullRow>(),

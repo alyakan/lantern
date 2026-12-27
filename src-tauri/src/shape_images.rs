@@ -166,7 +166,6 @@ pub fn header_size(b: &[u8]) -> Option<(u32, u32)> {
 /// open file itself, not of its name) inside one of `roots`. Everything after this reads from the handle, so putting another file
 /// at the same path in between changes nothing.
 fn open_checked(real: &Path, roots: &[PathBuf]) -> Result<std::fs::File, String> {
-    use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     let name = real.display();
     let unreadable = || format!("{name} isn't a file Lantern can read. It has to exist inside this chat's folder or in /tmp.");
@@ -179,14 +178,20 @@ fn open_checked(real: &Path, roots: &[PathBuf]) -> Result<std::fs::File, String>
     if meta.len() == 0 || meta.len() > SOURCE_MAX {
         return Err(format!("{name} is empty or bigger than {} MB.", SOURCE_MAX >> 20));
     }
+    match path_of(&file) {
+        Some(at) if roots.iter().any(|root| at.starts_with(root)) => Ok(file),
+        _ => Err(unreadable()),
+    }
+}
+
+/// Where an open file really is, asked of the handle itself.
+pub(crate) fn path_of(file: &std::fs::File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
     let mut path = vec![0u8; libc::PATH_MAX as usize];
     // SAFETY: F_GETPATH writes the open file's path (at most PATH_MAX bytes, with a NUL) into the buffer given.
     let got = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) };
     let at = std::ffi::CStr::from_bytes_until_nul(&path).ok().and_then(|c| c.to_str().ok()).map(PathBuf::from);
-    match at {
-        Some(at) if got != -1 && roots.iter().any(|root| at.starts_with(root)) => Ok(file),
-        _ => Err(unreadable()),
-    }
+    at.filter(|_| got != -1)
 }
 
 /// Reads one picture and shrinks it (macOS's own `sips`, so there's no image library to ship): a JPEG at most LONG_SIDE_MAX px.
@@ -257,6 +262,33 @@ fn shrink_bytes(bytes: Vec<u8>, name: impl std::fmt::Display) -> Result<Prepared
             }
         }
         Err(format!("{name} is too detailed to send even shrunk. Photograph a smaller area."))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// A picture at most `width` pixels wide as it is drawn (`turned`: its stored sides are the other way round), its height
+/// with it: a JPEG stays one, anything else becomes a PNG, which keeps what is see-through and a screenshot's sharp edges.
+/// One at a time, whoever asks. The bytes are already known to be a picture of a fair number of pixels.
+pub fn narrowed(bytes: &[u8], jpeg: bool, width: u32, turned: bool) -> Result<Vec<u8>, String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let no_room = || "Lantern couldn't make room to shrink the picture.".to_string();
+    let dir = temp_root().join(format!("lantern-shape-{}-{}", std::process::id(), unique()));
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|_| no_room())?;
+    }
+    let (source, out) = (dir.join("source"), dir.join("narrowed"));
+    let result = (|| {
+        std::fs::write(&source, bytes).map_err(|_| no_room())?;
+        let mut cmd = Command::new("/usr/bin/sips");
+        cmd.args([if turned { "--resampleHeight" } else { "--resampleWidth" }, &width.to_string()]);
+        cmd.args(["-s", "format", if jpeg { "jpeg" } else { "png" }]).arg(&source).arg("--out").arg(&out);
+        if !run_sips(cmd)?.status.success() {
+            return Err("That couldn't be read as a picture.".to_string());
+        }
+        std::fs::read(&out).map_err(|_| "That couldn't be read as a picture.".to_string())
     })();
     let _ = std::fs::remove_dir_all(&dir);
     result

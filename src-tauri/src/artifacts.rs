@@ -26,10 +26,10 @@ const MAX_DEPTH: usize = 3;
 /// Past this many files the list stops.
 const MAX_LISTED: usize = 500;
 
-/// What an artifact page may do: run its own inline scripts and styles, and show images and fonts it carries inline.
-/// Nothing else: no requests, no frames from elsewhere, no forms, no plugins. `sandbox allow-scripts` repeats the
+/// What an artifact page may do: run its own inline scripts and styles, show images and fonts it carries inline, and show the
+/// pictures lying beside it (this scheme serves only pictures and artifacts from the folder's artifacts). Nothing else: no requests, no frames from elsewhere, no forms, no plugins. `sandbox allow-scripts` repeats the
 /// frame's own sandbox, so the page has an opaque origin even if something opened it outside its frame.
-const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' lantern-artifact:; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'; sandbox allow-scripts";
+const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' lantern-artifact:; img-src lantern-artifact: data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'; sandbox allow-scripts";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -139,14 +139,19 @@ impl Artifacts {
         format!(":root {{\n{vars}}}\n{BASE_CSS}")
     }
 
-    /// Answers a `lantern-artifact:` request: `/<key>/lantern.css`, or `/<key>/<file>` for an HTML or SVG artifact. It reads
-    /// the whole file, however big: call it off the main thread.
+    /// Answers a `lantern-artifact:` request: `/<key>/lantern.css`, or `/<key>/<file>` for an HTML or SVG artifact or a picture.
+    /// It reads the whole file, however big: call it off the main thread.
     pub fn serve(&self, path: &str) -> Response<Vec<u8>> {
         match self.resolve(path) {
             Ok(Served::Theme) => respond(StatusCode::OK, "text/css; charset=utf-8", self.theme_css().into_bytes()),
             Ok(Served::File(full, mime)) => match std::fs::read(&full) {
                 Ok(bytes) => respond(StatusCode::OK, mime, bytes),
                 Err(_) => not_found(),
+            },
+            // A picture is served as what its bytes say it is, or not at all.
+            Ok(Served::Picture(full)) => match std::fs::read(&full).ok().and_then(|bytes| Some((crate::artifact_pictures::picture_type(&bytes).filter(|t| *t != "image/svg+xml")?, bytes))) {
+                Some((mime, bytes)) => respond(StatusCode::OK, mime, bytes),
+                None => not_found(),
             },
             Err(()) => not_found(),
         }
@@ -160,7 +165,10 @@ impl Artifacts {
         if rest.rsplit('/').next() == Some(THEME_FILE) {
             return Ok(Served::Theme);
         }
-        let mime = Kind::of(rest).and_then(Kind::served).ok_or(())?;
+        let mime = Kind::of(rest).and_then(Kind::served);
+        if mime.is_none() && !crate::artifact_pictures::is_raster_name(rest) {
+            return Err(());
+        }
         if rest.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
             return Err(());
         }
@@ -169,13 +177,17 @@ impl Artifacts {
         if !meta.is_file() {
             return Err(());
         }
-        Ok(Served::File(full, mime))
+        Ok(match mime {
+            Some(mime) => Served::File(full, mime),
+            None => Served::Picture(full),
+        })
     }
 }
 
 enum Served {
     Theme,
     File(PathBuf, &'static str),
+    Picture(PathBuf),
 }
 
 /// Switches off what in the window's WebKit reaches the network around a page's Content-Security-Policy: WebRTC (a
@@ -269,7 +281,7 @@ mod macos {
 
 /// The folder's artifacts folder, resolved, if it really is inside the folder: a cloned repository could ship
 /// `.lantern/artifacts` (or `.lantern`) as a symlink to somewhere else.
-fn artifacts_root(folder: &Path) -> Result<PathBuf, ()> {
+pub(crate) fn artifacts_root(folder: &Path) -> Result<PathBuf, ()> {
     let folder = folder.canonicalize().map_err(|_| ())?;
     let root = folder.join(DIR).canonicalize().map_err(|_| ())?;
     if root.starts_with(&folder) {
@@ -280,7 +292,7 @@ fn artifacts_root(folder: &Path) -> Result<PathBuf, ()> {
 }
 
 /// `path`, resolved, if it really is inside the folder's artifacts folder (not through a symlink out of it).
-fn inside_artifacts(folder: &Path, path: &Path) -> Result<PathBuf, ()> {
+pub(crate) fn inside_artifacts(folder: &Path, path: &Path) -> Result<PathBuf, ()> {
     let root = artifacts_root(folder)?;
     let full = path.canonicalize().map_err(|_| ())?;
     if full.starts_with(&root) {
@@ -309,6 +321,13 @@ fn not_found() -> Response<Vec<u8>> {
 
 /// Percent-decodes a URL path; None when it isn't valid UTF-8 or has a bad escape.
 fn decode(path: &str) -> Option<String> {
+    let text = percent_decode(path)?;
+    // A query or fragment isn't part of the file's name.
+    Some(text.split(['?', '#']).next().unwrap_or_default().to_string())
+}
+
+/// `path` with its escapes read; None when it isn't valid UTF-8 or has a bad one.
+pub(crate) fn percent_decode(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -322,9 +341,7 @@ fn decode(path: &str) -> Option<String> {
             i += 1;
         }
     }
-    let text = String::from_utf8(out).ok()?;
-    // A query or fragment isn't part of the file's name.
-    Some(text.split(['?', '#']).next().unwrap_or_default().to_string())
+    String::from_utf8(out).ok()
 }
 
 fn valid_var(name: &str) -> bool {
@@ -435,6 +452,8 @@ struct Held {
     /// The file, resolved, and whether it was cleaned as a page is: two names can lead to one file and not be cleaned alike.
     file: PathBuf,
     page: bool,
+    /// Whether its pictures are linked for the phone (see artifact_pictures::defuse_pictures).
+    pictures: bool,
     stamp: Stamp,
     text: String,
     version: String,
@@ -442,8 +461,8 @@ struct Held {
 }
 
 /// What a file was when it was read: enough to tell that it has been written since.
-#[derive(Clone, Copy, PartialEq)]
-struct Stamp {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Stamp {
     len: u64,
     modified: Option<SystemTime>,
     /// When it last changed in any way, and which file it is: a copy that keeps the old times still differs here.
@@ -452,7 +471,7 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn of(meta: &std::fs::Metadata) -> Stamp {
+    pub(crate) fn of(meta: &std::fs::Metadata) -> Stamp {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         Stamp {
@@ -470,11 +489,17 @@ impl Pieces {
     /// came from; when the file says something else now, the piece is that one's first. The text is held until its end has
     /// gone, and read again only when the file has been written (or it was let go).
     pub fn read(&mut self, folder: &Path, name: &str, from: u64, version: Option<&str>, now: Instant) -> Result<Piece, String> {
+        self.read_as(folder, name, from, version, false, now)
+    }
+
+    /// `read`, for a phone that shows the pictures beside a page too (`pictures`): then the page links them.
+    pub fn read_as(&mut self, folder: &Path, name: &str, from: u64, version: Option<&str>, pictures: bool, now: Instant) -> Result<Piece, String> {
         let page = Kind::of(name).ok_or("That isn't an artifact.")?.served().is_some();
         let (file, meta) = file_of(folder, name)?;
         // Taken before the text is read: a write during the reading shows at the next piece.
         let stamp = Stamp::of(&meta);
-        let kept = self.held.iter().position(|h| h.file == file && h.page == page).map(|i| self.held.remove(i));
+        let pictures = pictures && page;
+        let kept = self.held.iter().position(|h| h.file == file && h.page == page && h.pictures == pictures).map(|i| self.held.remove(i));
         let held = match kept.filter(|h| h.stamp == stamp) {
             Some(held) => held,
             None => {
@@ -482,9 +507,14 @@ impl Pieces {
                 while self.held.len() >= HELD {
                     self.held.remove(0);
                 }
-                let text = text_of(&file, page)?;
+                let text = if pictures {
+                    let raw = text_of(&file, false)?;
+                    crate::artifact_pictures::defuse_pictures(&raw, folder, name)
+                } else {
+                    text_of(&file, page)?
+                };
                 let version = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-                Held { file, page, stamp, text, version, used: now }
+                Held { file, page, pictures, stamp, text, version, used: now }
             }
         };
         let from = if version == Some(held.version.as_str()) { from } else { 0 };
@@ -748,6 +778,36 @@ mod tests {
         assert_eq!(pieces.held.len(), 1);
         pieces.sweep(Instant::now() + HELD_FOR + Duration::from_secs(1));
         assert_eq!(pieces.held.len(), 0, "and one nobody asks more of");
+    }
+
+    #[test]
+    fn the_windows_frame_gets_the_pictures_lying_beside_a_page() {
+        let dir = folder();
+        let root = dir.path().join(DIR);
+        let png = crate::artifact_pictures::tests::png(3, 5);
+        fs::write(root.join("maps/before.png"), &png).unwrap();
+        fs::write(root.join("after.JPG"), [0xFF, 0xD8, 0xFF, 0xD9]).unwrap();
+        fs::write(root.join("fake.png"), "<script>alert(1)</script>").unwrap();
+        fs::write(dir.path().join("secret.png"), &png).unwrap();
+        let a = Artifacts::default();
+        let key = a.key_for(dir.path()).unwrap();
+        let r = a.serve(&format!("/{key}/maps/before.png?v=1"));
+        assert_eq!((r.status(), r.body()), (StatusCode::OK, &png));
+        assert_eq!(header(&r, "content-type"), "image/png");
+        assert_eq!(header(&r, "x-content-type-options"), "nosniff");
+        assert_eq!(header(&a.serve(&format!("/{key}/after.JPG")), "content-type"), "image/jpeg");
+        // A frame's page may load pictures from the scheme, and still nothing from a server.
+        let csp = header(&a.serve(&format!("/{key}/maps/before.png")), "content-security-policy").to_string();
+        assert!(csp.contains("img-src lantern-artifact: data: blob:;"), "{csp}");
+        assert!(!csp.contains("http") && !csp.contains("connect-src"), "{csp}");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("secret.png"), root.join("link.png")).unwrap();
+        for path in ["fake.png", "../../secret.png", "%2e%2e/%2e%2e/secret.png", "link.png", "missing.png", "maps"] {
+            assert_eq!(a.serve(&format!("/{key}/{path}")).status(), StatusCode::NOT_FOUND, "{path}");
+        }
+        // A picture is not an artifact: it isn't listed or read as one.
+        assert!(list(dir.path()).is_empty());
+        assert!(read(dir.path(), "maps/before.png").is_err());
     }
 
     #[test]

@@ -15,7 +15,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP, MESSAGE_PICTURES, HIGHLIGHTS, ARTIFACT_PIECES];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP, MESSAGE_PICTURES, HIGHLIGHTS, ARTIFACT_PIECES, ARTIFACT_PICTURES];
+/// A phone's copy of a page shows the pictures lying beside it, each fetched with Request::ArtifactPicture.
+pub const ARTIFACT_PICTURES: &str = "artifactpictures";
 
 /// An artifact's text comes to a phone a piece at a time (Request::ArtifactPiece), so a page of any size opens and nothing else the
 /// two say waits behind it. A phone sends it only to a Mac that lists this; with an older Mac it asks as before (ArtifactRead).
@@ -1060,6 +1062,25 @@ pub struct PairOffer {
     pub modules: Vec<String>,
 }
 
+/// A piece of a picture (Request::ArtifactPicture).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteArtifactPicture {
+    /// The piece's bytes in base64 (standard alphabet, no line breaks).
+    pub data: String,
+    /// Where in the whole picture this piece ends, in bytes: the next is asked from here, and at `total` there is no next.
+    #[ts(type = "number")]
+    pub next: u64,
+    /// The whole picture's size in bytes, as it is sent.
+    #[ts(type = "number")]
+    pub total: u64,
+    /// The mark of the picture this piece is of.
+    pub version: String,
+    /// "image/png", "image/jpeg", "image/gif", "image/webp" or "image/svg+xml".
+    pub media_type: String,
+}
+
 /// A piece of an artifact's text (Request::ArtifactPiece), cut between characters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -2046,6 +2067,24 @@ pub enum Request {
         #[serde(default)]
         #[ts(optional)]
         version: Option<String>,
+        /// The phone shows the pictures lying beside a page: its `<img>`s that name one link `lantern-picture:` instead of being
+        /// switched off, and it asks for each with ArtifactPicture. Only sent to a Mac whose Welcome lists "artifactpictures".
+        #[serde(default)]
+        #[ts(optional)]
+        pictures: Option<bool>,
+    },
+    /// One piece of a picture lying beside a page, answered with a RemoteArtifactPicture: `name` is its path from
+    /// `.lantern/artifacts/`, `from` and `version` are as for ArtifactPiece, and `width` is the most pixels the phone shows a
+    /// picture across (a wider one is narrowed first). Only sent to a Mac whose Welcome lists "artifactpictures".
+    ArtifactPicture {
+        slot: String,
+        name: String,
+        #[ts(type = "number")]
+        from: u64,
+        #[serde(default)]
+        #[ts(optional)]
+        version: Option<String>,
+        width: u32,
     },
     /// The files of the chat's folder whose path best matches `query` (by name first), as a list of paths from the folder:
     /// at most files.rs PHONE_FIND_MAX, never one where keys or passwords are kept (files.rs `phone_secret`). Only sent to a
