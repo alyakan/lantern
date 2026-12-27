@@ -172,7 +172,7 @@ public final class Session {
     private static func onlyReads(_ request: Request) -> Bool {
         switch request {
         case .listChats, .listWaiting, .subscribe, .unsubscribe, .earlier, .permissionImage, .messagePicture, .closeCheck, .threadStory, .threadPicture,
-             .projects, .controls, .conversationSettings, .setHighlights, .diff, .changes, .reviewDiff, .artifacts, .artifactRead, .fileFind, .fileRead,
+             .projects, .controls, .conversationSettings, .setHighlights, .diff, .changes, .reviewDiff, .artifacts, .artifactRead, .artifactPiece, .fileFind, .fileRead,
              .stepOutput, .storage, .todos, .desk, .work, .webCards, .pulls, .dashboards, .insights:
             true
         default:

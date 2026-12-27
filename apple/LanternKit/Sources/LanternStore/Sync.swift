@@ -24,6 +24,11 @@ public func continueProblem(_ error: any Error) -> String {
     macProblem(error, notConnected: "Your Mac isn't connected right now. Continue once it is.", fallback: "Couldn't continue this chat. Try again.")
 }
 
+/// Why an artifact didn't open, in the same plain words.
+public func artifactProblem(_ error: any Error) -> String {
+    macProblem(error, notConnected: "Your Mac isn't connected right now.", fallback: "Couldn't open it. Try again.")
+}
+
 /// Why a thread wasn't marked done or open again, in the same plain words.
 public func resolveProblem(_ error: any Error) -> String {
     macProblem(error, notConnected: "Your Mac isn't connected right now.", fallback: "That didn't go through. Try again.")
@@ -2139,6 +2144,20 @@ public final class Sync {
         try need("artifacts", "Update Lantern on your Mac to see artifacts here.")
         guard let text = try await ask(.artifactRead(.init(name: name, slot: slot))).string else { throw SyncError("That artifact didn't come through.") }
         return text
+    }
+
+    /// How long the first piece of an artifact may take: the Mac reads and cleans the whole of it first. And each one after it.
+    public static let firstPieceWait: Duration = .seconds(90)
+    public static let pieceWait: Duration = .seconds(30)
+
+    /// Where `name`'s words come from: in pieces from a Mac that lists "artifactpieces" (a page of any size, and everything else
+    /// said between them), whole from an older one, which refuses a big page. With no session at all, the ask for a piece says so.
+    public func artifactSource(_ slot: String, _ name: String) -> ArtifactSource {
+        ArtifactSource(pieces: session == nil || has("artifactpieces"), piece: { from, version in
+            if self.session != nil { try self.need("artifactpieces", "Update Lantern on your Mac to see this.") }
+            let ask = Request.artifactPiece(.init(from: from, name: name, slot: slot, version: version))
+            return try await self.ask(ask, as: RemoteArtifactPiece.self, within: from == 0 ? Self.firstPieceWait : Self.pieceWait)
+        }, whole: { try await self.artifactRead(slot, name) })
     }
 
     public func stepOutput(_ slot: String, toolUseId: String) async throws -> String {

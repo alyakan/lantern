@@ -422,9 +422,17 @@
             ]
         }()
 
-        /// The artifact `-at page|notes|flow` opens.
+        /// The artifact `-at page|notes|flow` opens. A big one, brought in pieces: `loading` stops halfway and waits, `loadfail`
+        /// stops halfway with the Mac silent, `bigpage` arrives whole; `bignotes` and `bigflow` are long notes and a long diagram.
         static var openArtifact: Artifact? {
-            switch at {
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            func big(_ name: String, _ kind: ArtifactKind) -> Artifact {
+                Artifact(name: name, kind: kind, modified: now - 4 * 60000, size: artifactText(name).utf8.count)
+            }
+            return switch at {
+            case "loading", "loadfail", "bigpage": big("reports/quarterly-report.html", .html)
+            case "bignotes": big("research-notes.md", .markdown)
+            case "bigflow": big("every-state.mmd", .mermaid)
             case "page": artifactItems[0]
             case "notes": artifactItems[2]
             case "flow": artifactItems[3]
@@ -432,8 +440,39 @@
             }
         }
 
+        /// The made-up Mac's side of an artifact, in pieces as a real one sends it.
+        static func artifactSource(_ name: String) -> ArtifactSource {
+            let all = Array(artifactText(name).utf8), at = at
+            return ArtifactSource(pieces: true, piece: { from, _ in
+                if from >= all.count / 2 {
+                    if at == "loading" { try await Task.sleep(for: .seconds(3600)) }
+                    if at == "loadfail" { throw LinkError.noReply }
+                }
+                var end = min(from + 262_144, all.count)
+                while end < all.count, all[end] & 0xC0 == 0x80 { end -= 1 }
+                return RemoteArtifactPiece(next: end, text: String(decoding: all[from ..< end], as: UTF8.self), total: all.count, version: "fixture")
+            }, whole: { "" })
+        }
+
+        /// A long report: a table of made-up sales, about four megabytes of it.
+        private static let bigReport: String = {
+            let regions = ["North", "South", "East", "West", "Central"]
+            var rows = ""
+            for i in 1 ... 43000 {
+                rows += "<tr><td>\(i)</td><td>\(regions[i % 5])</td><td>Order \(10000 + i)</td><td style=\"text-align:right\">\(40 + i * 37 % 960).00</td></tr>\n"
+            }
+            return "<h2>Quarterly report</h2><p style=\"color:var(--text-2)\">Every order of the quarter, newest last.</p><table><tr><th>#</th><th>Region</th><th>Order</th><th>Total</th></tr>\n\(rows)</table>"
+        }()
+
+        private static let bigNotes: String = (1 ... 900).map { i in
+            "## Finding \(i)\n\nThe phone asks for a page **a piece at a time**, so messages and approvals go in between. This is note number \(i) of a long list.\n\n- What was tried\n- What it showed\n\n```sh\nlantern check --run \(i)\n```\n\n"
+        }.joined()
+
         static func artifactText(_ name: String) -> String {
             switch name {
+            case "reports/quarterly-report.html": bigReport
+            case "research-notes.md": bigNotes
+            case "every-state.mmd": "flowchart TD\n" + (1 ... 12000).map { "  s\($0)[State \($0)] --> s\($0 + 1)\n" }.joined()
             case "reconnect-flow.html":
                 """
                 <h2>Reconnect after sleep</h2>

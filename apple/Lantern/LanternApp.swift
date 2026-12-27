@@ -11,6 +11,8 @@ struct LanternApp: App {
 
     init() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        // Artifacts are kept in temporary files only while they are open: what a killed app left goes now.
+        ArtifactDownload.clearLeftovers()
         #if DEBUG
             // Screenshots and previews: a made-up Mac, with nothing dialled (see Fixtures.swift).
             if let fixture = Fixture.requested {

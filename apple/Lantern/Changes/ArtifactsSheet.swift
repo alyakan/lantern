@@ -153,90 +153,241 @@ extension ArtifactKind {
     }
 }
 
-/// One artifact, read from the Mac when it opens (and again when Claude writes it again).
+/// One artifact, brought from the Mac when it opens (and again when Claude writes it again): in pieces when the Mac sends them,
+/// so a page of any size comes and nothing else the two say waits behind it. How far it is shows once it has taken a moment;
+/// leaving stops the asking, and Try again (or the connection coming back) carries on from the piece it had.
 struct ArtifactView: View {
     let slot: String
     let artifact: Artifact
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
-    @State private var text: String?
-    @State private var problem: String?
+    @State private var download = ArtifactDownload()
+    /// Bumped by Try again.
     @State private var asks = 0
+    /// It has taken more than about half a second.
+    @State private var slow = false
+    /// The words of notes or a diagram, in the parts they are drawn in.
+    @State private var words: [TextPart]?
+    /// The page of an HTML or SVG artifact, the one the web view has finished drawing, and whether it gave up on it.
+    @State private var page: URL?
+    @State private var drawn: URL?
+    @State private var tooHeavy = false
+
+    private var stamp: String { "\(artifact.modified):\(artifact.size)" }
+    private var isPage: Bool { artifact.kind == .html || artifact.kind == .svg }
+    private var shows: Bool { isPage ? page != nil : words != nil }
+
+    /// What the words are drawn from: the file that has them, and for a page the colours around them.
+    private struct Drawing: Equatable {
+        var file: URL?
+        var css: String
+    }
 
     var body: some View {
         content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle(artifactHeading(artifact.name))
             .navigationBarTitleDisplayMode(.inline)
-            .task(id: "\(artifact.modified):\(artifact.size):\(asks)") { await load() }
+            // Cancelled when the page is left, which stops the asking; run again when the connection is back, which carries on.
+            .task(id: "\(stamp):\(asks):\(model.isConnected)") { await load() }
+            .task(id: "\(stamp):\(asks)") {
+                slow = false
+                guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+                slow = true
+            }
+            .task(id: Drawing(file: download.file, css: isPage ? pageVariables(theme.palette) : "")) { await draw() }
     }
 
     @ViewBuilder private var content: some View {
-        if let problem, text == nil {
+        if tooHeavy {
+            ContentUnavailableView {
+                Label("Too much for this phone", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text("This page takes more memory to draw than the phone has. It opens on your Mac.")
+            } actions: {
+                Button("Try again") {
+                    tooHeavy = false
+                    drawn = nil
+                }
+                .buttonStyle(.glassProminent)
+                .tint(theme.accent)
+            }
+        } else if shows {
+            loaded
+                // A newer one on its way, over the one being read.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if download.isFetching, slow, download.total > 0 {
+                        ArtifactBar(received: download.received, total: download.total).padding(.vertical, 6).frame(maxWidth: .infinity)
+                    }
+                }
+        } else if let problem = download.problem {
             ContentUnavailableView {
                 Label("Couldn't open it", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(problem)
+                if download.received > 0 {
+                    Text("Try again carries on from \(artifactProgress(download.received, of: download.total)).")
+                }
             } actions: {
                 Button("Try again") { asks += 1 }
+                    .buttonStyle(.glassProminent)
+                    .tint(theme.accent)
             }
-        } else if let text {
-            switch artifact.kind {
-            case .html, .svg:
-                VStack(spacing: 0) {
-                    Text(artifactWebNote)
-                        .font(.lantern(.caption))
-                        .foregroundStyle(theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                    ArtifactPage(html: artifactDocument(text, css: pageVariables(theme.palette)))
+        } else {
+            VStack(spacing: 10) {
+                if slow, download.total > 0 || sendsPieces {
+                    ArtifactBar(received: download.received, total: download.total > 0 ? download.total : artifact.size)
+                } else {
+                    ProgressView().tint(theme.muted)
                 }
-            case .markdown:
-                ScrollView {
-                    MarkdownView(text: text).padding(16).textSelection(.enabled)
+                if slow, !model.isConnected {
+                    Text("Waiting for your Mac…").font(.lantern(.footnote)).foregroundStyle(theme.muted)
                 }
-            case .mermaid:
+            }
+        }
+    }
+
+    @ViewBuilder private var loaded: some View {
+        if isPage, let page {
+            VStack(spacing: 0) {
+                Text(artifactWebNote)
+                    .font(.lantern(.caption))
+                    .foregroundStyle(theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                ArtifactPage(file: page, drawn: { drawn = page }, lost: { tooHeavy = true })
+                    .overlay {
+                        if drawn != page, slow { ProgressView().tint(theme.muted).accessibilityLabel("Drawing the page") }
+                    }
+            }
+        } else if let words {
+            if artifact.kind == .mermaid, words.count == 1 {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(artifactMermaidNote).font(.lantern(.callout)).foregroundStyle(theme.muted)
-                        Text(text)
-                            .font(.lantern(.mono))
-                            .foregroundStyle(theme.ink)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        source(words[0].text)
                             .padding(12)
                             .background(theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .padding(16)
                 }
+            } else {
+                // Lazy, so long notes only lay out what is near.
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: artifact.kind == .mermaid ? 0 : 12) {
+                        if artifact.kind == .mermaid {
+                            Text(artifactMermaidNote).font(.lantern(.callout)).foregroundStyle(theme.muted).padding(.bottom, 10)
+                        }
+                        ForEach(words.indices, id: \.self) { i in
+                            if words[i].plain { source(words[i].text) } else { MarkdownView(text: words[i].text) }
+                        }
+                    }
+                    .padding(16)
+                    .textSelection(.enabled)
+                }
             }
-        } else {
-            ProgressView().tint(theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// Words shown as they are written.
+    private func source(_ text: String) -> some View {
+        Text(text.hasSuffix("\n") ? String(text.dropLast()) : text)
+            .font(.lantern(.mono))
+            .foregroundStyle(theme.ink)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var sendsPieces: Bool {
+        #if DEBUG
+            if Fixture.requested != nil { return true }
+        #endif
+        return model.sync.has("artifactpieces")
     }
 
     private func load() async {
         #if DEBUG
-            if Fixture.requested != nil {
-                text = Fixture.artifactText(artifact.name)
-                return
-            }
+            if Fixture.requested != nil { return await download.fetch(Fixture.artifactSource(artifact.name), stamp: stamp) }
         #endif
-        do {
-            text = try await model.sync.artifactRead(slot, artifact.name)
-            problem = nil
-        } catch {
-            problem = error.localizedDescription
+        // Not connected: it waits, and this runs again when it is.
+        guard model.isConnected else { return }
+        await download.fetch(model.sync.artifactSource(slot, artifact.name), stamp: stamp)
+    }
+
+    private func draw() async {
+        guard let file = download.file else { return }
+        if isPage {
+            let next = await download.page(css: pageVariables(theme.palette))
+            if let next, !Task.isCancelled { page = next }
+        } else {
+            let diagram = artifact.kind == .mermaid
+            let next = await Task.detached { artifactParts(file, diagram: diagram) }.value
+            if !Task.isCancelled { words = next }
         }
+    }
+}
+
+/// The words in `file` in the parts they are drawn in: one, unless they are long.
+nonisolated private func artifactParts(_ file: URL, diagram: Bool) -> [TextPart] {
+    let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+    if text.utf8.count <= bigArtifactText { return [TextPart(text: text, plain: false)] }
+    return diagram ? plainParts(text) : textParts(text)
+}
+
+/// How far an artifact on its way has come.
+private struct ArtifactBar: View {
+    let received: Int
+    let total: Int
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ProgressView(value: Double(min(received, total)), total: Double(max(total, 1)))
+                .tint(theme.accent)
+            Text(artifactProgress(received, of: total))
+                .font(.lantern(.footnote))
+                .monospacedDigit()
+                .foregroundStyle(theme.muted)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: 260)
+        .padding(.horizontal, 32)
+        .animation(still ? nil : .linear(duration: 0.2), value: received)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading")
+        .accessibilityValue(artifactProgressSpoken(received, of: total))
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
 /// A page drawn with scripts off, in a store that keeps nothing, where nothing but the page itself may load: a link tapped in it
 /// goes nowhere. The page's own policy says the same (artifactPolicy), so it holds even if one of these were missed.
 struct ArtifactPage: UIViewRepresentable {
-    let html: String
+    /// The page's text, or the file it is in (a big one is never held whole): only that file may be read.
+    enum Source: Equatable {
+        case text(String)
+        case file(URL)
+    }
+
+    let source: Source
     /// Called once with a picture of the page's top, when the page is only drawn to be photographed (a card in the Threads page).
     var pictured: ((UIImage) -> Void)?
+    /// Called when the page has been drawn, and when the web view gave up on it (too little memory).
+    var drawn: (() -> Void)?
+    var lost: (() -> Void)?
+
+    init(html: String, pictured: ((UIImage) -> Void)? = nil) {
+        source = .text(html)
+        self.pictured = pictured
+    }
+
+    init(file: URL, drawn: @escaping () -> Void, lost: @escaping () -> Void) {
+        source = .file(file)
+        self.drawn = drawn
+        self.lost = lost
+    }
 
     func makeCoordinator() -> Guard { Guard(pictured: pictured) }
 
@@ -256,20 +407,37 @@ struct ArtifactPage: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.shown != html else { return }
-        context.coordinator.shown = html
-        view.loadHTMLString(html, baseURL: nil)
+        context.coordinator.drawn = drawn
+        context.coordinator.lost = lost
+        guard context.coordinator.shown != source else { return }
+        context.coordinator.shown = source
+        context.coordinator.load(view)
     }
 
     final class Guard: NSObject, WKNavigationDelegate {
-        var shown: String?
+        var shown: Source?
+        var drawn: (() -> Void)?
+        var lost: (() -> Void)?
         private let pictured: ((UIImage) -> Void)?
+        /// When the web view's process last ended under this page, and how many times it was drawn again after.
+        private var died: ContinuousClock.Instant?
+        private var redrawn = 0
+        var clock: () -> ContinuousClock.Instant = { .now }
 
         init(pictured: ((UIImage) -> Void)?) {
             self.pictured = pictured
         }
 
+        func load(_ view: WKWebView) {
+            switch shown {
+            case let .text(html): view.loadHTMLString(html, baseURL: nil)
+            case let .file(url): view.loadFileURL(url, allowingReadAccessTo: url)
+            case nil: break
+            }
+        }
+
         func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
+            drawn?()
             guard let pictured else { return }
             Task { @MainActor [weak webView] in
                 // Loaded isn't drawn yet: an empty picture, or none, is taken again a moment later, and a longer one each time (ten
@@ -282,6 +450,18 @@ struct ArtifactPage: UIViewRepresentable {
             }
         }
 
+        /// Drawn again: iOS also ends it for an app in the background. Twice within a minute, or a fourth time, is the page's doing.
+        func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+            let now = clock()
+            if redrawn >= 3 || died.map({ now - $0 < .seconds(60) }) == true {
+                lost?()
+            } else {
+                redrawn += 1
+                load(view)
+            }
+            died = now
+        }
+
         /// Whether anything is drawn in a picture of a page (a page has no background of its own, so an empty one is clear).
         private static func hasInk(_ image: UIImage) -> Bool {
             let side = 24
@@ -291,8 +471,10 @@ struct ArtifactPage: UIViewRepresentable {
             return alpha.contains { $0 > 0 }
         }
 
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            isOwnPage(action.request.url?.absoluteString ?? "") ? .allow : .cancel
+        func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            guard let url = action.request.url else { return .cancel }
+            if case let .file(page) = shown { return isOwnPage(url, file: page) ? .allow : .cancel }
+            return isOwnPage(url.absoluteString) ? .allow : .cancel
         }
     }
 }

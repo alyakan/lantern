@@ -83,14 +83,105 @@ public let artifactsEmpty = "Nothing here yet. Ask Claude to put a page, a diagr
 /// What a page may do in the web view: show what it carries and style itself, nothing else (no scripts, no requests, no forms).
 public let artifactPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'"
 
-/// The page for the web view: the policy first, then the phone's colours (`css`, from LanternDesign's pageVariables) and plain
-/// defaults, then the artifact as the Mac sent it.
-public func artifactDocument(_ body: String, css: String) -> String {
+/// What a page for the web view has before the artifact and after it: the policy first, then the phone's colours (`css`, from
+/// LanternDesign's pageVariables) and plain defaults. A big artifact is written between the two in a file, never held whole.
+public func artifactPageEnds(css: String) -> (head: String, tail: String) {
     let base = "html{color-scheme:var(--color-scheme)}body{margin:0;padding:16px;background:var(--pane);color:var(--text);font:16px/1.5 var(--ui);overflow-wrap:anywhere}img,svg,canvas,video{max-width:100%;height:auto}a{color:var(--accent-ink)}pre,code{font-family:var(--mono)}table{border-collapse:collapse}th,td{border:1px solid var(--line);padding:4px 8px}"
-    return "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(artifactPolicy)\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>\(css)\(base)</style></head><body>\(body)</body></html>"
+    return ("<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(artifactPolicy)\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>\(css)\(base)</style></head><body>", "</body></html>")
+}
+
+/// The page for the web view, with the artifact as the Mac sent it.
+public func artifactDocument(_ body: String, css: String) -> String {
+    let ends = artifactPageEnds(css: css)
+    return ends.head + body + ends.tail
 }
 
 /// Whether a load the web view asks for is the page itself, or a place in it (nothing else may load or open from it).
 public func isOwnPage(_ url: String) -> Bool {
     url == "about:blank" || url.hasPrefix("about:blank#")
+}
+
+/// Whether a load asks for the page itself, in the file at `page`, or a place in it: no other file, however it is spelt.
+public func isOwnPage(_ url: URL, file page: URL) -> Bool {
+    guard url.isFileURL, url.query == nil, (url.host() ?? "").isEmpty else { return false }
+    return url.standardizedFileURL.resolvingSymlinksInPath().path == page.standardizedFileURL.resolvingSymlinksInPath().path
+}
+
+private func progress(_ received: Int, _ total: Int, kilo: String, mega: String) -> String {
+    let total = max(total, 0), got = min(max(received, 0), total)
+    return total >= 1_000_000 ? String(format: "%.1f of %.1f %@", Double(got) / 1e6, Double(total) / 1e6, mega) : "\(got / 1000) of \(total / 1000) \(kilo)"
+}
+
+/// How far an artifact on its way has come: "2.1 of 4.2 MB".
+public func artifactProgress(_ received: Int, of total: Int) -> String {
+    progress(received, total, kilo: "KB", mega: "MB")
+}
+
+/// The same, as it is read out.
+public func artifactProgressSpoken(_ received: Int, of total: Int) -> String {
+    progress(received, total, kilo: "kilobytes", mega: "megabytes")
+}
+
+/// Past this many bytes, notes and a diagram's source are drawn a part at a time.
+public let bigArtifactText = 200_000
+
+/// A part of a long artifact's words: Markdown to draw, or text to show as it is.
+public struct TextPart: Hashable, Sendable {
+    public var text: String
+    public var plain: Bool
+
+    public init(text: String, plain: Bool) {
+        self.text = text
+        self.plain = plain
+    }
+}
+
+/// Long notes in parts of about `size` characters that together are the whole of them: cut where the Markdown reads the same
+/// cut as whole (settledCuts), and, where there is no such place for a long way (one huge block of code, a file with link
+/// definitions), into plain text at the ends of lines.
+public func textParts(_ source: String, size: Int = 20000) -> [TextPart] {
+    let text = source.replacingOccurrences(of: "\r\n", with: "\n")
+    var parts: [TextPart] = []
+    var start = (index: text.startIndex, at: 0)
+    var last = start
+    func add(to end: (index: String.Index, at: Int)) {
+        let slice = text[start.index ..< end.index]
+        if end.at - start.at <= size * 4 { parts.append(TextPart(text: String(slice), plain: false)) } else { parts += plainParts(String(slice), size: min(size, 8000)) }
+        start = end
+    }
+    func reach(_ cut: (index: String.Index, at: Int)) {
+        if cut.at - start.at > size, last.at > start.at { add(to: last) }
+        if cut.at - start.at > size { add(to: cut) }
+        last = cut
+    }
+    // Each place is found from the one before: counting from the start each time takes minutes on megabytes.
+    var place = start
+    for cut in settledCuts(text) {
+        place = (text.index(place.index, offsetBy: cut - place.at, limitedBy: text.endIndex) ?? text.endIndex, cut)
+        reach(place)
+    }
+    reach((text.endIndex, place.at + text.distance(from: place.index, to: text.endIndex)))
+    if start.index < text.endIndex { add(to: last) }
+    return parts
+}
+
+/// Words to show as they are, in parts of about `size` bytes: cut at the ends of lines, or between characters in a line longer
+/// than that.
+public func plainParts(_ source: String, size: Int = 8000) -> [TextPart] {
+    var parts: [TextPart] = []
+    let bytes = source.utf8
+    var start = bytes.startIndex
+    while start < bytes.endIndex {
+        var end = bytes.index(start, offsetBy: size, limitedBy: bytes.endIndex) ?? bytes.endIndex
+        if end < bytes.endIndex {
+            if let line = bytes[start ..< end].lastIndex(of: 10) {
+                end = bytes.index(after: line)
+            } else {
+                while end < bytes.endIndex, bytes[end] & 0xC0 == 0x80 { end = bytes.index(after: end) }
+            }
+        }
+        parts.append(TextPart(text: String(decoding: bytes[start ..< end], as: UTF8.self), plain: true))
+        start = end
+    }
+    return parts
 }
