@@ -590,6 +590,16 @@ impl Store {
         }
         if matches!(event, UiEvent::AutoPaused { .. } | UiEvent::ThreadParked { .. } | UiEvent::TextDelta { .. } | UiEvent::Thinking { .. } | UiEvent::PlanUsage { .. } | UiEvent::WeekUsage { .. } | UiEvent::ProviderUsage { .. } | UiEvent::ShellOutput { .. } | UiEvent::ShellSecret { .. }) { return }
         c.updated_ms = crate::remote::now_ms();
+        // A widgets layout says all the one before it did for that block: only the last of a turn is saved (as the phones'
+        // log keeps it), or a view being written would be saved over and over, each time longer.
+        if matches!(event, UiEvent::Widgets { .. }) {
+            let new = encode(event);
+            let turn = c.events.iter().rposition(|e| matches!(e["kind"].as_str(), Some("turn_done" | "session_ended" | "conversation_reset"))).map_or(0, |i| i + 1);
+            if let Some(at) = c.events[turn..].iter().position(|e| e["kind"] == new["kind"] && e["block_id"] == new["block_id"]).map(|i| turn + i) {
+                c.events.remove(at);
+                for (_, from) in streaming.iter_mut().filter(|((s, _), from)| s == slot && **from > at) { *from -= 1; }
+            }
+        }
         let began = match event {
             UiEvent::AssistantText { block_id, .. } => streaming.remove(&(slot.to_string(), block_id.clone())),
             _ => None,
@@ -651,6 +661,35 @@ mod tests {
         see(UiEvent::AgentMessage { from: "main agent".into(), text: "six".into(), record: None });
         see(whole("b4"));
         assert_eq!(order()[8..], ["b4", "six"]);
+    }
+
+    /// A widget being written is laid out again and again, each time saying all the last one did: the chat keeps only the
+    /// latest of a block in its turn, as the phones' log does.
+    #[test]
+    fn only_the_last_layout_of_a_block_is_saved() {
+        let store = Store::load(None);
+        store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
+        let user = |text: &str| UiEvent::UserText { text: text.into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None };
+        let layout = |block: &str, text: &str| UiEvent::Widgets { block_id: block.into(), parts: vec![crate::widgets::ReplyPart { text: text.into(), widget: None }] };
+        let see = |event: UiEvent| store.observe("s1", &mut event.clone());
+        let order = || store.events_of_slot("s1").unwrap().into_iter().filter_map(|e| match e {
+            UiEvent::UserText { text, .. } => Some(text),
+            UiEvent::AssistantText { block_id, .. } => Some(block_id),
+            UiEvent::Widgets { block_id, parts } => Some(format!("{block_id} {}", parts[0].text)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        see(layout("b1", "first"));
+        see(UiEvent::TextDelta { parent: None, block_id: "b2".into(), text: "An".into() });
+        see(user("two"));
+        see(layout("b1", "second"));
+        see(layout("b1", "third"));
+        // What an earlier layout left open moves no reply that is still streaming.
+        see(UiEvent::AssistantText { parent: None, block_id: "b2".into(), text: "b2".into() });
+        assert_eq!(order(), ["b2", "two", "b1 third"]);
+        // A block of a later turn may have the same id: the earlier turn keeps its own.
+        see(UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
+        see(layout("b1", "next turn"));
+        assert_eq!(order(), ["b2", "two", "b1 third", "b1 next turn"]);
     }
 
     #[test]

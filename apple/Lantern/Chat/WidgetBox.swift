@@ -1,0 +1,311 @@
+import Network
+import UIKit
+import WebKit
+
+/// The only way a widget is ever drawn. A widget is a small page Claude wrote, so it's treated as a stranger's: it has its own
+/// HTML, CSS, SVG and script, and reaches nothing else. WidgetBoxTests holds each way out against real listeners.
+///
+/// The seals, each there for something the others miss:
+/// - a content rule list that blocks every load: without it no box is made;
+/// - the widget sits in a sandboxed frame of a page Lantern writes, so it can't move that page or open another, and it gets
+///   no frames of its own;
+/// - a script in every frame that takes away WebRTC, which the rules don't see; stops a link being followed, for which WebKit
+///   opens a connection before anyone is asked, and anything being dragged out; and takes away the ways to hand something to
+///   another app;
+/// - a policy, first in both pages;
+/// - nothing kept, no windows, no camera, no files;
+/// - a proxy that answers nothing, for what would leave this device. It doesn't cover this device's own addresses.
+@MainActor
+final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
+    /// Whether a widget's own script runs in a shipped build. Off until no way out in WidgetBoxTests is marked open.
+    static let shippedScripts = false
+    #if DEBUG
+        /// The widget fixtures turn scripts on, to show what they would do.
+        static var scripts = shippedScripts
+        /// Off only for the fixture that shows what a tap on a link does without the guard.
+        static var guardsLinks = true
+    #else
+        static let scripts = shippedScripts
+        static let guardsLinks = true
+    #endif
+
+    /// What the widget's page may do: its own style and pictures, and its own script or none.
+    static func policy(scripts: Bool) -> String {
+        "default-src 'none'; script-src \(scripts ? "'unsafe-inline'" : "'none'"); style-src 'unsafe-inline'; img-src data: blob:; "
+            + "font-src data:; form-action 'none'; base-uri 'none'"
+    }
+    static let blockAll = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
+
+    /// What both scripts below start with: what a link is. Nothing is asked of a node by its name, since a form lets its
+    /// markup answer to any name (`<input name="hasAttribute">`), in every world. All of it is taken from the prototypes
+    /// before there is any markup or any script of the widget's.
+    private static let tellsLinks = """
+    // Taken now, before the widget can replace it: `call` on a function is looked up when it is used.
+    const apply = Reflect.apply
+    const read = (proto, name) => Object.getOwnPropertyDescriptor(proto, name).get
+    const kind = read(Node.prototype, 'nodeType'), named = read(Element.prototype, 'localName'), space = read(Element.prototype, 'namespaceURI')
+    const has = Element.prototype.hasAttribute, hasIn = Element.prototype.hasAttributeNS
+    // What can be a link, told by what it is: its address may be given to it while the click is on its way.
+    const linkable = node => {
+      if (apply(kind, node, []) !== 1) return false
+      const name = apply(named, node, [])
+      return name === 'a' || name === 'area' || apply(space, node, []) === 'http://www.w3.org/1998/Math/MathML'
+        || apply(has, node, ['href']) || apply(hasIn, node, ['http://www.w3.org/1999/xlink', 'href'])
+    }
+    """
+
+    /// Run before anything else in every frame, in the page's own world: what isn't to be there.
+    private static let takeAway = """
+    (() => {
+      const gone = (where, name, value = undefined) => { try { Object.defineProperty(where, name, { value, configurable: false, writable: false }) } catch {} }
+      \(tellsLinks)
+      // WebRTC finds its own way out.
+      for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'RTCDtlsTransport', 'RTCSctpTransport', 'WebTransport']) gone(window, name)
+      // Nothing is handed to the clipboard or another app.
+      for (const name of ['clipboard', 'share', 'canShare']) gone(Navigator.prototype, name)
+      gone(Document.prototype, 'execCommand', () => false)
+      // No corner the link guard can't see into: every shadow root is open, and none is made from markup.
+      const attach = Element.prototype.attachShadow
+      gone(Element.prototype, 'attachShadow', function (init) { return apply(attach, this, [{ ...init, mode: 'open' }]) })
+      gone(HTMLElement.prototype, 'attachInternals')
+      gone(Element.prototype, 'setHTMLUnsafe')
+      gone(ShadowRoot.prototype, 'setHTMLUnsafe')
+      gone(Document, 'parseHTMLUnsafe')
+      // Writing the document anew would drop the guard's listeners.
+      for (const name of ['open', 'write', 'writeln']) gone(Document.prototype, name, () => {})
+      // A click made by script can't always be taken back: one on a link never put in the page is on no path the guard
+      // hears, and one that can't be cancelled is followed whatever anyone says. So script doesn't click links at all.
+      // Everything used to tell is taken now, before the widget can replace it.
+      const parent = read(Node.prototype, 'parentNode'), host = read(ShadowRoot.prototype, 'host'), type = read(Event.prototype, 'type')
+      const slotOfElement = read(Element.prototype, 'assignedSlot'), slotOfText = read(Text.prototype, 'assignedSlot')
+      const click = HTMLElement.prototype.click, dispatch = EventTarget.prototype.dispatchEvent
+      // The way a click goes up from a node: the slot it is shown in, else its parent, and from a shadow root its host.
+      const above = node => {
+        const is = apply(kind, node, [])
+        const slot = is === 1 ? apply(slotOfElement, node, []) : is === 3 ? apply(slotOfText, node, []) : null
+        return slot || apply(parent, node, []) || (is === 11 ? apply(host, node, []) : null)
+      }
+      const linked = target => {
+        try {
+          for (let node = target; node; node = above(node)) {
+            if (linkable(node)) return true
+          }
+        } catch { return true }
+        return false
+      }
+      gone(HTMLElement.prototype, 'click', function () { if (!linked(this)) apply(click, this, []) })
+      gone(EventTarget.prototype, 'dispatchEvent', function (event) {
+        const sent = apply(type, event, [])
+        if ((sent === 'click' || sent === 'auxclick') && linked(this)) return false
+        return apply(dispatch, this, [event])
+      })
+    })()
+    """
+
+    /// Stops a link being followed, and anything being dragged out. In a world of its own, so the page can't take its
+    /// `preventDefault` or its path away, and registered first, on the way down, so nothing in the widget gets ahead of it.
+    private static let stayHere = """
+    (() => {
+      \(tellsLinks)
+      const stay = event => {
+        // When it can't be told, the link isn't followed.
+        let follows = true
+        try { follows = event.composedPath().some(node => node instanceof Node && linkable(node)) } catch {}
+        if (follows) event.preventDefault()
+      }
+      addEventListener('click', stay, true)
+      addEventListener('auxclick', stay, true)
+      addEventListener('dragstart', event => event.preventDefault(), true)
+    })()
+    """
+
+    private static let guardWorld = WKContentWorld.world(name: "lantern-widget-guard")
+
+    private static var compiled: [String: WKContentRuleList] = [:]
+
+    let web: WKWebView
+    private let scripts: Bool
+    /// The widget's own frame, once it is there.
+    private var frame: WKFrameInfo?
+    /// Set while the page Lantern wrote is on its way in: the only navigation there ever is.
+    private var loading = false
+    /// The page's process died.
+    var stopped: (() -> Void)?
+    /// What the box was asked and what it answered, for the tests to print when a page isn't what they expect.
+    var log: [String] = []
+
+    /// A box, or none: when the rules can't be compiled, nothing is loaded at all. `rules` and `proxyPort` are for the tests.
+    static func make(scripts: Bool = WidgetBox.scripts, rules: String = WidgetBox.blockAll, proxyPort: UInt16 = 9) async -> WidgetBox? {
+        guard let list = await list(rules), let port = NWEndpoint.Port(rawValue: proxyPort) else { return nil }
+        return WidgetBox(list, scripts: scripts, proxyPort: port)
+    }
+
+    private static func list(_ rules: String) async -> WKContentRuleList? {
+        if let list = compiled[rules] { return list }
+        let list = try? await WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "lantern-widget", encodedContentRuleList: rules)
+        compiled[rules] = list
+        return list
+    }
+
+    private init(_ list: WKContentRuleList, scripts: Bool, proxyPort: NWEndpoint.Port) {
+        let config = WKWebViewConfiguration()
+        let store = WKWebsiteDataStore.nonPersistent()
+        var proxy = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: proxyPort))
+        proxy.allowFailover = false
+        store.proxyConfigurations = [proxy]
+        config.websiteDataStore = store
+        config.userContentController.add(list)
+        config.userContentController.addUserScript(WKUserScript(source: Self.takeAway, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        if Self.guardsLinks {
+            config.userContentController.addUserScript(WKUserScript(source: Self.stayHere, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.guardWorld))
+        }
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.preferences.isFraudulentWebsiteWarningEnabled = false
+        config.preferences.isElementFullscreenEnabled = false
+        // No text of a widget's is selected, so there is no menu to copy or share a link's words from, with its address
+        // behind them. Its own style can't ask for it back; `selectstart` cancelled in a script doesn't stop a long press.
+        config.preferences.isTextInteractionEnabled = false
+        config.dataDetectorTypes = []
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        config.allowsInlineMediaPlayback = true
+        config.allowsAirPlayForMediaPlayback = false
+        config.allowsPictureInPictureMediaPlayback = false
+        config.writingToolsBehavior = .none
+        web = WKWebView(frame: .zero, configuration: config)
+        self.scripts = scripts
+        super.init()
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsLinkPreview = false
+        web.allowsBackForwardNavigationGestures = false
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        web.scrollView.backgroundColor = .clear
+        web.scrollView.isScrollEnabled = false
+        web.scrollView.bounces = false
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+    }
+
+    /// The start of both pages Lantern writes: the policy comes before anything the widget says.
+    private static func head(scripts: Bool) -> String {
+        "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"\(policy(scripts: scripts))\">"
+            + "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1\">"
+    }
+
+    /// The widget's own page.
+    static func page(_ source: String, style: String, scripts: Bool = true) -> String {
+        head(scripts: scripts) + "<style>\(style)</style></head><body>\(withoutShadowRoots(source))</body></html>"
+    }
+
+    /// A shadow root written in markup can be closed, and what is in a closed one can't be seen to stop its links.
+    private static func withoutShadowRoots(_ source: String) -> String {
+        source.replacingOccurrences(of: "shadowrootmode", with: "data-no-shadow", options: .caseInsensitive)
+    }
+
+    /// What the web view is given: a page of Lantern's own with nothing in it but the widget, in a frame that may run script
+    /// and nothing else.
+    static func document(_ source: String, style: String, scripts: Bool) -> String {
+        let inside = page(source, style: style, scripts: scripts)
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+        return head(scripts: scripts) + "<style>html,body{margin:0;padding:0;height:100%;overflow:hidden;background:transparent}"
+            + "iframe{display:block;border:0;width:100%;height:100%}</style></head><body>"
+            + "<iframe sandbox=\"allow-scripts\" srcdoc=\"\(inside)\"></iframe></body></html>"
+    }
+
+    func show(_ source: String, style: String = "") {
+        loading = true
+        frame = nil
+        web.loadHTMLString(Self.document(source, style: style, scripts: scripts), baseURL: nil)
+    }
+
+    /// Gives the widget's page more of itself while it is written. Script in what is added this way never runs.
+    func fill(_ source: String) async -> Bool {
+        guard let frame else { return false }
+        let source = Self.withoutShadowRoots(source)
+        return (try? await web.callAsyncJavaScript("document.body.innerHTML = source; return true", arguments: ["source": source], in: frame, contentWorld: .defaultClient)) as? Bool ?? false
+    }
+
+    /// What an expression comes to inside the widget's frame, or nil when nothing there answers. `guarded`: asked in the
+    /// link guard's world, where nothing is taken away (the tests use it to click as a finger would).
+    func ask(_ expression: String, guarded: Bool = false) async -> String? {
+        guard let frame else { return nil }
+        let world: WKContentWorld = guarded ? Self.guardWorld : .page
+        return (try? await web.callAsyncJavaScript("return String(\(expression))", arguments: [:], in: frame, contentWorld: world)) as? String
+    }
+
+    /// How tall the widget's page stands, told to `done`; nil when there's no page to ask yet. A page stuck in a loop never
+    /// answers, so nothing waits here holding the box: letting go of it is what ends the page's process.
+    func height(_ done: @escaping @MainActor (String?) -> Void) {
+        guard let frame else { return done(nil) }
+        web.callAsyncJavaScript("return String(document.documentElement.getBoundingClientRect().height)", arguments: [:], in: frame, in: .page) { result in
+            done((try? result.get()) as? String)
+        }
+    }
+
+    /// The widget as it looks now, told to `done`. Held onto no more than `height` is.
+    func picture(_ done: @escaping @MainActor (UIImage?) -> Void) {
+        web.takeSnapshot(with: nil) { image, _ in done(image) }
+    }
+
+    func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        let verdict = decide(action)
+        #if DEBUG
+            log.append("\(verdict == .allow ? "allowed" : "refused") \(action.targetFrame?.isMainFrame == true ? "page" : "frame") \(action.request.url?.absoluteString.prefix(80) ?? "")")
+        #endif
+        return verdict
+    }
+
+    private func decide(_ action: WKNavigationAction) -> WKNavigationActionPolicy {
+        let url = action.request.url?.absoluteString ?? ""
+        guard let target = action.targetFrame else { return .cancel }
+        if !target.isMainFrame {
+            // There is one frame: the widget's own, written out in Lantern's page. A frame of the widget's would be a page
+            // the guard can't see into (a closed shadow root in one opens a connection when its link is pressed), so none
+            // gets a page.
+            guard frame == nil, url == "about:srcdoc" else { return .cancel }
+            frame = target
+            return .allow
+        }
+        guard loading, url == "about:blank" else { return .cancel }
+        loading = false
+        return .allow
+    }
+
+    func webView(_: WKWebView, didFinish _: WKNavigation!) {
+        log.append("finished")
+    }
+
+    func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
+        log.append("failed \(error.localizedDescription)")
+    }
+
+    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
+        log.append("failed to start \(error.localizedDescription)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_: WKWebView) {
+        log.append("process died")
+        stopped?()
+    }
+
+    func webView(_: WKWebView, createWebViewWith _: WKWebViewConfiguration, for _: WKNavigationAction, windowFeatures _: WKWindowFeatures) -> WKWebView? {
+        nil
+    }
+
+    func webView(_: WKWebView, decideMediaCapturePermissionsFor _: WKSecurityOrigin, initiatedBy _: WKFrameInfo, type _: WKMediaCaptureType) async -> WKPermissionDecision {
+        .deny
+    }
+
+    func webView(_: WKWebView, requestDeviceOrientationAndMotionPermissionFor _: WKSecurityOrigin, initiatedByFrame _: WKFrameInfo) async -> WKPermissionDecision {
+        .deny
+    }
+
+    func webView(_: WKWebView, runOpenPanelWith _: WKOpenPanelParameters, initiatedByFrame _: WKFrameInfo) async -> [URL]? {
+        nil
+    }
+
+    func webView(_: WKWebView, contextMenuConfigurationFor _: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {
+        nil
+    }
+}

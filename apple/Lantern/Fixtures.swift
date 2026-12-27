@@ -833,7 +833,7 @@
                 { var c = thread("t2", "Chat rows", .working, ago: 6 * min, preview: "Writing ChatRow.swift"); c.progress = RemoteThreadProgress(done: 1, step: "Write ChatRow.swift", total: 4); return c }(),
                 { var c = thread("t3", "Home screen", .idle, ago: 20 * min, preview: "Built the home screen; it needs a review."); c.readyToMerge = Fixture.at?.hasPrefix("thread-merge") == true; return c }(),
             ] : []
-            var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating || lining ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
+            var coordinator = chat("b", coordinating ? "Coordinator" : "Native app: chats list", "lantern", coordinating || lining || Fixture.at?.hasPrefix("widget") == true && Fixture.at != "widget-writing" ? .idle : .working, ago: 14 * min, color: "#e0a100", preview: coordinating ? "Drafts offline is going; the docs audit is ready." : "Writing HomeView.swift")
             if coordinating {
                 coordinator.coordinator = true
                 // `-at coordinatorpress-start` (`-dismiss`, `-fail`) presses the only suggestion after a moment; `-two` starts the
@@ -1045,6 +1045,9 @@
         // `-at highlights`: a chat at rest with its highlights open. `-earlier` starts one reply back, `-back` turned over, `-flip` turns it
         // after a moment, `-going` with Claude at work, `-ask` with a question open, `-plain` with replies that have no card, `-bar` closed.
         if Fixture.requested == .chat, Fixture.at?.hasPrefix("highlights") == true { return highlightsView(Fixture.at ?? "") }
+        // `-at widget-compare`, `-week`, `-fit`, `-sort`, `-moon`, `-day`: a reply with that sample in it. `widgets`: all six;
+        // `widget-writing`: one half written; `widget-stuck`: one whose script stops answering.
+        if Fixture.requested == .chat, Fixture.at?.hasPrefix("widget") == true { return WidgetSamples.chat(Fixture.at ?? "", now: now) }
         // `-at paste`: your own long message in the chat, as a card that opens all of it.
         if Fixture.requested == .chat, Fixture.at == "paste" {
             v.items = [

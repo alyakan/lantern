@@ -8,6 +8,8 @@ import UIKit
 
 /// What a row can ask the chat to do: send words (a page's button), answer what waits, open the steps, open a file's change.
 struct ChatActions {
+    /// The chat the rows are in.
+    var slot = ""
     var send: (String) -> Void = { _ in }
     var answer: (_ requestId: String, _ allow: Bool, _ answers: [(String, String)]?) async -> Bool = { _, _, _ in false }
     var activity: (StepsRow) -> Void = { _ in }
@@ -66,8 +68,13 @@ struct TimelineRowView: View {
         case let .assistant(item, _):
             // A reply that finishes becomes (same id) a summary, a page or a deck: what it was and what it is must not cross-fade
             // while the row's size changes (the words would show twice, a step apart), so each just is there.
-            MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
-                .transition(.identity)
+            if let segments = replySegments(item) {
+                ReplySegments(slot: actions.slot, item: item, segments: segments)
+                    .transition(.identity)
+            } else {
+                MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
+                    .transition(.identity)
+            }
         case let .update(update):
             UpdateCard(row: update, open: actions.thread)
                 .transition(.identity)

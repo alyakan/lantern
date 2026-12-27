@@ -465,6 +465,8 @@ pub struct Gateway {
     cruiser: super::suggest::Cruiser,
     /// Which phone started each command, so only that phone answers or stops it.
     shells: Mutex<ShellOwners>,
+    /// The phones whose last Hello said they draw widgets (see draws_widgets).
+    drawers: Mutex<HashSet<String>>,
     /// The ids of each phone's latest messages, so one sent again (its answer was lost on the way) isn't sent twice.
     sent: SentIds,
     /// Each phone's line of messages to each chat (see send_line), by device and slot.
@@ -706,6 +708,7 @@ impl Gateway {
             shells: Mutex::default(),
             sent,
             send_lines: Mutex::default(),
+            drawers: Mutex::default(),
             starts: Mutex::default(),
         })
     }
@@ -1454,6 +1457,7 @@ impl Gateway {
         let shape = said(protocol::SHAPE_IT_LIVE);
         let clips = said(protocol::TWEAK_VIDEO);
         let ship = said(protocol::PHONE_SHIP);
+        let widgets = said(protocol::PHONE_WIDGETS);
         drop(permit);
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (kill, mut killed) = watch::channel(false);
@@ -1465,12 +1469,23 @@ impl Gateway {
         }
         self.store.seen(&device, (self.now)());
         self.changed();
-        let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
+        {
+            let mut drawers = self.drawers.lock().unwrap();
+            if widgets { drawers.insert(device.clone()) } else { drawers.remove(&device) };
+        }
+        let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, widgets, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
         let _ = session.run(&mut link, &mut channel, &mut killed).await;
         self.conns.lock().unwrap().remove(&id);
         self.store.seen(&device, (self.now)());
         self.changed();
         Ok(())
+    }
+
+    /// Whether the phone a message is from said, the last time it came in, that it draws widgets. `sent_by` is the
+    /// message's sender as Lantern has it: the phone's id, with the message's after a ':' (see queue_send).
+    pub fn draws_widgets(&self, sent_by: &str) -> bool {
+        let device = sent_by.split(':').next().unwrap_or(sent_by);
+        self.drawers.lock().unwrap().contains(device)
     }
 
     /// The public name to tell a phone, while "Reach this Mac from anywhere" is on.
@@ -1595,6 +1610,8 @@ struct Session<'a> {
     shape: bool,
     /// Whether it can play a replay as a video (protocol::TWEAK_VIDEO): without it a replay reaches it as pictures.
     clips: bool,
+    /// Whether it draws a reply's widgets (protocol::PHONE_WIDGETS): without it none are sent to it.
+    widgets: bool,
     /// Whether it can show a release's card (protocol::PHONE_SHIP): without it every Ship request is refused.
     ship: bool,
     provider_usage: bool,
@@ -1816,7 +1833,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         *last = ev.seq;
-        match protocol::to_remote_caps(&ev.event, self.extras, self.shape) {
+        match protocol::to_remote_caps(&ev.event, self.extras, self.shape, self.widgets) {
             Some(event) => send_message(link, channel, &ServerMessage::Event { slot: ev.slot.clone(), seq: ev.seq, event }),
             None => Ok(()),
         }
@@ -1917,13 +1934,13 @@ impl<'a> Session<'a> {
         }
         let page = self.gw.host.history(slot.to_string(), None).await.unwrap_or(crate::history::Page { events: vec![], hidden: 0 });
         let hidden = page.hidden as u32;
-        let (extras, shape) = (self.extras, self.shape);
-        let mut events: Vec<RemoteEvent> = page.events.iter().filter_map(|e| protocol::to_remote_caps(e, extras, shape)).collect();
+        let (extras, shape, widgets) = (self.extras, self.shape, self.widgets);
+        let mut events: Vec<RemoteEvent> = page.events.iter().filter_map(|e| protocol::to_remote_caps(e, extras, shape, widgets)).collect();
         // A turn still going isn't all in the transcript yet: what the hub has of it since its message comes after. A turn
         // waiting on a prompt is still going.
         if self.gw.hub.chat(slot).is_some_and(|c| matches!(c.status, super::hub::ChatStatus::Working | super::hub::ChatStatus::NeedsYou)) {
             if let Some(Since::Events(kept) | Since::TooOld { kept }) = self.gw.hub.since(slot, 0) {
-                let live: Vec<RemoteEvent> = kept[live_start(&kept)..].iter().filter(|e| e.seq <= seq).filter_map(|e| protocol::to_remote_caps(&e.event, extras, shape)).collect();
+                let live: Vec<RemoteEvent> = kept[live_start(&kept)..].iter().filter(|e| e.seq <= seq).filter_map(|e| protocol::to_remote_caps(&e.event, extras, shape, widgets)).collect();
                 events = merge_current_turn(events, live);
             }
         }
@@ -2009,7 +2026,7 @@ impl<'a> Session<'a> {
                     Some(Since::Events(events)) if after > 0 && comparable => {
                         let last = events.last().map_or(after, |e| e.seq);
                         for e in &events {
-                            if let Some(event) = protocol::to_remote_caps(&e.event, self.extras, self.shape) {
+                            if let Some(event) = protocol::to_remote_caps(&e.event, self.extras, self.shape, self.widgets) {
                                 // Missed events are a catch-up, not a live burst: let the phone drain them.
                                 send_message_waiting(link, channel, &ServerMessage::Event { slot: slot.clone(), seq: e.seq, event }).await?;
                             }
@@ -2023,7 +2040,7 @@ impl<'a> Session<'a> {
             Request::Earlier { slot, hidden } => {
                 self.chat_known(&slot)?;
                 let page = host.history(slot, Some(hidden as usize)).await?;
-                Ok(json(&protocol::EarlierPage { events: page.events.iter().filter_map(|e| protocol::to_remote_caps(e, self.extras, self.shape)).collect(), hidden: page.hidden as u32 }))
+                Ok(json(&protocol::EarlierPage { events: page.events.iter().filter_map(|e| protocol::to_remote_caps(e, self.extras, self.shape, self.widgets)).collect(), hidden: page.hidden as u32 }))
             }
             Request::Unsubscribe { slot } => {
                 self.unfollow(&slot);
@@ -3672,6 +3689,57 @@ pub(crate) mod tests {
         let (_, err, _) = p.ask(Request::Answer { slot: "a".into(), request_id: "q1".into(), allow: true, message: None, answers: Some([("Which buttons should become rounded pills?".to_string(), typed.to_string())].into()) }).await;
         assert!(err.is_none(), "{err:?}");
         assert_eq!(r.host.answered.lock().unwrap()[0].2.as_ref().unwrap()["answers"], json!({"Which buttons should become rounded pills?": typed}));
+    }
+
+    /// A reply's widgets go only to a phone that says it draws them. Any other is sent what it always was, with the widget
+    /// already said in words in the reply's text (see widgets.rs), so build 156 loses nothing.
+    #[tokio::test]
+    async fn widgets_reach_only_a_phone_that_says_it_draws_them() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        // A turn still going: what a phone that opens the chat is sent of it comes from the hub.
+        r.bus.publish("a", user("how did the week go?"));
+        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "In words.".into() });
+        r.bus.publish("a", UiEvent::Widgets { block_id: "b".into(), parts: vec![crate::widgets::ReplyPart { text: "In words.".into(), widget: None }] });
+        for (features, drawn) in [(&[][..], false), (&["widgets"][..], true)] {
+            let mut p = paired_saying(&r, features).await;
+            let (_, _, before) = p.ask(Request::Subscribe { slot: "a".into(), after: 0, epoch: EPOCH }).await;
+            // Caught up with single events, or with a Reset: either way.
+            let replayed: Vec<RemoteEvent> = before.into_iter().flat_map(|m| match m {
+                ServerMessage::Reset { events, .. } => events,
+                ServerMessage::Event { event, .. } => vec![event],
+                _ => vec![],
+            }).collect();
+            assert!(replayed.iter().any(|e| matches!(e, RemoteEvent::AssistantText { text, .. } if text == "In words.")), "{replayed:?}");
+            assert_eq!(replayed.iter().any(|e| matches!(e, RemoteEvent::Widgets { .. })), drawn, "{features:?}: {replayed:?}");
+            // And as it comes, not only in what is replayed.
+            r.bus.publish("a", UiEvent::Widgets { block_id: "c".into(), parts: vec![] });
+            r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "c".into(), text: "After.".into() });
+            let mut live = Vec::new();
+            while !live.iter().any(|e| matches!(e, RemoteEvent::AssistantText { text, .. } if text == "After.")) {
+                if let ServerMessage::Event { event, .. } = p.next().await.expect("an event") {
+                    live.push(event);
+                }
+            }
+            assert_eq!(live.iter().any(|e| matches!(e, RemoteEvent::Widgets { .. })), drawn, "{features:?}: {live:?}");
+        }
+    }
+
+    /// Claude is told of widgets by who wrote last, under the name the message reaches Lantern with: the phone's id and the
+    /// message's.
+    #[tokio::test]
+    async fn the_sender_of_a_message_is_known_as_a_phone_that_draws_widgets_or_not() {
+        let r = rig();
+        r.hub.opened("a", "/p");
+        for (nth, (features, draws)) in [(&["widgets"][..], true), (&[][..], false)].into_iter().enumerate() {
+            let mut p = paired_saying(&r, features).await;
+            let id = format!("m-{nth}");
+            p.ask(Request::Send { slot: "a".into(), text: "hello".into(), client_id: id.clone(), images: None }).await;
+            let by = r.host.sent.lock().unwrap()[nth].2.clone();
+            assert!(by.ends_with(&format!(":{id}")), "{by}");
+            assert_eq!(r.gw.draws_widgets(&by), draws, "{by}");
+        }
+        assert!(!r.gw.draws_widgets(crate::remote::SENT_BY_DESKTOP) && !r.gw.draws_widgets(""));
     }
 
     async fn paired_saying(r: &Rig, features: &[&str]) -> Phone {

@@ -466,6 +466,19 @@ impl Log {
             });
             self.bytes -= freed;
         }
+        // A widgets layout says all the one before it did for that block: only the last is kept, or a view being written
+        // would fill the log with its own earlier halves.
+        if let UiEvent::Widgets { block_id, .. } = &ev.event {
+            let from = self.entries.iter().rposition(|(e, _)| matches!(e.event, UiEvent::TurnDone { .. } | UiEvent::SessionEnded { .. } | UiEvent::ConversationReset));
+            let (mut at, from, mut freed) = (0, from.map_or(0, |i| i + 1), 0);
+            self.entries.retain(|(e, size)| {
+                let earlier = at >= from && matches!(&e.event, UiEvent::Widgets { block_id: b, .. } if b == block_id);
+                at += 1;
+                freed += if earlier { *size } else { 0 };
+                !earlier
+            });
+            self.bytes -= freed;
+        }
         let size = serde_json::to_vec(&ev.event).map_or(0, |v| v.len());
         self.entries.push_back((ev.clone(), size));
         self.bytes += size;
@@ -1198,6 +1211,16 @@ mod tests {
         // As it streams (the card with the first words), then as it ends (the card ahead of the whole text).
         feed(&hub, "a", vec![card(), delta("b1", "Hel"), delta("b1", "lo"), card(), whole.clone()]);
         assert_eq!(events(hub.since("a", 0).unwrap()), vec![card(), delta("b1", "Hel"), card(), whole]);
+    }
+
+    #[test]
+    fn a_finished_reply_keeps_its_widgets_and_only_the_last_layout() {
+        let hub = hub();
+        let layout = || UiEvent::Widgets { block_id: "b1".into(), parts: vec![crate::widgets::ReplyPart { text: "Hello".into(), widget: None }] };
+        let whole = UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: "Hello".into() };
+        feed(&hub, "a", vec![layout(), delta("b1", "Hel"), delta("b1", "lo"), layout(), whole.clone()]);
+        // Each layout says all the one before it did: only the last is kept.
+        assert_eq!(events(hub.since("a", 0).unwrap()), vec![delta("b1", "Hel"), layout(), whole]);
     }
 
     #[test]

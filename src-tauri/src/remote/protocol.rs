@@ -81,6 +81,10 @@ pub struct RemoteImage {
     pub data: String,
 }
 
+/// A phone that says this (in its Hello) draws a reply's widgets. Only such a phone is sent them (RemoteEvent::Widgets),
+/// and only a message from one tells Claude to write them. Any other reads the words the widget was said in.
+pub const PHONE_WIDGETS: &str = "widgets";
+
 /// What a knob has in the running app after a `TweakSet` (the app clamps to its own range, so it may differ from what was asked).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -293,6 +297,10 @@ pub enum RemoteEvent {
     /// The card of the highlights block Claude wrote at the top of the reply `block_id`. A reply's text comes without the
     /// block; AssistantText leaves a reply with no card until this follows it.
     Highlights { block_id: String, card: crate::highlights::Highlights },
+    /// The reply `block_id` up to its last widget, in parts: words, and widgets drawn in place of their plain words. The
+    /// reply's text says it all as words, so a phone that doesn't know this event loses nothing. Each one stands for all
+    /// those before it.
+    Widgets { block_id: String, parts: Vec<crate::widgets::ReplyPart> },
     ToolStarted { tool_use_id: String, name: String, summary: String },
     /// The step ended; its output isn't sent with it (the phone shows steps as a line each): only a few kinds of step's output
     /// is sent, and only when asked for (Request::StepOutput).
@@ -383,10 +391,11 @@ pub fn to_remote_for(event: &UiEvent, extras: bool) -> Option<RemoteEvent> {
     to_remote(event).filter(|e| extras || !e.is_extra())
 }
 
-/// `to_remote_for`, and for a phone that can't read version and knob cards (`shape`: it said SHAPE_IT_LIVE) such a card is a
+/// `to_remote_for`, with widgets only for a phone that draws them (`widgets`), and for a phone that can't read version and knob cards (`shape`: it said SHAPE_IT_LIVE) such a card is a
 /// note that it waits on the Mac, never a prompt the phone could Allow.
-pub fn to_remote_caps(event: &UiEvent, extras: bool, shape: bool) -> Option<RemoteEvent> {
+pub fn to_remote_caps(event: &UiEvent, extras: bool, shape: bool, widgets: bool) -> Option<RemoteEvent> {
     match to_remote_for(event, extras)? {
+        RemoteEvent::Widgets { .. } if !widgets => None,
         RemoteEvent::PermissionRequested { tool_name, .. } if !shape && crate::shape::is_card(&tool_name) => Some(RemoteEvent::NeedsDesktop { what: "Claude shows you something to choose from on your Mac.".into() }),
         e => Some(e),
     }
@@ -411,6 +420,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         U::TextDelta { parent: None, block_id, text } => R::TextDelta { block_id: block_id.clone(), text: text.clone() },
         U::AssistantText { parent: None, block_id, text } => R::AssistantText { block_id: block_id.clone(), text: text.clone() },
         U::Highlights { block_id, card } => R::Highlights { block_id: block_id.clone(), card: card.clone() },
+        U::Widgets { block_id, parts } => R::Widgets { block_id: block_id.clone(), parts: parts.clone() },
         U::ToolStarted { parent: None, tool_use_id, name, summary } => R::ToolStarted { tool_use_id: tool_use_id.clone(), name: name.clone(), summary: summary.clone() },
         U::ToolFinished { parent: None, tool_use_id, is_error, output } => R::ToolFinished { tool_use_id: tool_use_id.clone(), is_error: *is_error, blocked: *is_error && crate::ui_event::is_refusal(output) },
         U::EditApplied { parent: None, tool_use_id, path, created, hunks, .. } => {
@@ -2476,11 +2486,11 @@ mod tests {
     fn a_card_of_versions_or_knobs_is_a_note_for_a_phone_that_cannot_read_it_and_any_other_prompt_is_not() {
         let card = |tool: &str| UiEvent::PermissionRequested { request_id: "r".into(), tool_name: tool.into(), input: serde_json::json!({"title": "t"}) };
         for tool in ["Variations", "Knobs"] {
-            assert!(matches!(to_remote_caps(&card(tool), true, true), Some(RemoteEvent::PermissionRequested { .. })), "{tool} as it is");
-            assert!(matches!(to_remote_caps(&card(tool), true, false), Some(RemoteEvent::NeedsDesktop { .. })), "{tool} told as a note");
+            assert!(matches!(to_remote_caps(&card(tool), true, true, false), Some(RemoteEvent::PermissionRequested { .. })), "{tool} as it is");
+            assert!(matches!(to_remote_caps(&card(tool), true, false, false), Some(RemoteEvent::NeedsDesktop { .. })), "{tool} told as a note");
         }
         for tool in ["Bash", "Approval", "AskUserQuestion"] {
-            assert!(matches!(to_remote_caps(&card(tool), true, false), Some(RemoteEvent::PermissionRequested { .. })), "{tool} is not held back");
+            assert!(matches!(to_remote_caps(&card(tool), true, false, false), Some(RemoteEvent::PermissionRequested { .. })), "{tool} is not held back");
         }
     }
 
@@ -2568,6 +2578,10 @@ mod tests {
     fn a_hello_with_no_features_still_reads() {
         let hello: ClientMessage = serde_json::from_str(r#"{"type":"hello","protocol":1,"app_version":"1","device_name":"P"}"#).unwrap();
         assert!(matches!(hello, ClientMessage::Hello { features, .. } if features.is_empty()));
+        // And a newer phone's: a feature or a field this Mac has never heard of is passed over.
+        let newer = r#"{"type":"hello","protocol":1,"app_version":"1","device_name":"P","features":["widgets","from_later"],"from_later":{"a":1}}"#;
+        let hello: ClientMessage = serde_json::from_str(newer).unwrap();
+        assert!(matches!(hello, ClientMessage::Hello { features, .. } if features == ["widgets", "from_later"]));
     }
 
     #[test]

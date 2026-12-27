@@ -181,8 +181,12 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         v.thinking = false
         v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false))) { old in
             // The card that came ahead of the whole text stays with it. (A finished reply under an id used again is another one.)
-            let had: Highlights? = if case let .assistant(a) = old, a.streaming || a.text == e.text { a.highlights } else { nil }
-            return .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false, highlights: had))
+            var said = AssistantItem(id: e.blockId, text: e.text, streaming: false)
+            if case let .assistant(a) = old, a.streaming || a.text == e.text {
+                said.highlights = a.highlights
+                said.parts = finished(a.parts)
+            }
+            return .assistant(said)
         }
     case let .highlights(e):
         // With a reply's first words, and ahead of its whole text: it may be the first of the reply to come.
@@ -193,6 +197,18 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         v.items = upsert(v.items, .assistant(AssistantItem(id: e.blockId, text: "", streaming: true, highlights: e.card))) { old in
             guard case var .assistant(a) = old else { return old }
             a.highlights = e.card
+            return .assistant(a)
+        }
+    case let .widgets(e):
+        // As the card above: it may be the first of the reply to come.
+        if !items.contains(where: { $0.kind == .assistant && $0.id == e.blockId }) {
+            atWork(&v)
+            v.thinking = false
+        }
+        v.items = upsert(v.items, .assistant(AssistantItem(id: e.blockId, text: "", streaming: true, parts: e.parts))) { old in
+            guard case var .assistant(a) = old else { return old }
+            // A finished reply that is told its layout again keeps only whole widgets.
+            a.parts = a.streaming ? e.parts : finished(e.parts)
             return .assistant(a)
         }
     case let .toolStarted(e):
@@ -259,6 +275,7 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             switch $0 {
             case var .assistant(a) where a.streaming:
                 a.streaming = false
+                a.parts = finished(a.parts)
                 return .assistant(a)
             case let .compact(c) where c.state == .running:
                 return .compact(CompactItem(id: c.id, state: .ended))
@@ -336,6 +353,11 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
         return view
     }
     return v
+}
+
+/// A reply's parts once it is over: a widget that never closed is gone, and its words are in the reply's text.
+private func finished(_ parts: [ReplyPart]?) -> [ReplyPart]? {
+    parts?.filter { $0.widget?.done ?? true }
 }
 
 private func applyAll(_ view: ChatView, _ events: [RemoteEvent]) -> ChatView {

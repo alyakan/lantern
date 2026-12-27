@@ -743,6 +743,7 @@ struct ChatScreen: View {
 
     private func actions(_ rows: [TimelineRow]) -> ChatActions {
         var a = ChatActions()
+        a.slot = slot
         a.send = { text in Task { await model.sync.send(slot, text) } }
         a.answer = { requestId, allow, answers in
             await answerThread(slot, requestId, allow: allow, answers: answers, message: nil)

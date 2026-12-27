@@ -156,6 +156,9 @@ jobs:
       - run: swift test --package-path apple/LanternKit
 
       - name: The app and its tests on a simulator
+        env:
+          # The widget box's controls are left out here (see WidgetBoxTests); xcodebuild strips the prefix.
+          TEST_RUNNER_LANTERN_CI: "1"
         run: |
           xcodegen generate --spec apple/project.yml
           sim=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone' | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')

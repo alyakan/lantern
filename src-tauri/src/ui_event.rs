@@ -117,6 +117,9 @@ pub enum UiEvent {
     /// The card of a reply's highlights block (see highlights.rs), of the main thread's text `block_id`: after its block
     /// closes, and again after the whole text.
     Highlights { block_id: String, card: crate::highlights::Highlights },
+    /// How the main thread's text `block_id` is laid out around its widgets (see widgets.rs): sent as one starts to be
+    /// written, as it grows, when it closes and again ahead of the whole text.
+    Widgets { block_id: String, parts: Vec<crate::widgets::ReplyPart> },
     ToolStarted { parent: Option<String>, tool_use_id: String, name: String, summary: String },
     EditApplied {
         parent: Option<String>,

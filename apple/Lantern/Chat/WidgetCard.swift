@@ -1,0 +1,171 @@
+import LanternDesign
+import LanternProtocol
+import LanternSync
+import SwiftUI
+import UIKit
+
+/// A reply with widgets in it: its words and its widgets, in order.
+struct ReplySegments: View {
+    /// The chat it is in: a block's id is only the chat's own.
+    let slot: String
+    let item: AssistantItem
+    let segments: [ReplyPart]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { n, part in
+                if let widget = part.widget {
+                    WidgetCard(key: "\(slot)/\(item.id)#\(n)", widget: widget, words: part.text, message: item.text)
+                } else if !part.text.allSatisfy(\.isWhitespace) {
+                    MarkdownView(text: item.streaming && n == segments.count - 1 ? part.text + " ▍" : part.text, message: item.text)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The frame Lantern draws round a widget: its title, and the widget, its picture, or why it isn't there. Nothing the widget
+/// does can draw outside it.
+struct WidgetCard: View {
+    let key: String
+    let widget: LanternProtocol.Widget
+    /// Its plain words, for what can't see the widget.
+    let words: String
+    let message: String
+    @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var size
+
+    private var session: WidgetSession { WidgetShelf.shared.session(key) }
+
+    private var source: WidgetSession.Source {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        let text = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+        return .init(source: widget.source, done: widget.done, style: widgetStyle(theme.palette, textSize: text), textSize: text)
+    }
+
+    var body: some View {
+        let session = session
+        if session.unavailable {
+            // Nothing is drawn that couldn't be sealed: its words say it.
+            MarkdownView(text: words, message: message)
+        } else {
+            card(session)
+        }
+    }
+
+    private func card(_ session: WidgetSession) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !widget.title.isEmpty {
+                // Claude's words: a small quiet caption with a sign of what it is, unlike the headline of a card of Lantern's own.
+                Label {
+                    Text(verbatim: widget.title).lineLimit(2)
+                } icon: {
+                    Image(systemName: "macwindow").accessibilityHidden(true)
+                }
+                .font(.lantern(.caption))
+                .foregroundStyle(theme.muted)
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+            }
+            content(session)
+                .padding(.top, widget.title.isEmpty ? 12 : 0)
+            if session.stopped { stopped(session) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.line, lineWidth: 0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .contextMenu {
+            Button("Copy Source", systemImage: "chevron.left.forwardslash.chevron.right") { UIPasteboard.general.string = widget.source }
+            Button("Reload", systemImage: "arrow.clockwise") { session.reload() }
+        }
+        .onChange(of: source, initial: true) { _, now in session.show(now) }
+        .onScrollVisibilityChange(threshold: 0.05) { visible in
+            visible ? WidgetShelf.shared.appeared(key) : WidgetShelf.shared.left(key)
+        }
+        .onDisappear { WidgetShelf.shared.left(key) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(widget.title.isEmpty ? "Widget" : "Widget, \(widget.title)")
+    }
+
+    @ViewBuilder private func content(_ session: WidgetSession) -> some View {
+        let height = session.height > 0 ? session.height : 120
+        Group {
+            if let box = session.box {
+                WidgetHost(web: box.web)
+                    .id(ObjectIdentifier(box))
+                    .frame(height: height)
+                    // Until it has said how tall it is, it is there but not seen.
+                    .opacity(session.height > 0 ? 1 : 0)
+                    .overlay { if session.height == 0 { ProgressView().tint(theme.muted) } }
+            } else if let picture = session.picture {
+                Image(uiImage: picture)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { WidgetShelf.shared.touched(key) }
+                    .accessibilityLabel(words.isEmpty ? "Picture of the widget" : words)
+                    .accessibilityHint("Makes it work again")
+                    .accessibilityAddTraits(.isButton)
+            } else if session.isLive, !session.stopped {
+                // Its box is being made.
+                ProgressView().tint(theme.muted).frame(maxWidth: .infinity, minHeight: height)
+            } else {
+                Button { WidgetShelf.shared.touched(key) } label: {
+                    Label("Show", systemImage: "play.circle")
+                        .font(.lantern(.callout).weight(.semibold))
+                        .foregroundStyle(theme.ink2)
+                        .frame(maxWidth: .infinity, minHeight: height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func stopped(_ session: WidgetSession) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { stoppedParts(session) }
+            VStack(alignment: .leading, spacing: 4) { stoppedParts(session) }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private func stoppedParts(_ session: WidgetSession) -> some View {
+        Label("This view stopped.", systemImage: "exclamationmark.triangle")
+            .font(.lantern(.footnote))
+            .foregroundStyle(theme.muted)
+        Button("Reload") {
+            session.reload()
+            WidgetShelf.shared.touched(key)
+        }
+        .font(.lantern(.footnote).weight(.semibold))
+        .foregroundStyle(theme.accentInk)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+    }
+}
+
+/// A box's web view in the chat: it doesn't scroll, so a drag up or down scrolls the chat.
+private struct WidgetHost: UIViewRepresentable {
+    let web: UIView
+
+    func makeUIView(context _: Context) -> UIView {
+        let holder = UIView()
+        holder.backgroundColor = .clear
+        holder.clipsToBounds = true
+        return holder
+    }
+
+    func updateUIView(_ holder: UIView, context _: Context) {
+        guard web.superview !== holder else { return }
+        web.frame = holder.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.addSubview(web)
+    }
+}

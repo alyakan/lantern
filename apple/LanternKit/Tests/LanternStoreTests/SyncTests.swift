@@ -1640,6 +1640,8 @@ struct ShipRequestTests {
 
     @Test func readsTheCardStartsAndStopsOnlyWithTheShipsTokenAndSaysShipInItsHello() async throws {
         #expect(Session.phoneFeatures.contains("ship"))
+        // And that it draws widgets: without it the Mac sends none and asks Claude for none.
+        #expect(Session.phoneFeatures.contains("widgets"))
         let r = Rig()
         let s = FakeSession(epoch: 7, answers: ["ship": Self.card, "ship_prepare": .object(["nonce": .string("c0de")])], features: ["ship"])
         r.sync.onSession(s)

@@ -1013,3 +1013,63 @@ struct HighlightsCardTests {
         #expect(s.views["a"]?.thinking == false)
     }
 }
+
+@Suite("A reply with a widget in it")
+struct WidgetReplyTests {
+    private static func words(_ text: String) -> ReplyPart { ReplyPart(text: text) }
+    private static func view(_ source: String, done: Bool = true, words: String = "**Week**\n\n") -> ReplyPart {
+        ReplyPart(text: done ? words : "", widget: Widget(done: done, source: source, title: "Week"))
+    }
+    private static func laid(_ id: String, _ parts: [ReplyPart]) -> RemoteEvent { .widgets(.init(blockId: id, parts: parts)) }
+    private static func piece(_ id: String, _ text: String) -> RemoteEvent { .textDelta(.init(blockId: id, text: text)) }
+    private static func said(_ id: String, _ text: String) -> RemoteEvent { .assistantText(.init(blockId: id, text: text)) }
+
+    private func reply(_ events: [RemoteEvent]) -> AssistantItem? {
+        let s = run(events.enumerated().map { event("a", $0.offset + 1, $0.element) })
+        return items(s).compactMap { if case let .assistant(a) = $0 { a } else { nil } }.last
+    }
+
+    /// The layout comes while the widget is written, then its words, then the whole text, which keeps it.
+    @Test func comesWithTheReplyAndStaysWithItsWholeText() {
+        let writing = [Self.piece("b", "Here it is.\n\n"), Self.laid("b", [Self.words("Here it is.\n\n"), Self.view("<p>1</p>", done: false)])]
+        #expect(reply(writing)?.parts == [Self.words("Here it is.\n\n"), Self.view("<p>1</p>", done: false)])
+        let closed = writing + [Self.laid("b", [Self.words("Here it is.\n\n"), Self.view("<p>12</p>")]), Self.piece("b", "**Week**\n\n")]
+        let whole = reply(closed + [Self.said("b", "Here it is.\n\n**Week**\n\n")])
+        #expect(whole?.parts == [Self.words("Here it is.\n\n"), Self.view("<p>12</p>")])
+        #expect(whole?.streaming == false)
+    }
+
+    /// A widget that never closed is not drawn once the reply is over: its words say what there was.
+    @Test func aWidgetStillBeingWrittenGoesWhenTheReplyEnds() {
+        let writing = [Self.laid("b", [Self.words("Here.\n\n"), Self.view("<p>1</p>", done: false)]), Self.piece("b", "Here.\n\n")]
+        #expect(reply(writing + [Self.said("b", "Here.\n\n**Week**")])?.parts == [Self.words("Here.\n\n")])
+        #expect(reply(writing + [done(1)])?.parts == [Self.words("Here.\n\n")])
+    }
+
+    @Test func isNotCarriedToAnotherReplyUnderTheSameId() {
+        let events = [Self.laid("b", [Self.view("<p>1</p>")]), Self.said("b", "**Week**\n\n"), Self.said("b", "Something else.")]
+        #expect(reply(events)?.parts == nil)
+    }
+
+    private func drawn(_ text: String, _ parts: [ReplyPart]?, streaming: Bool = false) -> [ReplyPart]? {
+        replySegments(AssistantItem(id: "b", text: text, streaming: streaming, parts: parts))
+    }
+
+    @Test func isDrawnInItsPlaceWithTheWordsAroundIt() {
+        let parts = [Self.words("Voilà.\n\n"), Self.view("<p>1</p>")]
+        #expect(drawn("Voilà.\n\n**Week**\n\n", parts) == parts)
+        // Words written after the last layout follow it.
+        #expect(drawn("Voilà.\n\n**Week**\n\nAnd more.", parts) == parts + [Self.words("And more.")])
+        #expect(drawn("Voilà.\n\nSo.", [Self.view("<p>1</p>", words: ""), Self.words("Voilà.\n\n")]) == [Self.view("<p>1</p>", words: ""), Self.words("Voilà.\n\nSo.")])
+        // The layout is ahead of the words.
+        #expect(drawn("Voi", parts, streaming: true) == parts)
+        #expect(drawn("", [Self.view("<p>1</p>", done: false)], streaming: true) == [Self.view("<p>1</p>", done: false)])
+    }
+
+    @Test func isPlainWordsWhenThereIsNothingToDrawOrTheTwoDoNotAgree() {
+        #expect(drawn("Yes.", nil) == nil)
+        #expect(drawn("Yes.", [Self.words("Yes.")]) == nil)
+        #expect(drawn("Other words.", [Self.words("Here.\n\n"), Self.view("<p>1</p>")]) == nil)
+        #expect(drawn("Here.\n\n", [Self.words("Here.\n\n"), Self.view("<p>1</p>", done: false)]) == nil)
+    }
+}

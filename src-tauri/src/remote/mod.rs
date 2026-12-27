@@ -313,6 +313,12 @@ impl Remote {
         self.sync_awake();
     }
 
+    /// Whether what `sent_by` sent came from a phone that draws widgets.
+    pub fn draws_widgets(&self, sent_by: &str) -> bool {
+        // The window's own messages and web Claude's are sent by no phone.
+        self.gateway().is_some_and(|g| g.draws_widgets(sent_by))
+    }
+
     /// The gateway while Remote control is listening.
     pub fn gateway(&self) -> Option<Arc<gateway::Gateway>> {
         self.running.lock().unwrap().as_ref().map(|r| r.gateway.clone())

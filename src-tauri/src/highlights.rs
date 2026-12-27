@@ -42,21 +42,45 @@ impl Told {
         self.on
     }
 
-    /// What goes in front of the next message, until `heard` says it went.
-    pub fn note(&self) -> Option<String> {
-        let end = crate::args::NOTE_END;
-        match (self.on, self.believes, self.fresh) {
-            (true, _, false) => Some(format!("[Lantern: {}\n\n{end}", NOTE.trim())),
-            (false, true, _) => Some(format!("{NOTE_OFF_START}: write no more highlights blocks.\n\n{end}")),
+    /// What there is to tell with the next message: that it is on (`Some(true)`), that it is off, or nothing. `can`: whether
+    /// the chat may have it at all as it is now, so one that no longer may is told it's off.
+    pub fn due(&self, can: bool) -> Option<bool> {
+        match (self.on && can, self.believes, self.fresh) {
+            (true, _, false) => Some(true),
+            (false, true, _) => Some(false),
             _ => None,
         }
     }
 
-    /// `note` went out. It says itself what Claude now knows: the switch may have moved while it was on its way.
-    pub fn heard(&mut self, note: &str) {
-        let on = note.starts_with(NOTE_ON_START);
+    /// A note saying `on` went out. The switch may have moved while it was on its way.
+    pub fn heard_that(&mut self, on: bool) {
         (self.believes, self.fresh) = (on, on);
         self.ever |= on;
+    }
+
+    /// It had been told "on" when the chat was put to sleep or closed, and goes on with that conversation. The note may have
+    /// been compacted out since, so it isn't counted as still there: it is told once more.
+    pub fn told_before(&mut self) {
+        (self.on, self.believes, self.fresh, self.ever) = (true, true, false, true);
+    }
+
+    /// Whether Claude may think it is on.
+    pub fn believes(&self) -> bool {
+        self.believes
+    }
+
+    /// What goes in front of the next message, until `heard` says it went.
+    pub fn note(&self) -> Option<String> {
+        let end = crate::args::NOTE_END;
+        self.due(true).map(|on| match on {
+            true => format!("[Lantern: {}\n\n{end}", NOTE.trim()),
+            false => format!("{NOTE_OFF_START}: write no more highlights blocks.\n\n{end}"),
+        })
+    }
+
+    /// `note` went out.
+    pub fn heard(&mut self, note: &str) {
+        self.heard_that(note.starts_with(NOTE_ON_START));
     }
 
     /// The conversation was compacted: a note may be gone, and the summary may keep "on" and not the "off" after it.
@@ -313,10 +337,14 @@ impl Filter {
 
 /// The fence a line is in, if any, as it was opened.
 #[derive(Default)]
-struct Fence(Option<(char, usize)>);
+pub(crate) struct Fence(Option<(char, usize)>);
 
 impl Fence {
-    fn read(&mut self, line: &str) {
+    pub(crate) fn open(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn read(&mut self, line: &str) {
         let text = line.trim_start();
         let Some(mark) = text.chars().next().filter(|c| matches!(c, '`' | '~') && line.len() - text.len() <= 3) else { return };
         let run = text.len() - text.trim_start_matches(mark).len();
@@ -455,17 +483,21 @@ fn words(body: &str) -> String {
     out
 }
 
+/// Words of Claude's as one line that is safe to draw: no control characters, none that turn the direction of the text around
+/// them, and none that would break it in two.
+pub(crate) fn one_line(value: &str) -> String {
+    let turns = |c: &char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    let text: String = value.chars().filter(|c| !turns(c)).map(|c| if breaks(c) { ' ' } else { c }).collect();
+    text.trim().to_string()
+}
+
 /// The card a closed block says: a headline first, then what fits; None when it is no good.
 fn card(inner: &str) -> Option<Highlights> {
     let (mut headline, mut lines, mut more) = (None, Vec::new(), 0u32);
     for line in inner.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let (key, value) = key_of(line)?;
-        // No control characters, and none that turn the direction of the text around them.
-        let turns = |c: &char| matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-        // Nor any that would break the line in two.
-        let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
-        let text: String = value.chars().filter(|c| !turns(c)).map(|c| if breaks(c) { ' ' } else { c }).collect();
-        let text = text.trim().to_string();
+        let text = one_line(value);
         if text.chars().count() > LINE {
             return None;
         }

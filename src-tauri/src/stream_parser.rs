@@ -15,8 +15,8 @@ pub struct StreamParser {
     /// parent_tool_use_id → (message id, blocks of it seen so far), across lines: a transcript has no stream
     /// events, and writes each block of a message on a line of its own.
     block_positions: HashMap<Option<String>, (String, u64)>,
-    /// block id → whose it is, and what is taking the highlights block out of its text as it streams.
-    live: HashMap<String, (Option<String>, crate::highlights::Filter)>,
+    /// block id → whose it is, and what is taking the highlights block and the widgets out of its text as it streams.
+    live: HashMap<String, Live>,
     /// tool_use_id → tool name
     tools: HashMap<String, String>,
     /// tool_use_id → a Bash step's whole command (the summary is cut short)
@@ -29,6 +29,18 @@ pub struct StreamParser {
     advisor_seen: std::collections::HashSet<String>,
     /// The claude process's totals as its last result reported them; None until one has, since its start.
     totals: Option<Totals>,
+}
+
+#[derive(Default)]
+struct Live {
+    parent: Option<String>,
+    highlights: crate::highlights::Filter,
+    widgets: crate::widgets::Filter,
+}
+
+/// A widgets layout for the main thread, which alone draws them.
+fn layout(parent: &Option<String>, block_id: &str, parts: Option<Vec<crate::widgets::ReplyPart>>) -> Option<UiEvent> {
+    parts.filter(|_| parent.is_none()).map(|parts| UiEvent::Widgets { block_id: block_id.to_string(), parts })
 }
 
 /// Cost and tokens as a result reports them: running totals for the whole claude process, not for the turn.
@@ -202,9 +214,13 @@ impl StreamParser {
                 let block_id = format!("{msg}:{idx}");
                 let text = ev["delta"]["text"].as_str().unwrap_or("");
                 // Only the main thread was asked for highlights, but a forked helper has read the note too: no one's block is shown.
-                let (said, card) = self.live.entry(block_id.clone()).or_insert_with(|| (parent.clone(), Default::default())).1.push(text);
+                let live = self.live.entry(block_id.clone()).or_insert_with(|| Live { parent: parent.clone(), ..Default::default() });
+                let (said, card) = live.highlights.push(text);
+                let (said, parts) = live.widgets.push(&said);
                 let card = card.filter(|_| parent.is_none());
                 let mut out: Vec<UiEvent> = card.map(|card| UiEvent::Highlights { block_id: block_id.clone(), card }).into_iter().collect();
+                // Ahead of its words, so they are never drawn twice over.
+                out.extend(layout(&parent, &block_id, parts));
                 if !said.is_empty() {
                     out.push(UiEvent::TextDelta { parent, block_id, text: said });
                 }
@@ -268,11 +284,14 @@ impl StreamParser {
                     let idx = self.text_block_index(&parent, &msg_id, position);
                     let block_id = format!("{msg_id}:{idx}");
                     let text = block["text"].as_str().unwrap_or("");
-                    self.live.remove(&block_id);
+                    // A placeholder that went out as it streamed is taken away even when the whole text has no widget.
+                    let coming = self.live.remove(&block_id).is_some_and(|live| live.widgets.coming());
                     let (card, text) = crate::highlights::split(text);
+                    let (text, parts) = crate::widgets::split(&text);
                     // The card goes first: a log that drops its oldest events never keeps a card without its reply.
                     let card = card.filter(|_| parent.is_none());
                     out.extend(card.map(|card| UiEvent::Highlights { block_id: block_id.clone(), card }));
+                    out.extend(layout(&parent, &block_id, (coming || !parts.is_empty()).then_some(parts)));
                     out.push(UiEvent::AssistantText { parent: parent.clone(), block_id, text });
                 }
                 "tool_use" => {
@@ -372,9 +391,14 @@ impl StreamParser {
         let mut live: Vec<_> = self.live.drain().collect();
         live.sort_by(|a, b| a.0.cmp(&b.0));
         live.into_iter()
-            .filter_map(|(block_id, (parent, mut filter))| {
-                let text = filter.finish();
-                (!text.is_empty()).then_some(UiEvent::TextDelta { parent, block_id, text })
+            .flat_map(|(block_id, mut live)| {
+                let held = live.highlights.finish();
+                let (mut text, parts) = live.widgets.push(&held);
+                let (rest, last) = live.widgets.finish();
+                text.push_str(&rest);
+                let parts = layout(&live.parent, &block_id, last.or(parts));
+                let delta = (!text.is_empty()).then_some(UiEvent::TextDelta { parent: live.parent, block_id, text });
+                parts.into_iter().chain(delta)
             })
             .collect()
     }
@@ -459,8 +483,8 @@ pub const KEY_REFUSED: &str = "authentication_failed";
 
 fn result_event(v: &Value, turn: Option<&Turn>, session: &Totals, main_model: Option<&str>) -> UiEvent {
     let is_error = v["is_error"].as_bool().unwrap_or(false);
-    // The reply's words again, so without its highlights block here too.
-    let result = v["result"].as_str().map(|r| crate::highlights::split(r).1);
+    // The reply's words again, so without its highlights block here too, and its widgets as words.
+    let result = v["result"].as_str().map(|r| crate::widgets::plain(&crate::highlights::split(r).1));
     let lower = result.as_deref().unwrap_or("").to_lowercase();
     let auth_status = matches!(v["api_error_status"].as_u64(), Some(401) | Some(403));
     UiEvent::TurnDone {
@@ -902,6 +926,53 @@ mod tests {
         assert_eq!(texts(&q.parse_line(&delta(None, "gh five"))), ["delta <high five"]);
         let done = p.parse_line(&json!({"type": "result", "result": block}).to_string());
         assert!(matches!(done.last(), Some(UiEvent::TurnDone { result: Some(r), .. }) if r == "The export is built."), "{done:?}");
+    }
+
+    #[test]
+    fn a_replys_widgets_are_sent_beside_its_words() {
+        use serde_json::json;
+        let block = "```widget\ntitle=\"Plan\"\n<p>Sign the app</p>\n```\n";
+        let words = "**Plan**\n\nSign the app\n\n";
+        let reply = format!("<highlights>\nheadline: Built.\n</highlights>\nHere.\n\n{block}");
+        let start = |parent: Option<&str>, id: &str| json!({"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "message_start", "message": {"id": id}}}).to_string();
+        let delta = |parent: Option<&str>, text: &str| json!({"type": "stream_event", "parent_tool_use_id": parent, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}}).to_string();
+        let whole = |parent: Option<&str>, id: &str, text: &str| json!({"type": "assistant", "parent_tool_use_id": parent, "message": {"id": id, "content": [{"type": "text", "text": text}]}}).to_string();
+        let seen = |events: &[UiEvent]| events.iter().filter_map(|e| match e {
+            UiEvent::TextDelta { text, .. } => Some(format!("delta {text}")),
+            UiEvent::AssistantText { text, .. } => Some(format!("whole {text}")),
+            UiEvent::Highlights { card, .. } => Some(format!("card {}", card.headline)),
+            UiEvent::Widgets { parts, .. } => Some(format!("layout {}", parts.iter().map(|p| match &p.widget { None => "words", Some(w) if w.done => "widget", Some(_) => "coming" }).collect::<Vec<_>>().join(" "))),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let mut p = StreamParser::default();
+        p.parse_line(&start(None, "m1"));
+        let split = reply.find("<p>").unwrap();
+        // The layout comes ahead of the words it is about: as the block opens, then as it closes.
+        assert_eq!(seen(&p.parse_line(&delta(None, &reply[..split]))), ["card Built.", "layout words coming", "delta Here.\n\n"]);
+        assert_eq!(seen(&p.parse_line(&delta(None, &reply[split..]))), ["layout words widget".to_string(), format!("delta {words}")]);
+        assert_eq!(seen(&p.parse_line(&whole(None, "m1", &reply))), ["card Built.".to_string(), "layout words widget".into(), format!("whole Here.\n\n{words}")]);
+        // A replayed chat has no deltas, and gets the same.
+        assert_eq!(seen(&StreamParser::default().parse_line(&whole(None, "m2", &reply))).len(), 3);
+        // A helper's widget is only words.
+        assert_eq!(seen(&p.parse_line(&whole(Some("t1"), "m3", block))), [format!("whole {words}")]);
+        let mut helper = StreamParser::default();
+        helper.parse_line(&start(Some("t1"), "h1"));
+        assert_eq!(seen(&helper.parse_line(&delta(Some("t1"), block))), [format!("delta {words}")]);
+        // Stopped mid-block: the placeholder goes, and what was written is words.
+        let mut q = StreamParser::default();
+        q.parse_line(&start(None, "m4"));
+        q.parse_line(&delta(None, &block[..40]));
+        let done = q.parse_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#);
+        let said = seen(&done);
+        assert!(said[0] == "layout " && said[1].starts_with("delta **Plan**"), "{said:?}");
+        let done = p.parse_line(&json!({"type": "result", "result": reply}).to_string());
+        assert!(matches!(done.last(), Some(UiEvent::TurnDone { result: Some(r), .. }) if *r == format!("Here.\n\n{words}")), "{done:?}");
+        // A block that is no widget, closed on the reply's last line: the whole text takes its placeholder away too.
+        let empty = "```widget\n```";
+        let mut r = StreamParser::default();
+        r.parse_line(&start(None, "m5"));
+        assert_eq!(seen(&r.parse_line(&delta(None, "```widget\n```"))), ["layout coming"]);
+        assert_eq!(seen(&r.parse_line(&whole(None, "m5", empty))), ["layout ".to_string(), "whole ".into()]);
     }
 
     #[test]

@@ -17,6 +17,7 @@ pub mod pictures;
 pub mod insights;
 pub mod launch_env;
 pub mod highlights;
+pub mod widgets;
 pub mod history_search;
 pub mod hermes;
 pub mod hooks;
@@ -136,6 +137,8 @@ pub struct AppState {
     asides: aside::Asides,
     /// The chats a paired phone wants highlight cards for, whether or not they have a Slot (see highlights.rs).
     highlights_wanted: std::sync::Mutex<highlights::Wanted>,
+    /// Chats told that widgets are on, kept over their sleep (see keep_widgets).
+    widgets_told: std::sync::Mutex<highlights::Wanted>,
     /// The Desks' agents (see desk_agent.rs).
     desk_agents: Arc<desk_agent::DeskAgents>,
     /// What the user saved for each project: the setup run in a new worktree, and the Run command (the window sends it).
@@ -440,8 +443,10 @@ fn route_hooks(s: &Arc<Slot>, event: ui_event::UiEvent, tell: impl Fn(ui_event::
     match event {
         UiEvent::Compacted | UiEvent::ConversationReset => {
             s.hooks.arm_pre();
-            let mut highlights = s.highlights.lock().unwrap();
-            if matches!(event, UiEvent::Compacted) { highlights.forgot() } else { highlights.new_conversation() }
+            for told in [&s.highlights, &s.widgets] {
+                let mut told = told.lock().unwrap();
+                if matches!(event, UiEvent::Compacted) { told.forgot() } else { told.new_conversation() }
+            }
         }
         UiEvent::SessionEnded { .. } => s.hooks.session_ended(),
         UiEvent::AssistantText { parent: None, ref text, .. } => s.hooks.said(text),
@@ -633,10 +638,56 @@ fn keep_highlights(wanted: &std::sync::Mutex<highlights::Wanted>, slot: &str, s:
     }
 }
 
+/// As chat `slot` is closed or put to sleep: that its conversation was told widgets are on is kept, so a message from the
+/// Mac after it wakes says they're off.
+fn keep_widgets(told: &std::sync::Mutex<highlights::Wanted>, slot: &str, s: &Slot, conversation: Option<&str>) {
+    let believes = s.widgets.lock().unwrap().believes();
+    told.lock().unwrap().set(slot, conversation, believes);
+}
+
+/// Before chat `slot`'s claude starts on `conversation`: what that conversation was told of widgets, or nothing.
+fn give_widgets(told: &std::sync::Mutex<highlights::Wanted>, slot: &str, s: &Slot, conversation: Option<&str>) {
+    let was = told.lock().unwrap().opening(slot, conversation);
+    let mut widgets = s.widgets.lock().unwrap();
+    widgets.new_conversation();
+    if was {
+        widgets.told_before();
+    }
+}
+
+/// Before a launch in chat `s`: what the claude about to start was never told is forgotten.
+fn forget_told(s: &Slot, start: Start, resume: Option<&str>) {
+    // "Continue fresh" and a move to another provider go on with the same chat, in a claude that has heard none of it.
+    if start != Start::Again || resume.is_none() {
+        s.highlights.lock().unwrap().new_conversation();
+    }
+    // Widgets only with nothing to resume: a past conversation opened has just been given what it was told (give_widgets).
+    if resume.is_none() {
+        s.widgets.lock().unwrap().new_conversation();
+    }
+}
+
+/// What the message going to chat `s` is to tell its agent of widgets, or nothing: only Claude is ever told.
+fn widgets_due(s: &Slot, carries: bool) -> Option<bool> {
+    let can = match s.config.lock().unwrap().as_ref() {
+        Some(cfg) if carries && cfg.provider == ProviderId::Claude => widgets::can(cfg),
+        _ => return None,
+    };
+    s.widgets.lock().unwrap().due(can)
+}
+
+/// Whether a message says who reads the replies now: only one a person typed, at the Mac or on a phone. A button or a work
+/// step pressed there sends Lantern's words, and web Claude's work is nobody's typing.
+fn says_who_reads(sender: Sender, sent_by: &str) -> bool {
+    sender == Sender::Person && sent_by != SENT_BY_WEB_CLAUDE
+}
+
 /// The above for a chat of the running app, before the hub forgets it.
 fn keep_highlights_of(state: &AppState, slot: &str) {
     if let Ok(s) = state.slots.get(slot) {
-        keep_highlights(&state.highlights_wanted, slot, &s, state.remote.hub.chat(slot).and_then(|c| c.session_id).as_deref());
+        let conversation = state.remote.hub.chat(slot).and_then(|c| c.session_id);
+        keep_highlights(&state.highlights_wanted, slot, &s, conversation.as_deref());
+        keep_widgets(&state.widgets_told, slot, &s, conversation.as_deref());
     }
 }
 
@@ -3246,9 +3297,8 @@ async fn launch_held(app: &AppHandle, id: &str, slot: &Slot, mut session: tokio:
         changes.clear();
         changes.watch(baseline);
         slot.checkpoints.forget();
-        // Another conversation in this chat: it was never told about Highlights.
-        slot.highlights.lock().unwrap().new_conversation();
     }
+    forget_told(slot, start, cfg.resume.as_deref());
     slot.checkpoints.turn_ended();
     if let Some(state) = app.try_state::<AppState>() {
         if start == Start::New {
@@ -3885,6 +3935,7 @@ async fn start_agent(app: &AppHandle, state: &State<'_, AppState>, slot: &str, c
     let (app, slot) = (app.clone(), slot.to_string());
     let s = slot_for(&app, state, &slot)?;
     give_highlights(&state.highlights_wanted, &slot, &s, None);
+    give_widgets(&state.widgets_told, &slot, &s, None);
     let asked = settings.mode;
     let cfg = new_config(state, &s, claude_path, folder, settings, None).await?;
     enroll(state, &slot, &s, &cfg.helper.role);
@@ -4631,6 +4682,10 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     let _control = s.control.lock().await;
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
+    // Who reads the reply: the last to write. Only a paired phone that says it draws widgets gets them (see widgets::note).
+    if says_who_reads(sender, sent_by) {
+        s.widgets.lock().unwrap().switch(state.remote.draws_widgets(sent_by));
+    }
     // It goes under an id of its own, which its pictures are asked for by later.
     let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), record);
     publish(app, slot, ui_event::UiEvent::UserText { text: text.to_string(), at: now_ms(), sent_by: Some(sent_by.to_string()), images: images.len() as u32, record: record.clone() });
@@ -4763,7 +4818,10 @@ async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images:
     // Highlights, asked for by a phone since Claude last heard: it hears with this message. Claude's own chats only for now.
     let claudes = s.config.lock().unwrap().as_ref().is_some_and(|c| c.provider == ProviderId::Claude);
     let cards = if claudes && carries { s.highlights.lock().unwrap().note() } else { None };
-    let noted = in_front(&[cleared.as_deref(), cards.as_deref(), note.as_deref()], text);
+    // Widgets, on or off, since Claude last heard.
+    let drawn = widgets_due(s, carries);
+    let widgets_note = drawn.map(widgets::note);
+    let noted = in_front(&[cleared.as_deref(), cards.as_deref(), widgets_note.as_deref(), note.as_deref()], text);
     if let Err(e) = claude.send_as(noted.as_deref().unwrap_or(text), images, record).await {
         if let Some(note) = note {
             s.settings_note.lock().unwrap().get_or_insert(note);
@@ -4777,6 +4835,9 @@ async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images:
     }
     if let Some(cards) = cards {
         s.highlights.lock().unwrap().heard(&cards);
+    }
+    if let Some(on) = drawn {
+        s.widgets.lock().unwrap().heard_that(on);
     }
     // Stop was pressed while it was on its way: the turn it just started stops, as a stopped turn does.
     if s.sending.take() {
@@ -5597,6 +5658,7 @@ fn remote_window_controls(state: State<'_, AppState>, presets: Vec<remote::proto
 #[tauri::command]
 fn remote_window_chats(state: State<'_, AppState>, chats: Vec<remote::WindowChat>) {
     state.highlights_wanted.lock().unwrap().listed(&chats.iter().map(|c| (c.slot.as_str(), c.session_id.as_deref())).collect::<Vec<_>>());
+    state.widgets_told.lock().unwrap().listed(&chats.iter().map(|c| (c.slot.as_str(), c.session_id.as_deref())).collect::<Vec<_>>());
     state.remote.window_chats(&chats);
 }
 
@@ -6637,6 +6699,7 @@ async fn open_session(
 ) -> Result<OpenedSession, String> {
     let s = slot_for(&app, &state, &slot)?;
     give_highlights(&state.highlights_wanted, &slot, &s, Some(&session_id));
+    give_widgets(&state.widgets_told, &slot, &s, Some(&session_id));
     let archived = state.conversations.go_on_with(&session_id)?;
     // A session that a saved chat holds as its last id (not the one it was started with) is another conversation here: what that
     // one ran on is carried into it, so a chat that ran on an endpoint isn't known as one that ran on none.
@@ -7062,7 +7125,7 @@ pub fn run() {
                     eprintln!("lantern: removed {gone} system prompt file(s) a Lantern that stopped left behind");
                 }
             });
-            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, rests, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), highlights_wanted: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))), web_claude_public())) });
+            app.manage(AppState { conversations: Arc::new(conversations::Store::load(app.path().app_data_dir().ok().map(|d| d.join("conversations")))), slots: Slots::default(), orchestra, login_path: login_path_cell, titles: Arc::new(titles), renames: Arc::new(renames), folder_rules: Arc::new(folder_rules), endpoints: Arc::new(endpoints::EndpointStore::load(app.path().app_data_dir().ok().map(|d| d.join("endpoints.json")))), accounts: Arc::new(accounts::AccountStore::load(app.path().app_data_dir().ok().map(|d| d.join("accounts.json")), app.path().app_data_dir().map(|d| d.join("accounts")).unwrap_or_else(|_| std::env::temp_dir().join("lantern-accounts")))), relocations: Arc::new(relocations), provider_keys: provider_keys_for(app.handle()), prs: Default::default(), network, capture, dashboards, ship, ship_nonces: Default::default(), todos, artifacts, storage, rests, agent_limit: DEFAULT_AGENT_LIMIT.into(), chat_search: Default::default(), asides: Default::default(), highlights_wanted: Default::default(), widgets_told: Default::default(), desk_agents: Default::default(), setups: Default::default(), restore_points: true.into(), hooks: Default::default(), remote: window_remote(app.handle()), web: Arc::new(webclaude::WebClaude::new(webclaude::store::Store::load(app.path().app_data_dir().ok().map(|d| d.join("webclaude.json"))), web_claude_public())) });
             // A chat's log made after its thread parked learns that from the orchestra.
             {
                 let (orchestra, hub) = (app.state::<AppState>().orchestra.clone(), app.state::<AppState>().remote.hub.clone());
@@ -8810,6 +8873,135 @@ mod tests {
         // A chat that never ran has nothing to correct, and only Claude Code's prompt says these settings.
         assert!(!settings_changed(None, &normal(Mode::Auto, false)));
         assert!(!settings_changed(was(Mode::Ask, false), &SessionConfig { provider: ProviderId::Fake, ..normal(Mode::Auto, false) }));
+    }
+
+    /// Widgets are told of with a message, and only while the last to write was a phone that draws them.
+    #[test]
+    fn widgets_are_told_only_while_the_reader_draws_them() {
+        let mut told = highlights::Told::default();
+        // Read on the Mac only: nothing, ever.
+        told.switch(false);
+        assert_eq!(told.due(true), None);
+        told.switch(true);
+        assert_eq!(told.due(true), Some(true));
+        told.heard_that(true);
+        assert_eq!(told.due(true), None);
+        // The next message is from the Mac.
+        told.switch(false);
+        assert_eq!(told.due(true), Some(false));
+        told.heard_that(false);
+        assert_eq!(told.due(true), None);
+        // A chat that stops being able to have them (moved to Cards) is told they're off.
+        told.switch(true);
+        told.heard_that(true);
+        assert_eq!(told.due(false), Some(false));
+        // Compacted: told again.
+        told.forgot();
+        assert_eq!(told.due(true), Some(true));
+    }
+
+    #[test]
+    fn which_chats_can_draw_widgets() {
+        let cfg = thread_config();
+        let with = |change: &dyn Fn(&mut SessionConfig)| {
+            let mut cfg = SessionConfig { provider: ProviderId::Claude, mode: Mode::Auto, ..cfg.clone() };
+            cfg.helper.lean = false;
+            cfg.helper.coordinator = false;
+            change(&mut cfg);
+            widgets::can(&cfg)
+        };
+        assert!(with(&|_| {}) && with(&|c| c.mode = Mode::Ask));
+        assert!(!with(&|c| c.mode = Mode::Steps), "a deck");
+        assert!(!with(&|c| c.helper.lean = true), "a short prompt stays short");
+        assert!(!with(&|c| c.helper.coordinator = true), "its replies are update cards");
+        assert!(!with(&|c| c.provider = ProviderId::Gateway), "an endpoint");
+        assert!(!with(&|c| c.provider = ProviderId::Codex), "another CLI");
+    }
+
+    /// A chat that was told widgets are on, then slept: a message from the Mac after it wakes says they're off.
+    #[tokio::test]
+    async fn what_a_chat_was_told_of_widgets_outlasts_its_sleep() {
+        let dir = tempfile::tempdir().unwrap();
+        let (told, slots) = (std::sync::Mutex::default(), Slots::default());
+        let open = |slots: &Slots| slots.get_or_create("s1", dir.path(), |_| {}, Arc::new(permission::rules::FolderRules::load(None)), |_| Arc::new(|_| true)).unwrap();
+        let s = open(&slots);
+        give_widgets(&told, "s1", &s, Some("abc"));
+        s.widgets.lock().unwrap().switch(true);
+        s.widgets.lock().unwrap().heard_that(true);
+        keep_widgets(&told, "s1", &s, Some("abc"));
+        slots.remove("s1").unwrap().shut_down().await;
+        let woken = open(&slots);
+        give_widgets(&told, "s1", &woken, Some("abc"));
+        // What it was told may have been compacted out before it slept, and only that it was told is kept: it is told once more.
+        assert_eq!(woken.widgets.lock().unwrap().due(true), Some(true));
+        woken.widgets.lock().unwrap().heard_that(true);
+        assert_eq!(woken.widgets.lock().unwrap().due(true), None);
+        woken.widgets.lock().unwrap().switch(false);
+        assert_eq!(woken.widgets.lock().unwrap().due(true), Some(false));
+        // Another conversation there never heard of them.
+        give_widgets(&told, "s1", &woken, Some("other"));
+        woken.widgets.lock().unwrap().switch(false);
+        assert_eq!(woken.widgets.lock().unwrap().due(true), None);
+    }
+
+    /// "Continue fresh" and a move to another provider start a claude that never heard a word of this chat, though the chat
+    /// goes on: it is told again of what is still wanted.
+    #[tokio::test]
+    async fn a_claude_with_nothing_to_resume_was_told_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let slots = Slots::default();
+        let s = slots.get_or_create("s1", dir.path(), |_| {}, Arc::new(permission::rules::FolderRules::load(None)), |_| Arc::new(|_| true)).unwrap();
+        let due = |start: Start, resume: Option<&str>| {
+            for told in [&s.highlights, &s.widgets] {
+                let mut told = told.lock().unwrap();
+                told.switch(true);
+                told.heard_that(true);
+            }
+            forget_told(&s, start, resume);
+            (s.highlights.lock().unwrap().due(true), s.widgets.lock().unwrap().due(true))
+        };
+        // The same conversation goes on in the new claude: nothing to tell it again.
+        assert_eq!(due(Start::Again, Some("abc")), (None, None));
+        assert_eq!(due(Start::Again, None), (Some(true), Some(true)));
+        assert_eq!(due(Start::New, None), (Some(true), Some(true)));
+        // A past conversation opened: what it was told of widgets has just been given back (see give_widgets).
+        assert_eq!(due(Start::Reopened, Some("abc")), (Some(true), None));
+    }
+
+    #[tokio::test]
+    async fn only_claude_is_told_of_widgets() {
+        let dir = tempfile::tempdir().unwrap();
+        let slots = Slots::default();
+        let s = slots.get_or_create("s1", dir.path(), |_| {}, Arc::new(permission::rules::FolderRules::load(None)), |_| Arc::new(|_| true)).unwrap();
+        let on = |provider, mode| *s.config.lock().unwrap() = Some(SessionConfig { provider, mode, ..thread_config() });
+        {
+            let mut widgets = s.widgets.lock().unwrap();
+            widgets.switch(true);
+            widgets.heard_that(true);
+            widgets.switch(false);
+        }
+        for other in [ProviderId::Codex, ProviderId::Antigravity] {
+            on(other, Mode::Ask);
+            assert_eq!(widgets_due(&s, true), None, "{other:?}");
+        }
+        on(ProviderId::Claude, Mode::Ask);
+        assert_eq!(widgets_due(&s, false), None);
+        assert_eq!(widgets_due(&s, true), Some(false));
+        // Cards draw their own: a claude that was told of widgets hears they are off.
+        s.widgets.lock().unwrap().switch(true);
+        on(ProviderId::Claude, Mode::Steps);
+        assert_eq!(widgets_due(&s, true), Some(false));
+    }
+
+    #[test]
+    fn only_a_typed_message_says_who_reads() {
+        assert!(says_who_reads(Sender::Person, remote::SENT_BY_DESKTOP));
+        assert!(says_who_reads(Sender::Person, "a-phone:a-message"));
+        // A button or a step pressed there sends Lantern's words, and web Claude's work is nobody's typing.
+        assert!(!says_who_reads(Sender::PersonsClick, remote::SENT_BY_DESKTOP));
+        assert!(!says_who_reads(Sender::Person, SENT_BY_WEB_CLAUDE));
+        assert!(!says_who_reads(Sender::Lantern, remote::SENT_BY_DESKTOP));
+        assert!(!says_who_reads(Sender::WebAutoRun, SENT_BY_WEB_CLAUDE));
     }
 
     /// A chat asleep, or restored and not opened, has no Slot: what a phone asks of it is there when it gets one, so the first

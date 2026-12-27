@@ -259,7 +259,7 @@ fn message_of(r: &Value) -> Option<(bool, String)> {
     if r["type"] != "assistant" || !in_conversation(r) {
         return None;
     }
-    let texts: Vec<String> = r["message"]["content"].as_array()?.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).map(|t| crate::highlights::split(t).1).collect();
+    let texts: Vec<String> = r["message"]["content"].as_array()?.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).map(|t| crate::widgets::plain(&crate::highlights::split(t).1)).collect();
     let text = texts.join("\n");
     let text = text.trim();
     (!text.is_empty()).then(|| (false, text.to_string()))
@@ -529,6 +529,14 @@ mod tests {
         assert_eq!(hits(&chat.snippets[0].pieces), ["redirect"]);
         assert!(find(root.path(), "secret-token").chats.is_empty());
         assert!(!r.partial && !r.cancelled);
+    }
+
+    #[test]
+    fn a_replys_widget_is_found_by_its_words_and_not_its_markup() {
+        let reply = "```widget\ntitle=\"Plan\"\n<p class=\"zebra\">Sign the app</p>\n```";
+        let root = setup(&[(A, vec![user("Where are we?"), assistant(reply)])]);
+        assert_eq!(find(root.path(), "Sign the app").chats.len(), 1);
+        assert!(find(root.path(), "zebra").chats.is_empty());
     }
 
     #[test]

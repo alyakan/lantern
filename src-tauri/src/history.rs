@@ -168,7 +168,7 @@ fn mid_turn_prompt(r: &Value) -> Option<Value> {
 fn without_lantern_note(text: &str) -> &str {
     let mut rest = text;
     loop {
-        let long = [crate::args::SETTINGS_NOTE_START, crate::highlights::NOTE_ON_START, crate::highlights::NOTE_OFF_START];
+        let long = [crate::args::SETTINGS_NOTE_START, crate::highlights::NOTE_ON_START, crate::highlights::NOTE_OFF_START, crate::widgets::NOTE_ON_START, crate::widgets::NOTE_OFF_START];
         let after = if long.iter().any(|start| rest.starts_with(start)) {
             rest.split_once(crate::args::NOTE_END).map(|(_, after)| after.trim_start())
         } else if rest.starts_with("[Lantern note:") {
@@ -1194,6 +1194,24 @@ mod tests {
         assert!(events.contains(&UiEvent::AssistantText { parent: None, block_id: card.0.clone(), text: "All of it.".into() }), "{events:?}");
     }
 
+    /// A reply's widgets are drawn again when its chat is read back, and one the user wrote stays words.
+    #[test]
+    fn a_replayed_reply_keeps_its_widgets() {
+        let reply = "```widget\ntitle=\"Plan\"\n<p>Sign the app</p>\n```";
+        let lines = [
+            serde_json::json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": reply}}),
+            serde_json::json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": reply}]}}),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
+        let events = replay(&path).events;
+        let (block, parts) = events.iter().find_map(|e| if let UiEvent::Widgets { block_id, parts } = e { Some((block_id, parts)) } else { None }).expect("widgets");
+        let words: String = parts.iter().map(|p| p.text.as_str()).collect();
+        assert!(events.contains(&UiEvent::AssistantText { parent: None, block_id: block.clone(), text: words }), "{events:?}");
+        assert!(events.iter().any(|e| matches!(e, UiEvent::UserText { text, .. } if text == reply)), "{events:?}");
+    }
+
     /// Opt-in check against the real transcripts on this machine:
     /// `LANTERN_HISTORY_FOLDER=/path/to/repo cargo test --lib real_transcripts -- --ignored --nocapture`
     #[test]
@@ -1457,6 +1475,12 @@ mod tests {
         assert_eq!(typed(&format!("{on}\n\nwhy?")), Some("why?".into()));
         assert_eq!(typed(&format!("{off}\n\n[Lantern note: moved]\n\nwhy?")), Some("why?".into()));
         assert_eq!(crate::remote::hub::without_notes(&format!("{on}\n\nwhy?")), "why?");
+        // So have the widget notes.
+        for drawn in [true, false] {
+            let noted = format!("{}\n\nwhy?", crate::widgets::note(drawn));
+            assert_eq!(typed(&noted), Some("why?".into()));
+            assert_eq!(crate::remote::hub::without_notes(&noted), "why?");
+        }
         // Everything Lantern can put in front of one message, in the order it does: cleared build output, Highlights, settings.
         let cleared = "[Lantern note: while this thread was asleep, Lantern cleared build output.]";
         let switched = crate::args::settings_note(crate::args::Mode::Steps, false, &crate::args::HelperConfig { exe: "/x".into(), socket: "/s".into(), role: crate::args::Role::Normal, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None });
