@@ -21,8 +21,6 @@ pub const SCHEME: &str = "lantern-artifact";
 pub const DIR: &str = ".lantern/artifacts";
 /// The stylesheet every key serves, with the app's colours and fonts as CSS variables: `<link rel="stylesheet" href="lantern.css">`.
 pub const THEME_FILE: &str = "lantern.css";
-/// Bigger files aren't served: an artifact is a page, not a data dump.
-const MAX_BYTES: u64 = 5 * 1024 * 1024;
 /// How deep the list looks into subfolders of the artifacts folder.
 const MAX_DEPTH: usize = 3;
 /// Past this many files the list stops.
@@ -141,7 +139,8 @@ impl Artifacts {
         format!(":root {{\n{vars}}}\n{BASE_CSS}")
     }
 
-    /// Answers a `lantern-artifact:` request: `/<key>/lantern.css`, or `/<key>/<file>` for an HTML or SVG artifact.
+    /// Answers a `lantern-artifact:` request: `/<key>/lantern.css`, or `/<key>/<file>` for an HTML or SVG artifact. It reads
+    /// the whole file, however big: call it off the main thread.
     pub fn serve(&self, path: &str) -> Response<Vec<u8>> {
         match self.resolve(path) {
             Ok(Served::Theme) => respond(StatusCode::OK, "text/css; charset=utf-8", self.theme_css().into_bytes()),
@@ -167,7 +166,7 @@ impl Artifacts {
         }
         let full = inside_artifacts(&folder, &folder.join(DIR).join(rest))?;
         let meta = std::fs::metadata(&full).map_err(|_| ())?;
-        if !meta.is_file() || meta.len() > MAX_BYTES {
+        if !meta.is_file() {
             return Err(());
         }
         Ok(Served::File(full, mime))
@@ -370,10 +369,7 @@ pub fn read(folder: &Path, name: &str) -> Result<String, String> {
     if kind.served().is_some() {
         return Err("HTML and SVG artifacts are shown in their frame.".into());
     }
-    let (file, meta) = file_of(folder, name)?;
-    if meta.len() > MAX_BYTES {
-        return Err("That artifact is too big to show.".into());
-    }
+    let (file, _) = file_of(folder, name)?;
     text_of(&file, false)
 }
 
@@ -772,6 +768,20 @@ mod tests {
         assert!(!csp.contains("connect-src"), "no requests at all");
         assert_eq!(a.serve(&format!("/{key}/chart.svg")).status(), StatusCode::OK);
         assert_eq!(header(&a.serve(&format!("/{key}/chart.svg")), "content-type"), "image/svg+xml");
+    }
+
+    #[test]
+    fn the_window_shows_an_artifact_of_any_size() {
+        let dir = folder();
+        let big = "x".repeat(12 * 1024 * 1024);
+        for name in ["big.html", "big.md"] {
+            fs::write(dir.path().join(DIR).join(name), &big).unwrap();
+        }
+        let a = Artifacts::default();
+        let key = a.key_for(dir.path()).unwrap();
+        let r = a.serve(&format!("/{key}/big.html"));
+        assert_eq!((r.status(), r.body().len()), (StatusCode::OK, big.len()));
+        assert_eq!(read(dir.path(), "big.md").map(|t| t.len()), Ok(big.len()));
     }
 
     #[test]

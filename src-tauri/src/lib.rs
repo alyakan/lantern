@@ -7020,9 +7020,14 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Artifacts' HTML and SVG, for the Artifacts tab's sandboxed frame (see artifacts.rs).
-        .register_uri_scheme_protocol(artifacts::SCHEME, |ctx, request| match ctx.app_handle().try_state::<AppState>() {
-            Some(state) => state.artifacts.serve(request.uri().path()),
-            None => tauri::http::Response::builder().status(tauri::http::StatusCode::SERVICE_UNAVAILABLE).body(Vec::new()).unwrap(),
+        .register_asynchronous_uri_scheme_protocol(artifacts::SCHEME, |ctx, request, responder| match ctx.app_handle().try_state::<AppState>() {
+            // Off the main thread: an artifact may be tens of megabytes, and reading it there would stop the window.
+            Some(state) => {
+                let artifacts = state.artifacts.clone();
+                let path = request.uri().path().to_string();
+                tauri::async_runtime::spawn_blocking(move || responder.respond(artifacts.serve(&path)));
+            }
+            None => responder.respond(tauri::http::Response::builder().status(tauri::http::StatusCode::SERVICE_UNAVAILABLE).body(Vec::new()).unwrap()),
         })
         .setup(|app| {
             let titles = titles::TitleStore::load(app.path().app_data_dir().ok().map(|d| d.join("titles.json")));

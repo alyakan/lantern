@@ -1,3 +1,5 @@
+import { settledCuts } from "./markdown";
+
 /** Artifacts: pages Claude writes into a folder's `.lantern/artifacts/` for the Artifacts tab (see src-tauri/src/artifacts.rs). */
 
 export type ArtifactKind = "html" | "svg" | "markdown" | "mermaid";
@@ -39,6 +41,59 @@ export function artifactName(path: string, folder: string | null): string | null
  * name with a line break or other control character, or a backtick, could pass for words of the user's own.
  */
 export const canAskAbout = (name: string) => name.length > 0 && name.length <= 200 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}`]/u.test(name);
+
+/** A text artifact longer than this is drawn a part at a time: drawing megabytes of Markdown at once stops the window. */
+export const BIG_TEXT = 200_000;
+
+/** A part of a long text artifact: Markdown to draw, or text to show as it is. */
+export interface TextPart {
+  text: string;
+  plain: boolean;
+}
+
+/**
+ * A long text in parts of about `size` characters that together are the whole of it: cut where the Markdown reads the same
+ * cut as whole (see settledCuts), and, where there is no such place for a long way (one huge block of code, a file with link
+ * definitions), into plain text at the ends of lines.
+ */
+export function textParts(source: string, size = 40_000): TextPart[] {
+  const parts: TextPart[] = [];
+  const add = (from: number, to: number) => {
+    if (to - from <= size * 4) parts.push({ text: source.slice(from, to), plain: false });
+    else parts.push(...plainParts(source.slice(from, to), size));
+  };
+  let start = 0;
+  let last = 0;
+  for (const cut of [...settledCuts(source), source.length]) {
+    if (cut - start > size && last > start) {
+      add(start, last);
+      start = last;
+    }
+    if (cut - start > size) {
+      add(start, cut);
+      start = cut;
+    }
+    last = cut;
+  }
+  if (start < source.length) add(start, source.length);
+  return parts;
+}
+
+/** A text in parts to show as they are: cut at the ends of lines, or between characters in a line longer than a part. */
+export function plainParts(text: string, size = 40_000): TextPart[] {
+  const parts: TextPart[] = [];
+  for (let at = 0; at < text.length; ) {
+    let end = Math.min(at + size, text.length);
+    if (end < text.length) {
+      const line = text.lastIndexOf("\n", end - 1);
+      if (line >= at) end = line + 1;
+      else if (/[\ud800-\udbff]/.test(text[end - 1])) end += 1;
+    }
+    parts.push({ text: text.slice(at, end), plain: true });
+    at = end;
+  }
+  return parts;
+}
 
 /** What an artifact's Refresh data asks Claude in the chat: the same page, with its data gathered again. */
 export function refreshArtifact(name: string): string {

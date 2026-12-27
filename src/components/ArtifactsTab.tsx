@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { artifactUrl, canAskAbout, themeVars, type Artifact, type ArtifactListing } from "../lib/artifacts";
+import { artifactUrl, BIG_TEXT, canAskAbout, plainParts, textParts, themeVars, type Artifact, type ArtifactListing, type TextPart } from "../lib/artifacts";
 import { usePrefersDark } from "../lib/theme";
 import { relativeTime } from "../lib/time";
 import { Md } from "./Md";
@@ -170,8 +170,20 @@ function TextArtifact({ folder, artifact }: { folder: string; artifact: Artifact
       live = false;
     };
   }, [folder, artifact.name, artifact.modified]);
+  // A long one is drawn a part at a time; a long diagram isn't drawn at all, only its source shown.
+  const parts = useMemo(() => (text?.ok && text.text.length > BIG_TEXT ? (artifact.kind === "mermaid" ? plainParts(text.text) : textParts(text.text)) : null), [text, artifact.kind]);
   if (!text) return <div className="tests-note dash-loading">Loading…</div>;
   if (!text.ok) return <div className="tests-note">{text.text}</div>;
+  if (parts) {
+    return (
+      <div className="artifact-body artifact-text">
+        {artifact.kind === "mermaid" && <div className="tests-note">Too big to draw as a diagram. Here is its source.</div>}
+        <div className="msg assistant">
+          <Parts parts={parts} />
+        </div>
+      </div>
+    );
+  }
   const source = artifact.kind === "mermaid" ? "```mermaid\n" + text.text + "\n```" : text.text;
   // In a message's class, as the Markdown preview is: the chat's Markdown styles are scoped to it, and without them a code block's
   // long lines were cut off by its frame instead of scrolling sideways (and it had no padding or ground of its own).
@@ -181,6 +193,34 @@ function TextArtifact({ folder, artifact }: { folder: string; artifact: Artifact
         <Md>{source}</Md>
       </div>
     </div>
+  );
+}
+
+/** A long text's parts: more are drawn as the end of what is drawn comes near, or when asked for. */
+function Parts({ parts }: { parts: TextPart[] }) {
+  const [shown, setShown] = useState(1);
+  const end = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const at = end.current;
+    if (!at || typeof IntersectionObserver === "undefined") return;
+    // Watched from the box that scrolls, so the margin reaches below what is in view.
+    const watch = new IntersectionObserver((seen) => seen.some((s) => s.isIntersecting) && setShown((n) => n + 1), { root: at.closest(".artifact-text"), rootMargin: "1200px" });
+    watch.observe(at);
+    return () => watch.disconnect();
+  }, [shown, parts]);
+  return (
+    <>
+      {parts.slice(0, shown).map((part, i) => (
+        <div key={i} className="artifact-part">
+          {part.plain ? <pre>{part.text}</pre> : <Md>{part.text}</Md>}
+        </div>
+      ))}
+      {shown < parts.length && (
+        <button ref={end} className="ghost artifact-more" onClick={() => setShown((n) => n + 1)}>
+          Show more
+        </button>
+      )}
+    </>
   );
 }
 

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { ArtifactsTab } from "./ArtifactsTab";
 import { ReviewPanel } from "./ReviewPanel";
 import { api } from "../api";
-import { canAskAbout, refreshArtifact, type Artifact, type ArtifactListing } from "../lib/artifacts";
+import { canAskAbout, refreshArtifact, textParts, type Artifact, type ArtifactListing } from "../lib/artifacts";
 
 // Every other call the pane makes fails, as it does outside Tauri.
 vi.mock("../api", () => {
@@ -68,6 +68,29 @@ describe("ArtifactsTab", () => {
     expect(document.querySelector(".artifact-text .msg.assistant pre")).not.toBeNull();
   });
 
+  it("draws a big Markdown file a part at a time, so the window doesn't stop to draw all of it", async () => {
+    const section = (i: number) => `## Part ${i}\n\n${"words ".repeat(2000)}\n\n`;
+    const big = Array.from({ length: 100 }, (_, i) => section(i)).join("");
+    vi.mocked(api.artifactsList).mockResolvedValue(listing(item("big.md", "markdown")));
+    vi.mocked(api.artifactsRead).mockResolvedValue(big);
+    render(<ArtifactsTab folder="/p" refreshKey={0} />);
+    expect(await screen.findByRole("heading", { name: "Part 0" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Part 99" })).toBeNull();
+    const drawn = () => screen.getAllByRole("heading").length;
+    const before = drawn();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(drawn()).toBeGreaterThan(before);
+  });
+
+  it("shows a big diagram's source instead of trying to draw it", async () => {
+    vi.mocked(api.artifactsList).mockResolvedValue(listing(item("big.mmd", "mermaid")));
+    vi.mocked(api.artifactsRead).mockResolvedValue("graph TD\n" + "  a --> b\n".repeat(30_000));
+    render(<ArtifactsTab folder="/p" refreshKey={0} />);
+    expect(await screen.findByText(/Too big to draw/)).toBeInTheDocument();
+    expect(document.querySelector(".artifact-text pre")?.textContent).toContain("graph TD");
+    expect(document.querySelector(".diagram, .code-block")).toBeNull();
+  });
+
   it("asks Claude to refresh the artifact on screen, and reads it again when the turn ends", async () => {
     vi.mocked(api.artifactsList).mockResolvedValue(listing(item("stats.html", "html")));
     const onRefresh = vi.fn();
@@ -116,5 +139,31 @@ describe("ReviewPanel and artifacts", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true"));
     expect(await screen.findByTitle("old.html")).toBeInTheDocument();
     await act(async () => {});
+  });
+});
+
+describe("textParts", () => {
+  const joined = (source: string) => textParts(source, 1_000).map((p) => p.text).join("");
+
+  it("cuts a long text into parts that together are the whole of it", () => {
+    const source = Array.from({ length: 50 }, (_, i) => `## ${i}\n\n\`\`\`sh\nls\n\n\`\`\`\n\nsome words\n\n`).join("");
+    const parts = textParts(source, 1_000);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((p) => !p.plain && p.text.length <= 4_000)).toBe(true);
+    // Never inside a fenced block.
+    expect(parts.every((p) => p.text.split("```").length % 2 === 1)).toBe(true);
+    expect(joined(source)).toBe(source);
+  });
+
+  it("shows as plain text what has no place to be cut as Markdown", () => {
+    const block = "```\n" + "a line\n".repeat(5_000) + "```\n";
+    const one = "\u{1f600}".repeat(5_000);
+    for (const source of [block, one]) {
+      const parts = textParts(source, 1_000);
+      expect(parts.every((p) => p.plain && p.text.length <= 1_001)).toBe(true);
+      expect(joined(source)).toBe(source);
+      // A character is never cut in half.
+      expect(parts.every((p) => !/[\ud800-\udbff]$|^[\udc00-\udfff]/.test(p.text))).toBe(true);
+    }
   });
 });
