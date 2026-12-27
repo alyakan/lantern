@@ -20,6 +20,17 @@ struct LiveWidgetsTests {
         #expect(live(2) { $0.appeared("a"); $0.appeared("b"); $0.left("b"); $0.appeared("c") } == ["c", "a"])
     }
 
+    @Test func oneIsOnScreenWhileAnyViewOfItIs() {
+        var widgets = LiveWidgets(limit: 2)
+        #expect(!widgets.shows("a"))
+        widgets.appeared("a", by: "chat")
+        widgets.appeared("a", by: "page")
+        widgets.left("a", by: "chat")
+        #expect(widgets.shows("a"))
+        widgets.left("a", by: "page")
+        #expect(!widgets.shows("a"))
+    }
+
     @Test func oneTouchedIsLiveAgain() {
         #expect(live(2) { $0.appeared("a"); $0.appeared("b"); $0.appeared("c"); $0.touched("a") } == ["a", "c"])
     }

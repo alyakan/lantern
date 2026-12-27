@@ -358,6 +358,78 @@ struct WidgetReplyTests {
         withExtendedLifetime(shelf) {}
     }
 
+    enum Away: CaseIterable {
+        /// The chat was left: its view is in no window.
+        case noWindow
+        /// Its row was scrolled out of sight.
+        case rowGone
+        /// Something else is in front of the app.
+        case appBehind
+    }
+
+    @MainActor final class Front {
+        var on = true
+    }
+
+    /// Nothing on a page with its script off changes while nobody looks, so nothing is asked of it until somebody does.
+    @Test(arguments: Away.allCases)
+    func aWidgetNobodySeesIsNotAsked(away: Away) async throws {
+        let window = try window(Color.clear)
+        defer { close(window) }
+        let shelf = WidgetShelf()
+        let key = "away\(away)/a1#0"
+        let (session, place) = try await shelved(shelf, key, in: window)
+        defer { session.setLive(false) }
+        let front = Front()
+        session.appIsActive = { front.on }
+        let box = try #require(session.box)
+        switch away {
+        case .noWindow: place.removeFromSuperview()
+        case .rowGone: shelf.left(key, by: "c")
+        case .appBehind: front.on = false
+        }
+        // What was under way finishes.
+        try await Task.sleep(for: .milliseconds(900))
+        let asked = session.asks
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(session.asks == asked, "asked \(session.asks - asked) times with nobody to see it")
+
+        switch away {
+        case .noWindow: window.addSubview(place)
+        case .rowGone: shelf.appeared(key, by: "c")
+        case .appBehind:
+            front.on = true
+            NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        }
+        // As it was left, not drawn again.
+        for _ in 0 ..< 30 {
+            #expect(session.drawn && session.box === box)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(session.asks > asked, "it is not looked after any more")
+        withExtendedLifetime(shelf) {}
+    }
+
+    /// One finished while its chat is not on screen waits for a window to be painted in.
+    @Test func aWidgetWithNoWindowIsNotAskedUntilItHasOne() async throws {
+        let window = try window(Color.clear)
+        defer { close(window) }
+        let session = WidgetSession(key: "unplaced/a1#0")
+        session.show(.init(source: "<div style='height:200px'>Not placed yet</div>", done: true, style: "", textSize: 17))
+        session.setLive(true)
+        defer { session.setLive(false) }
+        for _ in 0 ..< 2500 where session.box == nil { try await Task.sleep(for: .milliseconds(2)) }
+        try await Task.sleep(for: .milliseconds(900))
+        let asked = session.asks
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(session.asks == asked, "asked \(session.asks - asked) times with no window")
+        let place = WidgetPlace(session: session, holder: "c", overChat: false)
+        place.frame = CGRect(x: 0, y: 0, width: 370, height: 300)
+        window.addSubview(place)
+        session.add(place)
+        try await until("it is drawn") { session.drawn }
+    }
+
     // MARK: -
 
     /// Tall enough that everything in it is in view.

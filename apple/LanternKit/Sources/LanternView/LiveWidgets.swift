@@ -21,6 +21,11 @@ public struct LiveWidgets: Equatable, Sendable {
         Array(ranked.dropFirst(limit).prefix(most))
     }
 
+    /// Whether any view of it is on screen.
+    public func shows(_ key: String) -> Bool {
+        onScreen[key] != nil
+    }
+
     /// Those on screen, then those scrolled away.
     private var ranked: [String] {
         order.filter { onScreen[$0] != nil } + order.filter { onScreen[$0] == nil }

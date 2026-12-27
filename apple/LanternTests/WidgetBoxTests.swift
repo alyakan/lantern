@@ -328,6 +328,30 @@ struct WidgetBoxTests {
         #expect(web == nil, "something still holds the web view, so its loop goes on")
     }
 
+    /// Script changes a page nobody sees, and can hang it there: one that runs it is still asked, off screen too.
+    @Test func aPageWhoseScriptRunsIsLookedAfterUnseen() async throws {
+        let was = WidgetBox.scripts
+        WidgetBox.scripts = true
+        defer { WidgetBox.scripts = was }
+        let session = WidgetSession(key: "unseen")
+        let window = try shown([])
+        defer { close(window) }
+        let place = WidgetPlace(session: session, holder: "c", overChat: false)
+        place.frame = CGRect(x: 0, y: 0, width: 300, height: 150)
+        window.addSubview(place)
+        session.add(place)
+        session.show(.init(source: "<p>here</p><script>setTimeout(() => { for (;;) {} }, 4000)</script>", done: true, style: ""))
+        session.setLive(true)
+        defer { session.setLive(false) }
+        for _ in 0 ..< 100 where session.box == nil { try await Task.sleep(for: .milliseconds(50)) }
+        session.settle()
+        for _ in 0 ..< 60 where !session.drawn { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(session.drawn, "nothing is tried: it hung before it was drawn")
+        place.removeFromSuperview()
+        for _ in 0 ..< 150 where !session.stopped { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(session.stopped, "its loop goes on unseen")
+    }
+
     /// Reload while the stuck page is still being waited on: that wait ending mustn't stop the view that replaced it. It has
     /// three seconds to do so in, which CI's simulator may not leave it.
     @Test(.disabled(if: onCI, "timed too closely for CI (LANTERN_CI=1)"))

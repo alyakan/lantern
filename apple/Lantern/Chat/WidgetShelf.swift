@@ -23,6 +23,11 @@ final class WidgetShelf {
                 for session in self?.sessions.values ?? [:].values { session.holdPicture(false) }
             }
         }
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                for session in self?.sessions.values ?? [:].values { session.resume() }
+            }
+        }
     }
 
     func session(_ key: String) -> WidgetSession {
@@ -34,11 +39,13 @@ final class WidgetShelf {
 
     func appeared(_ key: String, by holder: String = "") {
         live.appeared(key, by: holder)
+        sessions[key]?.shown(true)
         settle()
     }
 
     func left(_ key: String, by holder: String = "") {
         live.left(key, by: holder)
+        if !live.shows(key) { sessions[key]?.shown(false) }
         settle()
     }
 
@@ -168,6 +175,16 @@ final class WidgetSession {
     /// and the chat under it shows its picture: a view is only ever in one place.
     private(set) var pages: Set<String> = []
     private var work: Task<Void, Never>?
+    /// Whether the app is the one in front. (A test says otherwise.)
+    @ObservationIgnored var appIsActive = { UIApplication.shared.applicationState == .active }
+    /// The last row or page to show it has let it go out of sight.
+    @ObservationIgnored private var away = false
+    /// It left off because nobody could see it, and is to be taken up again.
+    @ObservationIgnored private var idle = false
+    #if DEBUG
+        /// How often the page has been asked how tall it is.
+        @ObservationIgnored private(set) var asks = 0
+    #endif
     /// Where its web view can stand just now, the latest made last.
     @ObservationIgnored private var places: [Held] = []
 
@@ -238,6 +255,8 @@ final class WidgetSession {
     /// the chat. A page's card that has gone from view keeps its place and gives up its claim. One that is in a window comes
     /// before one that isn't yet, or isn't any more.
     func settle() {
+        // Where it is now may be somewhere it can be seen again.
+        defer { resume() }
         guard let web = box?.web else { return }
         let all = places.compactMap(\.place)
         let shown = all.filter { $0.window != nil }
@@ -258,6 +277,24 @@ final class WidgetSession {
         pages.remove(page)
         settle()
     }
+
+    func shown(_ shown: Bool) {
+        away = !shown
+        if shown { resume() }
+    }
+
+    /// Takes up what was left off, if it can be seen now. A page with its script off stood still meanwhile: it shows as it
+    /// was left.
+    func resume() {
+        guard idle, isLive, !stopped, canBePainted, !(drawn && away) else { return }
+        run()
+    }
+
+    /// One whose script runs changes unseen and can hang there, so it is looked after whether it is seen or not.
+    private var scripted: Bool { given?.scripts == true }
+
+    /// Whether there is a window for it to be painted in, and the app in front of somebody.
+    private var canBePainted: Bool { box?.web.window != nil && appIsActive() }
 
     /// Lets the picture go, or says it may have one again. The height stays, so nothing moves.
     func holdPicture(_ holds: Bool) {
@@ -291,6 +328,7 @@ final class WidgetSession {
     /// is kept right and it is checked that it still answers, for as long as it is live.
     private func run() {
         work?.cancel()
+        idle = false
         guard !stopped else { return }
         work = Task { @MainActor in
             var turns = 0
@@ -306,6 +344,8 @@ final class WidgetSession {
                     return
                 }
                 if !drawn {
+                    // With no window there is nothing to paint it in: settle() takes it up when it has one.
+                    guard scripted || canBePainted else { return idle = true }
                     guard await draw(wanted, every: pace) else { return }
                     if !drawn {
                         if given?.source.source == wanted.source { pace = .milliseconds(600) }
@@ -318,6 +358,8 @@ final class WidgetSession {
                 try? await Task.sleep(for: .milliseconds(600))
                 turns += 1
                 if Task.isCancelled { return }
+                // What nobody is looking at doesn't change, its script being off: nothing to ask it.
+                guard scripted || canBePainted && !away else { return idle = true }
                 let answer = await ask()
                 // A wait that outlived a Reload is about the view that was replaced.
                 if Task.isCancelled { return }
@@ -342,7 +384,7 @@ final class WidgetSession {
         var answers = 0
         for _ in 0 ..< 100 where !agreed && answers < 30 {
             // The page wasn’t up to take the last of it: back to be given it.
-            guard given?.source.source == wanted.source else { return true }
+            guard given?.source.source == wanted.source, scripted || canBePainted else { return true }
             let answer = await ask()
             if Task.isCancelled { return true }
             switch answer {
@@ -419,6 +461,9 @@ final class WidgetSession {
     /// Reads the height, which is also the question of whether the page still answers. A page that isn't there to be asked
     /// yet says so at once.
     private func ask() async -> Answer {
+        #if DEBUG
+            asks += 1
+        #endif
         let said: String?
         do {
             said = try await timed(limit: .seconds(3)) { [weak self] finish in
