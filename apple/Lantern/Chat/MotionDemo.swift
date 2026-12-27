@@ -62,6 +62,10 @@
                 sync.flush()
             }
             func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s * Motion.slow)) }
+            // `motion-widget…`: a widget arriving in a reply (MotionWidget.swift).
+            if Fixture.at?.hasPrefix("motion-widget") == true {
+                return await widgetArrives(base.settled(), sync: sync, slot: slot, scrollUp: scrollUp)
+            }
             // `motion-long…`: the jump button in a chat of hundreds of rows (MotionLong.swift).
             if Fixture.at?.hasPrefix("motion-long") == true {
                 return await longChat(base.settled(), sync: sync, slot: slot, status: status, scrollUp: scrollUp, tapPill: tapPill)

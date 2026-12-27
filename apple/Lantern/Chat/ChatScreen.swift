@@ -894,6 +894,12 @@ struct ChatScreen: View {
                 position.scrollTo(y: foot.offsetY - 50)
                 return
             }
+            // `-at motion-widget-up`: far enough up to have left the foot, near enough that what arrives there is in view.
+            if Fixture.at == "motion-widget-up" {
+                foot.scroll?.contentOffset.y -= 110
+                foot.readerLeft()
+                return
+            }
         #endif
         position.scrollTo(edge: .top)
         foot.readerLeft()

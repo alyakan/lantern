@@ -1,6 +1,7 @@
 import LanternDesign
 import LanternProtocol
 import LanternSync
+import LanternView
 import SwiftUI
 import UIKit
 
@@ -60,6 +61,9 @@ struct WidgetCard: View {
     @State private var holder = UUID().uuidString
     /// How wide the widget stands here.
     @State private var width: CGFloat = 0
+    /// It has been waited for long enough to say so.
+    @State private var late = false
+    @Environment(\.accessibilityReduceMotion) private var reduceSetting
 
     private var session: WidgetSession { WidgetShelf.shared.session(key) }
 
@@ -121,19 +125,17 @@ struct WidgetCard: View {
     }
 
     @ViewBuilder private func content(_ session: WidgetSession) -> some View {
-        let measured = session.height(width: width)
-        let height = measured > 0 ? measured : 120
         // A page over the chat has it: nothing of it is taken from there.
         let elsewhere = !overChat && !session.pages.isEmpty
-        Group {
-            if let box = session.box, !elsewhere {
-                WidgetHost(session: session, holder: holder, overChat: overChat)
-                    .id(ObjectIdentifier(box))
-                    .frame(height: height)
-                    // Until it has said how tall it is, it is there but not seen.
-                    .opacity(measured > 0 ? 1 : 0)
-                    .overlay { if measured == 0 { ProgressView().tint(theme.muted) } }
-            } else if let picture = session.picture(width: width) {
+        let stands = CGFloat(WidgetStand(written: widget.done, known: Double(session.height(width: width, of: source))).height)
+        let box = elsewhere ? nil : session.box
+        let ready = widget.done && box != nil && session.drawn
+        let picture = widget.done && !ready ? session.picture(width: width) : nil
+        // Written, live and not yet drawn, or being written: it is on its way. Otherwise a tap brings it.
+        let coming = !ready && !elsewhere && (!widget.done || session.isLive && !session.stopped && box == nil || box != nil)
+        let reduce = Motion.reduced(reduceSetting)
+        VStack(spacing: 0) {
+            if box == nil, let picture {
                 Image(uiImage: picture)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -143,21 +145,51 @@ struct WidgetCard: View {
                     .accessibilityLabel(words.isEmpty ? "Picture of the widget" : words)
                     .accessibilityHint("Makes it work again")
                     .accessibilityAddTraits(.isButton)
-            } else if elsewhere {
-                Color.clear.frame(height: height)
-            } else if session.isLive, !session.stopped {
-                // Its box is being made.
-                ProgressView().tint(theme.muted).frame(maxWidth: .infinity, minHeight: height)
-            } else {
+            } else if box == nil, !coming, !elsewhere {
                 Button { WidgetShelf.shared.touched(key) } label: {
                     Label("Show", systemImage: "play.circle")
                         .font(.lantern(.callout).weight(.semibold))
                         .foregroundStyle(theme.ink2)
-                        .frame(maxWidth: .infinity, minHeight: height)
+                        .frame(maxWidth: .infinity, minHeight: stands)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+            } else {
+                ZStack(alignment: .top) {
+                    if let picture {
+                        Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).accessibilityHidden(true)
+                    }
+                    if box != nil {
+                        // At its full height from the start, behind the card's: it is painted before the card opens onto it.
+                        WidgetHost(session: session, holder: holder, overChat: overChat)
+                            .id(box.map(ObjectIdentifier.init))
+                            .frame(height: ready ? stands : max(session.laying, stands))
+                            .opacity(ready ? 1 : 0)
+                            .animation(.easeIn(duration: 0.22 * Motion.slow), value: ready)
+                            .allowsHitTesting(ready)
+                            .accessibilityHidden(!ready)
+                    }
+                    if coming, late, picture == nil {
+                        Label("Drawing…", systemImage: "scribble.variable")
+                            .font(.lantern(.footnote))
+                            .foregroundStyle(theme.muted)
+                            .frame(maxWidth: .infinity, minHeight: CGFloat(WidgetStand.unknown) - 12)
+                            // It comes gently and is gone at once: never over the widget.
+                            .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                    }
+                }
+                // One short ease to its height, as it fades in. Each frame of it is a real height, which the chat's foot
+                // follows as it follows a reply that grows.
+                .modifier(Standing(height: stands))
+                .animation(ready && !reduce ? .easeOut(duration: 0.28 * Motion.slow) : nil, value: stands)
             }
+        }
+        // Nothing is said of a wait that is over in half a second.
+        .task(id: coming) {
+            late = false
+            guard coming else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { withAnimation(.easeIn(duration: 0.2)) { late = true } }
         }
     }
 
@@ -183,6 +215,23 @@ struct WidgetCard: View {
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
         .buttonStyle(.plain)
+    }
+}
+
+/// The part of a widget the card shows: its top `height` points. Animated, it is that tall at every frame, not only drawn so.
+private struct Standing: ViewModifier, Animatable {
+    var height: CGFloat
+
+    var animatableData: CGFloat {
+        get { height }
+        set { height = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: height, alignment: .top)
+            .clipped()
+            .contentShape(Rectangle())
     }
 }
 

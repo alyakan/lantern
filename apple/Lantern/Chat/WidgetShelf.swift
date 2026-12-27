@@ -1,3 +1,4 @@
+import CryptoKit
 import LanternDesign
 import LanternProtocol
 import LanternView
@@ -89,6 +90,37 @@ final class WidgetPlace: UIView {
     }
 }
 
+/// How tall widgets have stood, kept across launches so a chat opened again has its cards at their size at once. A widget is
+/// named by a hash of what it says and the text size: nothing of it is written down.
+@MainActor
+final class WidgetMemory {
+    private var heights: WidgetHeights
+    private let store: UserDefaults?
+    private static let name = "widgetHeights"
+
+    /// No store: it lasts as long as the app (the tests and the screenshot fixtures, which must not know of one another).
+    init(store: UserDefaults?) {
+        self.store = store
+        heights = store?.data(forKey: Self.name).flatMap { try? JSONDecoder().decode(WidgetHeights.self, from: $0) } ?? WidgetHeights(limit: 200)
+    }
+
+    private static func key(_ source: WidgetSession.Source) -> String {
+        let hash = SHA256.hash(data: Data(source.source.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return "\(hash)-\(Int(source.textSize.rounded()))"
+    }
+
+    func height(of source: WidgetSession.Source) -> CGFloat {
+        CGFloat(heights.height(for: Self.key(source)) ?? 0)
+    }
+
+    func keep(_ height: CGFloat, of source: WidgetSession.Source) {
+        let key = Self.key(source)
+        guard heights.height(for: key) != Double(height) else { return }
+        heights.keep(Double(height), for: key)
+        if let data = try? JSONEncoder().encode(heights) { store?.set(data, forKey: Self.name) }
+    }
+}
+
 /// One widget: its web view while it is live, and the height and picture that stand for it when it isn't.
 @MainActor
 @Observable
@@ -101,16 +133,25 @@ final class WidgetSession {
         var textSize: Double = 17
     }
 
+    static var memory: WidgetMemory = {
+        #if DEBUG
+            if Fixture.requested != nil || NSClassFromString("XCTestCase") != nil { return WidgetMemory(store: nil) }
+        #endif
+        return WidgetMemory(store: .standard)
+    }()
+
     let key: String
     private(set) var box: WidgetBox?
+    /// Whether the box has painted the whole widget: until then the card stands for it, with nothing of it shown.
+    private(set) var drawn = false
+    /// The height the web view is given behind the card, so it has painted all of itself before it is shown.
+    private(set) var laying: CGFloat = 0
     /// How tall it stood when last asked, at whatever width that was.
     private(set) var height: CGFloat = 0
     /// How tall it stands at each width it has been drawn at: the chat's, and a page's over it, which isn't as wide.
     private var heights: [Int: CGFloat] = [:]
     /// How it looked at each of those widths. A picture is megabytes, so only the two latest widths have one.
     private var pictures: [Int: UIImage] = [:]
-    /// The width the web view had when last asked how tall it is.
-    private var askedAt = 0
     /// It stopped answering, or its process died: its picture stands until Reload.
     var stopped = false
     /// No box could be made (its rules didn't compile): the widget is its plain words.
@@ -155,6 +196,8 @@ final class WidgetSession {
         guard wanted != source else { return }
         // A new look (the theme, the text size) starts it over; more of the same is added to it.
         if wanted?.style != source.style { pictures = [:] }
+        // What the box holds isn't this any more.
+        if wanted?.source != source.source || wanted?.done != source.done || wanted?.style != source.style { drawn = false }
         wanted = source
         if isLive { run() }
     }
@@ -173,9 +216,10 @@ final class WidgetSession {
         pictures[Int(width.rounded())] ?? pictures.values.first
     }
 
-    /// How tall it stands at this width: as last drawn there, else as last drawn anywhere. 0 when it never was.
-    func height(width: CGFloat) -> CGFloat {
-        heights[Int(width.rounded())] ?? height
+    /// How tall it stands at this width: as last drawn there, else as last drawn anywhere, this time or an earlier one.
+    /// 0 when it never was.
+    func height(width: CGFloat, of source: Source) -> CGFloat {
+        heights[Int(width.rounded())] ?? (height > 0 ? height : Self.memory.height(of: source))
     }
 
     func add(_ place: WidgetPlace) {
@@ -229,7 +273,7 @@ final class WidgetSession {
     private func rest() {
         work?.cancel()
         work = Task { @MainActor in
-            await photograph()
+            if drawn { await photograph() }
             if !Task.isCancelled { drop() }
         }
     }
@@ -238,31 +282,91 @@ final class WidgetSession {
         box?.web.removeFromSuperview()
         box = nil
         given = nil
+        drawn = false
+        laying = 0
     }
 
-    /// Puts what is wanted on screen, then keeps its height right and checks it still answers, for as long as it is live.
+    /// Puts what is wanted in the box. While it is written that is all; written to its end, it is drawn, and then its height
+    /// is kept right and it is checked that it still answers, for as long as it is live.
     private func run() {
         work?.cancel()
         guard !stopped else { return }
         work = Task { @MainActor in
             var turns = 0
+            // The width of the last answer: the first one after a move to another may still be the old one.
+            var asked = 0
             while !Task.isCancelled, let wanted {
                 guard await put(wanted) else { return }
-                // Soon after it is put there, while it settles; then often enough that a tap that makes it taller isn't cut off.
-                try? await Task.sleep(for: .milliseconds(turns < 8 ? 120 : 600))
-                turns += 1
                 if Task.isCancelled { return }
-                let answers = await measure()
-                // A wait that outlived a Reload is about the view that was replaced.
-                if Task.isCancelled { return }
-                if !answers {
-                    stop()
+                guard wanted.done else {
+                    // Nothing of it shows yet, so there is nothing to measure: wait for more (which starts this again).
                     return
                 }
-                if turns == 6 || turns == 14 { await photograph() }
-                if self.wanted != wanted { turns = 0 }
+                if !drawn {
+                    guard await draw(wanted) else { return }
+                    if !drawn { try? await Task.sleep(for: .milliseconds(120)) }
+                    turns = 0
+                    continue
+                }
+                // Often enough that a tap that makes it taller isn't cut off.
+                try? await Task.sleep(for: .milliseconds(600))
+                turns += 1
+                if Task.isCancelled { return }
+                let answer = await ask()
+                // A wait that outlived a Reload is about the view that was replaced.
+                if Task.isCancelled { return }
+                switch answer {
+                case .stuck: return stop()
+                case let .stands(width, height):
+                    if width == asked { keep(height, width: width, of: wanted) }
+                    asked = width
+                case .none: break
+                }
+                if turns == 4 || turns == 12 { await photograph() }
             }
         }
+    }
+
+    /// Asks how tall it is until two answers at one width agree, has it painted at that height behind the card, and only then
+    /// says both its height and that it is drawn, together. False when the page has stopped answering.
+    private func draw(_ wanted: Source) async -> Bool {
+        var last: (width: Int, height: CGFloat)?
+        for _ in 0 ..< 100 {
+            // The page wasn’t up to take the last of it: back to be given it.
+            guard given?.source.source == wanted.source else { return true }
+            let answer = await ask()
+            if Task.isCancelled { return true }
+            switch answer {
+            case .stuck:
+                stop()
+                return false
+            // A page still on its way in can answer before it has anything in it.
+            case let .stands(width, height) where box?.web.isLoading == false:
+                if let last, last.width == width, abs(last.height - height) <= 0.5 {
+                    laying = height
+                    // The card takes that in; then the picture is also the sign that all of it has been painted.
+                    try? await Task.sleep(for: .milliseconds(30))
+                    await photograph()
+                    if Task.isCancelled || self.wanted != wanted || box == nil { return true }
+                    keep(height, width: width, of: wanted)
+                    drawn = true
+                    return true
+                }
+                last = (width, height)
+            case .stands, .none:
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(30))
+            if Task.isCancelled { return true }
+        }
+        return true
+    }
+
+    private func keep(_ new: CGFloat, width: Int, of wanted: Source) {
+        if abs(new - (heights[width] ?? 0)) > 0.5 { heights[width] = new }
+        if abs(new - height) > 0.5 { height = new }
+        if abs(new - laying) > 0.5 { laying = new }
+        Self.memory.keep(new, of: wanted)
     }
 
     /// The box holding `wanted`: a new one when what runs in it changes, else the same one given more.
@@ -270,8 +374,10 @@ final class WidgetSession {
         let scripts = wanted.done && WidgetBox.scripts
         if let box, let given, given.scripts == scripts, given.source.style == wanted.style {
             guard given.source.source != wanted.source else { return true }
-            // While it is written the page is filled as it goes, with nothing flashing.
-            guard await box.fill(wanted.source) else { return true }
+            drawn = false
+            // While it is written the page is filled as it goes, with nothing flashing. A page still on its way in would take
+            // nothing, or lose it when it arrives.
+            guard !box.web.isLoading, await box.fill(wanted.source) else { return true }
             self.given = (wanted, scripts)
             return true
         }
@@ -284,14 +390,23 @@ final class WidgetSession {
         made.web.frame = CGRect(x: 0, y: 0, width: box?.web.bounds.width ?? 340, height: max(height, Self.heights(textSize: wanted.textSize).lowerBound))
         made.show(wanted.source, style: wanted.style)
         box?.web.removeFromSuperview()
+        drawn = false
         box = made
         given = (wanted, scripts)
         return true
     }
 
-    /// Reads the height, which is also the question of whether the page still answers. False when it has had three seconds
-    /// and said nothing at all; a page that isn't there to be asked yet says so at once.
-    private func measure() async -> Bool {
+    private enum Answer {
+        /// No page to ask yet, or none that says.
+        case none
+        /// It has had three seconds and said nothing at all.
+        case stuck
+        case stands(width: Int, height: CGFloat)
+    }
+
+    /// Reads the height, which is also the question of whether the page still answers. A page that isn't there to be asked
+    /// yet says so at once.
+    private func ask() async -> Answer {
         let said: String?
         do {
             said = try await timed(limit: .seconds(3)) { [weak self] finish in
@@ -299,22 +414,14 @@ final class WidgetSession {
                 box.height { finish(.success($0)) }
             }
         } catch {
-            return false
+            return .stuck
         }
-        guard let said, let value = Double(said), value > 0, let web = box?.web else { return true }
-        // The height is the width's it was laid out at. The first answer after a move may still be the old width's.
+        // The height is the width's it was laid out at.
+        guard let said, let value = Double(said), value > 0, let web = box?.web, web.window != nil else { return .none }
         let width = Int(web.bounds.width.rounded())
-        guard width > 0, width == askedAt else {
-            askedAt = width
-            return true
-        }
+        guard width > 0 else { return .none }
         let range = Self.heights(textSize: wanted?.textSize ?? 17)
-        var new = min(max(CGFloat(value.rounded(.up)), range.lowerBound), range.upperBound)
-        // While it is written it only grows, so nothing under it jumps back.
-        if wanted?.done == false { new = max(new, heights[width] ?? 0) }
-        if abs(new - (heights[width] ?? 0)) > 0.5 { heights[width] = new }
-        if abs(new - height) > 0.5 { height = new }
-        return true
+        return .stands(width: width, height: min(max(CGFloat(value.rounded(.up)), range.lowerBound), range.upperBound))
     }
 
     private func stop() {

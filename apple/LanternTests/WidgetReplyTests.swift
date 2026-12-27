@@ -164,6 +164,83 @@ struct WidgetReplyTests {
         #expect(session.box?.web.superview === chat, "the page that let go still has it")
     }
 
+    /// While a widget is written its card holds still, and nothing of it shows; written to its end, it is shown at its height.
+    @Test func aWidgetBeingWrittenHoldsStillAndIsShownWhole() async throws {
+        let whole = try #require(one.parts?.last?.widget)
+        let half = String(whole.source.prefix(whole.source.count / 2))
+        func item(_ source: String, done: Bool) -> AssistantItem {
+            AssistantItem(id: "a1", text: "", streaming: true, parts: [ReplyPart(text: "", widget: Widget(done: done, source: source, title: whole.title))])
+        }
+        let shown = Shown()
+        shown.row = .assistant(item(half, done: false), files: [])
+        let window = try window(Rows(slot: "written", shown: shown))
+        defer { close(window) }
+        func view() -> (height: CGFloat, seen: Bool)? {
+            guard let web = webs(window).first, let place = web.superview else { return nil }
+            var alpha: CGFloat = 1
+            var at: UIView? = place
+            while let here = at { alpha *= here.alpha; at = here.superview }
+            return (place.bounds.height, alpha > 0.5)
+        }
+        // A first web view can take a while to have its page.
+        try await until("its page is in") { WidgetShelf.shared.session("written/a1#0").box?.log.contains("finished") == true && view() != nil }
+        try await Task.sleep(for: .milliseconds(900))
+        let going = try #require(view())
+        #expect(going.height == CGFloat(120) && !going.seen, "half a widget shows, at \(going.height)")
+        shown.row = .assistant(item(whole.source, done: true), files: [])
+        try await until("it is shown, at its height") { (view()?.height ?? 0) > 200 && view()?.seen == true }
+    }
+
+    /// The finished widget can come before its hidden page is up, when the half-written one is still on its way in.
+    @Test func aWidgetFinishedBeforeItsPageIsUpIsDrawnWhole() async throws {
+        let whole = try #require(one.parts?.last?.widget)
+        let window = try window(Color.clear)
+        defer { close(window) }
+        let session = WidgetSession(key: "early/a1#0")
+        let place = WidgetPlace(session: session, holder: "c", overChat: false)
+        place.frame = CGRect(x: 0, y: 0, width: 370, height: 120)
+        window.addSubview(place)
+        session.add(place)
+        WidgetBox.scripts = WidgetBox.shippedScripts
+        session.show(.init(source: "<p>Half</p>", done: false, style: "", textSize: 17))
+        session.setLive(true)
+        defer { session.setLive(false) }
+        // As soon as there is a box: its page has not had time to load.
+        for _ in 0 ..< 5000 where session.box == nil { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(session.box?.web.isLoading == true, "its page was up already: nothing is tried")
+        // As its card would, when the box comes.
+        session.settle()
+        session.show(.init(source: whole.source, done: true, style: "", textSize: 17))
+        // Every height it says it stands at, on the way to being drawn: a card goes to each of them.
+        var stood: Set<CGFloat> = []
+        for _ in 0 ..< 2500 where !session.drawn {
+            stood.insert(session.height)
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        stood.insert(session.height)
+        #expect(session.drawn, "it was never drawn")
+        #expect(stood.allSatisfy { $0 == 0 || $0 > 200 }, "stood at what was half written: \(stood)")
+    }
+
+    /// A chat opened again has its cards at their height before anything is drawn, after a launch too. What is kept for it
+    /// says nothing of what the widget says.
+    @Test func aWidgetsHeightIsRememberedWithoutItsWords() throws {
+        let whole = try #require(one.parts?.last?.widget)
+        let source = WidgetSession.Source(source: whole.source, done: true, style: "", textSize: 17)
+        let name = "widget-heights-test"
+        let store = try #require(UserDefaults(suiteName: name))
+        store.removePersistentDomain(forName: name)
+        defer { store.removePersistentDomain(forName: name) }
+        WidgetMemory(store: store).keep(321, of: source)
+        let again = WidgetMemory(store: store)
+        #expect(again.height(of: source) == 321)
+        var larger = source
+        larger.textSize = 23
+        #expect(again.height(of: larger) == 0, "a height at one text size says nothing of another")
+        let kept = store.data(forKey: "widgetHeights").map { String(decoding: $0, as: UTF8.self) } ?? ""
+        #expect(!kept.isEmpty && !kept.contains("<") && !kept.contains(String(whole.source.suffix(24))))
+    }
+
     // MARK: -
 
     /// Tall enough that everything in it is in view.
