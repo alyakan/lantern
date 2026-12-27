@@ -283,3 +283,18 @@ struct HighlightKeptTests {
         #expect(highlightPages(view, most: 5).last?.replies == [first, second])
     }
 }
+
+extension WidgetHighlightPageTests {
+    /// A drawing with no words and no card is still a reply: it has its page, and the page says there is something to see.
+    @Test func aReplyThatIsOnlyADrawingHasItsPage() throws {
+        let drawing = ReplyPart(text: "", widget: Widget(done: true, source: "<svg><rect width=\"9\" height=\"9\"/></svg>", title: ""))
+        let said = AssistantItem(id: "a1", text: "", streaming: false, parts: [drawing])
+        var view = ChatView()
+        view.loaded = true
+        view.items = [.user(UserItem(id: "u", text: "Draw it", at: nil, sentBy: nil)), .assistant(said), .turn(TurnItem(id: "t", isError: false, result: nil, durationMs: 1))]
+        let page = try #require(highlightPages(view, most: 5).last)
+        #expect(page.asked == "Draw it")
+        #expect(page.headline == "A drawing")
+        #expect(page.replies == [said])
+    }
+}

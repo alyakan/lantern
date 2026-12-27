@@ -130,7 +130,7 @@ private func replies(_ items: [Item]) -> Found {
     var going = false
     // A turn ends at its end or (a chat replayed from its transcript has no turn ends) at the next message.
     func close() {
-        if said.contains(where: { $0.highlights != nil || $0.text.contains { !$0.isWhitespace } }) {
+        if said.contains(where: { $0.highlights != nil || $0.text.contains { !$0.isWhitespace } || replySegments($0) != nil }) {
             out.append(Reply(parts: said, message: message, at: at))
         }
         said = []
@@ -182,7 +182,8 @@ private func page(_ reply: Reply, _ memo: HighlightMemo?) -> HighlightPage {
         id: id,
         at: reply.at,
         asked: reply.message.map(askedLine) ?? "",
-        headline: card?.headline ?? said.headline,
+        // A drawing with no words has none to make a headline of.
+        headline: card?.headline ?? (whole.isEmpty && reply.parts.contains { replySegments($0) != nil } ? "A drawing" : said.headline),
         next: said.next,
         // A coordinator's card may have more lines of what is done than a page has room for: they come last.
         lines: Array((card?.lines ?? []).prefix(3)),
