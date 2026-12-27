@@ -5,6 +5,8 @@ import SwiftUI
 /// A coordinator's update: one sentence, what is done, and what needs you, each line opening the thread it is about. "Read it all"
 /// grows the card into a page of all it wrote.
 struct UpdateCard: View {
+    /// The chat it is in.
+    let slot: String
     let row: UpdateRow
     let open: ((String) -> Void)?
     @State private var reading = false
@@ -49,7 +51,7 @@ struct UpdateCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .matchedTransitionSource(id: "update", in: zoom)
         .modifier(GrownOutOfBar(shown: $reading, closed: closed) {
-            UpdatePage(row: row) { link = $0; reading = false }
+            UpdatePage(slot: slot, row: row) { link = $0; reading = false }
                 .themed()
                 .environment(model)
                 .modifier(ZoomOutOfButton(id: "update", namespace: zoom, reduced: Motion.reduced(reduceSetting)))
@@ -91,6 +93,8 @@ struct UpdateCard: View {
 
 /// All a coordinator wrote in one update, under its one sentence.
 struct UpdatePage: View {
+    /// The chat it is in.
+    let slot: String
     let row: UpdateRow
     /// Closes the page and opens a file the words name.
     let openFile: (URL) -> Void
@@ -107,7 +111,7 @@ struct UpdatePage: View {
                         .foregroundStyle(theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                    MarkdownView(text: row.item.text, message: row.item.text)
+                    ReplyView(slot: slot, item: row.item)
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
@@ -116,6 +120,7 @@ struct UpdatePage: View {
                 .frame(maxWidth: .infinity)
             }
             .background(theme.page(overApp: overApp))
+            .environment(\.overChat, true)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     // As the threads' page has it: back to the chat from the whole screen, a cross on an iPad's card.

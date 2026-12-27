@@ -36,7 +36,8 @@ struct HighlightPagesTests {
         #expect(out.map(\.asked) == ["Fix the crash", "And the docs?"])
         #expect(out.map(\.at) == [100, 200])
         #expect(out.map(\.headline) == ["Fixed it. Tests pass.", "Done."])
-        #expect(out[0] == HighlightPage(id: "a1", at: 100, asked: "Fix the crash", headline: "Fixed it. Tests pass.", lines: [], more: 0, whole: "Fixed it. Tests pass.", streaming: false, written: false))
+        #expect(out[0] == HighlightPage(id: "a1", at: 100, asked: "Fix the crash", headline: "Fixed it. Tests pass.", lines: [], more: 0, whole: "Fixed it. Tests pass.",
+                                        replies: [AssistantItem(id: "a1", text: "Fixed it. Tests pass.", streaming: false)], streaming: false, written: false))
     }
 
     @Test func aChatReplayedWithNoTurnEndsIsCutAtItsMessages() {
@@ -267,5 +268,18 @@ struct HighlightKeptTests {
         #expect(memo.reads == 2)
         _ = highlightDeck(view([you("u1", "One"), claude("a1", "Changed its words entirely."), ended]), working: false, most: 20, memo: memo)
         #expect(memo.reads == 3)
+    }
+}
+
+@Suite struct WidgetHighlightPageTests {
+    /// Turned over, a card is read whole, widgets and all: the page keeps the reply as it was said, not only its words.
+    @Test func aPageKeepsTheReplyToDrawItsWidgets() {
+        let parts = [ReplyPart(text: "Orders.\n\n", widget: Widget(done: true, source: "<p>1</p>", title: "Orders"))]
+        let first = AssistantItem(id: "a1", text: "Orders.\n\n", streaming: false, parts: parts)
+        let second = AssistantItem(id: "a2", text: "That is all.", streaming: false)
+        var view = ChatView()
+        view.loaded = true
+        view.items = [.user(UserItem(id: "u", text: "Show me", at: nil, sentBy: nil)), .assistant(first), .assistant(second), .turn(TurnItem(id: "t", isError: false, result: nil, durationMs: 1))]
+        #expect(highlightPages(view, most: 5).last?.replies == [first, second])
     }
 }

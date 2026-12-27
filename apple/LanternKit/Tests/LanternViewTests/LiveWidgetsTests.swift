@@ -50,4 +50,20 @@ struct LiveWidgetsTests {
         #expect(widgets.live == ["c", "b"])
         #expect(widgets.pictured(most: 1) == ["a"])
     }
+    /// A widget can be in two views at once, the chat and a page over it, or a row and the one that takes its place, which
+    /// come and go in either order: it is on screen while any of them says so.
+    @Test func itIsOnScreenWhileAnyViewOfItIs() {
+        var widgets = LiveWidgets(limit: 1)
+        widgets.appeared("b", by: "row")
+        widgets.left("b", by: "row")
+        widgets.appeared("a", by: "old")
+        widgets.appeared("a", by: "new")
+        widgets.appeared("b", by: "other")
+        widgets.left("b", by: "other")
+        widgets.touched("b")
+        widgets.left("a", by: "old")
+        #expect(widgets.live == ["a"])
+        widgets.left("a", by: "new")
+        #expect(widgets.live == ["b"])
+    }
 }

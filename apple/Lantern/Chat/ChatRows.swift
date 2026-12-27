@@ -61,31 +61,41 @@ struct TimelineRowView: View {
     var flying = false
     @Environment(\.theme) private var theme
 
+    /// The reply this row is, when it is one: and, on a turn that did real work, what the turn did.
+    private var reply: (item: AssistantItem, summary: SummaryRow?)? {
+        switch row {
+        case let .assistant(item, _): (item, nil)
+        case let .summary(summary): (summary.item, summary)
+        default: nil
+        }
+    }
+
     var body: some View {
+        // A reply that finishes becomes (same id) a summary. It is the one view before and after, so its widgets stay as they are.
+        if let reply {
+            // What it was and what it is must not cross-fade while the row's size changes (the words would show twice, a step apart).
+            ReplyRow(slot: actions.slot, item: reply.item, summary: reply.summary, files: actions.files)
+                .transition(.identity)
+        } else {
+            other
+        }
+    }
+
+    @ViewBuilder private var other: some View {
         switch row {
         case let .user(item, showTime):
             UserBubble(item: item, showTime: showTime, now: now, flying: flying, tiles: actions.tiles(item), photos: actions.photos, retry: actions.retry)
-        case let .assistant(item, _):
-            // A reply that finishes becomes (same id) a summary, a page or a deck: what it was and what it is must not cross-fade
-            // while the row's size changes (the words would show twice, a step apart), so each just is there.
-            if let segments = replySegments(item) {
-                ReplySegments(slot: actions.slot, item: item, segments: segments)
-                    .transition(.identity)
-            } else {
-                MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
-                    .transition(.identity)
-            }
+        // Drawn above (see `reply`).
+        case .assistant, .summary:
+            EmptyView()
         case let .update(update):
-            UpdateCard(row: update, open: actions.thread)
+            UpdateCard(slot: actions.slot, row: update, open: actions.thread)
                 .transition(.identity)
         case let .page(page):
             PageCard(row: page, chat: actions)
                 .transition(.identity)
         case let .deck(deck):
             DeckCardRow(row: deck) { actions.deck(deck) }
-                .transition(.identity)
-        case let .summary(summary):
-            SummaryCard(row: summary, files: actions.files)
                 .transition(.identity)
         case let .steps(steps):
             StepsLine(row: steps) { actions.activity(steps) }
@@ -533,16 +543,19 @@ private struct StepsLine: View {
     }
 }
 
-/// The message a turn that did real work ended on: its words, and what the turn did in numbers.
-private struct SummaryCard: View {
-    let row: SummaryRow
+/// A reply, and, for the message a turn that did real work ended on, what the turn did in numbers.
+private struct ReplyRow: View {
+    let slot: String
+    let item: AssistantItem
+    let summary: SummaryRow?
     let files: ([String]) -> Void
-    @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MarkdownView(text: row.item.text, message: row.item.text)
-            ResultPills(result: row.result, took: tookOf(row.durationMs)) { files(row.result.files.map(\.path)) }
+            ReplyView(slot: slot, item: item)
+            if let summary {
+                ResultPills(result: summary.result, took: tookOf(summary.durationMs)) { files(summary.result.files.map(\.path)) }
+            }
         }
     }
 }

@@ -5,7 +5,8 @@ public struct LiveWidgets: Equatable, Sendable {
     public let limit: Int
     /// Every widget that has been on screen, the latest to come or be touched first.
     private var order: [String] = []
-    private var onScreen: Set<String> = []
+    /// The views that have each of those on screen: the chat's row, a page over the chat.
+    private var onScreen: [String: Set<String>] = [:]
 
     public init(limit: Int) {
         self.limit = limit
@@ -22,16 +23,18 @@ public struct LiveWidgets: Equatable, Sendable {
 
     /// Those on screen, then those scrolled away.
     private var ranked: [String] {
-        order.filter { onScreen.contains($0) } + order.filter { !onScreen.contains($0) }
+        order.filter { onScreen[$0] != nil } + order.filter { onScreen[$0] == nil }
     }
 
-    public mutating func appeared(_ key: String) {
-        onScreen.insert(key)
+    /// `holder` says which view of it: it is on screen while any of its views is.
+    public mutating func appeared(_ key: String, by holder: String = "") {
+        onScreen[key, default: []].insert(holder)
         front(key)
     }
 
-    public mutating func left(_ key: String) {
-        onScreen.remove(key)
+    public mutating func left(_ key: String, by holder: String = "") {
+        onScreen[key]?.remove(holder)
+        if onScreen[key]?.isEmpty == true { onScreen[key] = nil }
     }
 
     public mutating func touched(_ key: String) {

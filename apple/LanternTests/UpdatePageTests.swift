@@ -18,7 +18,7 @@ struct UpdatePageTests {
     private func shown(_ opened: Opened) async throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        let card = UpdateCard(row: row, open: nil)
+        let card = UpdateCard(slot: "u", row: row, open: nil)
             .environment(Fixture.chat.model(appVersion: "1"))
             .environment(\.openURL, OpenURLAction { url in
                 opened.urls.append((url, window.rootViewController?.presentedViewController != nil))

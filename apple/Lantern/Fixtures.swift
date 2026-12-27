@@ -132,7 +132,7 @@
             }
         }
 
-        static var updateOpen: Bool { at == "coordinatorupdate-open" }
+        static var updateOpen: Bool { at == "coordinatorupdate-open" || at == "coordinatorupdate-widget-open" }
 
         /// A made-up photo, drawn and made small the way a picked one is.
         static func samplePhoto(_ color: UIColor) -> PickedImage? {
@@ -982,6 +982,12 @@
                 (.point, "Login form: merged, all 48 tests pass"), (.point, "API docs audit: 3 pages fixed"),
             ]))),
         ]
+        // `-at coordinatorupdate-widget-open`: the last one has widgets in what "Read it all" opens.
+        if Fixture.at?.hasPrefix("coordinatorupdate-widget") == true, case var .assistant(last) = v.items.last {
+            last.text = WidgetSamples.workedReply.text
+            last.parts = WidgetSamples.workedReply.parts
+            v.items[v.items.count - 1] = .assistant(last)
+        }
         return v
     }
 
@@ -1007,6 +1013,12 @@
                  "Hourly refresh and a calmer retry are in", [(.todo, "Wear the watch for an hour and check the plan changes"), (.problem, "One test still fails now and then")]),
             end("t2"),
         ]
+        // `-at highlights-back-widget`: the newest reply has widgets, and its card is turned over.
+        if at.hasSuffix("-widget"), let n = v.items.lastIndex(where: { $0.kind == .assistant }), case var .assistant(last) = v.items[n] {
+            last.text = WidgetSamples.workedReply.text
+            last.parts = WidgetSamples.workedReply.parts
+            v.items[n] = .assistant(last)
+        }
         if at == "highlights-ask" {
             v.items += [you("u3", "Looks right on my wrist. Send it to the team.", ago: 3),
                         .prompt(PromptItem(id: "p9", toolName: "Approval", input: .object(["action": .string("send build 58 to the team"), "details": .string("All tests pass. It goes to 4 people.")]), state: .open, by: nil))]
@@ -1046,7 +1058,8 @@
         // after a moment, `-going` with Claude at work, `-ask` with a question open, `-plain` with replies that have no card, `-bar` closed.
         if Fixture.requested == .chat, Fixture.at?.hasPrefix("highlights") == true { return highlightsView(Fixture.at ?? "") }
         // `-at widget-compare`, `-week`, `-fit`, `-sort`, `-moon`, `-day`: a reply with that sample in it. `widgets`: all six;
-        // `widget-writing`: one half written; `widget-stuck`: one whose script stops answering.
+        // `widget-writing`: one half written; `widget-stuck`: one whose script stops answering; `widget-worked`: two in the reply a
+        // turn of work ends on.
         if Fixture.requested == .chat, Fixture.at?.hasPrefix("widget") == true { return WidgetSamples.chat(Fixture.at ?? "", now: now) }
         // `-at paste`: your own long message in the chat, as a card that opens all of it.
         if Fixture.requested == .chat, Fixture.at == "paste" {

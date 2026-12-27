@@ -71,6 +71,7 @@ struct HighlightsPage: View {
             }
         }
         .background(theme.page(overApp: overApp))
+        .environment(\.overChat, true)
         .environment(\.openURL, OpenURLAction { url in
             guard let path = FileLink.path(of: url) else { return .systemAction }
             openFile(path)
@@ -157,7 +158,7 @@ struct HighlightsPage: View {
         return ScrollView(.horizontal) {
             LazyHStack(spacing: 12) {
                 ForEach(deck.pages) { page in
-                    HighlightCard(page: page, turned: turned.contains(page.id)) { turn(page.id) }
+                    HighlightCard(slot: slot, page: page, turned: turned.contains(page.id)) { turn(page.id) }
                         .cardWidth()
                         .id(page.id)
                 }
@@ -190,7 +191,7 @@ struct HighlightsPage: View {
         }
         #if DEBUG
             .task {
-                if Fixture.at == "highlights-back", let id = deck.pages.last?.id { turned.insert(id) }
+                if Fixture.at?.hasPrefix("highlights-back") == true, let id = deck.pages.last?.id { turned.insert(id) }
                 if Fixture.at == "highlights-earlier", deck.pages.count > 1 { at = deck.pages[deck.pages.count - 2].id }
             }
         #endif
@@ -256,7 +257,9 @@ private extension View {
 // MARK: - A reply
 
 /// One reply: what was asked, the one thing to know, and what it needs from you. Turned over, all of it.
-private struct HighlightCard: View {
+struct HighlightCard: View {
+    /// The chat it is in.
+    let slot: String
     let page: HighlightPage
     let turned: Bool
     let turn: () -> Void
@@ -274,7 +277,7 @@ private struct HighlightCard: View {
                 }
             } back: {
                 CardFrame(height: room.size.height) {
-                    MarkdownView(text: page.whole, message: page.whole)
+                    whole
                 } foot: {
                     CardButton(title: "Highlights", icon: "arrow.uturn.backward", action: turn)
                     Spacer(minLength: 8)
@@ -282,6 +285,21 @@ private struct HighlightCard: View {
                 }
             }
         }
+    }
+
+    /// All of the reply: its blocks one by one when one of them has a widget, else its words as one.
+    @ViewBuilder private var whole: some View {
+        if drawsWidgets {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(page.replies.filter { !$0.text.isEmpty || replySegments($0) != nil }, id: \.id) { ReplyView(slot: slot, item: $0) }
+            }
+        } else {
+            MarkdownView(text: page.whole, message: page.whole)
+        }
+    }
+
+    private var drawsWidgets: Bool {
+        page.replies.contains { replySegments($0) != nil }
     }
 
     private var front: some View {
@@ -303,7 +321,7 @@ private struct HighlightCard: View {
 
     /// Whether the other side says anything the headline doesn't.
     private var hasMore: Bool {
-        !page.whole.isEmpty && page.whole.trimmingCharacters(in: .whitespacesAndNewlines) != page.headline
+        drawsWidgets || !page.whole.isEmpty && page.whole.trimmingCharacters(in: .whitespacesAndNewlines) != page.headline
     }
 }
 

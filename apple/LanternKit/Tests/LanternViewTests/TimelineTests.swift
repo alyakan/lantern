@@ -514,3 +514,14 @@ struct ThreadCardsTests {
         #expect(s.name == "Login form")
     }
 }
+
+/// A widget is part of what the reader is to see, so what says it is never folded into the steps as a note would be.
+@Suite struct WidgetTimelineTests {
+    @Test func aShortReplyWithAWidgetSaidBetweenStepsStaysWhereItWasSaid() {
+        let parts = [ReplyPart(text: "Here.\n\n"), ReplyPart(text: "Orders.\n\n", widget: Widget(done: true, source: "<p>1</p>", title: "Orders"))]
+        let drawn = Item.assistant(AssistantItem(id: "a1", text: "Here.\n\nOrders.\n\n", streaming: false, parts: parts))
+        let rows = timeline([you("u", "Show me"), step("1", "Read"), drawn, step("2", "Read"), said("a2", "Done."), turn()])
+        #expect(kinds(rows) == ["user", "steps", "assistant", "steps", "assistant"])
+        #expect(notesOf(rows) == [[], []])
+    }
+}

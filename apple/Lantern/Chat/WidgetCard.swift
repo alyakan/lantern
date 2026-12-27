@@ -4,6 +4,26 @@ import LanternSync
 import SwiftUI
 import UIKit
 
+extension EnvironmentValues {
+    /// Drawn on a page over the chat ("Read it all", a highlight card turned over), which takes a widget from the chat under it.
+    @Entry var overChat = false
+}
+
+/// A whole reply: its words, with its widgets where they stand when it has any. Wherever a reply is read whole, this draws it.
+struct ReplyView: View {
+    /// The chat it is in.
+    let slot: String
+    let item: AssistantItem
+
+    var body: some View {
+        if let segments = replySegments(item) {
+            ReplySegments(slot: slot, item: item, segments: segments)
+        } else {
+            MarkdownView(text: item.streaming ? item.text + " ▍" : item.text, message: item.text)
+        }
+    }
+}
+
 /// A reply with widgets in it: its words and its widgets, in order.
 struct ReplySegments: View {
     /// The chat it is in: a block's id is only the chat's own.
@@ -35,6 +55,9 @@ struct WidgetCard: View {
     let message: String
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.overChat) private var overChat
+    /// This view of the widget, among those that may show it.
+    @State private var holder = UUID().uuidString
 
     private var session: WidgetSession { WidgetShelf.shared.session(key) }
 
@@ -83,23 +106,30 @@ struct WidgetCard: View {
         }
         .onChange(of: source, initial: true) { _, now in session.show(now) }
         .onScrollVisibilityChange(threshold: 0.05) { visible in
-            visible ? WidgetShelf.shared.appeared(key) : WidgetShelf.shared.left(key)
+            visible ? WidgetShelf.shared.appeared(key, by: holder) : WidgetShelf.shared.left(key, by: holder)
         }
-        .onDisappear { WidgetShelf.shared.left(key) }
+        .onAppear { if overChat { session.cover(by: holder) } }
+        .onDisappear {
+            WidgetShelf.shared.left(key, by: holder)
+            session.uncover(by: holder)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(widget.title.isEmpty ? "Widget" : "Widget, \(widget.title)")
     }
 
     @ViewBuilder private func content(_ session: WidgetSession) -> some View {
-        let height = session.height > 0 ? session.height : 120
+        let measured = session.height(overChat: overChat)
+        let height = measured > 0 ? measured : 120
+        // A page over the chat has it: nothing of it is taken from there.
+        let elsewhere = !overChat && !session.pages.isEmpty
         Group {
-            if let box = session.box {
-                WidgetHost(web: box.web)
+            if let box = session.box, !elsewhere {
+                WidgetHost(session: session, overChat: overChat)
                     .id(ObjectIdentifier(box))
                     .frame(height: height)
                     // Until it has said how tall it is, it is there but not seen.
-                    .opacity(session.height > 0 ? 1 : 0)
-                    .overlay { if session.height == 0 { ProgressView().tint(theme.muted) } }
+                    .opacity(measured > 0 ? 1 : 0)
+                    .overlay { if measured == 0 { ProgressView().tint(theme.muted) } }
             } else if let picture = session.picture {
                 Image(uiImage: picture)
                     .resizable()
@@ -110,6 +140,8 @@ struct WidgetCard: View {
                     .accessibilityLabel(words.isEmpty ? "Picture of the widget" : words)
                     .accessibilityHint("Makes it work again")
                     .accessibilityAddTraits(.isButton)
+            } else if elsewhere {
+                Color.clear.frame(height: height)
             } else if session.isLive, !session.stopped {
                 // Its box is being made.
                 ProgressView().tint(theme.muted).frame(maxWidth: .infinity, minHeight: height)
@@ -153,19 +185,20 @@ struct WidgetCard: View {
 
 /// A box's web view in the chat: it doesn't scroll, so a drag up or down scrolls the chat.
 private struct WidgetHost: UIViewRepresentable {
-    let web: UIView
+    let session: WidgetSession
+    let overChat: Bool
 
-    func makeUIView(context _: Context) -> UIView {
-        let holder = UIView()
-        holder.backgroundColor = .clear
-        holder.clipsToBounds = true
-        return holder
+    func makeUIView(context _: Context) -> WidgetPlace {
+        let place = WidgetPlace(session: session, overChat: overChat)
+        session.add(place)
+        return place
     }
 
-    func updateUIView(_ holder: UIView, context _: Context) {
-        guard web.superview !== holder else { return }
-        web.frame = holder.bounds
-        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        holder.addSubview(web)
+    func updateUIView(_: WidgetPlace, context _: Context) {
+        session.settle()
+    }
+
+    static func dismantleUIView(_ place: WidgetPlace, coordinator _: ()) {
+        place.leave()
     }
 }

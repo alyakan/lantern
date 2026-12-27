@@ -22,12 +22,14 @@ public struct HighlightPage: Equatable, Sendable, Identifiable {
     public var more: Int
     /// The whole reply, in Markdown ("" for a moment, when its card has come ahead of its words).
     public var whole: String
+    /// The blocks it was said in, to draw it whole with its widgets.
+    public var replies: [AssistantItem]
     /// Its words are still coming.
     public var streaming: Bool
     /// Claude wrote the card: `headline` and `lines` are its own.
     public var written: Bool
 
-    public init(id: String, at: Int?, asked: String, headline: String, next: String = "", lines: [HighlightLine], more: Int, whole: String, streaming: Bool, written: Bool) {
+    public init(id: String, at: Int?, asked: String, headline: String, next: String = "", lines: [HighlightLine], more: Int, whole: String, replies: [AssistantItem] = [], streaming: Bool, written: Bool) {
         self.id = id
         self.at = at
         self.asked = asked
@@ -36,6 +38,7 @@ public struct HighlightPage: Equatable, Sendable, Identifiable {
         self.lines = lines
         self.more = more
         self.whole = whole
+        self.replies = replies
         self.streaming = streaming
         self.written = written
     }
@@ -185,6 +188,7 @@ private func page(_ reply: Reply, _ memo: HighlightMemo?) -> HighlightPage {
         lines: Array((card?.lines ?? []).prefix(3)),
         more: card?.more ?? 0,
         whole: whole,
+        replies: reply.parts,
         streaming: reply.parts.contains(where: \.streaming),
         written: card != nil
     )

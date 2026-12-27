@@ -22,8 +22,8 @@ enum WidgetSamples {
 
     /// The chat the `-at widget…` fixtures show.
     static func chat(_ at: String, now: Int) -> ChatView {
-        // `-still` shows them as a shipped build does, with their script off.
-        WidgetBox.scripts = !at.hasSuffix("-still")
+        // `-still` shows them as a shipped build does, with their script off; `widget-worked` is always shown so.
+        WidgetBox.scripts = !at.hasSuffix("-still") && at != "widget-worked"
         let at = at.hasSuffix("-still") ? String(at.dropLast("-still".count)) : at
         var view = ChatView()
         view.loaded = true
@@ -62,6 +62,8 @@ enum WidgetSamples {
             // Somewhere to type, to see that it still takes words while no text of a widget can be selected.
             let field = Sample(name: "field", title: "A place to type", said: "Type a name.", source: "<label>Name <input type=\"text\" placeholder=\"Your name\"></label>", words: "**A place to type**\n\nName.")
             view.items = [asked, reply("a1", field), ended]
+        case "widget-worked":
+            view.items = [asked] + workedSteps + [.assistant(workedReply), ended]
         case "widget-stuck":
             let stuck = Sample(name: "stuck", title: "A view that stops", said: "This one stops answering after a moment.", source: "<p>Counting the stars, one by one.</p><script>setTimeout(() => { for (;;) {} }, 1500)</script>", words: "**A view that stops**\n\nCounting the stars, one by one.")
             view.items = [asked, reply("a1", stuck), ended]
@@ -69,6 +71,33 @@ enum WidgetSamples {
             view.items = [asked, reply("a1", named(String(at.dropFirst("widget-".count))) ?? compare), ended]
         }
         return view
+    }
+
+    /// The end of a turn that did real work: enough said, around two widgets, that the reply ends on a card of what it did.
+    static var workedReply: AssistantItem {
+        let first = "Saving now waits for a pause instead of writing on every keystroke. That is easier on the battery, and at the very worst two seconds of typing are lost.\n\n"
+        let second = "Here is the week as well, now that the orders are counted once each.\n\n"
+        func part(_ sample: Sample) -> ReplyPart {
+            ReplyPart(text: sample.words + "\n\n", widget: Widget(done: true, source: sample.source, title: sample.title))
+        }
+        let parts = [ReplyPart(text: first), part(compare), ReplyPart(text: second), part(week)]
+        return AssistantItem(id: "a1", text: parts.map(\.text).joined(), streaming: false, parts: parts)
+    }
+
+    /// What that turn did first.
+    static var workedSteps: [Item] {
+        func step(_ id: String, _ name: String, _ summary: String, edits: [FileEdit] = []) -> Item {
+            var step = StepItem(id: id, name: name, summary: summary)
+            step.done = true
+            step.edits = edits
+            return .step(step)
+        }
+        return [
+            step("s1", "Read", "Draft.swift"),
+            step("s2", "Read", "Orders.swift"),
+            step("s3", "Edit", "Draft.swift", edits: [FileEdit(path: "Draft.swift", created: false, added: 24, removed: 9)]),
+            step("s4", "Bash", "swift test"),
+        ]
     }
 
     static let compare = Sample(

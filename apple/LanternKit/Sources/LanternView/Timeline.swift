@@ -337,8 +337,8 @@ public func important(_ text: String) -> Bool {
 }
 
 /// The places of the messages folded into the steps around them: a note said after the turn's first step and before its last.
-/// Its opening words, its reply (the last message, when none came after the steps), an important message and a Step by step page
-/// stay where they were said.
+/// Its opening words, its reply (the last message, when none came after the steps), an important message, one with a widget
+/// and a Step by step page stay where they were said.
 public func foldedNotes(_ items: [Item]) -> Set<Int> {
     var out = Set<Int>()
     var from = 0
@@ -349,7 +349,7 @@ public func foldedNotes(_ items: [Item]) -> Set<Int> {
             let reply = said.contains { $0 > last } ? -1 : (said.last ?? -1)
             for i in said {
                 guard case let .assistant(a) = items[i] else { continue }
-                if i > first, i < last, i != reply, !a.streaming, !important(a.text), readPage(a.text) == nil, readDeck(a.text) == nil { out.insert(i) }
+                if i > first, i < last, i != reply, !a.streaming, !important(a.text), replySegments(a) == nil, readPage(a.text) == nil, readDeck(a.text) == nil { out.insert(i) }
             }
         }
         from = to
