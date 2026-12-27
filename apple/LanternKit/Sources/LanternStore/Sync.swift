@@ -2155,9 +2155,18 @@ public final class Sync {
     public func artifactSource(_ slot: String, _ name: String) -> ArtifactSource {
         ArtifactSource(pieces: session == nil || has("artifactpieces"), piece: { from, version in
             if self.session != nil { try self.need("artifactpieces", "Update Lantern on your Mac to see this.") }
-            let ask = Request.artifactPiece(.init(from: from, name: name, slot: slot, version: version))
+            let ask = Request.artifactPiece(.init(from: from, name: name, pictures: self.has("artifactpictures") ? true : nil, slot: slot, version: version))
             return try await self.ask(ask, as: RemoteArtifactPiece.self, within: from == 0 ? Self.firstPieceWait : Self.pieceWait)
         }, whole: { try await self.artifactRead(slot, name) })
+    }
+
+    /// Where the pictures beside one of `slot`'s pages come from, on a Mac that lists "artifactpictures" (no other links one).
+    public func pictureSource(_ slot: String) -> PagePictureSource {
+        PagePictureSource { name, from, version, width in
+            if self.session != nil { try self.need("artifactpictures", "Update Lantern on your Mac to see this.") }
+            let ask = Request.artifactPicture(.init(from: from, name: name, slot: slot, version: version, width: width))
+            return try await self.ask(ask, as: RemoteArtifactPicture.self, within: from == 0 ? Self.firstPieceWait : Self.pieceWait)
+        }
     }
 
     public func stepOutput(_ slot: String, toolUseId: String) async throws -> String {

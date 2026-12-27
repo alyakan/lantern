@@ -423,7 +423,8 @@
         }()
 
         /// The artifact `-at page|notes|flow` opens. A big one, brought in pieces: `loading` stops halfway and waits, `loadfail`
-        /// stops halfway with the Mac silent, `full` with no room left on the phone, `bigpage` arrives whole; `bignotes` and `bigflow` are long notes and a long diagram.
+        /// stops halfway with the Mac silent, `full` with no room left on the phone, `bigpage` arrives whole; `bignotes` and `bigflow` are long notes and a long diagram;
+        /// `pictures` is a page with pictures beside it: one still on its way, and one that is gone.
         static var openArtifact: Artifact? {
             let now = Int(Date().timeIntervalSince1970 * 1000)
             func big(_ name: String, _ kind: ArtifactKind) -> Artifact {
@@ -433,6 +434,7 @@
             case "loading", "loadfail", "full", "bigpage": big("reports/quarterly-report.html", .html)
             case "bignotes": big("research-notes.md", .markdown)
             case "bigflow": big("every-state.mmd", .mermaid)
+            case "pictures": big("screens/compare.html", .html)
             case "page": artifactItems[0]
             case "notes": artifactItems[2]
             case "flow": artifactItems[3]
@@ -456,6 +458,40 @@
             }, whole: { "" })
         }
 
+        /// The made-up Mac's pictures, drawn here: `slow.png` never arrives, `gone.png` is refused.
+        static func pictureSource() -> PagePictureSource {
+            PagePictureSource { name, from, _, _ in
+                if name.hasSuffix("slow.png") { try await Task.sleep(for: .seconds(3600)) }
+                guard let size = pictureSizes[String(name.dropFirst("screens/".count))] else { throw SyncError("That picture is gone.") }
+                let data = drawnPicture(size, name)
+                return RemoteArtifactPicture(data: data.dropFirst(from).base64EncodedString(), mediaType: "image/png", next: data.count, total: data.count, version: "fixture")
+            }
+        }
+
+        private static let pictureSizes = ["before.png": CGSize(width: 780, height: 420), "after.png": CGSize(width: 780, height: 420), "slow.png": CGSize(width: 780, height: 300)]
+
+        private static func drawnPicture(_ size: CGSize, _ name: String) -> Data {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+                (name.hasSuffix("after.png") ? UIColor.systemTeal : UIColor.systemIndigo).setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                UIColor.white.withAlphaComponent(0.85).setFill()
+                for i in 0 ..< 5 { context.fill(CGRect(x: 40, y: 40 + i * 70, width: 700 - i * 90, height: 36)) }
+            }
+        }
+
+        /// As the Mac writes a page with pictures: the room for each, then the words.
+        private static let picturesPage: String = {
+            let rules = ["before.png", "after.png", "slow.png"].map { name in
+                let size = pictureSizes[name]!
+                return ":where(img[src=\"lantern-picture://p/screens/\(name)\"]){width:\(Int(size.width))px;aspect-ratio:auto \(Int(size.width))/\(Int(size.height));object-fit:contain}"
+            }.joined()
+            let figure = { (name: String, words: String) in "<p><b>\(words)</b></p><img src=\"lantern-picture://p/screens/\(name)\" alt=\"\(words)\">" }
+            return "<style>\(rules)</style><h2>Before and after</h2>" + figure("before.png", "Before") + figure("after.png", "After") + figure("slow.png", "Still on its way")
+                + "<p><b>Gone</b></p><img x-src=\"missing.png\" alt=\"The picture that was deleted\"><p>Words under the pictures.</p>"
+        }()
+
         /// A long report: a table of made-up sales, about four megabytes of it.
         private static let bigReport: String = {
             let regions = ["North", "South", "East", "West", "Central"]
@@ -472,6 +508,7 @@
 
         static func artifactText(_ name: String) -> String {
             switch name {
+            case "screens/compare.html": picturesPage
             case "reports/quarterly-report.html": bigReport
             case "research-notes.md": bigNotes
             case "every-state.mmd": "flowchart TD\n" + (1 ... 12000).map { "  s\($0)[State \($0)] --> s\($0 + 1)\n" }.joined()

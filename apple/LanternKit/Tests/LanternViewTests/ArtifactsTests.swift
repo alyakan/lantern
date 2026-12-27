@@ -61,6 +61,9 @@ import Testing
         for open in ["script-src", "connect-src", "frame-src", "form-action *"] { #expect(!artifactPolicy.contains(open)) }
         #expect(artifactPolicy.contains("form-action 'none'"))
         #expect(artifactPolicy.contains("base-uri 'none'"))
+        // A page whose pictures the app answers for may show those too, and nothing else changes.
+        #expect(artifactPageHead(css: "", pictures: true).contains(artifactPolicy.replacingOccurrences(of: "img-src data:", with: "img-src data: lantern-picture:")))
+        #expect(!artifactPageHead(css: "").contains("lantern-picture"))
     }
 
     @Test func nothingLoadsButThePageItself() {

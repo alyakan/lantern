@@ -1,4 +1,6 @@
 import LanternDesign
+import LanternProtocol
+import LanternStore
 import LanternView
 import SwiftUI
 import Testing
@@ -49,6 +51,48 @@ import WebKit
         #expect(web.url?.lastPathComponent == "page.html")
         #expect(try await web.evaluateJavaScript("document.title") as? String == "as written")
         #expect(try await web.evaluateJavaScript("document.getElementById('picture').naturalWidth") as? Int == 0)
+    }
+
+    /// A sheet's page asks the app for the pictures beside it, and for nothing else: not the web, not a file.
+    @Test func itsPicturesComeFromTheAppAndNothingElseDoes() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "page-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        try picture.write(to: folder.appending(path: "beside.png"))
+        var asked: [String] = []
+        let source = PagePictureSource { name, from, _, width in
+            asked.append(name)
+            #expect(width >= 1200)
+            guard name != "gone.png" else { throw SyncError("That picture is gone.") }
+            // In two pieces.
+            let end = from == 0 ? picture.count / 2 : picture.count
+            return RemoteArtifactPicture(data: picture[from ..< end].base64EncodedString(), mediaType: "image/png", next: end, total: picture.count, version: "v")
+        }
+        let page = folder.appending(path: "page.html")
+        let words = """
+        <img id="a" src="lantern-picture://p/maps/a%20b.png"><img id="gone" src="lantern-picture://p/gone.png" alt="the old one">
+        <img id="beside" src="beside.png"><img id="web" src="http://127.0.0.1:9/x.png"><img id="other" src="lantern-picture://q/x.png">
+        """
+        try Data((artifactPageHead(css: sheetPageVariables(), pictures: true) + words).utf8).write(to: page)
+
+        var drawn = false
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: ArtifactPage(file: page, pictures: source, drawn: { drawn = true }, lost: {}))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        for _ in 0 ..< 100 where !drawn { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(drawn)
+        let web = try #require(webView(in: window))
+        func width(_ id: String) async throws -> Int? { try await web.evaluateJavaScript("document.getElementById('\(id)').naturalWidth") as? Int }
+        for _ in 0 ..< 50 where try await width("a") == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(try await width("a").map { $0 > 0 } == true)
+        for id in ["gone", "beside", "web", "other"] { #expect(try await width(id) == 0, "\(id)") }
+        #expect(asked.sorted() == ["gone.png", "maps/a b.png", "maps/a b.png"])
     }
 
     /// The colours of both appearances are in the file, so the page follows the phone without being written or drawn again.

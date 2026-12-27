@@ -176,7 +176,14 @@ struct ArtifactView: View {
     private var isPage: Bool { artifact.kind == .html || artifact.kind == .svg }
     private var shows: Bool { isPage ? download.file != nil : words != nil }
     /// What a page has before the artifact in its file: its policy, and the sheet's colours in light and dark.
-    private var head: String? { isPage ? artifactPageHead(css: sheetPageVariables()) : nil }
+    private var head: String? { isPage ? artifactPageHead(css: sheetPageVariables(), pictures: true) : nil }
+    /// Where the page's pictures come from. Only a Mac that lists "artifactpictures" links any.
+    private var pictures: PagePictureSource {
+        #if DEBUG
+            if Fixture.requested != nil { return Fixture.pictureSource() }
+        #endif
+        return model.sync.pictureSource(slot)
+    }
 
     var body: some View {
         content
@@ -257,7 +264,7 @@ struct ArtifactView: View {
                     .padding(.vertical, 6)
                     // Said once above the page: at the largest sizes it would take the page's room.
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                ArtifactPage(file: page, drawn: { drawn = page }, lost: { tooHeavy = true })
+                ArtifactPage(file: page, pictures: pictures, drawn: { drawn = page }, lost: { tooHeavy = true })
                     .overlay {
                         if drawn != page, slow { ProgressView().tint(theme.muted).accessibilityLabel("Drawing the page") }
                     }
@@ -369,6 +376,8 @@ struct ArtifactPage: UIViewRepresentable {
     }
 
     let source: Source
+    /// The pictures beside a page drawn from its file: with none, its links to them stay empty.
+    private var pictures: PagePictureSource?
     /// Called once with a picture of the page's top, when the page is only drawn to be photographed (a card in the Threads page).
     var pictured: ((UIImage) -> Void)?
     /// Called when the page has been drawn, and when the web view gave up on it (too little memory).
@@ -380,8 +389,9 @@ struct ArtifactPage: UIViewRepresentable {
         self.pictured = pictured
     }
 
-    init(file: URL, drawn: @escaping () -> Void, lost: @escaping () -> Void) {
+    init(file: URL, pictures: PagePictureSource? = nil, drawn: @escaping () -> Void, lost: @escaping () -> Void) {
         source = .file(file)
+        self.pictures = pictures
         self.drawn = drawn
         self.lost = lost
     }
@@ -394,6 +404,11 @@ struct ArtifactPage: UIViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.dataDetectorTypes = []
+        if let pictures {
+            let handler = PictureHandler(source: pictures)
+            context.coordinator.pictures = handler
+            config.setURLSchemeHandler(handler, forURLScheme: PictureHandler.scheme)
+        }
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.isOpaque = false
@@ -411,7 +426,12 @@ struct ArtifactPage: UIViewRepresentable {
         context.coordinator.load(view)
     }
 
+    static func dismantleUIView(_: WKWebView, coordinator: Guard) {
+        coordinator.pictures?.stopAll()
+    }
+
     final class Guard: NSObject, WKNavigationDelegate {
+        var pictures: PictureHandler?
         var shown: Source?
         var drawn: (() -> Void)?
         var lost: (() -> Void)?
@@ -449,6 +469,8 @@ struct ArtifactPage: UIViewRepresentable {
 
         /// Drawn again: iOS also ends it for an app in the background. Twice within a minute, or a fourth time, is the page's doing.
         func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+            // What the old process asked for is nobody's now.
+            pictures?.stopAll()
             let now = clock()
             if redrawn >= 3 || died.map({ now - $0 < .seconds(60) }) == true {
                 lost?()
