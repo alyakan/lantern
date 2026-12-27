@@ -485,7 +485,8 @@
         private static let picturesPage: String = {
             let rules = ["before.png", "after.png", "slow.png"].map { name in
                 let size = pictureSizes[name]!
-                return ":where(img[src=\"lantern-picture://p/screens/\(name)\"]){width:\(Int(size.width))px;aspect-ratio:auto \(Int(size.width))/\(Int(size.height));object-fit:contain}"
+                let image = "img[src=\"lantern-picture://p/screens/\(name)\"]"
+                return ":where(\(image)){aspect-ratio:auto \(Int(size.width))/\(Int(size.height))}:where(\(image):not([width]):not([height])){width:\(Int(size.width))px;object-fit:contain}"
             }.joined()
             let figure = { (name: String, words: String) in "<p><b>\(words)</b></p><img src=\"lantern-picture://p/screens/\(name)\" alt=\"\(words)\">" }
             return "<style>\(rules)</style><h2>Before and after</h2>" + figure("before.png", "Before") + figure("after.png", "After") + figure("slow.png", "Still on its way")

@@ -86,10 +86,12 @@ public let artifactPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-
 /// What a page for the web view has before the artifact: the policy first, then the phone's colours (`css`, from LanternDesign's
 /// pageVariables) and plain defaults. A big artifact is written straight after it in a file, never held whole.
 ///
+/// Nothing wider than the screen, its shape kept; but an image that says only its height keeps it, as on the Mac.
+///
 /// `pictures`: the app answers the page's `lantern-picture:` links (the pictures lying beside it), so it may show those too.
 public func artifactPageHead(css: String, pictures: Bool = false) -> String {
     let policy = pictures ? artifactPolicy.replacingOccurrences(of: "img-src data:", with: "img-src data: lantern-picture:") : artifactPolicy
-    let base = "html{color-scheme:var(--color-scheme)}body{margin:0;padding:16px;background:var(--pane);color:var(--text);font:16px/1.5 var(--ui);overflow-wrap:anywhere}img,svg,canvas,video{max-width:100%;height:auto}a{color:var(--accent-ink)}pre,code{font-family:var(--mono)}table{border-collapse:collapse}th,td{border:1px solid var(--line);padding:4px 8px}"
+    let base = "html{color-scheme:var(--color-scheme)}body{margin:0;padding:16px;background:var(--pane);color:var(--text);font:16px/1.5 var(--ui);overflow-wrap:anywhere}img,svg,canvas,video{max-width:100%}svg,canvas,video,img:where(:not([height]:not([width]))){height:auto}img:where([height]:not([width])){object-fit:contain}a{color:var(--accent-ink)}pre,code{font-family:var(--mono)}table{border-collapse:collapse}th,td{border:1px solid var(--line);padding:4px 8px}"
     return "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>\(css)\(base)</style></head><body>"
 }
 

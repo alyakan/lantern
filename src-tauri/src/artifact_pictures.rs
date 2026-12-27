@@ -169,7 +169,9 @@ fn encoded(path: &str) -> String {
 /// A phone's copy of the page `page` (its name from the artifacts folder): cleaned as `defuse` cleans it, then each `<img>`
 /// whose `src` names a picture beside it is pointed at the app's own scheme. The link is written here from the path checked,
 /// never carried over from the page. Before the page goes a rule for each picture that keeps its room while it comes; it has
-/// no weight of its own, so every rule of the page's wins over it. A page that sets heights itself is left to lay them out.
+/// no weight of its own, so every rule of the page's wins over it. A rule does beat an `<img>`'s `width` and `height`
+/// attributes, so the picture's own width is given only to one that says neither. A page that sets heights itself is left to
+/// lay them out.
 pub fn defuse_pictures(html: &str, folder: &Path, page: &str) -> String {
     static IMG: OnceLock<regex::Regex> = OnceLock::new();
     static HEIGHT: OnceLock<regex::Regex> = OnceLock::new();
@@ -205,7 +207,7 @@ pub fn defuse_pictures(html: &str, folder: &Path, page: &str) -> String {
         .iter()
         .map(|(url, (w, h))| {
             if plain {
-                format!(":where(img[src=\"{url}\"]){{width:{w}px;aspect-ratio:auto {w}/{h};object-fit:contain}}")
+                format!(":where(img[src=\"{url}\"]){{aspect-ratio:auto {w}/{h}}}:where(img[src=\"{url}\"]:not([width]):not([height])){{width:{w}px;object-fit:contain}}")
             } else {
                 format!(":where(img[src=\"{url}\"]){{aspect-ratio:auto {w}/{h}}}")
             }
@@ -437,7 +439,8 @@ pub(crate) mod tests {
     fn a_pictures_room_is_kept_before_it_comes() {
         let dir = with(&[("product/before.png", &png(30, 50)), ("product/after.png", &png(8, 4))]);
         let html = cleaned(&dir, "<style>img{width:100%;max-height:none;line-height:1}</style><img src=\"before.png\"><img src=\"before.png\"><img src=\"after.png\">");
-        let rules = "<style>:where(img[src=\"lantern-picture://p/product/before.png\"]){width:30px;aspect-ratio:auto 30/50;object-fit:contain}:where(img[src=\"lantern-picture://p/product/after.png\"]){width:8px;aspect-ratio:auto 8/4;object-fit:contain}</style>";
+        // The shape for every picture; the width only for an <img> that says no size of its own, which an author rule would beat.
+        let rules = "<style>:where(img[src=\"lantern-picture://p/product/before.png\"]){aspect-ratio:auto 30/50}:where(img[src=\"lantern-picture://p/product/before.png\"]:not([width]):not([height])){width:30px;object-fit:contain}:where(img[src=\"lantern-picture://p/product/after.png\"]){aspect-ratio:auto 8/4}:where(img[src=\"lantern-picture://p/product/after.png\"]:not([width]):not([height])){width:8px;object-fit:contain}</style>";
         assert!(html.starts_with(rules), "{html}");
         // A page that sets heights itself is left to lay them out: only the shape is said.
         for css in ["<style>.t{height:80px}</style>", "<style>.t{ height : 80px }</style>", "<div style=\"height:80px\">"] {
@@ -458,7 +461,8 @@ pub(crate) mod tests {
         jpeg.extend([0xFF, 0xC0, 0x00, 0x0B, 8, 0x00, 0x04, 0x00, 0x08, 1, 1, 0x11, 0]);
         jpeg.extend([0xFF, 0xD9]);
         let dir = with(&[("product/turned.jpg", &jpeg)]);
-        assert!(cleaned(&dir, "<img src=\"turned.jpg\">").contains("width:4px;aspect-ratio:auto 4/8"));
+        let html = cleaned(&dir, "<img src=\"turned.jpg\">");
+        assert!(html.contains("{aspect-ratio:auto 4/8}") && html.contains("{width:4px;object-fit:contain}"), "{html}");
     }
 
     #[test]

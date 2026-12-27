@@ -98,6 +98,64 @@ import WebKit
         #expect(asked.sorted() == ["gone.png", "maps/a b.png", "maps/a b.png", "slow.png"])
     }
 
+    /// An <img> that says its own size is drawn at it, as on the Mac: the Mac's rules and the page's own head give way. The
+    /// rules are written here as the Mac writes them (artifact_pictures.rs `defuse_pictures`).
+    @Test func aPicturesOwnSizeWinsBeforeItComesAndAfter() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "page-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 40), format: format).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 80, height: 40))
+        }
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        var comes = false
+        let source = PagePictureSource { _, _, _, _ in
+            if !comes { for await _ in gate where comes { break } }
+            return RemoteArtifactPicture(data: picture.base64EncodedString(), mediaType: "image/png", next: picture.count, total: picture.count, version: "v")
+        }
+        let link = "lantern-picture://p/a.png"
+        let words = """
+        <style>:where(img[src="\(link)"]){aspect-ratio:auto 80/40}:where(img[src="\(link)"]:not([width]):not([height])){width:80px;object-fit:contain}</style>
+        <style>img{display:block}.w{width:50px}</style>
+        <div style="width:300px"><img id="none" src="\(link)"><img id="w48" width="48" src="\(link)"><img id="all" width="100%" src="\(link)">
+        <img id="h24" height="24" src="\(link)"><img id="both" width="60" height="30" src="\(link)"><img id="css" class="w" src="\(link)">
+        <img id="inline" style="width:30px" src="\(link)"></div>
+        """
+        // As the Mac's tab draws them, which has no style of the phone's own.
+        let wanted = ["none": [80, 40], "w48": [48, 24], "all": [300, 150], "h24": [48, 24], "both": [60, 30], "css": [50, 25], "inline": [30, 15]]
+        let page = folder.appending(path: "page.html")
+        try Data((artifactPageHead(css: sheetPageVariables(), pictures: true) + words).utf8).write(to: page)
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        var drawn = false
+        window.rootViewController = UIHostingController(rootView: ArtifactPage(file: page, pictures: source, drawn: { drawn = true }, lost: {}))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0 ..< 100 where !drawn { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(drawn)
+        let web = try #require(webView(in: window))
+
+        func sizes() async throws -> [String: [Int]] {
+            let js = "JSON.stringify(Object.fromEntries(Array.from(document.images, i => [i.id, [Math.round(i.getBoundingClientRect().width), Math.round(i.getBoundingClientRect().height)]])))"
+            let said = try await web.evaluateJavaScript(js) as? String ?? "{}"
+            return try JSONDecoder().decode([String: [Int]].self, from: Data(said.utf8))
+        }
+        for _ in 0 ..< 100 where try await sizes().count != 7 { try await Task.sleep(for: .milliseconds(100)) }
+        try await Task.sleep(for: .milliseconds(500))
+        let before = try await sizes()
+        for (id, size) in wanted { #expect(before[id] == size, "\(id) before it came") }
+
+        comes = true
+        open.finish()
+        let in_ = "Array.from(document.images).filter(i => i.naturalWidth > 0).length"
+        for _ in 0 ..< 100 where (try await web.evaluateJavaScript(in_) as? Int) != 7 { try await Task.sleep(for: .milliseconds(100)) }
+        let after = try await sizes()
+        for (id, size) in wanted { #expect(after[id] == size, "\(id) once it came") }
+    }
+
     /// The colours of both appearances are in the file, so the page follows the phone without being written or drawn again.
     @Test func itsGroundIsTheSheetsAndFollowsTheAppearance() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "page-test-\(UUID().uuidString)", directoryHint: .isDirectory)
