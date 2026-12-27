@@ -261,9 +261,18 @@ struct WidgetReplyTests {
         defer { close(window) }
         let session = WidgetSession(key: "moving/a1#0")
         defer { session.setLive(false) }
-        let moving = "<style>@keyframes g{from{height:100px}to{height:700px}}div{animation:g .2s linear infinite alternate}</style><div></div>"
+        let moving = "<style>@keyframes g{from{height:100px}to{height:700px}}div{animation:g .23s linear infinite alternate}</style><div></div>"
         try await drawn(session, moving, in: window)
         #expect(session.drawn && session.height > 90, "still not shown, at \(session.height)")
+        // What is kept for the next launch is what it was shown at: a page that keeps moving doesn’t keep the app writing.
+        let source = WidgetSession.Source(source: moving, done: true, style: "", textSize: 17)
+        let shownAt = WidgetSession.memory.height(of: source)
+        var kept: Set<CGFloat> = []
+        for _ in 0 ..< 60 {
+            kept.insert(WidgetSession.memory.height(of: source))
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(kept == [shownAt], "what is remembered keeps changing: \(kept)")
     }
 
     /// "Read it all" is narrower than the chat: the height kept for the next launch is the chat card's.

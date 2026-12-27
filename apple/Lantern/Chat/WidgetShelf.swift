@@ -295,6 +295,8 @@ final class WidgetSession {
             var turns = 0
             // The width of the last answer: the first one after a move to another may still be the old one.
             var asked = 0
+            // How often it is asked until it can be drawn: often at first, then at the pace of one already drawn.
+            var pace = Duration.milliseconds(30)
             while !Task.isCancelled, let wanted {
                 guard await put(wanted) else { return }
                 if Task.isCancelled { return }
@@ -303,8 +305,11 @@ final class WidgetSession {
                     return
                 }
                 if !drawn {
-                    guard await draw(wanted) else { return }
-                    if !drawn { try? await Task.sleep(for: .milliseconds(120)) }
+                    guard await draw(wanted, every: pace) else { return }
+                    if !drawn {
+                        if given?.source.source == wanted.source { pace = .milliseconds(600) }
+                        try? await Task.sleep(for: .milliseconds(120))
+                    }
                     turns = 0
                     continue
                 }
@@ -330,10 +335,11 @@ final class WidgetSession {
     /// Asks how tall it is until two answers at one width agree, has it painted at that height behind the card, and only then
     /// says both its height and that it is drawn, together. One that never stands still is shown as it last stood. False when
     /// the page has stopped answering.
-    private func draw(_ wanted: Source) async -> Bool {
+    private func draw(_ wanted: Source, every pace: Duration) async -> Bool {
         var last: (width: Int, height: CGFloat)?
         var agreed = false
-        for _ in 0 ..< 100 where !agreed {
+        var answers = 0
+        for _ in 0 ..< 100 where !agreed && answers < 30 {
             // The page wasn’t up to take the last of it: back to be given it.
             guard given?.source.source == wanted.source else { return true }
             let answer = await ask()
@@ -346,10 +352,11 @@ final class WidgetSession {
             case let .stands(width, height) where box?.web.isLoading == false:
                 agreed = last.map { $0.width == width && abs($0.height - height) <= 0.5 } ?? false
                 last = (width, height)
+                answers += 1
             case .stands, .none:
                 break
             }
-            if !agreed { try? await Task.sleep(for: .milliseconds(30)) }
+            if !agreed { try? await Task.sleep(for: pace) }
             if Task.isCancelled { return true }
         }
         guard let last else { return true }
@@ -359,6 +366,10 @@ final class WidgetSession {
         await photograph()
         if Task.isCancelled || self.wanted != wanted || box == nil { return true }
         keep(last.height, width: last.width, of: wanted)
+        // Kept for the next launch as it was first shown, which is how it opens again; and the chat card’s, a page over the
+        // chat being narrower and only filling a gap. Never from the checks that follow: what a page does is not a reason
+        // for the app to keep writing.
+        if pages.isEmpty || Self.memory.height(of: wanted) == 0 { Self.memory.keep(last.height, of: wanted) }
         drawn = true
         return true
     }
@@ -367,8 +378,6 @@ final class WidgetSession {
         if abs(new - (heights[width] ?? 0)) > 0.5 { heights[width] = new }
         if abs(new - height) > 0.5 { height = new }
         if abs(new - laying) > 0.5 { laying = new }
-        // What is kept for the next launch is the chat card’s: a page over the chat is narrower, and only fills a gap.
-        if pages.isEmpty || Self.memory.height(of: wanted) == 0 { Self.memory.keep(new, of: wanted) }
     }
 
     /// The box holding `wanted`: a new one when what runs in it changes, else the same one given more.
