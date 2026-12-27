@@ -198,9 +198,9 @@ struct ArtifactView: View {
     @ViewBuilder private var content: some View {
         if tooHeavy {
             ContentUnavailableView {
-                Label("Too much for this phone", systemImage: "exclamationmark.triangle")
+                Label("Too much for this \(thisDevice)", systemImage: "exclamationmark.triangle")
             } description: {
-                Text("This page takes more memory to draw than the phone has. It opens on your Mac.")
+                Text("This page takes more memory to draw than this \(thisDevice) has. It opens on your Mac.")
             } actions: {
                 Button("Try again") {
                     tooHeavy = false
@@ -208,6 +208,7 @@ struct ArtifactView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .tint(theme.accent)
+                .foregroundStyle(theme.onAccent)
             }
         } else if shows {
             loaded
@@ -229,6 +230,7 @@ struct ArtifactView: View {
                 Button("Try again") { asks += 1 }
                     .buttonStyle(.glassProminent)
                     .tint(theme.accent)
+                    .foregroundStyle(theme.onAccent)
             }
         } else {
             VStack(spacing: 10) {
