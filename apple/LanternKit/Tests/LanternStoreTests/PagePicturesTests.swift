@@ -148,6 +148,25 @@ struct PagePicturesTests {
         #expect(page.waits == 0)
     }
 
+    /// A web view's request that was stopped must not be touched again, also when its picture was waiting to ask once more.
+    @Test func aPictureStoppedWhileItWaitsToAskAgainSaysNothing() async {
+        let mac = MacPictures()
+        let loader = PagePictures(source: mac.source, wait: { try await Task.sleep(for: .seconds(3600)) })
+        let one = NSObject(), two = NSObject()
+        let shown = (Shown(), Shown())
+        loader.load("a.png", width: 1200, id: ObjectIdentifier(one), into: shown.0)
+        loader.load("b.png", width: 1200, id: ObjectIdentifier(two), into: shown.1)
+        await settle()
+        await mac.refuse("a.png", LinkError.linkLost("gone"))
+        await mac.refuse("b.png", LinkError.linkLost("gone"))
+        loader.stop(ObjectIdentifier(one))
+        await settle()
+        loader.stopAll()
+        await settle()
+        #expect(shown.0.said == [])
+        #expect(shown.1.said == [])
+    }
+
     @Test func onlyAMacThatListsPicturesIsAskedForThemAndToldThePageMayLinkThem() async throws {
         let piece = json(##"{"data":"aGk=","media_type":"image/png","next":2,"total":2,"version":"v"}"##)
         let words = json(##"{"next":5,"text":"# All","total":5,"version":"v"}"##)

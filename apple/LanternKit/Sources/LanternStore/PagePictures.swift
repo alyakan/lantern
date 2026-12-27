@@ -94,7 +94,9 @@ public final class PagePictures {
                 if from == piece.total { return wanted.sink.end() }
             } catch {
                 guard !Task.isCancelled else { return }
-                guard Self.passes(error), (try? await wait()) != nil else { return wanted.sink.fail() }
+                guard Self.passes(error) else { return wanted.sink.fail() }
+                // Stopped while it waits, it says nothing: its request must not be touched again. The loop ends it.
+                try? await wait()
             }
         }
     }
