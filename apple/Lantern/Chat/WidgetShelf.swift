@@ -328,10 +328,12 @@ final class WidgetSession {
     }
 
     /// Asks how tall it is until two answers at one width agree, has it painted at that height behind the card, and only then
-    /// says both its height and that it is drawn, together. False when the page has stopped answering.
+    /// says both its height and that it is drawn, together. One that never stands still is shown as it last stood. False when
+    /// the page has stopped answering.
     private func draw(_ wanted: Source) async -> Bool {
         var last: (width: Int, height: CGFloat)?
-        for _ in 0 ..< 100 {
+        var agreed = false
+        for _ in 0 ..< 100 where !agreed {
             // The page wasn’t up to take the last of it: back to be given it.
             guard given?.source.source == wanted.source else { return true }
             let answer = await ask()
@@ -342,23 +344,22 @@ final class WidgetSession {
                 return false
             // A page still on its way in can answer before it has anything in it.
             case let .stands(width, height) where box?.web.isLoading == false:
-                if let last, last.width == width, abs(last.height - height) <= 0.5 {
-                    laying = height
-                    // The card takes that in; then the picture is also the sign that all of it has been painted.
-                    try? await Task.sleep(for: .milliseconds(30))
-                    await photograph()
-                    if Task.isCancelled || self.wanted != wanted || box == nil { return true }
-                    keep(height, width: width, of: wanted)
-                    drawn = true
-                    return true
-                }
+                agreed = last.map { $0.width == width && abs($0.height - height) <= 0.5 } ?? false
                 last = (width, height)
             case .stands, .none:
                 break
             }
-            try? await Task.sleep(for: .milliseconds(30))
+            if !agreed { try? await Task.sleep(for: .milliseconds(30)) }
             if Task.isCancelled { return true }
         }
+        guard let last else { return true }
+        laying = last.height
+        // The card takes that in; then the picture is also the sign that all of it has been painted.
+        try? await Task.sleep(for: .milliseconds(30))
+        await photograph()
+        if Task.isCancelled || self.wanted != wanted || box == nil { return true }
+        keep(last.height, width: last.width, of: wanted)
+        drawn = true
         return true
     }
 
@@ -366,7 +367,8 @@ final class WidgetSession {
         if abs(new - (heights[width] ?? 0)) > 0.5 { heights[width] = new }
         if abs(new - height) > 0.5 { height = new }
         if abs(new - laying) > 0.5 { laying = new }
-        Self.memory.keep(new, of: wanted)
+        // What is kept for the next launch is the chat card’s: a page over the chat is narrower, and only fills a gap.
+        if pages.isEmpty || Self.memory.height(of: wanted) == 0 { Self.memory.keep(new, of: wanted) }
     }
 
     /// The box holding `wanted`: a new one when what runs in it changes, else the same one given more.

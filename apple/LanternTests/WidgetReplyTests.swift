@@ -241,6 +241,72 @@ struct WidgetReplyTests {
         #expect(!kept.isEmpty && !kept.contains("<") && !kept.contains(String(whole.source.suffix(24))))
     }
 
+    /// A session given a place for its view, as `WidgetCard` makes one, and waited for until it is drawn.
+    private func drawn(_ session: WidgetSession, _ source: String, in window: UIWindow, overChat: Bool = false) async throws {
+        let place = WidgetPlace(session: session, holder: "p", overChat: overChat)
+        place.frame = CGRect(x: 0, y: 0, width: 370, height: 120)
+        window.addSubview(place)
+        session.add(place)
+        if overChat { session.cover(by: "p") }
+        session.show(.init(source: source, done: true, style: "", textSize: 17))
+        session.setLive(true)
+        for _ in 0 ..< 2500 where session.box == nil { try await Task.sleep(for: .milliseconds(2)) }
+        session.settle()
+        for _ in 0 ..< 300 where !session.drawn { try await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// Something in it never stops moving: two heights the same never come, and it is shown all the same.
+    @Test func aWidgetThatNeverStopsMovingIsShownAllTheSame() async throws {
+        let window = try window(Color.clear)
+        defer { close(window) }
+        let session = WidgetSession(key: "moving/a1#0")
+        defer { session.setLive(false) }
+        let moving = "<style>@keyframes g{from{height:100px}to{height:700px}}div{animation:g .2s linear infinite alternate}</style><div></div>"
+        try await drawn(session, moving, in: window)
+        #expect(session.drawn && session.height > 90, "still not shown, at \(session.height)")
+    }
+
+    /// "Read it all" is narrower than the chat: the height kept for the next launch is the chat card's.
+    @Test func aPageDoesNotChangeTheHeightRememberedForTheChat() async throws {
+        let window = try window(Color.clear)
+        defer { close(window) }
+        let session = WidgetSession(key: "paged/a1#0")
+        defer { session.setLive(false) }
+        let widget = "<div style='height:200px'>Kept for the chat</div>"
+        let source = WidgetSession.Source(source: widget, done: true, style: "", textSize: 17)
+        WidgetSession.memory.keep(321, of: source)
+        try await drawn(session, widget, in: window, overChat: true)
+        #expect(session.drawn)
+        #expect(WidgetSession.memory.height(of: source) == 321)
+    }
+
+    /// An old chat opened again: its card is its own size from the first moment, not the waiting size and then its own.
+    @Test func aWidgetSeenBeforeStandsAtItsHeightFromTheFirst() async throws {
+        let widget = "<div style='height:300px'>Seen before</div>"
+        WidgetSession.memory.keep(333, of: .init(source: widget, done: true, style: "", textSize: 17))
+        let shown = Shown()
+        let item = AssistantItem(id: "a1", text: "", streaming: false, parts: [ReplyPart(text: "", widget: Widget(done: true, source: widget, title: "Seen"))])
+        shown.row = .assistant(item, files: [])
+        let window = try window(Rows(slot: "seenbefore", shown: shown))
+        defer { close(window) }
+        func content() -> CGFloat {
+            var look: [UIView] = [window]
+            while !look.isEmpty {
+                let view = look.removeFirst()
+                if let scroll = view as? UIScrollView { return scroll.contentSize.height }
+                look += view.subviews
+            }
+            return 0
+        }
+        var stood: [CGFloat] = []
+        for _ in 0 ..< 2500 where !WidgetShelf.shared.session("seenbefore/a1#0").drawn {
+            let height = content()
+            if height > 0, stood.last != height { stood.append(height) }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(stood.count == 1 && stood.first ?? 0 > 333, "its card moved before it was drawn: \(stood)")
+    }
+
     // MARK: -
 
     /// Tall enough that everything in it is in view.

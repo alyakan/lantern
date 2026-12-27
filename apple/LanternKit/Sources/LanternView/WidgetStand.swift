@@ -33,6 +33,6 @@ public struct WidgetHeights: Codable, Equatable, Sendable {
         keys.removeAll { $0 == key }
         keys.append(key)
         heights[key] = height
-        while keys.count > limit { heights[keys.removeFirst()] = nil }
+        while keys.count > max(limit, 0) { heights[keys.removeFirst()] = nil }
     }
 }
