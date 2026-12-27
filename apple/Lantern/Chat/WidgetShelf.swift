@@ -44,7 +44,8 @@ final class WidgetShelf {
 
     func touched(_ key: String) {
         live.touched(key)
-        session(key).stopped = false
+        // One that stopped is started over. It may well be live still, and saying so again would change nothing.
+        if session(key).stopped { session(key).reload() }
         settle()
     }
 

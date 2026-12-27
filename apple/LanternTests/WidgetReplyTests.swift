@@ -316,6 +316,48 @@ struct WidgetReplyTests {
         #expect(stood.count == 1 && stood.first ?? 0 > 333, "its card moved before it was drawn: \(stood)")
     }
 
+    /// A widget on a shelf, with a place in the window as its card would give it, drawn.
+    private func shelved(_ shelf: WidgetShelf, _ key: String, in window: UIWindow) async throws -> (WidgetSession, WidgetPlace) {
+        let session = shelf.session(key)
+        let place = WidgetPlace(session: session, holder: "c", overChat: false)
+        place.frame = CGRect(x: 0, y: 0, width: 370, height: 300)
+        window.addSubview(place)
+        session.add(place)
+        session.show(.init(source: "<div style='height:200px'>On a shelf</div>", done: true, style: "", textSize: 17))
+        shelf.appeared(key, by: "c")
+        try await placed(session)
+        return (session, place)
+    }
+
+    /// Waits for its box, puts it in its place as a card does, and waits for it to be drawn.
+    private func placed(_ session: WidgetSession) async throws {
+        for _ in 0 ..< 2500 where session.box == nil { try await Task.sleep(for: .milliseconds(2)) }
+        session.settle()
+        try await until("it is drawn") { session.drawn }
+    }
+
+    /// "This view stopped": Reload, or a tap on its picture, brings it back.
+    @Test(arguments: [true, false])
+    func aTapBringsBackAWidgetThatStopped(pictured: Bool) async throws {
+        let window = try window(Color.clear)
+        defer { close(window) }
+        let shelf = WidgetShelf()
+        let (session, _) = try await shelved(shelf, "stops\(pictured)/a1#0", in: window)
+        defer { session.setLive(false) }
+        if !pictured {
+            session.holdPicture(false)
+            session.holdPicture(true)
+        }
+        #expect((session.picture != nil) == pictured)
+        // Its web process dies.
+        session.box?.stopped?()
+        #expect(session.stopped && session.box == nil)
+        shelf.touched("stops\(pictured)/a1#0")
+        try await placed(session)
+        #expect(!session.stopped && session.box != nil)
+        withExtendedLifetime(shelf) {}
+    }
+
     // MARK: -
 
     /// Tall enough that everything in it is in view.
