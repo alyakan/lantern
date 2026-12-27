@@ -406,6 +406,7 @@ struct ArtifactPage: UIViewRepresentable {
         config.dataDetectorTypes = []
         if let pictures {
             let handler = PictureHandler(source: pictures)
+            handler.asked = { [weak coordinator = context.coordinator] in coordinator?.drawn?() }
             context.coordinator.pictures = handler
             config.setURLSchemeHandler(handler, forURLScheme: PictureHandler.scheme)
         }

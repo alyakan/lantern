@@ -11,6 +11,8 @@ final class PictureHandler: NSObject, WKURLSchemeHandler {
     /// The most pixels across a picture is asked for: twice what the screen shows, so it stays sharp zoomed in. Fixed by the
     /// first ask, so a picture half here isn't asked for at another width after the device turns.
     private var width: Int?
+    /// Called at each ask: the page is laid out by then, though the web view says it has finished only once its pictures are in.
+    var asked: (() -> Void)?
 
     init(source: PagePictureSource) {
         loader = PagePictures(source: source)
@@ -24,6 +26,7 @@ final class PictureHandler: NSObject, WKURLSchemeHandler {
         guard let url = task.request.url, url.host() == "p" else { return task.didFailWithError(URLError(.badURL)) }
         let width = width ?? max(1200, Int(view.bounds.width * view.traitCollection.displayScale * 2))
         self.width = width
+        asked?()
         loader.load(String(url.path(percentEncoded: false).dropFirst()), width: width, id: ObjectIdentifier(task), into: TaskSink(task, url: url))
     }
 

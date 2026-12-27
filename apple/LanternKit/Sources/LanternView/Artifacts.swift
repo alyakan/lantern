@@ -74,7 +74,7 @@ public func changedWhen(_ ago: String) -> String {
 }
 
 /// Said above a page drawn here.
-public let artifactWebNote = "Shown without scripts, and nothing it links to is loaded."
+public let artifactWebNote = "Shown without scripts, and nothing from the web is loaded."
 /// Said above a diagram's source.
 public let artifactMermaidNote = "A diagram is drawn on your Mac. Its source is here."
 /// Said when the folder has none.

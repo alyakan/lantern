@@ -468,7 +468,7 @@
             }
         }
 
-        private static let pictureSizes = ["before.png": CGSize(width: 780, height: 420), "after.png": CGSize(width: 780, height: 420), "slow.png": CGSize(width: 780, height: 300)]
+        private static let pictureSizes = ["before.png": CGSize(width: 780, height: 220), "after.png": CGSize(width: 780, height: 220), "slow.png": CGSize(width: 780, height: 220)]
 
         private static func drawnPicture(_ size: CGSize, _ name: String) -> Data {
             let format = UIGraphicsImageRendererFormat()
@@ -477,7 +477,7 @@
                 (name.hasSuffix("after.png") ? UIColor.systemTeal : UIColor.systemIndigo).setFill()
                 context.fill(CGRect(origin: .zero, size: size))
                 UIColor.white.withAlphaComponent(0.85).setFill()
-                for i in 0 ..< 5 { context.fill(CGRect(x: 40, y: 40 + i * 70, width: 700 - i * 90, height: 36)) }
+                for i in 0 ..< 3 { context.fill(CGRect(x: 40, y: 34 + i * 60, width: 700 - i * 140, height: 30)) }
             }
         }
 

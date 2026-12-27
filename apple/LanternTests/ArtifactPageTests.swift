@@ -66,6 +66,8 @@ import WebKit
         let source = PagePictureSource { name, from, _, width in
             asked.append(name)
             #expect(width >= 1200)
+            // One that never arrives: the page is drawn all the same.
+            if name == "slow.png" { try await Task.sleep(for: .seconds(3600)) }
             guard name != "gone.png" else { throw SyncError("That picture is gone.") }
             // In two pieces.
             let end = from == 0 ? picture.count / 2 : picture.count
@@ -75,6 +77,7 @@ import WebKit
         let words = """
         <img id="a" src="lantern-picture://p/maps/a%20b.png"><img id="gone" src="lantern-picture://p/gone.png" alt="the old one">
         <img id="beside" src="beside.png"><img id="web" src="http://127.0.0.1:9/x.png"><img id="other" src="lantern-picture://q/x.png">
+        <img src="lantern-picture://p/slow.png">
         """
         try Data((artifactPageHead(css: sheetPageVariables(), pictures: true) + words).utf8).write(to: page)
 
@@ -92,7 +95,7 @@ import WebKit
         for _ in 0 ..< 50 where try await width("a") == 0 { try await Task.sleep(for: .milliseconds(100)) }
         #expect(try await width("a").map { $0 > 0 } == true)
         for id in ["gone", "beside", "web", "other"] { #expect(try await width(id) == 0, "\(id)") }
-        #expect(asked.sorted() == ["gone.png", "maps/a b.png", "maps/a b.png"])
+        #expect(asked.sorted() == ["gone.png", "maps/a b.png", "maps/a b.png", "slow.png"])
     }
 
     /// The colours of both appearances are in the file, so the page follows the phone without being written or drawn again.
