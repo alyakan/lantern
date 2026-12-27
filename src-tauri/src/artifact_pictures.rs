@@ -176,17 +176,19 @@ pub fn defuse_pictures(html: &str, folder: &Path, page: &str) -> String {
     static IMG: OnceLock<regex::Regex> = OnceLock::new();
     static HEIGHT: OnceLock<regex::Regex> = OnceLock::new();
     // An `<img` tag up to the `src` that `defuse` switched off, read attribute by attribute so that the words after a tag are
-    // never taken for part of it.
-    let img = IMG.get_or_init(|| regex::Regex::new(r#"(?i)(<img(?:[\s/]+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"<]*"|'[^'<]*'|[^\s"'<>]+))?)*?[\s/]+)x-src\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)')"#).unwrap());
+    // never taken for part of it. A source without quotes is taken with the space or `>` that ends it.
+    let img = IMG.get_or_init(|| regex::Regex::new(r#"(?i)(<img(?:[\s/]+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*?[\s/]+)x-src\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)'|([^\t\n\x0c\r "'=<>`]+)([\t\n\x0c\r >]))"#).unwrap());
     let height = HEIGHT.get_or_init(|| regex::Regex::new(r#"(?i)(?:^|[;{\s"'])height\s*:"#).unwrap());
     let dir = page.rsplit_once('/').map_or("", |(dir, _)| dir);
     let mut seen = std::collections::HashMap::<String, Option<(String, Option<(u32, u32)>)>>::new();
     let mut sized = Vec::<(String, (u32, u32))>::new();
     let clean = artifacts::defuse(html);
     let text = img.replace_all(&clean, |c: &regex::Captures| {
-        let (value, quote) = match (c.get(2), c.get(3)) {
-            (Some(v), _) => (v.as_str(), '"'),
-            (_, v) => (v.map_or("", |v| v.as_str()), '\''),
+        // The quotes are written as they were: a link needs none, and adding one could end an attribute around the tag.
+        let (value, quote, end) = match (c.get(2), c.get(3)) {
+            (Some(v), _) => (v.as_str(), "\"", ""),
+            (_, Some(v)) => (v.as_str(), "'", ""),
+            _ => (c.get(4).map_or("", |v| v.as_str()), "", c.get(5).map_or("", |v| v.as_str())),
         };
         let link = seen.entry(value.to_string()).or_insert_with(|| link_of(folder, dir, value)).clone();
         match link {
@@ -194,7 +196,7 @@ pub fn defuse_pictures(html: &str, folder: &Path, page: &str) -> String {
                 if let Some(size) = size.filter(|_| !sized.iter().any(|(u, _)| *u == url)) {
                     sized.push((url.clone(), size));
                 }
-                format!("{}src={quote}{url}{quote}", &c[1])
+                format!("{}src={quote}{url}{quote}{end}", &c[1])
             }
             None => c[0].to_string(),
         }
@@ -392,6 +394,17 @@ pub(crate) mod tests {
             assert!(html.contains(link), "{written}: {html}");
             assert!(html.contains("alt=\"a > b\""), "{html}");
         }
+        // Words with `<` before the source, and a source written without quotes (the web view ends it at a space or `>`).
+        for (written, linked) in [
+            ("<img alt=\"p < 0.05\" src=\"before.png\">", "<img alt=\"p < 0.05\" src=\"lantern-picture://p/product/before.png\">"),
+            ("<img title='a<b' src='before.png'>", "<img title='a<b' src='lantern-picture://p/product/before.png'>"),
+            ("<img src=before.png>", "<img src=lantern-picture://p/product/before.png>"),
+            ("<img src=sub/a%20b.png alt=x>", "<img src=lantern-picture://p/product/sub/a%20b.png alt=x>"),
+            ("<img src=before.png\nalt=\"p<1\">", "<img src=lantern-picture://p/product/before.png\nalt=\"p<1\">"),
+        ] {
+            let html = cleaned(&dir, written);
+            assert!(html.ends_with(linked), "{written}: {html}");
+        }
     }
 
     #[test]
@@ -416,7 +429,15 @@ pub(crate) mod tests {
             "<img src=\" javascript:alert(1)//before.png\">",
             "<img src=\"/before.png\">",
             "<img src=\"lantern-picture://p/out.png\">",
-            "<img src=before.png>",
+            "<img src=before.png\">",
+            "<img src=before.png=>",
+            "<img src=before.png`>",
+            "<img src=before.png<b>",
+            "<img src=before.png/>",
+            "<img src=before.png",
+            "<img src=http://evil.test/before.png>",
+            "<img src=before.png&amp;>",
+            "<img alt=\"<img src=\" x-src=\"http://evil.test\">",
             "<img src=\"before.png>",
             "<img srcset=\"before.png 1x\">",
             "<img x-src=\"http://evil.test/p.png\">",
