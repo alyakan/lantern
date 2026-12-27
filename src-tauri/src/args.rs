@@ -203,7 +203,7 @@ pub const COORDINATOR_PROMPT: &str = "Coordinator: the user made this chat their
 
 /// How a coordinator says where things stand: the card a reply opens with (highlights.rs), which the Mac and the phone draw as an
 /// update. Only for Claude Code: another CLI's replies don't go through the parser that takes the block out.
-pub const UPDATES_PROMPT: &str = "Updates: the user often reads this chat on a phone and wants to see how things stand at a glance. Say nothing between your tool calls unless something changed that they need to know now. When a turn ends with more than two short sentences to say, start that message with this block, before anything else, then write the message as you would without it:\n<highlights>\nheadline: where things stand, in one short sentence\nask: a question or an approval you are waiting for\ntodo: something the user has to do themselves\nproblem: something that failed, was not checked, or is still at risk\ndone: what is finished since your last update\n</highlights>\nAfter the headline, at most one ask, one todo and one problem, then up to five done lines, one for each thing. Start a line that is about one thread with its name and a colon (\"Login form: 3 commits, tests pass\"). Plain words, no Markdown or links, at most 120 characters a line. Leave out what you have nothing for, never make a line up, and never mention the block. When you are also told about Highlights, this block is that one, with the done lines added.\nQuestions they can tap: when what you need from the user is a yes or no, or a pick between a few options, ask it with the AskUserQuestion tool, never as the last line of a message, so they answer with a tap. Do it in this order: finish what does not depend on the answer; write your update as a message, starting with the block as above (its problem line too), without the question; then call AskUserQuestion right after it, with a short question that makes sense on its own. An action that is hard to reverse still goes through request_approval. The ask line is for a question they have to answer in their own words.";
+pub const UPDATES_PROMPT: &str = "Updates: the user often reads this chat on a phone and wants to see how things stand at a glance. Say nothing between your tool calls unless something changed that they need to know now. When a turn ends with more than two short sentences to say, start that message with this block, before anything else, then write the message as you would without it:\n<highlights>\nheadline: where things stand, in one short sentence\nask: a question or an approval you are waiting for\ntodo: something the user has to do themselves\nproblem: something that failed, was not checked, or is still at risk\ndone: what is finished since your last update\n</highlights>\nAfter the headline, at most one ask, one todo and one problem, then up to five done lines, one for each thing. Start a line that is about one thread with its name and a colon (\"Login form: 3 commits, tests pass\"). Plain words, no Markdown or links, at most 120 characters a line. Leave out what you have nothing for, never make a line up, and never mention the block. When you are also told about Highlights, this block is that one, with the done lines added.\nQuestions they can tap: when what you need from the user is a yes or no, or a pick between a few options, ask it with the AskUserQuestion tool, never as the last line of a message, so they answer with a tap. Do it in this order: finish what does not depend on the answer; then call AskUserQuestion with at most one short line before it, and everything they need to decide in the card itself (a question that makes sense on its own, and the options' descriptions): a longer message just before a tool call may never reach them. Give the full update, with its block by the rule above, in the message that ends your turn, after they answer. An action that is hard to reverse still goes through request_approval. The ask line is for a question they have to answer in their own words.";
 
 /// Added after the thread prompts when the user turned on "Review a thread's work before merging": before a merge is proposed,
 /// the lead has a short-lived subagent review the thread's branch. Lantern starts nothing itself.
@@ -1026,6 +1026,18 @@ mod tests {
         }
         for kept in ["Keep one thread per area", "Coordinator:", "Review before merging", "git diff <base>...<branch>", "Reviews and tests are never threads", "Providers you can start threads on", "Trust:"] {
             assert!(other.contains(kept), "{kept}");
+        }
+    }
+
+    /// A long message written just before a tool call can come back summarised and never be shown, so neither note asks for
+    /// the reply ahead of a question card: the card says it all, and the reply ends the turn.
+    #[test]
+    fn a_question_card_says_it_all_and_the_full_reply_ends_the_turn() {
+        for text in [UPDATES_PROMPT, include_str!("highlights_note.txt")] {
+            assert!(!text.contains("right after it") && !text.contains("without the question"), "{text}");
+            for said in ["at most one short line before it", "in the card itself", "may never reach them", "in the message that ends your turn, after they answer"] {
+                assert!(text.contains(said), "{said}: {text}");
+            }
         }
     }
 
