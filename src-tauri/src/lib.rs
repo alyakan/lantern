@@ -1747,6 +1747,11 @@ impl remote::gateway::Host for RemoteHost {
         })
     }
 
+    fn artifact_folder(&self, slot: String) -> remote::gateway::BoxFut<Result<std::path::PathBuf, String>> {
+        let app = self.app.clone();
+        Box::pin(async move { app.state::<AppState>().slots.get(&slot)?.folder() })
+    }
+
     fn file_find(&self, slot: String, query: String) -> remote::gateway::BoxFut<Result<Vec<String>, String>> {
         let app = self.app.clone();
         Box::pin(async move {

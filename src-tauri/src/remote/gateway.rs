@@ -11,6 +11,7 @@ use super::protocol::{self, ClientMessage, RemoteChat, RemoteEvent, Request, Ser
 use super::secure::{self, Channel, Handshake, Keypair};
 use super::ship_phone;
 use super::transport::Link;
+use crate::artifacts::Pieces;
 use crate::permission::bridge::Pending;
 use crate::ui_event::UiEvent;
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -111,11 +112,24 @@ const OLD_PHONE_SHIP: &str = "Update Lantern on your phone to ship from it.";
 const NO_SCOPES: &str = "This Mac can't show uncommitted or branch changes.";
 /// The longest an artifact's name may be, as the phone asks for it.
 const ARTIFACT_NAME_MAX: usize = 300;
+/// The longest mark of an artifact's version a phone may send back (the Mac's is 64).
+const ARTIFACT_VERSION_MAX: usize = 64;
+/// How many pieces of artifacts one phone may have being read at once: it asks one at a time, and a page left just before
+/// may leave one behind.
+const PIECES_AT_ONCE: usize = 4;
 /// The longest Pull requests step key a phone may send back (the window makes them: a row and a step, with numbers).
 const PULL_KEY_MAX: usize = 300;
 
 /// The most ids a phone may name in one clear: a little over what it is ever shown.
 const STORAGE_IDS_MAX: usize = 80;
+
+/// Refuses what can't be an artifact's name, before anything looks for it (artifacts.rs then keeps to the folder).
+fn artifact_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > ARTIFACT_NAME_MAX || name.chars().any(|c| c.is_control() || c == '\\') {
+        return Err("That isn't an artifact.".into());
+    }
+    Ok(())
+}
 
 /// Whether asking for `wanted` changes nothing: it is what a change waiting for the chat puts it on, or (with none waiting for
 /// that setting) what it runs on now. `pending` is None when no change waits, and Some(None) when one waits for other settings.
@@ -361,6 +375,11 @@ pub trait Host: Send + Sync + 'static {
     }
     /// One artifact's text, by a name `artifacts` listed (see artifacts::read_for_phone, which refuses any other).
     fn artifact_read(&self, _slot: String, _name: String) -> BoxFut<Result<String, String>> {
+        Box::pin(async { Err(NO_ARTIFACTS.to_string()) })
+    }
+    /// The chat's folder, for what reads an artifact in pieces (see artifacts::Pieces, which checks every name). A host with
+    /// no artifacts says so.
+    fn artifact_folder(&self, _slot: String) -> BoxFut<Result<std::path::PathBuf, String>> {
         Box::pin(async { Err(NO_ARTIFACTS.to_string()) })
     }
     /// The files of the chat's folder that match `query`, as paths from it (see files::phone_find). A host with none says so.
@@ -1012,6 +1031,22 @@ impl Gateway {
         Ok(self.host.new_chat(project, text, device.to_string(), permissions, preset, workflow, provider, images, model))
     }
 
+    /// One piece of an artifact's text (Request::ArtifactPiece). `held` is this connection's: the whole cleaned text is kept
+    /// between pieces, and read off the async threads, one reading at a time.
+    async fn artifact_piece(&self, held: Arc<tokio::sync::Mutex<Pieces>>, slot: String, name: String, from: u64, version: Option<String>) -> Result<serde_json::Value, String> {
+        self.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+        artifact_name(&name)?;
+        if version.as_ref().is_some_and(|v| v.len() > ARTIFACT_VERSION_MAX) {
+            return Err("That isn't an artifact.".into());
+        }
+        let folder = self.host.artifact_folder(slot).await?;
+        let mut held = held.lock_owned().await;
+        let piece = tokio::task::spawn_blocking(move || held.read(&folder, &name, from, version.as_deref(), std::time::Instant::now()))
+            .await
+            .map_err(|_| "Your Mac couldn't read that artifact.".to_string())??;
+        serde_json::to_value(protocol::RemoteArtifactPiece { text: piece.text, next: piece.next, total: piece.total, version: piece.version }).map_err(|e| e.to_string())
+    }
+
     /// Does a step of the user's work for `device` (Request::WorkStep). The phone names the item and the state it saw it in, nothing
     /// else: what is sent is written on the Mac. A step that moved on since, and an item with no step, are refused.
     async fn work_step(&self, key: String, sig: String) -> Result<serde_json::Value, String> {
@@ -1473,7 +1508,7 @@ impl Gateway {
             let mut drawers = self.drawers.lock().unwrap();
             if widgets { drawers.insert(device.clone()) } else { drawers.remove(&device) };
         }
-        let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, widgets, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new() };
+        let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, widgets, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new(), pieces: Arc::default() };
         let _ = session.run(&mut link, &mut channel, &mut killed).await;
         self.conns.lock().unwrap().remove(&id);
         self.store.seen(&device, (self.now)());
@@ -1637,6 +1672,8 @@ struct Session<'a> {
     /// session it is).
     unnamed: HashSet<String>,
     last_chats: Vec<RemoteChat>,
+    /// The artifacts it is reading in pieces: let go when the connection is.
+    pieces: Arc<tokio::sync::Mutex<Pieces>>,
 }
 
 impl Drop for Session<'_> {
@@ -1700,6 +1737,9 @@ impl<'a> Session<'a> {
         // takes the waiting one's place, which is answered with nothing, so a phone tapping quickly never stacks up recordings.
         let mut looking: Option<Slow<'a>> = None;
         let mut next_look: Option<(u64, String, String, bool)> = None;
+        // Pieces of artifacts being read, beside the loop and counted apart: a page is never refused for the other slow
+        // things, nor they for it.
+        let mut reading: FuturesUnordered<Slow<'a>> = FuturesUnordered::new();
         self.send_chats(link, channel, true)?;
         self.send_plan(link, channel)?;
         self.send_desk(link, channel)?;
@@ -1732,6 +1772,11 @@ impl<'a> Session<'a> {
                             } else if let Some((old, ..)) = next_look.replace((id, slot, request_id, replay)) {
                                 respond(link, channel, old, serde_json::to_value(protocol::RemoteTweakPreview { frames: Vec::new(), video: None }).map_err(|e| e.to_string()))?;
                             }
+                        }
+                        Request::ArtifactPiece { .. } if reading.len() >= PIECES_AT_ONCE => respond(link, channel, id, Err("Your Mac is still reading. Try again.".into()))?,
+                        Request::ArtifactPiece { slot, name, from, version } => {
+                            let held = self.pieces.clone();
+                            reading.push(Box::pin(async move { (id, gw.artifact_piece(held, slot, name, from, version).await) }));
                         }
                         Request::Diff { slot, path, scope } => slow.push(Box::pin(async move { (id, gw.file_diff(slot, path, scope).await) })),
                         Request::Changes { slot, scope } => slow.push(Box::pin(async move { (id, gw.changes(slot, scope).await) })),
@@ -1791,6 +1836,7 @@ impl<'a> Session<'a> {
                     }
                 }
                 Some((id, answer)) = slow.next(), if !slow.is_empty() => respond(link, channel, id, answer)?,
+                Some((id, answer)) = reading.next(), if !reading.is_empty() => respond(link, channel, id, answer)?,
                 (id, answer) = async { looking.as_mut().expect("looking").await }, if looking.is_some() => {
                     looking = next_look.take().map(|(id, slot, request_id, replay)| self.look(id, slot, request_id, replay));
                     respond(link, channel, id, answer)?;
@@ -1806,6 +1852,10 @@ impl<'a> Session<'a> {
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 },
                 _ = tick.tick() => {
+                    // (One being read is not idle: its lock is taken, and it is left.)
+                    if let Ok(mut held) = self.pieces.try_lock() {
+                        held.sweep(std::time::Instant::now());
+                    }
                     self.send_chats(link, channel, false)?;
                     self.send_plan(link, channel)?;
                     self.send_desk(link, channel)?;
@@ -2315,11 +2365,11 @@ impl<'a> Session<'a> {
             }
             Request::ArtifactRead { slot, name } => {
                 self.chat_known(&slot)?;
-                if name.is_empty() || name.len() > ARTIFACT_NAME_MAX || name.chars().any(|c| c.is_control() || c == '\\') {
-                    return Err("That isn't an artifact.".into());
-                }
+                artifact_name(&name)?;
                 host.artifact_read(slot, name).await.map(serde_json::Value::String)
             }
+            // Answered beside the loop (see `run`); here for completeness.
+            Request::ArtifactPiece { slot, name, from, version } => self.gw.artifact_piece(self.pieces.clone(), slot, name, from, version).await,
             Request::FileFind { slot, query } => {
                 self.chat_known(&slot)?;
                 if query.len() > FILE_ASK_MAX || query.chars().any(char::is_control) {
@@ -2577,6 +2627,9 @@ pub(crate) mod tests {
     /// The app, as far as the gateway's tests need: it records what it was asked.
     #[derive(Default)]
     pub struct FakeHost {
+        /// The chats' folder for artifacts read in pieces, and what the next such read waits for before it goes on.
+        artifact_dir: Mutex<Option<std::path::PathBuf>>,
+        artifact_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
         pub sent: Mutex<Vec<(String, String, String)>>,
         pub answered: Mutex<Vec<Answered>>,
         pub pending: Mutex<Vec<Pending>>,
@@ -2967,6 +3020,16 @@ pub(crate) mod tests {
         }
         fn artifact_read(&self, _: String, name: String) -> BoxFut<Result<String, String>> {
             Box::pin(async move { Ok(format!("text of {name}")) })
+        }
+        fn artifact_folder(&self, _: String) -> BoxFut<Result<std::path::PathBuf, String>> {
+            let folder = self.artifact_dir.lock().unwrap().clone();
+            let gate = self.artifact_gate.lock().unwrap().take();
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    let _ = gate.await;
+                }
+                folder.ok_or_else(|| "That chat has no folder.".to_string())
+            })
         }
         fn file_find(&self, _: String, query: String) -> BoxFut<Result<Vec<String>, String>> {
             Box::pin(async move { Ok(vec![format!("src/{query}.ts")]) })
@@ -4000,6 +4063,112 @@ pub(crate) mod tests {
             assert!(p.ask(Request::ArtifactRead { slot: "z".into(), name: bad.into() }).await.1.is_some(), "{bad:?}");
         }
         assert!(protocol::FEATURES.contains(&"artifacts"));
+    }
+
+    /// A chat "z" whose folder has these artifacts, and a phone paired.
+    async fn with_artifacts(files: &[(&str, &str)]) -> (Rig, tempfile::TempDir, Keypair, Phone) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(crate::artifacts::DIR)).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.path().join(crate::artifacts::DIR).join(name), text).unwrap();
+        }
+        let r = rig();
+        r.hub.asleep("z", "/p", Some("Review".into()), Some("s".into()));
+        *r.host.artifact_dir.lock().unwrap() = Some(dir.path().to_path_buf());
+        let (key, p) = paired(&r).await;
+        (r, dir, key, p)
+    }
+
+    fn piece_of(name: &str, from: u64, version: Option<&str>) -> Request {
+        Request::ArtifactPiece { slot: "z".into(), name: name.into(), from, version: version.map(String::from) }
+    }
+
+    async fn piece(p: &mut Phone, name: &str, from: u64, version: Option<&str>) -> protocol::RemoteArtifactPiece {
+        let (ok, error, _) = p.ask(piece_of(name, from, version)).await;
+        serde_json::from_value(ok.unwrap_or_else(|| panic!("no piece: {error:?}"))).unwrap()
+    }
+
+    /// The pieces from `from` to the end, joined.
+    async fn rest_of(p: &mut Phone, name: &str, mut from: u64, mut version: Option<String>) -> String {
+        let mut text = String::new();
+        loop {
+            let got = piece(p, name, from, version.as_deref()).await;
+            assert!(got.text.len() <= crate::artifacts::PIECE);
+            text.push_str(&got.text);
+            (from, version) = (got.next, Some(got.version));
+            if from == got.total {
+                return text;
+            }
+        }
+    }
+
+    fn a_page(bytes: usize) -> String {
+        let line = "<p><a href=\"http://evil.test\">\u{e9}</a><link rel=preconnect></p>\n";
+        line.repeat(bytes / line.len() + 1)
+    }
+
+    #[tokio::test]
+    async fn a_twelve_megabyte_artifact_is_read_whole_in_pieces() {
+        let raw = a_page(12 * 1024 * 1024);
+        let (_r, _dir, _, mut p) = with_artifacts(&[("big.html", &raw)]).await;
+        let text = rest_of(&mut p, "big.html", 0, None).await;
+        assert!(text == crate::artifacts::defuse(&raw), "not the cleaned page");
+        assert!(protocol::FEATURES.contains(&protocol::ARTIFACT_PIECES));
+    }
+
+    #[tokio::test]
+    async fn what_else_a_phone_says_is_answered_while_a_piece_is_being_read() {
+        let raw = a_page(2 * 1024 * 1024);
+        let (r, _dir, _, mut p) = with_artifacts(&[("big.html", &raw)]).await;
+        // The first piece's read is held up, as a big page's cleaning holds it.
+        let (go, gate) = tokio::sync::oneshot::channel();
+        *r.host.artifact_gate.lock().unwrap() = Some(gate);
+        p.send(&ClientMessage::Request { id: 900, request: piece_of("big.html", 0, None) });
+        let (waiting, error, before) = p.ask(Request::ListWaiting).await;
+        assert!(waiting.is_some() && error.is_none(), "{error:?}");
+        assert!(!before.iter().any(|m| matches!(m, ServerMessage::Response { id: 900, .. })), "the piece came first");
+        go.send(()).unwrap();
+        let first = loop {
+            match p.next().await.expect("the piece") {
+                ServerMessage::Response { id: 900, ok, error } => break ok.unwrap_or_else(|| panic!("{error:?}")),
+                _ => continue,
+            }
+        };
+        // And between two pieces.
+        assert!(p.ask(Request::ListWaiting).await.1.is_none());
+        let first: protocol::RemoteArtifactPiece = serde_json::from_value(first).unwrap();
+        let text = first.text + &rest_of(&mut p, "big.html", first.next, Some(first.version)).await;
+        assert!(text == crate::artifacts::defuse(&raw));
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_drops_midway_carries_on_from_the_piece_it_had() {
+        let raw = a_page(2 * 1024 * 1024);
+        let (r, _dir, key, mut p) = with_artifacts(&[("big.html", &raw)]).await;
+        let first = piece(&mut p, "big.html", 0, None).await;
+        let second = piece(&mut p, "big.html", first.next, Some(&first.version)).await;
+        drop(p);
+        let mut again = phone(&r.gw, &key, None, PROTOCOL_VERSION).await.unwrap();
+        let third = piece(&mut again, "big.html", second.next, Some(&second.version)).await;
+        assert_eq!((third.version.clone(), third.next), (first.version.clone(), second.next + third.text.len() as u64), "the same words: no starting over");
+        let text = first.text + &second.text + &third.text + &rest_of(&mut again, "big.html", third.next, Some(third.version)).await;
+        assert!(text == crate::artifacts::defuse(&raw));
+    }
+
+    #[tokio::test]
+    async fn pieces_are_given_only_for_an_open_chat_and_a_plain_name() {
+        let (_r, dir, _, mut p) = with_artifacts(&[("a.md", "a")]).await;
+        std::fs::write(dir.path().join("secret.md"), "secret").unwrap();
+        assert_eq!(piece(&mut p, "a.md", 0, None).await.text, "a");
+        let long = "x".repeat(ARTIFACT_NAME_MAX + 1);
+        for bad in ["", "a\nb", "a\\b", "a\u{0}b", "../secret.md", "/etc/passwd", "nothing.md", long.as_str()] {
+            let (ok, error, _) = p.ask(piece_of(bad, 0, None)).await;
+            assert!(ok.is_none() && error.is_some_and(|e| e != "not yet"), "{bad:?}");
+        }
+        let (ok, _, _) = p.ask(Request::ArtifactPiece { slot: "unknown".into(), name: "a.md".into(), from: 0, version: None }).await;
+        assert!(ok.is_none());
+        let (ok, error, _) = p.ask(piece_of("a.md", 0, Some(&"v".repeat(200)))).await;
+        assert!(ok.is_none() && error.is_some_and(|e| e != "not yet"), "a version mark is short");
     }
 
     #[tokio::test]

@@ -15,7 +15,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// since a Mac that doesn't know a request ends the connection.
 /// The phone may find a file of a chat's folder by name and read it, to add lines of it to a message (FileFind, FileRead).
 pub const FILES: &str = "files";
-pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP, MESSAGE_PICTURES, HIGHLIGHTS];
+pub const FEATURES: &[&str] = &["conversation", "controls", "close", "workflow", SWITCH_BUSY, "output", "shell", "images", NEW_CHAT_IMAGES, NEW_CHAT_MODEL, NEW_CHAT_START, ACCOUNTS, THREAD_ACCOUNTS, AUTO_TURNS, INSIGHTS, "pair", "liveactivity", "storage", "pushkey", "reviewdiff", "todos", "artifacts", FILES, "rename", "livesummary", "cruise", CHANGE_SCOPES, PHONE_DESK, DESK_TALK, PHONE_SINGLE, PHONE_WORK, PHONE_WEB, TEAM_CLOSE, PHONE_PULLS, PHONE_DASHBOARDS, SEND_LINE, COORDINATOR, ANSWER_APPROVALS, THREAD_EXPERIENCE, MERGE_CONFIRM, SHAPE_IT_LIVE, PHONE_SHIP, MESSAGE_PICTURES, HIGHLIGHTS, ARTIFACT_PIECES];
+
+/// An artifact's text comes to a phone a piece at a time (Request::ArtifactPiece), so a page of any size opens and nothing else the
+/// two say waits behind it. A phone sends it only to a Mac that lists this; with an older Mac it asks as before (ArtifactRead).
+pub const ARTIFACT_PIECES: &str = "artifactpieces";
 
 /// A phone may ask for the pictures of a sent message (Request::MessagePicture), by the `record` its UserText carries.
 pub const MESSAGE_PICTURES: &str = "messagepictures";
@@ -1056,6 +1060,22 @@ pub struct PairOffer {
     pub modules: Vec<String>,
 }
 
+/// A piece of an artifact's text (Request::ArtifactPiece), cut between characters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[ts(export, export_to = "../../shared/protocol/generated/")]
+pub struct RemoteArtifactPiece {
+    pub text: String,
+    /// Where in the whole text this piece ends, in bytes: the next is asked from here, and at `total` there is no next.
+    #[ts(type = "number")]
+    pub next: u64,
+    /// The whole text's size in bytes.
+    #[ts(type = "number")]
+    pub total: u64,
+    /// The mark of the text the piece is cut from: the same for the same words, another once they change.
+    pub version: String,
+}
+
 /// One of a chat's folder's artifacts (`.lantern/artifacts/`), as the phone lists it: no path, only the name it asks for it by.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -2011,8 +2031,22 @@ pub enum Request {
     /// whose Welcome lists "artifacts" in `features`: an older Mac ends the connection at a request it doesn't know.
     Artifacts { slot: String },
     /// One artifact's text, by the `name` Artifacts listed: Markdown and Mermaid as written; HTML and SVG with what makes a page
-    /// reach a server on its own taken out (artifacts.rs `defuse`), for the phone to draw with scripts off. At most 1 MB.
+    /// reach a server on its own taken out (artifacts.rs `defuse`), for the phone to draw with scripts off. At most 1 MB: a page
+    /// of any size comes by ArtifactPiece.
     ArtifactRead { slot: String, name: String },
+    /// One piece of what ArtifactRead gives, of a page of any size, answered with a RemoteArtifactPiece: the text from byte
+    /// `from` of it on. `version` is the mark of the text the earlier pieces came from (none for the first): when the Mac's is
+    /// another, the answer starts that one over from the beginning, under its own mark. The phone asks for the next piece once
+    /// the last has arrived. Only sent to a Mac whose Welcome lists "artifactpieces".
+    ArtifactPiece {
+        slot: String,
+        name: String,
+        #[ts(type = "number")]
+        from: u64,
+        #[serde(default)]
+        #[ts(optional)]
+        version: Option<String>,
+    },
     /// The files of the chat's folder whose path best matches `query` (by name first), as a list of paths from the folder:
     /// at most files.rs PHONE_FIND_MAX, never one where keys or passwords are kept (files.rs `phone_secret`). Only sent to a
     /// Mac whose Welcome lists "files".

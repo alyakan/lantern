@@ -139,8 +139,14 @@ public enum Request: Codable, Sendable, Hashable {
     /// whose Welcome lists "artifacts" in `features`: an older Mac ends the connection at a request it doesn't know.
     case artifacts(Artifacts)
     /// One artifact's text, by the `name` Artifacts listed: Markdown and Mermaid as written; HTML and SVG with what makes a page
-    /// reach a server on its own taken out (artifacts.rs `defuse`), for the phone to draw with scripts off. At most 1 MB.
+    /// reach a server on its own taken out (artifacts.rs `defuse`), for the phone to draw with scripts off. At most 1 MB: a page
+    /// of any size comes by ArtifactPiece.
     case artifactRead(ArtifactRead)
+    /// One piece of what ArtifactRead gives, of a page of any size, answered with a RemoteArtifactPiece: the text from byte
+    /// `from` of it on. `version` is the mark of the text the earlier pieces came from (none for the first): when the Mac's is
+    /// another, the answer starts that one over from the beginning, under its own mark. The phone asks for the next piece once
+    /// the last has arrived. Only sent to a Mac whose Welcome lists "artifactpieces".
+    case artifactPiece(ArtifactPiece)
     /// The files of the chat's folder whose path best matches `query` (by name first), as a list of paths from the folder:
     /// at most files.rs PHONE_FIND_MAX, never one where keys or passwords are kept (files.rs `phone_secret`). Only sent to a
     /// Mac whose Welcome lists "files".
@@ -1412,6 +1418,43 @@ public enum Request: Codable, Sendable, Hashable {
         }
     }
 
+    public struct ArtifactPiece: Codable, Sendable, Hashable {
+        public var from: Int
+        public var name: String
+        public var slot: String
+        public var version: String?
+
+        public init(from: Int, name: String, slot: String, version: String? = nil) {
+            self.from = from
+            self.name = name
+            self.slot = slot
+            self.version = version
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case from
+            case name
+            case slot
+            case version
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            from = try c.decode(Int.self, forKey: .from)
+            name = try c.decode(String.self, forKey: .name)
+            slot = try c.decode(String.self, forKey: .slot)
+            version = try c.decodeIfPresent(String.self, forKey: .version)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(from, forKey: .from)
+            try c.encode(name, forKey: .name)
+            try c.encode(slot, forKey: .slot)
+            try c.encodeIfPresent(version, forKey: .version)
+        }
+    }
+
     public struct FileFind: Codable, Sendable, Hashable {
         public var query: String
         public var slot: String
@@ -2225,6 +2268,7 @@ public enum Request: Codable, Sendable, Hashable {
         case "review_diff": self = .reviewDiff(try ReviewDiff(from: decoder))
         case "artifacts": self = .artifacts(try Artifacts(from: decoder))
         case "artifact_read": self = .artifactRead(try ArtifactRead(from: decoder))
+        case "artifact_piece": self = .artifactPiece(try ArtifactPiece(from: decoder))
         case "file_find": self = .fileFind(try FileFind(from: decoder))
         case "file_read": self = .fileRead(try FileRead(from: decoder))
         case "step_output": self = .stepOutput(try StepOutput(from: decoder))
@@ -2391,6 +2435,9 @@ public enum Request: Codable, Sendable, Hashable {
             try payload.encode(to: encoder)
         case let .artifactRead(payload):
             try c.encode("artifact_read", forKey: .tag)
+            try payload.encode(to: encoder)
+        case let .artifactPiece(payload):
+            try c.encode("artifact_piece", forKey: .tag)
             try payload.encode(to: encoder)
         case let .fileFind(payload):
             try c.encode("file_find", forKey: .tag)

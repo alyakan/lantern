@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::http::{header, Response, StatusCode};
 
 pub const SCHEME: &str = "lantern-artifact";
@@ -369,22 +370,34 @@ pub fn read(folder: &Path, name: &str) -> Result<String, String> {
     if kind.served().is_some() {
         return Err("HTML and SVG artifacts are shown in their frame.".into());
     }
-    read_text(folder, name, MAX_BYTES)
+    let (file, meta) = file_of(folder, name)?;
+    if meta.len() > MAX_BYTES {
+        return Err("That artifact is too big to show.".into());
+    }
+    text_of(&file, false)
 }
 
-fn read_text(folder: &Path, name: &str, max: u64) -> Result<String, String> {
+/// The artifact `name`, as a listing gave it: its file, resolved, never outside the folder's artifacts folder.
+fn file_of(folder: &Path, name: &str) -> Result<(PathBuf, std::fs::Metadata), String> {
     if name.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
         return Err("That isn't an artifact.".into());
     }
     let full = inside_artifacts(folder, &folder.join(DIR).join(name)).map_err(|_| "That artifact is gone.".to_string())?;
     let meta = std::fs::metadata(&full).map_err(|e| e.to_string())?;
-    if meta.len() > max {
-        return Err("That artifact is too big to show.".into());
+    if !meta.is_file() {
+        return Err("That isn't an artifact.".into());
     }
-    std::fs::read_to_string(&full).map_err(|_| "That artifact isn't text.".to_string())
+    Ok((full, meta))
 }
 
-/// The most of an artifact's text a phone is sent.
+/// The file's text as a phone is given it: a page (HTML, SVG) cleaned, the rest as written.
+fn text_of(file: &Path, page: bool) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).map_err(|_| "That artifact isn't text.".to_string())?;
+    Ok(if page { defuse(&text) } else { text })
+}
+
+/// The most of an artifact's text a phone that asks for it whole is sent (an older one: a newer one asks in pieces, see
+/// `Pieces`, and has no limit).
 pub const PHONE_MAX: u64 = 1024 * 1024;
 
 /// An artifact's text for a phone. Any kind: the phone has no frame to serve from, so it draws HTML and SVG itself, in a web
@@ -392,9 +405,109 @@ pub const PHONE_MAX: u64 = 1024 * 1024;
 /// doesn't stop a page's `<link rel=preconnect>` or a link's host being looked up ahead of a tap, which reach a server
 /// without a request the policy sees; so those are taken out here, where they are text, before the phone has the page.
 pub fn read_for_phone(folder: &Path, name: &str) -> Result<String, String> {
-    let kind = Kind::of(name).ok_or("That isn't an artifact.")?;
-    let text = read_text(folder, name, PHONE_MAX)?;
-    Ok(if kind.served().is_some() { defuse(&text) } else { text })
+    let page = Kind::of(name).ok_or("That isn't an artifact.")?.served().is_some();
+    let (file, meta) = file_of(folder, name)?;
+    if meta.len() > PHONE_MAX {
+        return Err("That artifact is too big to show.".into());
+    }
+    text_of(&file, page)
+}
+
+/// The most of a page's text in one piece sent to a phone: what a slow connection carries in a second or two.
+pub const PIECE: usize = 256 * 1024;
+/// How many pages' cleaned text one phone's connection holds at once.
+const HELD: usize = 2;
+/// How long a held page nobody asks more of is kept.
+const HELD_FOR: Duration = Duration::from_secs(30);
+
+/// A piece of an artifact's cleaned text (see protocol::RemoteArtifactPiece).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub text: String,
+    pub next: u64,
+    pub total: u64,
+    pub version: String,
+}
+
+/// The pages one phone's connection is reading in pieces.
+#[derive(Default)]
+pub struct Pieces {
+    held: Vec<Held>,
+}
+
+struct Held {
+    /// The file, resolved, and whether it was cleaned as a page is: two names can lead to one file and not be cleaned alike.
+    file: PathBuf,
+    page: bool,
+    stamp: Stamp,
+    text: String,
+    version: String,
+    used: Instant,
+}
+
+/// What a file was when it was read: enough to tell that it has been written since.
+#[derive(Clone, Copy, PartialEq)]
+struct Stamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    /// When it last changed in any way, and which file it is: a copy that keeps the old times still differs here.
+    #[cfg(unix)]
+    changed: (i64, i64, u64),
+}
+
+impl Stamp {
+    fn of(meta: &std::fs::Metadata) -> Stamp {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Stamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec(), meta.ino()),
+        }
+    }
+}
+
+impl Pieces {
+    /// The piece of `name`'s text from byte `from` on: the same text `read_for_phone` gives, whole and cleaned before it is
+    /// cut, so nothing can slip past `defuse` by falling across two pieces. `version` is the mark of what the earlier pieces
+    /// came from; when the file says something else now, the piece is that one's first. The text is held until its end has
+    /// gone, and read again only when the file has been written (or it was let go).
+    pub fn read(&mut self, folder: &Path, name: &str, from: u64, version: Option<&str>, now: Instant) -> Result<Piece, String> {
+        let page = Kind::of(name).ok_or("That isn't an artifact.")?.served().is_some();
+        let (file, meta) = file_of(folder, name)?;
+        // Taken before the text is read: a write during the reading shows at the next piece.
+        let stamp = Stamp::of(&meta);
+        let kept = self.held.iter().position(|h| h.file == file && h.page == page).map(|i| self.held.remove(i));
+        let held = match kept.filter(|h| h.stamp == stamp) {
+            Some(held) => held,
+            None => {
+                // The oldest goes before this one is read, not after: never more than HELD pages in memory.
+                while self.held.len() >= HELD {
+                    self.held.remove(0);
+                }
+                let text = text_of(&file, page)?;
+                let version = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+                Held { file, page, stamp, text, version, used: now }
+            }
+        };
+        let from = if version == Some(held.version.as_str()) { from } else { 0 };
+        let from = usize::try_from(from).ok().filter(|&f| held.text.is_char_boundary(f)).ok_or("That isn't a place in that artifact.")?;
+        let mut end = held.text.len().min(from + PIECE);
+        while !held.text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let piece = Piece { text: held.text[from..end].to_string(), next: end as u64, total: held.text.len() as u64, version: held.version.clone() };
+        if end < held.text.len() {
+            self.held.push(Held { used: now, ..held });
+        }
+        Ok(piece)
+    }
+
+    /// Lets go of what nobody has asked more of for a while: a page left half read.
+    pub fn sweep(&mut self, now: Instant) {
+        self.held.retain(|h| now.saturating_duration_since(h.used) < HELD_FOR);
+    }
 }
 
 /// `html` with what makes a web view reach a server on its own taken out: every `<link`, `<base` and `<meta` tag (preconnect,
@@ -485,6 +598,160 @@ mod tests {
             std::os::unix::fs::symlink(dir.path().join("secret.md"), dir.path().join(DIR).join("link.md")).unwrap();
             assert!(read_for_phone(dir.path(), "link.md").is_err(), "a symlink out of the folder");
         }
+    }
+
+    /// Every piece of `name`, joined, with the version they share. Each is checked on the way.
+    fn whole(pieces: &mut Pieces, folder: &Path, name: &str) -> (String, String) {
+        let mut text = String::new();
+        let (mut from, mut version) = (0, None::<String>);
+        loop {
+            let p = pieces.read(folder, name, from, version.as_deref(), Instant::now()).unwrap();
+            assert!(p.text.len() <= PIECE, "a piece of {} bytes", p.text.len());
+            assert_eq!(p.next, from + p.text.len() as u64);
+            assert!(p.next <= p.total);
+            assert!(version.as_ref().is_none_or(|v| *v == p.version), "one version all the way");
+            text.push_str(&p.text);
+            (from, version) = (p.next, Some(p.version));
+            if from == p.total {
+                return (text, version.unwrap());
+            }
+            assert!(!p.text.is_empty(), "no progress");
+        }
+    }
+
+    fn write(dir: &tempfile::TempDir, name: &str, text: &str) {
+        fs::write(dir.path().join(DIR).join(name), text).unwrap();
+    }
+
+    #[test]
+    fn a_big_page_comes_in_pieces_that_together_are_the_whole_cleaned_page() {
+        let dir = folder();
+        let raw = "<p><a href=\"http://evil.test\">x</a><img src=\"data:image/png;base64,AA==\"></p>\n".repeat(170_000);
+        assert!(raw.len() > 12 * 1024 * 1024);
+        write(&dir, "big.html", &raw);
+        let (text, _) = whole(&mut Pieces::default(), dir.path(), "big.html");
+        assert!(text == defuse(&raw), "the pieces aren't the cleaned page");
+    }
+
+    #[test]
+    fn a_tag_or_an_attribute_that_falls_across_a_pieces_edge_is_still_cleaned() {
+        let dir = folder();
+        for (name, hazard) in [("tag.html", "<link rel=preconnect href=\"http://evil.test\">"), ("attr.html", "<a href=\"http://evil.test\">x</a>")] {
+            // Every place the edge can fall inside it.
+            for before in 1..hazard.len() {
+                let raw = format!("{}{hazard}{}", "a ".repeat((PIECE - before) / 2), "b".repeat(100));
+                write(&dir, name, &raw);
+                let (text, _) = whole(&mut Pieces::default(), dir.path(), name);
+                assert_eq!(text, defuse(&raw), "{before} bytes before the edge");
+                assert!(!text.contains("<link") && !text.contains(" href=\"http"), "{before} bytes before the edge");
+            }
+        }
+    }
+
+    #[test]
+    fn a_piece_is_cut_between_characters() {
+        let dir = folder();
+        // Two-, three- and four-byte characters, at every offset from the edge.
+        for lead in 0..5 {
+            let raw = format!("{}{}", "a".repeat(lead), "\u{e9}\u{20ac}\u{1f600}\u{feff}".repeat(PIECE / 4));
+            write(&dir, "words.md", &raw);
+            let (text, _) = whole(&mut Pieces::default(), dir.path(), "words.md");
+            assert_eq!(text, raw);
+        }
+    }
+
+    #[test]
+    fn a_page_written_again_midway_starts_over_on_the_new_words() {
+        let dir = folder();
+        write(&dir, "live.html", &"a".repeat(PIECE * 3));
+        let mut pieces = Pieces::default();
+        let first = pieces.read(dir.path(), "live.html", 0, None, Instant::now()).unwrap();
+        write(&dir, "live.html", &"b".repeat(PIECE * 2 + 7));
+        let next = pieces.read(dir.path(), "live.html", first.next, Some(&first.version), Instant::now()).unwrap();
+        assert_ne!(next.version, first.version);
+        assert_eq!((next.next, next.total), (PIECE as u64, PIECE as u64 * 2 + 7));
+        assert!(next.text.starts_with("bbb"));
+    }
+
+    #[test]
+    fn a_read_carries_on_from_where_it_was_once_the_held_text_is_gone_if_the_words_are_the_same() {
+        let dir = folder();
+        let raw = "<p href=x>words</p>\n".repeat(60_000);
+        write(&dir, "page.html", &raw);
+        let first = Pieces::default().read(dir.path(), "page.html", 0, None, Instant::now()).unwrap();
+        // Another connection: nothing held. The same words written again are the same version too.
+        write(&dir, "page.html", &raw);
+        let second = Pieces::default().read(dir.path(), "page.html", first.next, Some(&first.version), Instant::now()).unwrap();
+        assert_eq!(second.version, first.version);
+        assert_eq!(second.next, first.next + second.text.len() as u64);
+        assert!(defuse(&raw)[first.next as usize..].starts_with(&second.text));
+    }
+
+    #[test]
+    fn a_piece_asked_from_nowhere_in_the_text_is_refused() {
+        let dir = folder();
+        write(&dir, "short.md", "\u{e9}t\u{e9}");
+        let mut pieces = Pieces::default();
+        let version = pieces.read(dir.path(), "short.md", 0, None, Instant::now()).unwrap().version;
+        // Five bytes: a place inside a character, or past the end, is none.
+        for (from, is_one) in [(1, false), (2, true), (4, false), (5, true), (6, false), (u64::MAX, false)] {
+            let got = pieces.read(dir.path(), "short.md", from, Some(&version), Instant::now());
+            assert_eq!(got.is_ok(), is_one, "{from}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn pieces_come_only_from_the_folders_artifacts() {
+        let dir = folder();
+        fs::write(dir.path().join("secret.md"), "secret").unwrap();
+        write(&dir, "data.json", "{}");
+        let mut pieces = Pieces::default();
+        for name in ["../secret.md", "/etc/passwd", "maps/../../secret.md", "", "maps//x.md", "nothing.md", "data.json", "maps"] {
+            assert!(pieces.read(dir.path(), name, 0, None, Instant::now()).is_err_and(|e| e != "not yet"), "{name:?}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("secret.md"), dir.path().join(DIR).join("link.md")).unwrap();
+            assert!(pieces.read(dir.path(), "link.md", 0, None, Instant::now()).is_err_and(|e| e != "not yet"), "a symlink out of the folder");
+            // A page swapped for a way out after its first piece: the held text doesn't answer for it.
+            write(&dir, "swap.md", &"a".repeat(PIECE * 2));
+            let first = pieces.read(dir.path(), "swap.md", 0, None, Instant::now()).unwrap();
+            fs::remove_file(dir.path().join(DIR).join("swap.md")).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("secret.md"), dir.path().join(DIR).join("swap.md")).unwrap();
+            assert!(pieces.read(dir.path(), "swap.md", first.next, Some(&first.version), Instant::now()).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_page_is_cleaned_even_when_its_file_was_just_read_as_words_under_another_name() {
+        let dir = folder();
+        let raw = format!("<link rel=preconnect href=\"http://evil.test\">{}", "a".repeat(PIECE));
+        write(&dir, "page.html", &raw);
+        std::os::unix::fs::symlink(dir.path().join(DIR).join("page.html"), dir.path().join(DIR).join("words.md")).unwrap();
+        let mut pieces = Pieces::default();
+        assert!(pieces.read(dir.path(), "words.md", 0, None, Instant::now()).unwrap().text.starts_with("<link"));
+        assert!(pieces.read(dir.path(), "page.html", 0, None, Instant::now()).unwrap().text.starts_with("<x-link"));
+    }
+
+    #[test]
+    fn a_connection_holds_no_more_than_two_pages_and_lets_them_go() {
+        let dir = folder();
+        for name in ["a.md", "b.md", "c.md"] {
+            write(&dir, name, &"x".repeat(PIECE + 1));
+        }
+        let start = Instant::now();
+        let mut pieces = Pieces::default();
+        for name in ["a.md", "b.md", "c.md"] {
+            pieces.read(dir.path(), name, 0, None, start).unwrap();
+        }
+        assert_eq!(pieces.held.len(), HELD, "the oldest went");
+        whole(&mut pieces, dir.path(), "c.md");
+        assert_eq!(pieces.held.len(), 1, "one read to its end is let go");
+        pieces.sweep(start + HELD_FOR / 2);
+        assert_eq!(pieces.held.len(), 1);
+        pieces.sweep(Instant::now() + HELD_FOR + Duration::from_secs(1));
+        assert_eq!(pieces.held.len(), 0, "and one nobody asks more of");
     }
 
     #[test]
