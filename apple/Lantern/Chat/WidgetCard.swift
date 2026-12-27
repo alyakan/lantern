@@ -58,6 +58,8 @@ struct WidgetCard: View {
     @Environment(\.overChat) private var overChat
     /// This view of the widget, among those that may show it.
     @State private var holder = UUID().uuidString
+    /// How wide the widget stands here.
+    @State private var width: CGFloat = 0
 
     private var session: WidgetSession { WidgetShelf.shared.session(key) }
 
@@ -97,6 +99,7 @@ struct WidgetCard: View {
             if session.stopped { stopped(session) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.line, lineWidth: 0.5))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -118,19 +121,19 @@ struct WidgetCard: View {
     }
 
     @ViewBuilder private func content(_ session: WidgetSession) -> some View {
-        let measured = session.height(overChat: overChat)
+        let measured = session.height(width: width)
         let height = measured > 0 ? measured : 120
         // A page over the chat has it: nothing of it is taken from there.
         let elsewhere = !overChat && !session.pages.isEmpty
         Group {
             if let box = session.box, !elsewhere {
-                WidgetHost(session: session, overChat: overChat)
+                WidgetHost(session: session, holder: holder, overChat: overChat)
                     .id(ObjectIdentifier(box))
                     .frame(height: height)
                     // Until it has said how tall it is, it is there but not seen.
                     .opacity(measured > 0 ? 1 : 0)
                     .overlay { if measured == 0 { ProgressView().tint(theme.muted) } }
-            } else if let picture = session.picture {
+            } else if let picture = session.picture(width: width) {
                 Image(uiImage: picture)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -186,10 +189,11 @@ struct WidgetCard: View {
 /// A box's web view in the chat: it doesn't scroll, so a drag up or down scrolls the chat.
 private struct WidgetHost: UIViewRepresentable {
     let session: WidgetSession
+    let holder: String
     let overChat: Bool
 
     func makeUIView(context _: Context) -> WidgetPlace {
-        let place = WidgetPlace(session: session, overChat: overChat)
+        let place = WidgetPlace(session: session, holder: holder, overChat: overChat)
         session.add(place)
         return place
     }

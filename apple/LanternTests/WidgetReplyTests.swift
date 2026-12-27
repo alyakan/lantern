@@ -45,18 +45,21 @@ struct WidgetReplyTests {
     private struct Places: View {
         let item: AssistantItem
         let shown: Shown
+        var slot = "twice"
+        /// Whether the chat under the page draws the reply too.
+        var chat = true
 
         var body: some View {
             VStack(spacing: 0) {
                 Group {
                     if shown.over {
-                        ScrollView { ReplyView(slot: "twice", item: item) }.environment(\.overChat, true)
+                        ScrollView { ReplyView(slot: slot, item: item) }.environment(\.overChat, true)
                     } else {
                         Color.clear
                     }
                 }
                 .frame(height: 700)
-                ScrollView { ReplyView(slot: "twice", item: item) }.frame(height: 700)
+                ScrollView { if chat { ReplyView(slot: slot, item: item) } }.frame(height: 700)
             }
             .ignoresSafeArea()
         }
@@ -119,6 +122,46 @@ struct WidgetReplyTests {
             shown.over = false
             try await until("the chat has it again, turn \(turn)") { above() == [false] }
         }
+    }
+
+    /// An update’s widget is only ever on a page over the chat: opened again, it stands at its height at once, over its picture.
+    @Test func aWidgetSeenOnlyOnAPageIsRememberedThere() async throws {
+        let shown = Shown()
+        let window = try window(Places(item: one, shown: shown, slot: "page-only", chat: false))
+        defer { close(window) }
+        let session = WidgetShelf.shared.session("page-only/a1#1")
+        shown.over = true
+        try await until("it is drawn") { (webs(window).first?.superview?.bounds.height ?? 0) > 130 }
+        try await until("it has a picture") { session.picture != nil }
+        let tall = try #require(webs(window).first?.superview?.bounds.height)
+        shown.over = false
+        try await until("the page is gone") { webs(window).isEmpty }
+        shown.over = true
+        try await until("it is there again") { webs(window).first?.superview != nil }
+        let again = try #require(webs(window).first?.superview?.bounds.height)
+        #expect(abs(again - tall) < 1, "it started over at \(again), not \(tall)")
+    }
+
+    /// A page’s card can go from view (its deck swiped on) while its view is still there: the chat has the widget then.
+    @Test func aPageThatLetGoGivesTheWidgetBackToTheChat() async throws {
+        let session = WidgetSession(key: "let-go/a1#1")
+        WidgetBox.scripts = WidgetBox.shippedScripts
+        session.show(.init(source: "<p>Hello</p>", done: true, style: "", textSize: 17))
+        session.setLive(true)
+        defer { session.setLive(false) }
+        try await until("its box is made") { session.box != nil }
+        let window = try window(Color.clear)
+        defer { close(window) }
+        let chat = WidgetPlace(session: session, holder: "c", overChat: false), page = WidgetPlace(session: session, holder: "p", overChat: true)
+        for (n, place) in [chat, page].enumerated() {
+            place.frame = CGRect(x: 0, y: CGFloat(n) * 300, width: 300, height: 200)
+            window.addSubview(place)
+            session.add(place)
+        }
+        session.cover(by: "p")
+        #expect(session.box?.web.superview === page)
+        session.uncover(by: "p")
+        #expect(session.box?.web.superview === chat, "the page that let go still has it")
     }
 
     // MARK: -

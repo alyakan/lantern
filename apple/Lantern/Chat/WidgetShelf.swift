@@ -60,11 +60,14 @@ final class WidgetShelf {
 /// A place in a card where a widget's web view can stand. Its session puts the view in exactly one of those on screen: a page
 /// over the chat before the chat itself, so it doesn't matter which of the two SwiftUI brings up to date last.
 final class WidgetPlace: UIView {
+    /// The card it is in, as `cover` names it.
+    let holder: String
     let overChat: Bool
     private weak var session: WidgetSession?
 
-    init(session: WidgetSession, overChat: Bool) {
+    init(session: WidgetSession, holder: String, overChat: Bool) {
         self.session = session
+        self.holder = holder
         self.overChat = overChat
         super.init(frame: .zero)
         backgroundColor = .clear
@@ -100,8 +103,14 @@ final class WidgetSession {
 
     let key: String
     private(set) var box: WidgetBox?
+    /// How tall it stood when last asked, at whatever width that was.
     private(set) var height: CGFloat = 0
-    private(set) var picture: UIImage?
+    /// How tall it stands at each width it has been drawn at: the chat's, and a page's over it, which isn't as wide.
+    private var heights: [Int: CGFloat] = [:]
+    /// How it looked at each of those widths. A picture is megabytes, so only the two latest widths have one.
+    private var pictures: [Int: UIImage] = [:]
+    /// The width the web view had when last asked how tall it is.
+    private var askedAt = 0
     /// It stopped answering, or its process died: its picture stands until Reload.
     var stopped = false
     /// No box could be made (its rules didn't compile): the widget is its plain words.
@@ -113,11 +122,9 @@ final class WidgetSession {
     private(set) var isLive = false
     /// Whether it may hold a picture just now.
     private var holdsPicture = true
-    /// The views of it on pages over the chat ("Read it all", a card turned over). While there is one, its box is drawn there
+    /// The cards of it on pages over the chat ("Read it all", a card turned over). While there is one, its box is drawn there
     /// and the chat under it shows its picture: a view is only ever in one place.
     private(set) var pages: Set<String> = []
-    /// How tall it stands on such a page, which isn't as wide as the chat: the chat's own height and picture are left as they were.
-    private var pageHeight: CGFloat = 0
     private var work: Task<Void, Never>?
     /// Where its web view can stand just now, the latest made last.
     @ObservationIgnored private var places: [Held] = []
@@ -139,7 +146,7 @@ final class WidgetSession {
     #if DEBUG
         /// For the tests: a picture and a height, as a widget that has been drawn has them.
         func standIn(_ picture: UIImage, height: CGFloat) {
-            self.picture = picture
+            pictures[0] = picture
             self.height = height
         }
     #endif
@@ -147,7 +154,7 @@ final class WidgetSession {
     func show(_ source: Source) {
         guard wanted != source else { return }
         // A new look (the theme, the text size) starts it over; more of the same is added to it.
-        if wanted?.style != source.style { picture = nil }
+        if wanted?.style != source.style { pictures = [:] }
         wanted = source
         if isLive { run() }
     }
@@ -158,9 +165,17 @@ final class WidgetSession {
         if live { run() } else { rest() }
     }
 
-    /// How tall it stands: in the chat, or on a page over it.
-    func height(overChat: Bool) -> CGFloat {
-        overChat && pageHeight > 0 ? pageHeight : height
+    /// A picture of it, whatever the width.
+    var picture: UIImage? { pictures.values.first }
+
+    /// How it looked at this width, else at another.
+    func picture(width: CGFloat) -> UIImage? {
+        pictures[Int(width.rounded())] ?? pictures.values.first
+    }
+
+    /// How tall it stands at this width: as last drawn there, else as last drawn anywhere. 0 when it never was.
+    func height(width: CGFloat) -> CGFloat {
+        heights[Int(width.rounded())] ?? height
     }
 
     func add(_ place: WidgetPlace) {
@@ -174,14 +189,16 @@ final class WidgetSession {
         settle()
     }
 
-    /// Puts the web view where it belongs: the latest place over the chat, else the latest in it. One that is in a window
-    /// comes before one that isn't yet, or isn't any more.
+    /// Puts the web view where it belongs: the latest place on a page over the chat whose card covers it, else the latest in
+    /// the chat. A page's card that has gone from view keeps its place and gives up its claim. One that is in a window comes
+    /// before one that isn't yet, or isn't any more.
     func settle() {
         guard let web = box?.web else { return }
         let all = places.compactMap(\.place)
         let shown = all.filter { $0.window != nil }
         let from = shown.isEmpty ? all : shown
-        guard let place = from.last(where: \.overChat) ?? from.last, web.superview !== place else { return }
+        let covering = from.last { $0.overChat && pages.contains($0.holder) }
+        guard let place = covering ?? from.last(where: { !$0.overChat }) ?? from.last, web.superview !== place else { return }
         web.frame = place.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         place.addSubview(web)
@@ -189,17 +206,18 @@ final class WidgetSession {
 
     func cover(by page: String) {
         pages.insert(page)
+        settle()
     }
 
     func uncover(by page: String) {
         pages.remove(page)
-        if pages.isEmpty { pageHeight = 0 }
+        settle()
     }
 
     /// Lets the picture go, or says it may have one again. The height stays, so nothing moves.
     func holdPicture(_ holds: Bool) {
         holdsPicture = holds
-        if !holds, picture != nil { picture = nil }
+        if !holds, !pictures.isEmpty { pictures = [:] }
     }
 
     func reload() {
@@ -283,16 +301,19 @@ final class WidgetSession {
         } catch {
             return false
         }
-        guard let said, let value = Double(said), value > 0 else { return true }
-        let heights = Self.heights(textSize: wanted?.textSize ?? 17)
-        var new = min(max(CGFloat(value.rounded(.up)), heights.lowerBound), heights.upperBound)
-        // While it is written it only grows, so nothing under it jumps back.
-        if wanted?.done == false { new = max(new, self.height(overChat: !pages.isEmpty)) }
-        if pages.isEmpty {
-            if abs(new - height) > 0.5 { height = new }
-        } else if abs(new - pageHeight) > 0.5 {
-            pageHeight = new
+        guard let said, let value = Double(said), value > 0, let web = box?.web else { return true }
+        // The height is the width's it was laid out at. The first answer after a move may still be the old width's.
+        let width = Int(web.bounds.width.rounded())
+        guard width > 0, width == askedAt else {
+            askedAt = width
+            return true
         }
+        let range = Self.heights(textSize: wanted?.textSize ?? 17)
+        var new = min(max(CGFloat(value.rounded(.up)), range.lowerBound), range.upperBound)
+        // While it is written it only grows, so nothing under it jumps back.
+        if wanted?.done == false { new = max(new, heights[width] ?? 0) }
+        if abs(new - (heights[width] ?? 0)) > 0.5 { heights[width] = new }
+        if abs(new - height) > 0.5 { height = new }
         return true
     }
 
@@ -303,13 +324,17 @@ final class WidgetSession {
     }
 
     private func photograph() async {
-        // A picture taken on a page over the chat would be the wrong width for the chat.
-        guard pages.isEmpty, box?.web.window != nil, (box?.web.bounds.width ?? 0) > 0 else { return }
+        guard box?.web.window != nil else { return }
+        let width = Int((box?.web.bounds.width ?? 0).rounded())
+        guard width > 0 else { return }
         // A page that has stopped answering may never be drawn either.
         let image: UIImage? = try? await timed(limit: .seconds(3)) { [weak self] finish in
             guard let box = self?.box else { return finish(.success(nil)) }
             box.picture { finish(.success($0)) }
         }
-        if let image, holdsPicture, pages.isEmpty { picture = image }
+        // Moved to another width while it was taken: not a picture of either.
+        guard let image, holdsPicture, Int((box?.web.bounds.width ?? 0).rounded()) == width else { return }
+        if pictures[width] == nil, pictures.count > 1 { pictures = [:] }
+        pictures[width] = image
     }
 }
