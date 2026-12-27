@@ -570,14 +570,32 @@ struct ResultPills: View {
     var body: some View {
         let added = result.files.reduce(0) { $0 + $1.added }
         let removed = result.files.reduce(0) { $0 + $1.removed }
-        HStack(spacing: 8) {
+        // With no room beside it (the largest text), what comes next goes under: nothing is squeezed into two words a line.
+        FlowLayout(spacing: 8) {
             if !result.files.isEmpty {
+                let name = HStack(spacing: 5) {
+                    Image(systemName: "doc.text")
+                    Text(result.files.count == 1 ? "1 file" : "\(result.files.count) files")
+                }
+                let counts = HStack(spacing: 5) {
+                    if added > 0 || removed == 0 { Text("+\(added)").foregroundStyle(theme.add) }
+                    if removed > 0 { Text("−\(removed)").foregroundStyle(theme.del) }
+                }
                 Button { openFiles?() } label: {
                     pill {
-                        Image(systemName: "doc.text")
-                        Text(result.files.count == 1 ? "1 file" : "\(result.files.count) files")
-                        if added > 0 || removed == 0 { Text("+\(added)").foregroundStyle(theme.add) }
-                        if removed > 0 { Text("−\(removed)").foregroundStyle(theme.del) }
+                        // Too narrow for both, the counts go under the files.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 5) {
+                                name
+                                counts
+                            }
+                            // Whole or not at all: given just its own width it cut "file" short.
+                            .fixedSize()
+                            VStack(alignment: .leading, spacing: 2) {
+                                name
+                                counts
+                            }
+                        }
                     }
                 }
                 .buttonStyle(.plain)
@@ -595,6 +613,8 @@ struct ResultPills: View {
                 Text(took)
                     .font(.lantern(.caption).monospacedDigit())
                     .foregroundStyle(theme.faint)
+                    // As tall as a pill, so the two line up.
+                    .padding(.vertical, 5)
             }
         }
     }
@@ -605,8 +625,9 @@ struct ResultPills: View {
             .foregroundStyle(theme.ink2)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(theme.surface, in: Capsule())
-            .overlay(Capsule().strokeBorder(theme.line, lineWidth: 1))
+            // Round ends on one line; still a tidy box on two.
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
     }
 }
 

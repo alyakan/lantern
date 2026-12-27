@@ -1,7 +1,7 @@
 import LanternProtocol
 import LanternStore
 import LanternSync
-import LanternView
+@testable import LanternView
 import SwiftUI
 import Testing
 import UIKit
@@ -307,6 +307,22 @@ struct ChatCrowdedTests {
                 #expect(frame.minX >= -0.5 && frame.maxX <= width + 0.5, "\(what) from \(frame.minX) to \(frame.maxX) on a screen \(width) wide")
             }
         }
+    }
+
+    /// At the largest text "1 file" stays on one line: how long it took goes under the pill and doesn't squeeze it.
+    @Test(arguments: [343.0, 370.0])
+    func theFilesPillIsNotSqueezed(width: CGFloat) {
+        let changed = TurnResult(tests: nil, files: [FileTotal(path: "a.swift", added: 24, removed: 9, created: false)])
+        func height(_ result: TurnResult, took: String?, in room: CGFloat) -> CGFloat {
+            let pills = ResultPills(result: result, took: took).themed().environment(\.dynamicTypeSize, .accessibility5)
+            return UIHostingController(rootView: pills).sizeThatFits(in: CGSize(width: room, height: 10000)).height
+        }
+        let alone = height(changed, took: nil, in: width)
+        let time = height(TurnResult(tests: nil, files: []), took: "6m 40s", in: width)
+        let both = height(changed, took: "6m 40s", in: width)
+        #expect(alone == height(changed, took: nil, in: 10000), "the pill doesn't fit on its own: nothing is tried")
+        // Two rows at most, each a single line.
+        #expect(both <= alone + time + 9, "the pill is \(alone) tall alone, \(both) with the time (\(time)) beside it")
     }
 
     /// The safety net, for a row nobody has thought of: one that asks for more than there is stays its own problem.
