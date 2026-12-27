@@ -122,9 +122,6 @@ fn look(file: &mut File, name: &str, len: u64) -> Result<Looked, String> {
         size = crate::shape_images::header_size(&head);
     }
     let (mut w, mut h) = size.ok_or_else(unreadable)?;
-    if u64::from(w) * u64::from(h) > crate::shape_images::PIXELS_MAX {
-        return Err("That picture has too many pixels to show.".into());
-    }
     let turned = media == "image/jpeg" && orientation(&head).is_some_and(|o| (5..=8).contains(&o));
     if turned {
         std::mem::swap(&mut w, &mut h);
@@ -511,19 +508,40 @@ pub(crate) mod tests {
         assert_eq!(bytes, fs::read(dir.path().join(DIR).join("tall.png")).unwrap());
     }
 
+    /// No number of pixels refuses a picture. One no wider than the phone shows goes as it is, nothing on the Mac decoding it;
+    /// a wider one is narrowed, however many pixels it has, and only one `sips` can't narrow keeps its words.
+    #[test]
+    fn a_picture_of_over_a_hundred_million_pixels_is_shown() {
+        let claiming = |w: u32, h: u32| {
+            let mut png = png(3, 5);
+            png[16..20].copy_from_slice(&w.to_be_bytes());
+            png[20..24].copy_from_slice(&h.to_be_bytes());
+            png
+        };
+        let dir = with(&[("product/narrow.png", &claiming(2000, 60_000)), ("product/wide.png", &png(4000, 26_000)), ("product/broken.png", &claiming(20_000, 20_000))]);
+        let pictures = Pictures::default();
+        let linked = cleaned(&dir, "<img src=\"narrow.png\"><img src=\"wide.png\"><img src=\"broken.png\">");
+        for name in ["narrow", "wide", "broken"] {
+            assert!(linked.contains(&format!("<img src=\"lantern-picture://p/product/{name}.png\">")), "{name}: {linked}");
+        }
+        // As it is: its bytes, though they are not what their header claims.
+        let (bytes, _) = whole(&pictures, dir.path(), "product/narrow.png", 2412).unwrap();
+        assert_eq!(bytes, claiming(2000, 60_000));
+        let (bytes, media) = whole(&pictures, dir.path(), "product/wide.png", 2412).unwrap();
+        assert_eq!(media, "image/png");
+        assert_eq!(crate::shape_images::header_size(&bytes).map(|(w, _)| w), Some(2412));
+        assert!(whole(&pictures, dir.path(), "product/broken.png", 2412).is_err(), "sips can't read it");
+    }
+
     #[test]
     fn only_pictures_from_the_artifacts_folder_are_given() {
         let small = png(3, 5);
-        let mut claims_too_many = small.clone();
-        claims_too_many[16..20].copy_from_slice(&20_000u32.to_be_bytes());
-        claims_too_many[20..24].copy_from_slice(&20_000u32.to_be_bytes());
         let dir = with(&[
             ("a.png", &small),
             ("notes.md", b"# words"),
             ("fake.png", b"words"),
             ("data.json", b"{}"),
             ("named.txt", &small),
-            ("huge.png", &claims_too_many),
             ("deep/b.gif", b"GIF89a\x01\0\x01\0\0\0\0;"),
             ("c.svg", b"<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"><a href=\"http://evil.test\"/></svg>"),
             ("d.svg", b"<html></html>"),
@@ -536,7 +554,7 @@ pub(crate) mod tests {
         let (svg, media) = whole(&pictures, dir.path(), "c.svg", 600).unwrap();
         assert_eq!(media, "image/svg+xml");
         assert!(String::from_utf8(svg).unwrap().contains("x-href=\"http://evil.test\""));
-        for name in ["../secret.png", "deep/../../secret.png", "/etc/x.png", "", "deep//b.gif", "nothing.png", "notes.md", "fake.png", "data.json", "named.txt", "huge.png", "d.svg", "deep"] {
+        for name in ["../secret.png", "deep/../../secret.png", "/etc/x.png", "", "deep//b.gif", "nothing.png", "notes.md", "fake.png", "data.json", "named.txt", "d.svg", "deep"] {
             assert!(whole(&pictures, dir.path(), name, 600).is_err_and(|e| e != "not yet"), "{name:?}");
         }
         #[cfg(unix)]

@@ -269,7 +269,8 @@ fn shrink_bytes(bytes: Vec<u8>, name: impl std::fmt::Display) -> Result<Prepared
 
 /// A picture at most `width` pixels wide as it is drawn (`turned`: its stored sides are the other way round), its height
 /// with it: a JPEG stays one, anything else becomes a PNG, which keeps what is see-through and a screenshot's sharp edges.
-/// One at a time, whoever asks. The bytes are already known to be a picture of a fair number of pixels.
+/// One at a time, whoever asks. The bytes are known to start like a picture; how many pixels they hold is not limited here,
+/// only the time and memory `sips` may take over them.
 pub fn narrowed(bytes: &[u8], jpeg: bool, width: u32, turned: bool) -> Result<Vec<u8>, String> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -296,8 +297,8 @@ pub fn narrowed(bytes: &[u8], jpeg: bool, width: u32, turned: bool) -> Result<Ve
 
 /// How long `sips` may take on one picture.
 const SIPS_SECONDS: u64 = 20;
-/// How much memory `sips` may hold. A fair picture (at most PIXELS_MAX, shrunk) takes a few hundred MB; a decode bomb that got past
-/// the header check is killed here, not left to eat the machine. (macOS doesn't enforce RLIMIT_AS or RLIMIT_DATA, so this is watched.)
+/// How much memory `sips` may hold. Shrinking a picture of a hundred million pixels takes under 1 GB; a decode bomb (a message's
+/// picture is refused by its header first, an artifact's is not) is killed here, not left to eat the machine. (macOS doesn't enforce RLIMIT_AS or RLIMIT_DATA, so this is watched.)
 const SIPS_MEMORY_MAX: u64 = 2 << 30;
 
 /// Runs `sips`, stopped if it takes longer than SIPS_SECONDS or more memory than SIPS_MEMORY_MAX.
