@@ -22,6 +22,13 @@ struct UpdateTests {
         #expect(u.more == 1 && u.hasWords)
     }
 
+    /// A widget of shapes alone leaves no words, and the update stands in the reply's place: "Read it all" is the only way to it.
+    @Test func anUpdateWithOnlyAWidgetStillOffersAllOfIt() throws {
+        let widget = ReplyPart(text: "", widget: Widget(done: true, source: "<svg><rect width=\"9\" height=\"9\"/></svg>", title: ""))
+        let said = AssistantItem(id: "a", text: "", streaming: false, highlights: Highlights(headline: "The week is drawn.", lines: [], more: 0), parts: [widget])
+        #expect(try #require(update(.assistant(said), ["Docs"])).hasWords)
+    }
+
     @Test func anyOtherReplyStaysAReply() {
         #expect(update(reply([(.ask, "Publish?")]), nil) == nil, "not a coordinator")
         #expect(update(.assistant(AssistantItem(id: "a", text: "Done.", streaming: false)), ["Docs"]) == nil, "no card")

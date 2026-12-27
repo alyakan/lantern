@@ -46,7 +46,7 @@ func updateOf(_ item: AssistantItem, threads: [String], files: [String]) -> Upda
         return UpdateLine(kind: kind, thread: thread, text: text)
     }
     return UpdateRow(item: item, headline: card.headline, needs: lines.filter { $0.kind != .done }, done: lines.filter { $0.kind == .done },
-                     more: Int(card.more), hasWords: item.text.contains { !$0.isWhitespace }, files: files)
+                     more: Int(card.more), hasWords: replySegments(item) != nil || item.text.contains { !$0.isWhitespace }, files: files)
 }
 
 /// The thread a line starts with ("Login form: 3 commits"), and the rest of the line. The longest name wins, as one may start another's.
