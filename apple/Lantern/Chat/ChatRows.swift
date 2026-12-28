@@ -642,6 +642,9 @@ private struct ReplyRow: View {
             ReplyView(slot: slot, item: item)
             if let summary {
                 ResultPills(result: summary.result, took: tookOf(summary.durationMs), ended: ended) { files(summary.result.files.map(\.path)) }
+            } else if let ended {
+                // A turn with no line of its own (a chat read back from its transcript): the time goes under the reply.
+                FinishedTime(at: ended)
             }
         }
     }
