@@ -383,14 +383,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// The widget's own page.
     static func page(_ source: String, style: String, scripts: Bool = true) -> String {
-        head(scripts: scripts) + "<style>\(style)</style></head><body>\(tamed(source))</body></html>"
-    }
-
-    /// Two things markup can ask for that no script of Lantern's can take back in time: a shadow root that is closed, whose
-    /// links can't be seen to be stopped, and a field that takes the keyboard by itself.
-    private static func tamed(_ source: String) -> String {
-        source.replacingOccurrences(of: "shadowrootmode", with: "data-no-shadow", options: .caseInsensitive)
-            .replacingOccurrences(of: "autofocus", with: "data-no-autofocus", options: .caseInsensitive)
+        head(scripts: scripts) + "<style>\(style)</style></head><body>\(WidgetMarkup.tamed(source))</body></html>"
     }
 
     /// What the web view is given: a page of Lantern's own with nothing in it but the widget, in a frame that may run script
@@ -413,7 +406,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Gives the widget's page more of itself while it is written. Script in what is added this way never runs.
     func fill(_ source: String) async -> Bool {
         guard let frame else { return false }
-        return (try? await web.callAsyncJavaScript(Self.filling, arguments: ["source": Self.tamed(source)], in: frame, contentWorld: Self.guardWorld)) as? Bool ?? false
+        return (try? await web.callAsyncJavaScript(Self.filling, arguments: ["source": WidgetMarkup.tamed(source)], in: frame, contentWorld: Self.guardWorld)) as? Bool ?? false
     }
 
     /// What Lantern asks of a widget's page is asked in the guard's world, where the page's script replaces nothing, and
