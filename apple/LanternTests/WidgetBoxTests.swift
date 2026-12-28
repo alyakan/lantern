@@ -239,6 +239,13 @@ struct WidgetBoxTests {
             window.rootViewController?.view.addSubview(field)
             #expect(field.becomeFirstResponder())
             if plain { web.loadHTMLString(page, baseURL: nil) } else { box.show(page) }
+            // A busy Mac can take longer than any fixed wait to have the page in, and then nothing is tried.
+            if plain {
+                for _ in 0 ..< 300 where !control.settled { try await Task.sleep(for: .milliseconds(100)) }
+                #expect(control.settled, "the control never loaded")
+            } else {
+                try await loaded(box, name)
+            }
             try await Task.sleep(for: .milliseconds(1500))
             if !press.isEmpty {
                 let attempt = "(\(press), 'pressed')"
