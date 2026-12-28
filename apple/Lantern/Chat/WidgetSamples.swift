@@ -77,7 +77,7 @@ enum WidgetSamples {
         title: "How a message gets to the computer",
         said: "Step through it.",
         source: """
-        <div class="card" aria-live="polite"><span class="quiet" id="at">Step 1 of 4</span><h3 id="head">The phone seals it</h3><p id="body">The words are locked with a key only the two of them hold.</p></div>
+        <div class="card"><span class="quiet" id="at">Step 1 of 4</span><div style="display:grid"><div style="grid-area:1/1" aria-live="polite"><h3 id="head">The phone seals it</h3><p id="body">The words are locked with a key only the two of them hold.</p></div></div></div>
         <progress id="bar" value="1" max="4" aria-label="How far along"></progress>
         <div class="row"><button id="prev" disabled>Back</button><button id="more">Next step</button></div>
         <script>
@@ -92,6 +92,17 @@ enum WidgetSamples {
         }
         prev.onclick = () => { step--; draw() }
         more.onclick = () => { step++; draw() }
+        // An unseen copy of every step, behind the one shown: the card stays as tall as the longest, and the buttons stay put.
+        const shown = head.parentElement
+        for (const [title, text] of steps) {
+          const room = shown.cloneNode(true)
+          room.removeAttribute('aria-live')
+          room.style.visibility = 'hidden'
+          room.querySelectorAll('[id]').forEach(e => e.removeAttribute('id'))
+          room.children[0].textContent = title
+          room.children[1].textContent = text
+          shown.parentElement.append(room)
+        }
         </script>
         """,
         words: "**How a message gets to the computer**\n\nThe phone seals it; the network carries only noise; the computer opens it; the answer comes back the same way."
