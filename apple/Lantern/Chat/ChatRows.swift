@@ -337,7 +337,7 @@ private struct MessageTime: View {
         Text(time)
             .font(.lantern(.caption))
             .monospacedDigit()
-            .foregroundStyle(theme.faint)
+            .foregroundStyle(theme.muted)
             .accessibilityLabel("Sent \(time)")
             // What goes with the bubble (its time, its caption) comes in as the flight ends, not before.
             .opacity(flying ? 0 : 1)
@@ -361,7 +361,7 @@ struct FinishedTime: View {
         let time = clockTime(at)
         Text(took.map { "\($0) · \(time)" } ?? time)
             .font(.lantern(.caption).monospacedDigit())
-            .foregroundStyle(theme.faint)
+            .foregroundStyle(theme.muted)
             .accessibilityLabel(took.map { "Took \($0), finished at \(time)" } ?? "Finished at \(time)")
     }
 }
@@ -985,7 +985,7 @@ private struct TurnRowView: View {
                 }
             }
             .font(.lantern(.footnote))
-            .foregroundStyle(line.bad ? theme.del : theme.faint)
+            .foregroundStyle(line.bad ? theme.del : theme.muted)
         } else if let ended {
             FinishedTime(at: ended)
                 .frame(maxWidth: .infinity, alignment: .leading)

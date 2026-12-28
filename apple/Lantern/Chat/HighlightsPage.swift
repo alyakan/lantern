@@ -553,7 +553,7 @@ private struct CardTime: View {
             }
             Text(date, format: style)
                 .font(.footnote.monospacedDigit())
-                .foregroundStyle(theme.faint)
+                .foregroundStyle(theme.muted)
         }
     }
 }
