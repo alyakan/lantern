@@ -93,8 +93,15 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       gone(HTMLFormElement.prototype, 'requestSubmit', nothing)
       gone(Document.prototype, 'execCommand', () => false)
       // No corner the link guard can't see into: every shadow root is open, and none is made from markup.
-      const attach = Element.prototype.attachShadow
-      gone(Element.prototype, 'attachShadow', function (init) { return apply(attach, this, [{ ...init, mode: 'open' }]) })
+      // What a field in one says when it is found empty doesn't come out of it, so it is silenced there, before the page has
+      // the root. (A copy of a root would be without that, so none is made.)
+      const attach = Element.prototype.attachShadow, listen = EventTarget.prototype.addEventListener, refuse = Event.prototype.preventDefault
+      const quiet = event => apply(refuse, event, [])
+      gone(Element.prototype, 'attachShadow', function (init) {
+        const root = apply(attach, this, [{ ...init, mode: 'open', clonable: false }])
+        apply(listen, root, ['invalid', quiet, true])
+        return root
+      })
       gone(HTMLElement.prototype, 'attachInternals')
       gone(Element.prototype, 'setHTMLUnsafe')
       gone(ShadowRoot.prototype, 'setHTMLUnsafe')

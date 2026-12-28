@@ -288,9 +288,9 @@ struct WidgetBoxTests {
         #expect(had[1], "the widget took the keyboard")
     }
 
-    /// The same with no finger down at all, as when VoiceOver presses: nothing then says the finger was elsewhere, so each
-    /// way has to be shut by itself. The last is left open and is named so: a form in a shadow root, which the box's script
-    /// can't see into, validated by a script's click. If it comes to be kept, move it up with the rest.
+    /// The same with no finger down in the last few seconds, as when VoiceOver presses: nothing then says the finger was
+    /// elsewhere, so each way has to be shut by itself. One marked left open still takes the keyboard; if it comes to be
+    /// kept, mark it so.
     @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"), arguments: [
         ("a field asked to report it is empty", "<input id=\"i\" required>", "document.getElementById('i').reportValidity()", true),
         ("a form asked to report what is empty", "<form id=\"f\"><input required></form>", "document.getElementById('f').reportValidity()", true),
@@ -300,7 +300,8 @@ struct WidgetBoxTests {
         ("a popover's own button clicked by script", "<button id=\"b\" popovertarget=\"d\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i').setAttribute('auto' + 'focus', ''), document.getElementById('b').click())", true),
         ("a popover's own button sent a click by script", "<button id=\"b\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i')['auto' + 'focus'] = true, document.getElementById('b').setAttribute('popover' + 'target', 'd'), document.getElementById('b').dispatchEvent(new MouseEvent('click', { bubbles: true })))", true),
         ("a dialog's own button clicked by script", "<button id=\"b\" commandfor=\"d\" command=\"show-modal\">b</button><dialog id=\"d\"><input></dialog>", "document.getElementById('b').click()", true),
-        ("left open: a form's button in a shadow root clicked by script", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<form><input required><button>go</button></form>'; r.querySelector('button').click() })()", false),
+        ("a form's button in a shadow root clicked by script", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<form><input required><button>go</button></form>'; r.querySelector('button').click() })()", true),
+        ("left open: a popover's button given its target while the click is on its way", "<button id=\"b\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i').setAttribute('auto' + 'focus', ''), document.getElementById('b').onclick = () => document.getElementById('b').setAttribute('popover' + 'target', 'd'), document.getElementById('b').click())", false),
     ])
     func theKeyboardStaysWithNoFingerDown(_ name: String, _ page: String, _ press: String, _ kept: Bool) async throws {
         let had = try await keyboardKept(name, page, press, finger: false)
