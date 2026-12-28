@@ -86,11 +86,14 @@ struct WidgetCard: View {
     }
 
     private func card(_ session: WidgetSession) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !widget.title.isEmpty {
-                // Claude's words: a small quiet caption with a sign of what it is, unlike the headline of a card of Lantern's own.
+        // Said from the start, while it is still being written, so the card doesn't move when it comes alive.
+        let caption = WidgetCaption(title: widget.title, runs: session.scriptsOn())
+        return VStack(alignment: .leading, spacing: 0) {
+            if !caption.words.isEmpty {
+                // A small quiet caption with a sign of what it is, unlike the headline of a card of Lantern's own. Lantern's
+                // word comes first and is never the view's to leave out.
                 Label {
-                    Text(verbatim: widget.title).lineLimit(2)
+                    Text(captioned(caption)).lineLimit(2)
                 } icon: {
                     Image(systemName: "macwindow").accessibilityHidden(true)
                 }
@@ -101,7 +104,7 @@ struct WidgetCard: View {
                 .padding(.bottom, 6)
             }
             content(session)
-                .padding(.top, widget.title.isEmpty ? 12 : 0)
+                .padding(.top, caption.words.isEmpty ? 12 : 0)
             // Its script threw: what it draws still shows, and its words say the rest.
             if session.failed, !words.isEmpty {
                 Label("Its controls don't work. In words:", systemImage: "exclamationmark.triangle")
@@ -116,6 +119,11 @@ struct WidgetCard: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.line, lineWidth: 0.5))
+        // A tall view can have its caption scrolled off: a live one has a rail down its side as well, which no card that
+        // asks for anything has.
+        .overlay(alignment: .leading) {
+            if caption.runs { theme.muted.opacity(0.55).frame(width: 3).accessibilityHidden(true) }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .contextMenu {
             Button("Copy Source", systemImage: "chevron.left.forwardslash.chevron.right") { UIPasteboard.general.string = widget.source }
@@ -133,7 +141,18 @@ struct WidgetCard: View {
             session.uncover(by: holder)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(widget.title.isEmpty ? "Widget" : "Widget, \(widget.title)")
+        .accessibilityLabel(caption.spoken)
+    }
+
+    /// Lantern's word a touch heavier than the title after it.
+    private func captioned(_ caption: WidgetCaption) -> AttributedString {
+        var said = AttributedString()
+        for (n, words) in caption.words.enumerated() {
+            var part = AttributedString(words)
+            if caption.runs, n == 0 { part.inlinePresentationIntent = .stronglyEmphasized }
+            said += (n == 0 ? AttributedString() : AttributedString(" · ")) + part
+        }
+        return said
     }
 
     @ViewBuilder private func content(_ session: WidgetSession) -> some View {
