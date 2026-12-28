@@ -19,7 +19,7 @@ import WebKit
 /// - a proxy that answers nothing, for what would leave this device. It doesn't cover this device's own addresses.
 @MainActor
 final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
-    /// Whether a widget's own script runs in a shipped build. Off until no way out in WidgetBoxTests is marked open.
+    /// Whether a widget's own script runs in a shipped build: see `Session.widgetTouch`, which says what isn't shown.
     static let shippedScripts = Session.widgetTouch
     #if DEBUG
         /// The widget fixtures turn scripts on, to show what they would do.

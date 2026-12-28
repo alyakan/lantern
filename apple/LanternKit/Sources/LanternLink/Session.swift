@@ -128,9 +128,11 @@ public final class Session {
     public static let answerWait: Duration = .seconds(15)
     /// What a request that carries photos has: they are megabytes to get across, perhaps over a mobile connection.
     public static let uploadWait: Duration = .seconds(120)
-    /// Whether a widget's own script runs in a shipped build, so it answers a finger (see WidgetBox). Off until no way out
-    /// in WidgetBoxTests is marked open. The Mac asks Claude for touch only from a phone that says it (`widgettouch`).
-    public static let widgetTouch = false
+    /// Whether a widget's own script runs in a shipped build, so it answers a finger (see WidgetBox). The Mac asks Claude for
+    /// touch only from a phone that says it (`widgettouch`). On with two things not shown: WidgetBoxTests has run on iOS 26.5
+    /// only, so nothing in it is shown for a later iOS; and two of its ways out are marked open, having no working control
+    /// (a name looked up for a link not pressed, and speculation rules, which WebKit has off and a test holds it to).
+    public static let widgetTouch = true
 
     /// What this app can read beyond protocol 1, said in its hello: a Mac sends it nothing it doesn't list.
     public static let phoneFeatures = ["extras", "desk", "single", "provider_usage", "work", "webclaude", "shapeitlive", "ship", "tweakvideo", "widgets"]
