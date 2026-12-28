@@ -162,7 +162,10 @@ struct WidgetBoxTests {
             let window = try shown([box.web])
             defer { close(window) }
             try await loaded(box, "press done again")
-            #expect(await box.replay([WidgetMove(path: [0, 0], kind: .press, value: "")]))
+            let done = await withCheckedContinuation { done in
+                box.replay([WidgetMove(path: [0, 0], kind: .press, value: "")]) { done.resume(returning: $0) }
+            }
+            #expect(done)
             try await Task.sleep(for: .milliseconds(1800))
             print("WIDGETBOX | a press done again | guard \(guards) | \(ears.summary)")
             #expect(ears.heard.isEmpty == guards, "guard \(guards): \(ears.summary)")

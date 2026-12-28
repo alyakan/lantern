@@ -523,9 +523,14 @@ final class WidgetSession {
             // The page wasn’t up to take the last of it: back to be given it.
             guard given?.source.source == wanted.source, scripted ? seen : canBePainted else { return true }
             // What was done in it before is done again, before it is measured or shown.
-            if scripted, !moves.all.isEmpty, let box, !box.replayed, await box.replay(moves.all) {
-                (last, agreed, answers) = (nil, false, 0)
+            switch await redo() {
+            case .done: (last, agreed, answers) = (nil, false, 0)
+            case .stuck:
+                stop()
+                return false
+            case .nothing: break
             }
+            if Task.isCancelled { return true }
             let answer = await ask()
             if Task.isCancelled { return true }
             switch answer {
@@ -604,6 +609,44 @@ final class WidgetSession {
         return true
     }
 
+    private enum Redone {
+        /// Nothing was to be done, or the page isn't up to it yet, or was let go meanwhile.
+        case nothing
+        case done
+        /// Three seconds on, the page that was asked hasn't come back from it.
+        case stuck
+    }
+
+    /// Does again what was done in a page before this one. A handler can hang on that as on a finger's own tap. Put to
+    /// sleep or reloaded meanwhile, its box is let go, which ends the page: that isn't a hang.
+    private func redo() async -> Redone {
+        guard scripted, !moves.all.isEmpty, box?.replayed == false else { return .nothing }
+        // Weak, so letting the box go ends a page that is looping.
+        weak var asked = box
+        let deaf = deafenSlowly()
+        defer { deaf.cancel() }
+        let did: Bool
+        do {
+            did = try await timed(limit: .seconds(3)) { [weak self] finish in
+                guard let self, let box else { return finish(.success(false)) }
+                box.replay(moves.all) { finish(.success($0)) }
+            }
+        } catch {
+            return asked != nil && asked === box ? .stuck : .nothing
+        }
+        box?.web.isUserInteractionEnabled = true
+        return did ? .done : .nothing
+    }
+
+    /// A finger on a page that isn't answering would wait with it, and the chat couldn't be scrolled from there: after a
+    /// second of that it takes no touches. Cancelled when it answers.
+    private func deafenSlowly() -> Task<Void, Never> {
+        Task { @MainActor [weak web = box?.web] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { web?.isUserInteractionEnabled = false }
+        }
+    }
+
     private enum Answer {
         /// No page to ask yet, or none that says.
         case none
@@ -619,11 +662,7 @@ final class WidgetSession {
             asks += 1
         #endif
         let said: String?
-        // A finger on a page that isn't answering would wait with it, and the chat couldn't be scrolled from there.
-        let deaf = Task { @MainActor [weak web = box?.web] in
-            try? await Task.sleep(for: .seconds(1))
-            if !Task.isCancelled { web?.isUserInteractionEnabled = false }
-        }
+        let deaf = deafenSlowly()
         defer { deaf.cancel() }
         do {
             said = try await timed(limit: .seconds(3)) { [weak self] finish in

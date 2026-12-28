@@ -191,6 +191,56 @@ extension WidgetBoxTests {
         #expect(session.moves.all == Self.kept, "doing it again added to it")
     }
 
+    /// A tap done again is a script's, not a finger's, and a handler can tell, and loop on it. The view is stopped, what was
+    /// done is forgotten, and its process is ended, however often it comes back on screen.
+    @Test func aHandlerThatHangsOnWhatIsDoneAgainStopsTheView() async throws {
+        let window = try stage()
+        defer { strike(window) }
+        let source = "<button id=\"b\">Go</button><script>b.onclick = e => { if (!e.isTrusted) for (;;) {} }</script>"
+        let (session, _) = try await live(source, key: "hangs-again", in: window)
+        defer { session.setLive(false) }
+        // As the box's recorder reports a finger's tap on the button.
+        session.box?.moved?(WidgetMove(path: [0], kind: .press, value: ""), false)
+        session.shown(false)
+        try await wait("it is ended unseen") { session.box == nil }
+        session.shown(true)
+        try await wait("a new page is up") { session.box != nil }
+        weak var web = session.box?.web
+        var process: pid_t = 0
+        try await wait("it has a process") {
+            process = (web?.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
+            return process > 0
+        }
+        try await wait("it is stopped") { session.stopped }
+        #expect(session.moves.all.isEmpty, "\(session.moves.all)")
+        try await wait("its web view is let go") { web == nil }
+        try await wait("its process is gone") { kill(process, 0) != 0 }
+        // Coming back on screen starts no other one.
+        session.shown(false)
+        session.shown(true)
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(session.box == nil && session.stopped)
+    }
+
+    /// Sleep, or Reload, while it is being done again is not a hang.
+    @Test func aViewPutToSleepWhileItIsDoneAgainIsNotStopped() async throws {
+        let window = try stage()
+        defer { strike(window) }
+        let source = "<button id=\"b\">Go</button><script>b.onclick = e => { if (!e.isTrusted) { const until = Date.now() + 2500; while (Date.now() < until) {} } }</script>"
+        let (session, _) = try await live(source, key: "slow-again", in: window)
+        defer { session.setLive(false) }
+        session.box?.moved?(WidgetMove(path: [0], kind: .press, value: ""), false)
+        session.shown(false)
+        try await wait("it is ended unseen") { session.box == nil }
+        session.shown(true)
+        try await wait("a new page is up") { session.box != nil }
+        try await Task.sleep(for: .milliseconds(600))
+        // Away again while the tap is still being done: ended, and not held to have hung.
+        session.sleep(now: true)
+        try await Task.sleep(for: .milliseconds(3500))
+        #expect(!session.stopped)
+    }
+
     /// A view's own style can't make its controls harder to reach than Lantern's (Sonnet asked for 40 points).
     @Test func aViewCannotShrinkItsControls() async throws {
         let box = try #require(await WidgetBox.make(scripts: true))

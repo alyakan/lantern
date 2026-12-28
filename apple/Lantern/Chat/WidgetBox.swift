@@ -418,12 +418,16 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// Does again what was done before, once the page is in. False when it isn't yet.
-    func replay(_ moves: [WidgetMove]) async -> Bool {
-        guard let frame, !web.isLoading else { return false }
+    /// Does again what was done before, once the page is in: false to `done` when it isn't yet. A handler of the page's can
+    /// loop on what is done again, and then nothing is ever told. As with `height`, nothing waits here holding the box.
+    func replay(_ moves: [WidgetMove], _ done: @escaping @MainActor (Bool) -> Void) {
+        guard let frame, !web.isLoading else { return done(false) }
         let said = moves.map { ["path": $0.path, "kind": $0.kind.rawValue, "value": $0.value] as [String: Any] }
-        replayed = (try? await web.callAsyncJavaScript("lanternReplay(moves); return true", arguments: ["moves": said], in: frame, contentWorld: Self.guardWorld)) as? Bool ?? false
-        return replayed
+        web.callAsyncJavaScript("lanternReplay(moves); return true", arguments: ["moves": said], in: frame, in: Self.guardWorld) { [weak self] result in
+            let did = (try? result.get()) as? Bool ?? false
+            self?.replayed = did
+            done(did)
+        }
     }
 
     /// What an expression comes to inside the widget's frame, or nil when nothing there answers. `guarded`: asked in the
