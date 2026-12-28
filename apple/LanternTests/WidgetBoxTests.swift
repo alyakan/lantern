@@ -761,17 +761,32 @@ struct WidgetBoxTests {
 
     // MARK: -
 
-    /// Switches on WebKit's own features by name, so a control can show what would get out with one on. Private, and only
-    /// here in the tests.
-    private func switchOn(_ keys: [String], _ web: WKWebView) throws {
+    /// One of WebKit's own features, by name. Private, and only here in the tests.
+    private func feature(_ key: String) throws -> NSObject {
         let all = (WKPreferences.self as AnyObject).perform(NSSelectorFromString("_features"))?.takeUnretainedValue() as? [NSObject] ?? []
+        return try #require(all.first { $0.value(forKey: "key") as? String == key }, "WebKit has no feature \(key) now")
+    }
+
+    /// Switches features on, so a control can show what would get out with one on.
+    private func switchOn(_ keys: [String], _ web: WKWebView) throws {
         let preferences = web.configuration.preferences
         let set = NSSelectorFromString("_setEnabled:forFeature:")
         typealias Setter = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
         for key in keys {
-            let feature = try #require(all.first { $0.value(forKey: "key") as? String == key }, "WebKit has no feature \(key) now")
-            unsafeBitCast(preferences.method(for: set), to: Setter.self)(preferences, set, true, feature)
+            unsafeBitCast(preferences.method(for: set), to: Setter.self)(preferences, set, true, try feature(key))
         }
+    }
+
+    /// Speculation rules fetch what a page names before anything is pressed, and nothing of Lantern's stops them (see the way
+    /// of that name). What keeps them out is that WebKit has them off. This fails where a WebKit turns them on by default, or
+    /// no longer has the name, on the iOS the tests run on; it says nothing about an iOS they haven't run on.
+    @Test func speculationRulesAreOffByDefault() async throws {
+        let box = try #require(await WidgetBox.make(scripts: true))
+        let preferences = box.web.configuration.preferences
+        let get = NSSelectorFromString("_isEnabledForFeature:")
+        typealias Getter = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
+        let on = unsafeBitCast(try #require(preferences.method(for: get)), to: Getter.self)
+        #expect(!on(preferences, get, try feature("SpeculationRulesPrefetchEnabled")))
     }
 
     /// A date, a colour and a file each open a sheet of the system's: in a view none does, written in the page, made in a
