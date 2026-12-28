@@ -78,8 +78,9 @@ public func widgetStyle(_ p: Palette, textSize: Double) -> String {
     .row>:is(button,input[type=button],input[type=submit],input[type=reset]){min-width:fit-content}
     .row>.card{flex:1 1 8rem;align-self:stretch}
     .row>input[type=range]{flex:1 1 10rem}
-    /* A row of buttons stays big enough to press, whatever a view's own style says. */
+    /* A row of buttons, and a slider, stay big enough to press, whatever a view's own style says. */
     .row>button,.segmented>button{min-height:max(44px,2.6rem)!important}
+    input[type=range]{min-height:44px!important}
     .grid{display:grid;gap:.6rem;margin:.6rem 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))}
     .grid>*{margin:0;min-width:0}
     .big{display:block;font-size:2rem;font-weight:700;line-height:1.1;letter-spacing:-.01em}

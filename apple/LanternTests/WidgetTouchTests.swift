@@ -168,16 +168,17 @@ extension WidgetBoxTests {
         #expect(session.moves.all == Self.kept, "doing it again added to it")
     }
 
-    /// A view's own style can't make its buttons harder to press than Lantern's (Sonnet asked for 40 points).
-    @Test func aViewCannotShrinkItsButtons() async throws {
+    /// A view's own style can't make its controls harder to reach than Lantern's (Sonnet asked for 40 points).
+    @Test func aViewCannotShrinkItsControls() async throws {
         let box = try #require(await WidgetBox.make(scripts: true))
-        box.show("<style>.row button, .segmented button { min-height: 20px; padding: 0 }</style><div class=\"row\"><button>A</button></div><div class=\"segmented\"><button>B</button></div>", style: widgetStyle(.light, textSize: 17))
+        box.show("<style>.row button, .segmented button { min-height: 20px; padding: 0 } input[type=range] { height: 20px }</style><div class=\"row\"><button>A</button></div><div class=\"segmented\"><button>B</button></div><input type=\"range\">", style: widgetStyle(.light, textSize: 17))
         let window = try stage()
         defer { strike(window) }
         box.web.frame = CGRect(x: 0, y: 0, width: 340, height: 300)
         window.rootViewController?.view.addSubview(box.web)
         try await wait("it is in") { await box.ask("document.querySelectorAll('button').length") == "2" }
         #expect(await box.ask("[...document.querySelectorAll('button')].every(b => b.getBoundingClientRect().height >= 43.5)") == "true")
+        #expect(await box.ask("document.querySelector('input').getBoundingClientRect().height >= 43.5") == "true")
     }
 
     /// The chat holds its foot still when something in it grows, which would slide a view up from under the finger that
