@@ -663,43 +663,71 @@ pub fn fill_records(events: &mut [UiEvent], transcript: &Path) {
     }
 }
 
-/// Whether a saved event is a reply of the chat's own with no time.
+/// Whether a saved event is a reply of the chat's own with no time, and none has been looked for.
 pub fn undated(event: &Value) -> bool {
-    event["kind"] == "assistant_text" && event["parent"].is_null() && event["at"].is_null()
+    event["kind"] == "assistant_text" && event["parent"].is_null() && event["at"].is_null() && event["at_sought"].is_null()
 }
 
-/// Gives a saved chat's undated replies the times of their records in `transcript`. A reply's block id starts with its
-/// message's id when it was heard live, and with its record's when it was read back.
-pub fn fill_times(events: &mut [Value], transcript: &Path) {
+/// When each of `blocks` (replies' block ids) was said, by the records in `transcripts`: a chat's sessions, oldest first. A
+/// block id starts with its message's id when it was heard live, and with its record's when it was read back. None when none
+/// of them could be read.
+pub fn reply_dates(blocks: &[String], transcripts: &[PathBuf]) -> Option<HashMap<String, u64>> {
+    let id_of = |block: &str| block.rsplit_once(':').map(|(id, _)| id.to_string());
+    let wanted: HashSet<String> = blocks.iter().filter_map(|b| id_of(b)).collect();
     let mut written: HashMap<String, u64> = HashMap::new();
     // An id that comes back after another message's records is two messages', and dates neither. A record written again (a
     // session that goes on from another copies them) is not another one.
     let (mut seen, mut shared) = (HashSet::new(), HashSet::new());
     let (mut open, mut closed) = (None::<String>, HashSet::new());
-    for r in records(transcript).filter(|r| r["type"] == "assistant" && r["isSidechain"] != true) {
-        if r["uuid"].as_str().is_some_and(|uuid| !seen.insert(uuid.to_string())) {
-            continue;
-        }
-        if let Some(id) = r["message"]["id"].as_str().filter(|id| open.as_deref() != Some(id)) {
-            closed.extend(open.replace(id.to_string()));
-            if closed.contains(id) {
-                shared.insert(id.to_string());
+    let (mut read, mut line) = (false, Vec::new());
+    for transcript in transcripts {
+        let Ok(file) = std::fs::File::open(transcript) else { continue };
+        let mut reader = BufReader::new(file);
+        read = true;
+        // A line at a time into one buffer: a transcript can be larger than memory should hold. Most of it is what tools
+        // returned, which doesn't say "assistant" in quotes and isn't parsed.
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                // Half read is not looked through.
+                Err(_) => return None,
             }
-        }
-        let Some(at) = r["timestamp"].as_str().and_then(iso_ms) else { continue };
-        // A message is written as a record per block: its words' record says when they were said.
-        if !r["message"]["content"].as_array().is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "text")) {
-            continue;
-        }
-        for id in [r["uuid"].as_str(), r["message"]["id"].as_str()].into_iter().flatten() {
-            written.insert(id.to_string(), at);
+            if !std::str::from_utf8(&line).is_ok_and(|l| l.contains("\"assistant\"")) {
+                continue;
+            }
+            let Ok(r) = serde_json::from_slice::<Value>(&line) else { continue };
+            if r["type"] != "assistant" || r["isSidechain"] == true || r["uuid"].as_str().is_some_and(|uuid| !seen.insert(uuid.to_string())) {
+                continue;
+            }
+            if let Some(id) = r["message"]["id"].as_str().filter(|id| open.as_deref() != Some(id)) {
+                closed.extend(open.replace(id.to_string()).filter(|before| wanted.contains(before)));
+                if closed.contains(id) {
+                    shared.insert(id.to_string());
+                }
+            }
+            let Some(at) = r["timestamp"].as_str().and_then(iso_ms) else { continue };
+            // A message is written as a record per block: its words' record says when they were said.
+            if !r["message"]["content"].as_array().is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "text")) {
+                continue;
+            }
+            for id in [r["uuid"].as_str(), r["message"]["id"].as_str()].into_iter().flatten().filter(|id| wanted.contains(*id)) {
+                written.insert(id.to_string(), at);
+            }
         }
     }
     written.retain(|id, _| !shared.contains(id));
+    read.then(|| blocks.iter().filter_map(|b| Some((b.clone(), *written.get(&id_of(b)?)?))).collect())
+}
+
+/// Puts those times on a saved chat's undated replies, and marks each with none as looked for, so that the transcripts aren't
+/// read again for it at every opening.
+pub fn date_events(events: &mut [Value], times: &HashMap<String, u64>) {
     for event in events.iter_mut().filter(|e| undated(e)) {
-        let said = event["block_id"].as_str().and_then(|block| block.rsplit_once(':')).and_then(|(id, _)| written.get(id)).copied();
-        if let Some(at) = said {
-            event["at"] = at.into();
+        match event["block_id"].as_str().and_then(|b| times.get(b)).copied() {
+            Some(at) => event["at"] = at.into(),
+            None => event["at_sought"] = true.into(),
         }
     }
 }
@@ -1258,7 +1286,7 @@ mod tests {
         ]);
         let said = |block: &str, at: Option<u64>| UiEvent::AssistantText { parent: None, block_id: block.into(), text: "x".into(), at };
         let mut kept: Vec<serde_json::Value> = [said("m1:0", None), said("a2:0", None), said("m2:0", Some(5)), said("gone:0", None)].iter().map(crate::conversations::encode).collect();
-        fill_times(&mut kept, &path);
+        on_opening(&mut kept, std::slice::from_ref(&path));
         let events: Vec<UiEvent> = kept.into_iter().map(|e| serde_json::from_value(e).unwrap()).collect();
         assert_eq!(reply_times(&events), vec![iso_ms("2026-01-02T10:00:05.000Z"), iso_ms("2026-01-02T10:01:00.000Z"), Some(5), None]);
     }
@@ -1269,6 +1297,50 @@ mod tests {
 
     fn times_of(events: &[serde_json::Value]) -> Vec<Option<u64>> {
         events.iter().map(|e| e["at"].as_u64()).collect()
+    }
+
+    /// What opening a saved chat does with its sessions' transcripts.
+    fn on_opening(events: &mut [serde_json::Value], transcripts: &[std::path::PathBuf]) {
+        let blocks: Vec<String> = events.iter().filter(|e| undated(e)).filter_map(|e| e["block_id"].as_str().map(String::from)).collect();
+        if let Some(times) = reply_dates(&blocks, transcripts) {
+            date_events(events, &times);
+        }
+    }
+
+    /// What was said on a session before this one (Continue fresh, a provider switch) is in that one's transcript. A session
+    /// that goes on from another copies its records, which is no second message.
+    #[test]
+    fn an_earlier_sessions_replies_take_their_times_too() {
+        let one = dated("a1", "m1", "One.", "2026-01-02T10:00:05.000Z");
+        let (_dir, earlier) = written(&[dated("a0", "m0", "Zero.", "2026-01-02T09:00:00.000Z"), one.clone()]);
+        let (_dir2, current) = written(&[dated("a2", "m2", "Two.", "2026-01-02T11:00:00.000Z"), one, dated("a3", "m3", "Three.", "2026-01-02T11:01:00.000Z")]);
+        let mut events: Vec<_> = ["m0:0", "m1:0", "m2:0", "m3:0"].map(said_live).into();
+        on_opening(&mut events, &[earlier, current]);
+        assert_eq!(times_of(&events), ["2026-01-02T09:00:00.000Z", "2026-01-02T10:00:05.000Z", "2026-01-02T11:00:00.000Z", "2026-01-02T11:01:00.000Z"].map(iso_ms).to_vec());
+    }
+
+    /// A reply no transcript has is looked for once, not at every opening; one that comes undated later still is. The mark costs
+    /// the reply nothing.
+    #[test]
+    fn a_reply_no_transcript_has_is_looked_for_once() {
+        let (_dir, path) = written(&[dated("a1", "m1", "One.", "2026-01-02T10:00:05.000Z")]);
+        let mut events = vec![said_live("gone:0")];
+        on_opening(&mut events, std::slice::from_ref(&path));
+        assert!(!events.iter().any(undated), "{events:?}");
+        assert!(matches!(serde_json::from_value::<UiEvent>(events[0].clone()), Ok(UiEvent::AssistantText { at: None, .. })));
+        events.push(said_live("m1:0"));
+        assert_eq!(events.iter().filter(|e| undated(e)).count(), 1);
+        on_opening(&mut events, &[path]);
+        assert_eq!(times_of(&events), vec![None, iso_ms("2026-01-02T10:00:05.000Z")]);
+    }
+
+    /// With no transcript to read (moved, or another agent's session), the one look isn't spent.
+    #[test]
+    fn with_no_transcript_read_nothing_is_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut events = vec![said_live("m1:0")];
+        on_opening(&mut events, &[dir.path().join("gone.jsonl")]);
+        assert!(events.iter().all(undated), "{events:?}");
     }
 
     /// An endpoint can name two messages the same: neither's time is the other's, so the id dates none. A message written as
@@ -1286,7 +1358,7 @@ mod tests {
             dated("a3", "m1", "Three.", "2026-01-02T10:00:20.000Z"),
         ]);
         let mut events: Vec<_> = ["m1:0", "m2:0", "a1:0", "a3:0"].map(said_live).into();
-        fill_times(&mut events, &path);
+        on_opening(&mut events, std::slice::from_ref(&path));
         let at = |t: &str| iso_ms(t);
         assert_eq!(times_of(&events), vec![None, at("2026-01-02T10:00:06.000Z"), at("2026-01-02T10:00:05.000Z"), at("2026-01-02T10:00:20.000Z")]);
     }

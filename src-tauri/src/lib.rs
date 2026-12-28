@@ -4580,24 +4580,24 @@ async fn replayed_with_ids(state: &AppState, chat: &conversations::Conversation)
     .unwrap_or(before)
 }
 
-/// A chat saved before replies were dated takes their times from its transcript: kept in the saved chat, so every page of
-/// it has them, here and on a phone.
+/// A chat saved before replies were dated takes their times from its transcripts: kept in the saved chat, so every page of
+/// it has them, here and on a phone. Each reply is looked for once (see history::date_events).
 async fn date_replies(state: &AppState, chat: &mut conversations::Conversation) {
-    if !matches!(chat.provider, ProviderId::Claude | ProviderId::Gateway) || !chat.events.iter().any(history::undated) {
+    let blocks: Vec<String> = chat.events.iter().filter(|e| history::undated(e)).filter_map(|e| e["block_id"].as_str().map(String::from)).collect();
+    if blocks.is_empty() {
         return;
     }
     let Ok(root) = projects_root() else { return };
-    let (folder, id, aliases) = (std::path::PathBuf::from(&chat.folder), chat.native_id.clone(), aliases_for(state, &chat.folder));
-    let mut events = chat.events.clone();
-    let dated = tauri::async_runtime::spawn_blocking(move || {
-        if let Ok(path) = history::transcript_path_with_aliases(&root, &folder, &aliases, &id) {
-            history::fill_times(&mut events, &path);
-        }
-        events
+    let (folder, aliases) = (std::path::PathBuf::from(&chat.folder), aliases_for(state, &chat.folder));
+    // Its sessions, oldest first: what was said on an earlier one is in that one's transcript. Another agent's has none here.
+    let ids: Vec<String> = chat.past_ids.iter().chain([&chat.native_id]).cloned().collect();
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        let paths: Vec<_> = ids.iter().filter_map(|id| history::transcript_path_with_aliases(&root, &folder, &aliases, id).ok()).collect();
+        history::reply_dates(&blocks, &paths)
     })
     .await;
-    if let Ok(events) = dated {
-        chat.events = events;
+    if let Ok(Some(times)) = found {
+        history::date_events(&mut chat.events, &times);
     }
 }
 
