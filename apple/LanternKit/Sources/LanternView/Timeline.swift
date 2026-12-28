@@ -429,8 +429,6 @@ public func lastLine(_ text: String) -> String {
 }
 
 private let dayMs = 86_400_000
-/// How long after a message before a message's time is shown again.
-
 private func date(_ ms: Int) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
 
 private func dayKey(_ ms: Int, _ calendar: Calendar) -> String {
@@ -655,23 +653,34 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
     // Where the current turn's rows start (after its user row), the last day said and the last message's time.
     var turnStart = 0
     var lastDay: String?
-    // The turn being read, for when it finished: where its rows start, its last whole reply, and whether work came after that.
+    // The turn being read, for when it finished: where its rows start, its last whole reply, what came after that (work, or a
+    // post-hook's), and whether a later reply never finished.
     var segment = 0
     var lastSaid: AssistantItem?
     var workedOn = false
+    var hooked = false
+    var cut = false
     let lastEnd = items.lastIndex { $0.kind == .turn } ?? -1
 
-    // A turn that is over says when its last reply finished, once: where it says how long it took, else by the reply.
+    // A turn that is over says when its last reply finished, once: where it says how long it took, else by the reply. A line
+    // that sums the turn up says it only when nothing came after those words, or it would read as when the turn ended.
     func dateTurn() {
-        defer { (segment, lastSaid, workedOn) = (rows.count, nil, false) }
-        guard let said = lastSaid, let at = said.at else { return }
+        defer { (segment, lastSaid, workedOn, hooked, cut) = (rows.count, nil, false, false, false) }
+        guard !cut, let said = lastSaid, let at = said.at else { return }
         let own = segment ..< rows.count
         func last(_ match: (TimelineRow) -> Bool) -> Int? { own.last { match(rows[$0]) } }
-        let holder = last { $0.kind == .turn }
-            ?? last { $0.kind == .summary || $0.kind == .update }
-            ?? last { if case let .steps(s) = $0 { s.took != nil } else { false } }
-            ?? last { $0.id == "a-\(said.id)" }
-            ?? last { $0.kind == .steps }
+        let words = last { $0.id == "a-\(said.id)" }
+        let holder: Int? = if workedOn {
+            // The words' own row, unless that is the card that says how long the turn took.
+            words.flatMap { rows[$0].kind == .summary ? nil : $0 }
+        } else if hooked {
+            words
+        } else {
+            last { $0.kind == .turn }
+                ?? last { $0.kind == .summary || $0.kind == .update }
+                ?? last { if case let .steps(s) = $0 { s.took != nil } else { false } }
+                ?? words
+        }
         if let holder { rows[holder] = rows[holder].ended(at) }
     }
 
@@ -693,7 +702,10 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
 
     for (i, item) in items.enumerated() {
         hookAt(i)
-        if case let .assistant(a) = item, !a.streaming { (lastSaid, workedOn) = (a, false) }
+        if hooks[i] != nil, lastSaid != nil { hooked = true }
+        if case let .assistant(a) = item {
+            if a.streaming { cut = true } else { (lastSaid, workedOn, hooked, cut) = (a, false, false, false) }
+        }
         if case .step = item { workedOn = true }
         // A thread it started is a card of its own, once the start has worked.
         if case let .step(s) = item, s.name == startThreadTool, s.done, !s.isError, !s.summary.isEmpty {
@@ -717,7 +729,7 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
         switch item {
         case let .user(u):
             // The turn before is over, unless this was sent into one that still works.
-            if working, workedOn, i > lastEnd { (segment, lastSaid, workedOn) = (rows.count, nil, false) } else { dateTurn() }
+            if working, workedOn, i > lastEnd { (segment, lastSaid, workedOn, hooked, cut) = (rows.count, nil, false, false, false) } else { dateTurn() }
             if let at = u.at {
                 let day = dayKey(at, calendar)
                 if day != lastDay, lastDay != nil || day != dayKey(now, calendar) {
@@ -785,6 +797,7 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
     }
     endRun()
     hookAt(items.count)
+    if hooks[items.count] != nil, lastSaid != nil { hooked = true }
     if !working { dateTurn() }
     return rows
 }

@@ -420,6 +420,38 @@ struct FinishedTests {
     @Test func staysOnAStoppedTurnsLine() {
         #expect(said([you("u", "go"), replied("a", "Half of it.", at: 10), turn(stopped: true)]) == ["turn:10"])
     }
+
+    // Work after the last words: the turn ended later than they were said, so only the words themselves keep their time.
+    @Test func staysWithTheWordsWhenWorkFollowedThem() {
+        let asked = [you("u", "go"), replied("a", "Running the tests.", at: 10), step("1", "Bash")]
+        #expect(said(asked + [turn()]) == ["assistant:10"])
+        #expect(said(asked + [turn(stopped: true)]) == ["assistant:10"])
+        #expect(said(asked + [turn(isError: true)]) == ["assistant:10"])
+        // The session died, or the chat was read back: no end of its own.
+        #expect(said(asked) == ["assistant:10"])
+        #expect(said(asked + [you("u2", "and?"), replied("b", "Two.", at: 20)]) == ["assistant:10", "assistant:20"])
+    }
+
+    // A summary card says how long the turn took: a time from before its last work doesn't go beside that.
+    @Test func isNotPairedWithTheDurationOnASummaryCardThatWorkFollowed() {
+        #expect(said([you("u", "go"), replied("a", long, at: 10), step("1", "Edit", edits: [edit("/p/a.ts", added: 1, removed: 0)]), turn()]) == [])
+    }
+
+    // A later reply still streaming when the turn or the session ended: the one before it is not the last, and its time is not the end.
+    @Test func isNotTakenFromAnEarlierReplyWhenTheLastNeverFinished() {
+        let cut = [you("u", "go"), replied("a", "Running the tests.", at: 10), step("1", "Bash"), replied("b", "They pa", at: nil, streaming: true)]
+        #expect(said(cut) == [])
+        #expect(said(cut + [turn(stopped: true)]) == [])
+        #expect(said([you("u", "go"), replied("a", "One.", at: 10), replied("b", "Tw", at: nil, streaming: true)]) == [])
+        #expect(said(cut + [you("u2", "and?"), replied("c", "Two.", at: 20)]) == ["assistant:20"])
+    }
+
+    // What the post-hook did came after the answer: the answer keeps its time, and no line under the hook claims it.
+    @Test func staysWithTheAnswerThatAPostHookFollowed() {
+        let hook = Item.hook(HookItem(id: "hook-u", text: "Update the notes"))
+        let after = [hook, step("h", "Bash"), replied("h2", "Updated.", at: 30), turn()]
+        #expect(said([you("u", "go"), replied("a", "Hi.", at: 10)] + after) == ["assistant:10"])
+    }
 }
 
 @Suite("A post-hook in the timeline")
