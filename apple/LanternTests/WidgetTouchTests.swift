@@ -1,3 +1,4 @@
+import LanternDesign
 import LanternView
 import Testing
 import UIKit
@@ -162,6 +163,18 @@ extension WidgetBoxTests {
         let now = await session.box?.ask(Self.reads)
         #expect(now == was)
         #expect(session.moves.all == Self.kept, "doing it again added to it")
+    }
+
+    /// A view's own style can't make its buttons harder to press than Lantern's (Sonnet asked for 40 points).
+    @Test func aViewCannotShrinkItsButtons() async throws {
+        let box = try #require(await WidgetBox.make(scripts: true))
+        box.show("<style>.row button, .segmented button { min-height: 20px; padding: 0 }</style><div class=\"row\"><button>A</button></div><div class=\"segmented\"><button>B</button></div>", style: widgetStyle(.light, textSize: 17))
+        let window = try stage()
+        defer { strike(window) }
+        box.web.frame = CGRect(x: 0, y: 0, width: 340, height: 300)
+        window.rootViewController?.view.addSubview(box.web)
+        try await wait("it is in") { await box.ask("document.querySelectorAll('button').length") == "2" }
+        #expect(await box.ask("[...document.querySelectorAll('button')].every(b => b.getBoundingClientRect().height >= 43.5)") == "true")
     }
 
     @Test func otherWordsForgetWhatWasDone() async throws {
