@@ -373,9 +373,11 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
         web.scrollView.contentInsetAdjustmentBehavior = .never
     }
 
-    /// The start of both pages Lantern writes: the policy comes before anything the widget says.
+    /// The start of both pages Lantern writes: the policy comes before anything the widget says. Then WebKit is asked not to
+    /// look names up ahead. No test shows the asking holds anything (see whatAskingForNoLookUpsAheadDoes).
     private static func head(scripts: Bool) -> String {
         "<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"\(policy(scripts: scripts))\">"
+            + "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">"
             + "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1\">"
     }
 

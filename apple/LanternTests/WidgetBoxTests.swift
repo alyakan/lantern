@@ -172,6 +172,47 @@ struct WidgetBoxTests {
         }
     }
 
+    /// Both pages ask WebKit, straight after the policy, not to look names up ahead: before anything the widget says.
+    @Test func bothPagesAskForNoLookUpsAhead() {
+        let asked = "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">"
+        let theirs = "<meta http-equiv=\"x-dns-prefetch-control\" content=\"on\">"
+        let page = WidgetBox.page(theirs, style: "")
+        #expect(page.components(separatedBy: asked).count == 2)
+        let policy = page.range(of: "Content-Security-Policy")
+        let mine = page.range(of: asked), other = page.range(of: theirs)
+        #expect(policy != nil && mine != nil && other != nil && policy!.upperBound < mine!.lowerBound && mine!.upperBound < other!.lowerBound)
+        // The outer page as it is, and the widget's written out inside it.
+        let document = WidgetBox.document(theirs, style: "", scripts: true)
+        #expect(document.components(separatedBy: "x-dns-prefetch-control").count == 4, "the two of Lantern's and the widget's own")
+    }
+
+    /// What that asking does where it could be seen: nothing. A `dns-prefetch` link, the one look-up made ahead that can be
+    /// heard, is made all the same in a plain web view, and the content rules are what stop it in the box. The look-up of
+    /// an unpressed link's name can't be heard on iOS at all. So the asking is unproven, and nothing relies on it.
+    @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"))
+    func whatAskingForNoLookUpsAheadDoes() async throws {
+        let off = "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">"
+        let on = "<meta http-equiv=\"x-dns-prefetch-control\" content=\"on\">"
+        let ways = [
+            ("nothing asked", ""),
+            ("asked off", off),
+            ("asked off, then on in markup", off + on),
+            ("asked off, then on by script", off + "<script>const m = document.createElement('meta'); m.httpEquiv = 'x-dns-prefetch-control'; m.content = 'on'; document.head.append(m)</script>"),
+        ]
+        for (name, head) in ways {
+            let ears = try await Ears.open()
+            defer { ears.close() }
+            let control = Control(proxy: nil)
+            let window = try shown([control.web])
+            defer { close(window) }
+            control.web.loadHTMLString("<!doctype html><meta charset=\"utf-8\">" + head + "<link rel=\"dns-prefetch\" href=\"https://\(ears.name).local\">", baseURL: nil)
+            for _ in 0 ..< 100 where !control.settled { try await Task.sleep(for: .milliseconds(100)) }
+            try await Task.sleep(for: .milliseconds(3000))
+            print("WIDGETBOX | look-ups ahead asked off | \(name) | \(ears.summary)")
+            #expect(!ears.heard.isEmpty, "\(name): the asking stops this now, so say what it holds")
+        }
+    }
+
     /// What a page could make felt with no network at all: a sound, a voice, a panel over the app. The same page gets each
     /// of them in a plain web view. The box's own delegate answers no panel, so here it is given the control's, which would
     /// hear one that got past the frame.
