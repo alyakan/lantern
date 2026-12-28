@@ -357,12 +357,18 @@ struct FinishedTime: View {
     var took: String?
     @Environment(\.theme) private var theme
 
+    /// The same said aloud, where "·" and a bare time would say too little.
+    static func spoken(_ at: Int, took: String?) -> String {
+        let time = clockTime(at)
+        return took.map { "Took \($0), finished at \(time)" } ?? "Finished at \(time)"
+    }
+
     var body: some View {
         let time = clockTime(at)
         Text(took.map { "\($0) · \(time)" } ?? time)
             .font(.lantern(.caption).monospacedDigit())
             .foregroundStyle(theme.muted)
-            .accessibilityLabel(took.map { "Took \($0), finished at \(time)" } ?? "Finished at \(time)")
+            .accessibilityLabel(Self.spoken(at, took: took))
     }
 }
 
@@ -579,18 +585,23 @@ private struct StepsLine: View {
     let row: StepsRow
     let open: () -> Void
     @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        // At the largest sizes the finish time has a line of its own: beside them the words would be cut to nothing.
-        let under = typeSize.isAccessibilitySize
-        VStack(alignment: .leading, spacing: 0) {
-            button
-            if under, let ended = row.ended { FinishedTime(at: ended, took: row.took) }
+        if let ended = row.ended {
+            // The finish time shares the line when the words fit beside it whole, and has the next one when they would be cut.
+            ViewThatFits(in: .horizontal) {
+                button(beside: ended)
+                VStack(alignment: .leading, spacing: 0) {
+                    button(beside: nil)
+                    FinishedTime(at: ended, took: row.took)
+                }
+            }
+        } else {
+            button(beside: nil)
         }
     }
 
-    private var button: some View {
+    private func button(beside ended: Int?) -> some View {
         let line = activityLine(row.chips)
         return Button(action: open) {
             HStack(spacing: 8) {
@@ -621,11 +632,9 @@ private struct StepsLine: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if let ended = row.ended {
-                    if !typeSize.isAccessibilitySize {
-                        FinishedTime(at: ended, took: row.took).fixedSize()
-                    }
-                } else if let took = row.took {
+                if let ended {
+                    FinishedTime(at: ended, took: row.took).fixedSize()
+                } else if row.ended == nil, let took = row.took {
                     Text(took)
                         .font(.lantern(.caption).monospacedDigit())
                         .foregroundStyle(theme.faint)
@@ -638,7 +647,7 @@ private struct StepsLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(line.text)
+        .accessibilityLabel(ended.map { "\(line.text). \(FinishedTime.spoken($0, took: row.took))" } ?? line.text)
         .accessibilityHint("Lists what it did")
     }
 }

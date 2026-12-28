@@ -29,10 +29,33 @@ struct DrawnReplyTimeTests {
         #expect(try picture(stepsLine(at: 1_700_000_000_000)) != picture(stepsLine(at: nil)))
     }
 
-    /// The steps line of a turn that read one file and said so, its reply finishing at `at`.
-    private func stepsLine(at: Int?) throws -> TimelineRow {
-        let items: [Item] = [
-            .step(StepItem(id: "s", name: "Read", summary: "notes.md")),
+    // Words too long to stand beside the time keep the line to themselves, and the time has the next one.
+    @Test func underAStepsLineTooLongToShareIt() throws {
+        let names = ["Read", "Read", "Grep", "Bash", "Bash", "Skill", "Agent"]
+        #expect(try height(stepsLine(names, at: 1_700_000_000_000)) > height(stepsLine(names, at: nil)))
+        #expect(try height(stepsLine(at: 1_700_000_000_000)) == height(stepsLine(at: nil)))
+    }
+
+    // The line is one button with a label of its own, so the time beside the words has to be in it to be heard.
+    @Test func isSaidWithTheStepsLine() async throws {
+        try AccessibilityForTests.on()
+        defer { AccessibilityForTests.restore() }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.traitOverrides.preferredContentSizeCategory = .large
+        let row = try stepsLine(at: 1_700_000_000_000)
+        window.rootViewController = UIHostingController(rootView: TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(900))
+        let said = buttons(in: window).compactMap(\.accessibilityLabel)
+        #expect(said.contains { $0.contains("finished at \(clockTime(1_700_000_000_000))") }, "\(said)")
+    }
+
+    /// The steps line of a turn that ran the tools named and said so, its reply finishing at `at`.
+    private func stepsLine(_ names: [String] = ["Read"], at: Int?) throws -> TimelineRow {
+        let steps: [Item] = names.enumerated().map { .step(StepItem(id: "s\($0.offset)", name: $0.element, summary: "notes-\($0.offset).md")) }
+        let items = steps + [
             .assistant(AssistantItem(id: "a", text: "It is there.", streaming: false, at: at)),
             .turn(TurnItem(id: "t", isError: false, result: "ok", durationMs: 42_000)),
         ]
