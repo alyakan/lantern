@@ -373,7 +373,8 @@ struct ConnectionTroubleTests {
     @Test func comingBackOnALinkThatStillAnswersKeepsIt() async {
         let r = Rig(.connect)
         r.store.mac = paired(r.k)
-        r.conn.probeWait = .milliseconds(20)
+        // Long: the answer has to come first, and a slow machine once took more than 20 ms over it.
+        r.conn.probeWait = .seconds(5)
         var stillUp = 0
         r.conn.onStillUp = { _ in stillUp += 1 }
         await r.conn.start()
