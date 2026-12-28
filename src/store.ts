@@ -132,7 +132,7 @@ export type ChatItem =
       windowOnly?: boolean;
     }
   /** `card`: the short card it opens with, drawn in a coordinator's chat (see UpdateCard). */
-  | { type: "assistant"; id: string; text: string; card?: HighlightCard }
+  | { type: "assistant"; id: string; text: string; card?: HighlightCard; at?: number }
   /** The post-hook (see lib/chatHooks.ts) was sent: what follows it, up to the turn's end, is Claude doing it. `text` is the hook's words. */
   | { type: "hook"; id: string; text: string; at?: number }
   /** Where the conversation was compacted: `running` while it is, `done` once it was, `ended` when the turn ended without it. */
@@ -585,15 +585,16 @@ function containsAssistant(items: ChatItem[], id: string): boolean {
 }
 
 /** Like mapTools: only the message and the steps it is inside are new. */
-function mapAssistant(items: ChatItem[], id: string, fn: (text: string) => string): ChatItem[] {
+/** `at`: when the whole reply was said, when known: a time it has is never taken away. */
+function mapAssistant(items: ChatItem[], id: string, fn: (text: string) => string, at?: number): ChatItem[] {
   let changed = false;
   const out = items.map((it): ChatItem => {
     if (it.type === "assistant" && it.id === id) {
       changed = true;
-      return { ...it, text: fn(it.text) };
+      return { ...it, text: fn(it.text), ...(at !== undefined && { at }) };
     }
     if (it.type !== "tool") return it;
-    const children = mapAssistant(it.children, id, fn);
+    const children = mapAssistant(it.children, id, fn, at);
     if (children === it.children) return it;
     changed = true;
     return { ...it, children };
@@ -601,12 +602,13 @@ function mapAssistant(items: ChatItem[], id: string, fn: (text: string) => strin
   return changed ? out : items;
 }
 
-function upsertText(items: ChatItem[], parent: string | null, blockId: string, fn: (text: string) => string): ChatItem[] {
+function upsertText(items: ChatItem[], parent: string | null, blockId: string, fn: (text: string) => string, at?: number): ChatItem[] {
   // The message streaming in is almost always the last one: no look through the whole chat (and no copy of it) per word.
   const last = items[items.length - 1];
-  if (parent === null && last?.type === "assistant" && last.id === blockId) return [...items.slice(0, -1), { ...last, text: fn(last.text) }];
-  if (containsAssistant(items, blockId)) return mapAssistant(items, blockId, fn);
-  return insert(items, parent, { type: "assistant", id: blockId, text: fn("") });
+  const dated = at !== undefined && { at };
+  if (parent === null && last?.type === "assistant" && last.id === blockId) return [...items.slice(0, -1), { ...last, text: fn(last.text), ...dated }];
+  if (containsAssistant(items, blockId)) return mapAssistant(items, blockId, fn, at);
+  return insert(items, parent, { type: "assistant", id: blockId, text: fn(""), ...dated });
 }
 
 // `stopped`: the person ended the turn, so a step it never finished is stopped, not failed.
@@ -794,7 +796,7 @@ function applyEvent(state: State, ev: UiEvent): State {
     }
     case "assistant_text": {
       const s = wake(state, ev.parent);
-      return { ...s, thinking: false, items: upsertText(s.items, ev.parent, ev.block_id, () => ev.text) };
+      return { ...s, thinking: false, items: upsertText(s.items, ev.parent, ev.block_id, () => ev.text, ev.at) };
     }
     case "highlights": {
       // Before its words, for a reply on its way: the row is made here then.

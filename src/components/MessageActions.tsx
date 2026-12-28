@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { messageTime } from "../lib/time";
 
 export interface MessageAction {
   label: string;
@@ -10,9 +11,10 @@ export interface MessageAction {
 
 /**
  * The row under a message: Copy (its markdown as written), then whatever else the message offers. Hidden until the
- * message is hovered or one of the buttons has keyboard focus, so a chat reads clean.
+ * message is hovered or one of the buttons has keyboard focus, so a chat reads clean. `at`, when the message was sent or
+ * the reply finished, is the part that always shows.
  */
-export function MessageActions({ text, align, actions = [] }: { text: string; align: "start" | "end"; actions?: MessageAction[] }) {
+export function MessageActions({ text, align, actions = [], at }: { text: string; align: "start" | "end"; actions?: MessageAction[]; at?: number }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -25,8 +27,16 @@ export function MessageActions({ text, align, actions = [] }: { text: string; al
       },
       () => {},
     );
+  const time = at !== undefined && (
+    <time className="msg-time" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}>
+      <span className="sr-only">{align === "end" ? "Sent " : "Finished "}</span>
+      {messageTime(at)}
+    </time>
+  );
   return (
-    <div className={`msg-actions ${align}`} role="group" aria-label="Message actions">
+    <div className={`msg-actions ${align}${time ? " timed" : ""}`} role="group" aria-label="Message actions">
+      {/* At the outer edge: the buttons come and go beside it, and it doesn't move. */}
+      {align === "start" && time}
       {/* A message of pictures alone has no words to copy. */}
       {text && (
         <button className="msg-action" title="Copy the message as markdown" onClick={copy}>
@@ -38,6 +48,7 @@ export function MessageActions({ text, align, actions = [] }: { text: string; al
           {a.label}
         </button>
       ))}
+      {align === "end" && time}
     </div>
   );
 }

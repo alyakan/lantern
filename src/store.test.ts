@@ -791,3 +791,17 @@ describe("Permissions and Workflow", () => {
     expect(ev(agent, { kind: "agent_mode", mode: "ask" })).toMatchObject({ mode: "ask", autoApprove: false });
   });
 });
+
+describe("the time on a reply", () => {
+  const times = (s: State) => s.items.flatMap((it) => (it.type === "assistant" ? [it.at] : []));
+  const said = (at?: number): UiEvent => ({ kind: "assistant_text", parent: null, block_id: "b", text: "Done.", ...(at !== undefined && { at }) });
+
+  it("is the one told, none while it is written, and one told again with none keeps it", () => {
+    const writing = ev(running, { kind: "text_delta", parent: null, block_id: "b", text: "Do" });
+    expect(times(writing)).toEqual([undefined]);
+    const whole = ev(writing, said(500));
+    expect(times(whole)).toEqual([500]);
+    expect(times(ev(whole, said()))).toEqual([500]);
+    expect(times(ev(running, said(700)))).toEqual([700]);
+  });
+});

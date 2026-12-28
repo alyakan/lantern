@@ -461,6 +461,11 @@ button.code-block-copy:hover:not(:disabled) { background: var(--bg-hover); color
 .msg-actions { display: flex; gap: 2px; margin: 2px 0 8px; opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .msg-actions.end { justify-content: flex-end; }
 .msg:hover + .msg-actions, .msg-actions:hover, .msg-actions:focus-within { opacity: 1; }
+/* With a time, the row always shows and only its buttons wait for the pointer. */
+.msg-actions.timed { opacity: 1; align-items: center; }
+.msg-actions.timed > .msg-action { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+.msg:hover + .msg-actions > .msg-action, .msg-actions:hover > .msg-action, .msg-actions:focus-within > .msg-action { opacity: 1; }
+.msg-time { padding: 0 8px; line-height: 20px; color: var(--muted-text); font-size: calc(11px * var(--font-scale)); font-variant-numeric: tabular-nums; cursor: default; }
 button.msg-action { height: 20px; padding: 0 8px; border: none; border-radius: var(--radius-chip); background: none; color: var(--muted-text); font-size: calc(11px * var(--font-scale)); }
 button.msg-action:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 button.msg-action:disabled { opacity: 0.5; cursor: default; }
@@ -3797,7 +3802,7 @@ input[type="radio"] { accent-color: var(--accent); }
 .activity > .activity-line .failed { color: var(--muted-text); }
 .activity > .activity-line.test-chip.failed svg { color: var(--muted-text); }
 /* The last reply keeps its Copy in sight, as the Claude app does; the rest show theirs under the pointer. */
-.chat > .turn-section:last-child > .msg-actions.start:last-child { opacity: 1; }
+.chat > .turn-section:last-child > .msg-actions.start:last-child, .chat > .turn-section:last-child > .msg-actions.start:last-child > .msg-action { opacity: 1; }
 .activity > .activity-line.test-chip.failed { color: var(--muted-text); }
 /* Your message and its Copy / Edit stack at the trailing edge: the bubble, then its actions underneath it. */
 .turn-head { flex-direction: column; align-items: flex-end; }

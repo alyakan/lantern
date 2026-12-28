@@ -163,7 +163,7 @@ export type UiEvent =
   | { kind: "user_text"; text: string; at?: number; sent_by?: string; images?: number; record?: string }
   | { kind: "thinking"; parent: string | null }
   | { kind: "text_delta"; parent: string | null; block_id: string; text: string }
-  | { kind: "assistant_text"; parent: string | null; block_id: string; text: string }
+  | { kind: "assistant_text"; parent: string | null; block_id: string; text: string; at?: number }
   | { kind: "highlights"; block_id: string; card: HighlightCard }
   | { kind: "tool_started"; parent: string | null; tool_use_id: string; name: string; summary: string }
   | { kind: "edit_applied"; parent: string | null; tool_use_id: string; path: string; created: boolean; hunks: Hunk[] }

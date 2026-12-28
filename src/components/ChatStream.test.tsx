@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatItem } from "../store";
 import { api } from "../api";
 import { forgetSent, keepSent } from "../lib/sentPictures";
+import { messageTime } from "../lib/time";
 import { ChatStream } from "./ChatStream";
 
 const items: ChatItem[] = [
@@ -306,5 +307,28 @@ describe("a sent message with pictures", () => {
     expect(screen.getAllByRole("note").map((n) => n.textContent)).toEqual(["1 picture sent with it"]);
     expect(screen.getByRole("group", { name: "1 picture you sent" })).toBeTruthy();
     asked.mockRestore();
+  });
+});
+
+describe("times in the chat", () => {
+  const at = Date.now() - 60_000;
+  const times = (el: Element) => [...el.querySelectorAll("time.msg-time")].map((t) => t.lastChild?.textContent);
+
+  it("shows every message's, and a turn's on its last reply only, with the full date on hover", () => {
+    const { container } = render(<ChatStream folder={null} {...handlers} items={[
+      { type: "user", id: "u1", text: "One", at },
+      { type: "assistant", id: "a1", text: "Looking.", at },
+      { type: "tool", id: "s1", name: "Read", summary: "a.ts", status: "done", children: [], edits: [] } as unknown as ChatItem,
+      { type: "assistant", id: "a2", text: "Found it.", at },
+    ]} />);
+    expect(times(container)).toEqual([messageTime(at), messageTime(at)]);
+    const shown = container.querySelectorAll("time.msg-time");
+    expect(shown[0]).toHaveAttribute("title", new Date(at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" }));
+    expect(shown[1].closest(".msg-actions")?.previousElementSibling?.textContent).toBe("Found it.");
+  });
+
+  it("shows none for another agent's words to a thread, whose time the window does not know", () => {
+    const { container } = render(<ChatStream folder={null} {...handlers} items={[{ type: "user", id: "u1", text: "Do it", at, from: "lead" }]} />);
+    expect(times(container)).toEqual([]);
   });
 });
