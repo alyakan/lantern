@@ -67,8 +67,8 @@ export function markOf(chat: Pick<SidebarChat, "state" | "unread">): ChatDot | "
   return chat.unread && chat.state !== "waiting" ? "unread" : chat.state;
 }
 
-/** One open chat, team or agent as the sidebar's square (a team is its Lead, with the team's combined state). */
-export interface CompactChip {
+/** One open chat, team or agent as a row of the sidebar (a team is its Lead, with the team's combined state). */
+export interface SidebarRow {
   slot: string;
   team: boolean;
   title: string;
@@ -79,8 +79,6 @@ export interface CompactChip {
   active: boolean;
   /** "Working", "Needs you", "Unread"… */
   status: string;
-  /** One or two capitals from the title, for the square. */
-  initials: string;
   pinned: boolean;
   /** How many tasks it still runs in the background. */
   background: number;
@@ -90,37 +88,17 @@ export interface CompactChip {
   coordinator?: boolean;
 }
 
-export interface CompactGroup {
+export interface ProjectGroup {
   folder: string;
   /** The project's name (with its parent's when another open project has the same one). */
   label: string;
-  /** Two capitals of the project's name, for the label above its squares. */
-  initials: string;
-  chips: CompactChip[];
-  /** The same chats and teams with their agents nested (the open pane's rows), and what needs you here. */
+  /** Its chats and teams, agents nested, and what needs you here. */
   items: SidebarItem[];
   needs: number;
 }
 
-const FILLER = new Set(["a", "an", "the", "of", "to", "for", "and", "in", "on"]);
-
-/**
- * Capitals from a name: the first letters of its first two words (my-app: MA), skipping filler words (a, the, of, to,
- * for…). A single word gives its first `single` letters (a project's name: two, so lantern is LA; a chat's title: one).
- */
-export function initials(name: string, single = 1): string {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const kept = words.filter((w) => !FILLER.has(w.toLowerCase()));
-  const use = kept.length > 0 ? kept : words;
-  const letters = use.length > 1 ? use.slice(0, 2).map((w) => [...w][0]) : [...(use[0] ?? "?")].slice(0, single);
-  return letters.join("").toUpperCase();
-}
-
-/** A chat's initials from its title: a chat or team with no title yet ("New chat", "New team") is N. */
-export const chatInitials = (title: string): string => (/^new (chat|team)$/i.test(title.trim()) ? "N" : initials(title));
-
-/** An open chat, a team (its Lead, with its agents' state) or an agent, as a square with its status. */
-export function chipOf(item: SidebarChat | SidebarItem): CompactChip {
+/** An open chat, a team (its Lead, with its agents' state) or an agent, as a row with its status. */
+export function rowOf(item: SidebarChat | SidebarItem): SidebarRow {
   const mark = markOf(item);
   const team = "kind" in item && item.kind === "team";
   return {
@@ -132,7 +110,6 @@ export function chipOf(item: SidebarChat | SidebarItem): CompactChip {
     unread: item.unread,
     active: item.active || (team && "agents" in item && item.agents.some((a) => a.active)),
     status: mark === "unread" ? "Unread" : DOT_LABEL[mark],
-    initials: chatInitials(item.title),
     pinned: item.pinned,
     background: item.background,
     ...(item.at ? { at: item.at } : {}),
@@ -158,22 +135,17 @@ export function projectLabels(folders: string[]): string[] {
 }
 
 /**
- * What is open, as the collapsed sidebar lists it: the projects with something open, in the order the sidebar lists
+ * What is open, as the sidebar lists it: the projects with something open, in the order the sidebar lists
  * them (the recent list's), each with its chats and teams. An agent is never listed on its own, only inside its team.
  */
-export function compactGroups(open: Record<string, ProjectOpen>, recent: RecentFolder[], order: string[] = []): CompactGroup[] {
+export function projectGroups(open: Record<string, ProjectOpen>, recent: RecentFolder[], order: string[] = []): ProjectGroup[] {
   const rank = (folder: string) => recent.findIndex((r) => r.path === folder);
   const newest = Object.keys(open)
     .filter((f) => open[f].items.length > 0)
     .sort((a, b) => rank(a) - rank(b));
   const folders = orderProjects(newest, order).listed;
-  const names = folders.map(basename);
   const labels = projectLabels(folders);
-  return folders.map((folder, i) => {
-    const label = labels[i];
-    const chips = open[folder].items.map(chipOf);
-    return { folder, label, initials: initials(names[i], 2), chips, items: open[folder].items, needs: open[folder].needs };
-  });
+  return folders.map((folder, i) => ({ folder, label: labels[i], items: open[folder].items, needs: open[folder].needs }));
 }
 
 /** Everything that waits on you, in every project: what the title bar's button counts while the sidebar is hidden. */
@@ -330,7 +302,7 @@ function dayWord(at: number, now: number): string {
  * ("Working · 2m"); a finished chat says how long ago ("Done · 1h"), or only the day once that is more than a day back
  * ("Yesterday"); needing you and a draft say just that.
  */
-export function rowStatus(chip: Pick<CompactChip, "state" | "unread" | "at">, now: number): string {
+export function rowStatus(chip: Pick<SidebarRow, "state" | "unread" | "at">, now: number): string {
   const since = chip.at ? Math.max(0, now - chip.at) : null;
   switch (chip.state) {
     case "waiting":

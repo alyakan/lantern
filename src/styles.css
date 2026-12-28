@@ -14,7 +14,8 @@
   --pc-tint: 13%;          /* how much of a project's colour tints its compact squares, and colours their letters */
   --pc-ink: 78%;
   --pane: #ffffff;         /* the review pane (also the diff editor background) */
-  --sidebar: #ffffff;      /* the chat and the sidebar: the ground too */
+  --sidebar: #ffffff;      /* the chat: the ground too */
+  --side-card: #f8f7f4;    /* the sidebar's floating card, barely lifted from the ground */
   --field: #f7f6f2;        /* the surface: fields, the message box, cards */
   --glass: #ffffffa6;      /* chrome that floats: toolbar capsules, menus, popovers */
   --glass-line: #1a171214;
@@ -65,8 +66,6 @@
   --badge-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.12);
   --lift-shadow: 0 10px 28px rgba(0, 0, 0, 0.16), 0 0 0 0.5px var(--line-strong);   /* a project row while it's dragged */
   --hud-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
-  --panel-shadow: 0 0 0 0.5px var(--line-strong), 8px 0 28px rgba(0, 0, 0, 0.14);   /* the collapsed sidebar opened over the chat, and the peek */
-  --panel-shadow-gone: 0 0 0 0.5px transparent, 8px 0 28px transparent;   /* the same with nothing showing: what a closing pane's edge fades to */
   --overlay: rgba(26, 23, 18, 0.2);   /* behind a dialog */
   --overlay-strong: rgba(26, 23, 18, 0.3);
   --on-color: #ffffff;     /* text on a project's own colour, or a severity's */
@@ -151,6 +150,7 @@
     --pc-ink: 45%;
     --pane: #000000;
     --sidebar: #000000;
+    --side-card: #141416;
     --field: #1c1c1e;
     --glass: #2c2c2e8c;
     --glass-line: #ffffff29;
@@ -207,6 +207,7 @@
   --pc-ink: 45%;
   --pane: #000000;
   --sidebar: #000000;
+  --side-card: #141416;
   --field: #1c1c1e;
   --glass: #2c2c2e8c;
   --glass-line: #ffffff29;
@@ -312,8 +313,13 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 
 /* Title bar. No native title bar: the left gutter holds the traffic lights and the whole bar drags the window.
    Controls sit in translucent capsules, like Xcode's toolbar. */
-.app { display: flex; flex-direction: column; height: 100%; }
-.topbar { display: grid; grid-template-columns: 1fr minmax(300px, 600px) 1fr; align-items: center; gap: 12px; height: 48px; flex: none; padding: 0 10px 0 84px; }
+.app { position: relative; display: flex; height: 100%; --toggle-x: 84px; --side-slide: 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
+/* Full screen has no traffic lights, so the sidebar's button moves to where they were. */
+.app.fullscreen { --toggle-x: 20px; }
+.topbar { display: grid; grid-template-columns: 1fr minmax(300px, 600px) 1fr; align-items: center; gap: 12px; height: 48px; flex: none; padding: 0 10px 0 var(--edge); transition: padding-left var(--side-slide); }
+/* The sidebar away: the bar's left end is the traffic lights' and the sidebar button's. */
+.sidebar-away .topbar { padding-left: calc(var(--toggle-x) + 36px); }
+@media (prefers-reduced-motion: reduce) { .topbar { transition: none; } }
 .topbar-side { display: flex; align-items: center; height: 100%; }
 .topbar-side.end { justify-content: flex-end; }
 .title-center { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -3253,165 +3259,86 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .plan-toggle.active { background: var(--seg-thumb); color: var(--text); box-shadow: var(--thumb-shadow); }
 .customize-menu { max-height: min(560px, calc(100vh - 140px)); }
 
-/* The window below the title bar: the sidebar of projects, then the chat and the side panel. */
+/* The window: the sidebar's card at the left, then a column with the title bar above the chat and the side panel. */
+.app-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .app-body { position: relative; flex: 1; display: flex; min-height: 0; }
 .app-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
-/* Sidebar: one pane in three forms. Collapsed, it is a slim column with a square for each open chat and team; its panel keeps
-   the column's 56px in the layout and opens over the chat from there, to the pinned width (--sb-open), the squares staying where
-   they are and the names coming out beside them. Pinned, the panel is open at the saved width beside the chat, its edge a drag
-   handle (its width never takes the room the chat and the side panel need: the window's minimum width is the sum of the three).
-   A peek is the same open panel, slid in over the chat from the window's edge while the sidebar is hidden. */
-/* Its width is animated when it is pinned or collapsed (the same time and easing as the pane inside it), so the chat beside
-   it glides to its place instead of jumping; not while its edge is being dragged. */
-.sidebar { position: relative; z-index: 15; flex: none; width: 56px; min-width: 0; --sb-close: 0.22s cubic-bezier(0.32, 0.72, 0, 1); transition: width var(--sb-close), min-width var(--sb-close); }
-.sidebar.pinned { min-width: 200px; max-width: max(200px, calc(100vw - 840px)); }
-.sidebar.dragging { user-select: none; cursor: col-resize; transition: none; }
-.sb-panel { position: absolute; inset: 0 auto 0 0; width: 56px; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); border-radius: 0 var(--radius-float) var(--radius-float) 0; --sb-close: 0.22s cubic-bezier(0.32, 0.72, 0, 1); transition: width var(--sb-close), box-shadow 0.22s; }
-.sb-panel.expanded { width: var(--sb-open, 260px); box-shadow: var(--panel-shadow); }
-/* Closing, the border (the shadow's ring) is kept at full strength while the width narrows, so it follows the edge in, and only
-   fades once the pane is the bar, where it has no border. */
-.sb-panel.closing { box-shadow: var(--panel-shadow); }
-.sb-panel:not(.expanded):not(.closing) { transition: width var(--sb-close), box-shadow 0.12s; }
-/* Pinned, the pane is as wide as the sidebar is to be, from the first frame: the sidebar's width grows under it as the chat beside it
-   slides out from under, rather than the pane's contents being squeezed as it widens. */
-.sidebar.pinned .sb-panel { width: max(100%, min(var(--sb-open, 100%), max(200px, calc(100vw - 840px)))); box-shadow: none; transition: none; }
-/* Collapsing it, the pane is drawn open for a frame in the pinned look, then closes like the open bar does; it keeps the pinned
-   sidebar's edge (none, or the theme's own) all the way in, and the edge goes with the pane at the end, instead of one that isn't
-   there when it starts, grows as it shrinks and then goes. */
-.sb-panel.from-pinned:is(.expanded, .closing) { box-shadow: var(--panel-shadow-pinned, none); }
-/* Closing, the edge fades out while the pane settles into the bar (it is slowest at the end), instead of hanging on for the last
-   few pixels and then going in one frame. */
-@keyframes sb-edge-out { to { box-shadow: var(--panel-shadow-gone, 0 0 0 0 transparent); } }
-.sb-panel.closing { animation: sb-edge-out var(--sb-close) forwards; }
-/* Pinning the open bar: the pinned pane is the same on screen, so its labels aren't faded in again as on a pane opening. */
-.sidebar.peek .sb-panel { transition: none; }
-/* Two layers of one pane. The rail (`.sb-rail`, collapsed only) is a 40px column of pills under the buttons, a hairline and a
-   short name for each project, the phone a dot at the foot; its rules are the defaults. The open pane (`.sb-open`: pinned,
-   peeking, or over the chat) is one row of buttons, a header for each project, a row for each chat with a dot for how it is. */
-.sb-rail, .sb-open { position: absolute; top: 0; bottom: 0; left: 0; box-sizing: border-box; display: flex; flex-direction: column; }
-.sb-rail { width: 56px; padding: 8px 0 12px 8px; gap: 6px; transition: opacity 0.15s ease 0.06s; }
-.sb-open { width: var(--sb-open, 260px); padding: 8px 10px 12px 12px; gap: 12px; background: var(--bg); }
-.sidebar.pinned .sb-open { width: 100%; }
-/* Over the chat, the open pane fades in as it widens and out as it narrows back onto the rail, and the rail under it the
-   other way. Its layout never changes on the way: it keeps the open width and the pane's edge clips it. */
-.sb-panel.expanded .sb-rail { opacity: 0; transition: opacity 0.12s; }
-/* Pinned from the rail, the rail stays under the pinned pane as it fades in, which covers it. */
-.sidebar.pinned .sb-panel .sb-rail { opacity: 1; }
-.sidebar.collapsed .sb-open { animation: sb-fade-in 0.18s var(--ease-out) backwards; }
-.sb-panel.closing .sb-open { opacity: 0; transition: opacity 0.11s ease-in; }
-.sidebar.collapsed .sb-panel.from-pinned .sb-open { animation: none; }
-/* Pinned from the rail, the pane comes in as the sidebar widens; not when it was open over the chat already. */
-.sidebar.pinned .sb-panel:not(.carried) .sb-open { animation: sb-fade-in 0.2s var(--ease-out) backwards; }
-@keyframes sb-fade-in { from { opacity: 0; } }
-.sb-head { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 40px; padding: 0; }
-.sb-open .sb-head { flex-direction: row; width: auto; gap: 4px; }
-.sb-head-space { display: none; }
-.sb-open .sb-head-space { display: block; flex: 1; }
-.sb-head button.sb-button { position: relative; flex: none; width: 32px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border-radius: var(--radius); color: var(--muted-text); }
-.sb-open .sb-head button.sb-button { width: 28px; }
+/* Sidebar: a card floating --edge in from the window's left, top and bottom, up to the top of the window: the traffic
+   lights and the sidebar's button sit over its head. Hidden it is gone: no strip, no width. Showing and hiding it is one
+   movement, the slot's margin: the card goes out past the window's edge at its own width while the chat glides into the
+   room, and a change of mind half way turns it round. */
+.sidebar-slot { position: relative; z-index: 15; flex: none; display: flex; padding: var(--edge) 0 var(--edge) var(--edge); transition: margin-left var(--side-slide); }
+.sidebar-slot.away { margin-left: calc(-1 * (min(var(--sidebar-w), max(200px, 100vw - 840px)) + var(--edge))); }
+.sidebar { position: relative; flex: none; min-width: 200px; max-width: max(200px, calc(100vw - 840px)); display: flex; }
+.sidebar.dragging { user-select: none; cursor: col-resize; }
+.sb-card { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; box-sizing: border-box; padding: 0 8px 8px; background: var(--side-card); border: 1px solid var(--line); border-radius: var(--radius-float); }
+/* The one button that shows and hides it, at the same place whether the card is there or not. */
+.sidebar-toggle { position: absolute; z-index: 21; top: 10px; left: var(--toggle-x); width: 28px; height: 28px; }
+button.icon.sidebar-toggle { width: 28px; height: 28px; border-radius: var(--radius-pill); color: var(--muted); }
+button.icon.sidebar-toggle:hover:not(:disabled) { color: var(--text); }
+button.icon.sidebar-toggle.away { background: var(--glass); border: 0.5px solid var(--glass-line); }
+/* Its head: room on the left for the traffic lights and that button, History and Projects on the right. */
+.sb-head { flex: none; height: 30px; display: flex; align-items: center; gap: 2px; }
+.sb-head-space { flex: 1; align-self: stretch; }
+.sb-head button.sb-button { position: relative; flex: none; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border-radius: var(--radius-pill); color: var(--muted-text); }
 .sb-head button.sb-button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
-/* Pinned, its own button is lit: a quiet fill, in ink. */
-.sb-head button.sb-toggle.on { background: var(--fill-tertiary); color: var(--text); }
-.sb-head button.sb-toggle.on:hover { background: var(--fill-hover); }
 .sb-head button.single-button.on { color: var(--lit-ink); background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
-/* The Projects button is the open pane's only: the rail has no room for it. */
-.sb-single-wrap { display: none; }
-.sb-open .sb-single-wrap { display: block; }
-/* New ▾ and the menus. */
+.sb-new-row { flex: none; }
 .sb-new { position: relative; }
-.sb-new-button { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 10.5px; border: 0.5px solid var(--accent-edge); border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-size: calc(12.5px * var(--font-scale)); font-weight: 600; transition: filter 0.12s, padding var(--sb-close), margin var(--sb-close); }
-.sb-open .sb-new-button { margin-left: 4px; padding: 0 12px 0 10px; }
-.sb-new-button svg { width: 11px; height: 11px; stroke-width: 1.9; }
-.sb-new-button:hover:not(:disabled), .sb-new-button[aria-expanded="true"] { filter: brightness(1.06); }
-.sb-head button.sb-button.sb-new-icon { background: var(--accent); color: var(--accent-text); border-radius: var(--radius-pill); }
-.sb-head button.sb-button.sb-new-icon svg { width: 11px; height: 11px; stroke-width: 1.9; }
-.sb-head button.sb-button.sb-new-icon:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); filter: brightness(1.06); }
+.sb-new-button { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 8px; border: none; border-radius: var(--radius-md); background: none; color: var(--text); font-size: calc(13px * var(--font-scale)); font-weight: 600; text-align: left; }
+.sb-new-button:hover:not(:disabled), .sb-new-button[aria-expanded="true"] { background: var(--bg-hover); }
+/* The plus in a saffron disc, as wide as a row's dot column: New is yours to press. */
+.sb-new-disc { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); }
+.sb-new-disc svg { width: 10px; height: 10px; stroke-width: 2.2; }
 .sb-menu { top: calc(100% + 4px); left: 0; min-width: 200px; }
 .sb-menu .menu-row { align-items: center; }
 .sb-single-wrap .sb-menu, .project-menu { left: auto; right: 4px; }
-.sb-list { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; overflow-x: hidden; padding: 2px 8px 4px 0; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; transition: gap var(--sb-close); }
-.sb-open .sb-list { gap: 14px; padding: 0; }
+.sb-single-wrap { position: relative; }
+.sb-list { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .sb-list::-webkit-scrollbar { width: 4px; }
 .sb-list::-webkit-scrollbar-thumb { border-radius: 2px; background: var(--line-strong); }
-/* The rail has no room for a track (it would clip the marks on the pills' corners): it scrolls with no bar there. */
-.sb-rail .sb-list { scrollbar-width: none; }
-.sb-rail .sb-list::-webkit-scrollbar { display: none; }
-.sb-group { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.sb-open .sb-group { gap: 2px; }
-
-/* A project in the rail: a hairline and its short name, no colour of its own. */
-.sb-project { flex: none; display: flex; }
-.sb-project:not(:first-child) { margin-top: 8px; }
-.sb-bar-label { flex: none; width: 40px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
-.sb-hairline { width: 24px; height: 1px; background: var(--line); }
-.sb-short { font-size: calc(9px * var(--font-scale)); line-height: 11px; font-weight: 700; letter-spacing: 0.06em; color: var(--faint); }
-
-/* A row. In the rail, a pill with the chat's initials and a mark on its corner; the title and status are clipped away. */
+.sb-group { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .sb-item, .sb-group > li { position: relative; }
-.sb-row { display: flex; align-items: center; gap: 0; width: 100%; height: 28px; min-width: 0; padding: 0; border: none; border-radius: var(--radius-md); background: none; color: inherit; text-align: left; transition: padding var(--sb-close), background 0.12s, box-shadow 0.12s; }
-.sb-chip { position: relative; flex: none; width: 40px; height: 28px; margin-top: 0; padding: 0; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; line-height: 1; border: none; border-radius: var(--radius-pill); background: var(--bg-user); color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); font-weight: 650; letter-spacing: 0.02em; transition: width var(--sb-close), height var(--sb-close), margin var(--sb-close), background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out); }
-.sb-row:hover .sb-chip:not(.current) { background: var(--fill-hover); color: var(--text); }
-.sb-chip.current { background: var(--accent-soft); color: var(--lit-ink); box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 800; }
-.sb-initials { display: inline-flex; align-items: center; justify-content: center; line-height: 1; transition: opacity 0.12s; }
-/* The mark on a pill's corner, cut out of it by a ring of the rail's ground: a cyan ring while it works, saffron when it needs you, green when it finished unread. */
-.sb-mark { position: absolute; top: -3px; right: -3px; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); transition: opacity 0.12s; }
-.sb-mark.running { border: 2px solid var(--working); background: transparent; }
-.sb-mark.waiting { background: var(--attn); }
-.sb-mark.unread { background: var(--unread); }
+.sb-row { display: flex; align-items: flex-start; gap: 9px; width: 100%; min-width: 0; padding: 6px 30px 6px 8px; border: none; border-radius: var(--radius-md); background: none; color: inherit; text-align: left; }
+.sb-row:hover:not(:disabled) { background: var(--bg-hover); }
+.sb-row.current, .sb-row.current:hover { background: var(--accent-soft); }
+/* The chat on screen is a soft saffron pill, with no edge: the card is calm, and it is the only tinted thing in the list. */
+/* The state's dot, in a column as wide as New's disc: a cyan ring while it works, saffron when it needs you, green when it
+   finished unread, nothing when it is quiet. */
+.sb-dot { flex: none; box-sizing: border-box; width: 7px; height: 7px; margin: calc(4.6px * var(--font-scale)) 5.5px 0; border-radius: 50%; }
+.sb-dot.running { box-shadow: inset 0 0 0 1.5px var(--working); }
+.sb-dot.waiting { background: var(--attn); }
+.sb-dot.unread { background: var(--unread); }
 .sb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; line-height: 1.25; }
-.sb-rail .sb-text { display: none; }
-
-/* Open, a row is a dot for how it is, the title beside it and a line under it saying how it is and since when; the chat on
-   screen is lit, saffron-soft with a saffron edge. */
-.sb-open .sb-row { align-items: flex-start; gap: 7px; height: auto; padding: 6px 30px 6px 10px; }
-.sb-open .sb-row:hover:not(:disabled) { background: var(--bg-subtle); }
-.sb-open .sb-row.current, .sb-open .sb-row.current:hover { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
-.sb-open .sb-chip { width: 7px; height: 7px; margin-top: calc(4.6px * var(--font-scale)); border-radius: 50%; background: transparent; box-shadow: none; overflow: hidden; }
-.sb-open .sb-row:hover .sb-chip:not(.current) { background: transparent; }
-.sb-open :is(.sb-initials, .sb-mark) { opacity: 0; }
-.sb-open .sb-chip.running, .sb-open .sb-row:hover .sb-chip.running { box-shadow: inset 0 0 0 1.5px var(--working); }
-.sb-open .sb-chip.waiting, .sb-open .sb-row:hover .sb-chip.waiting { background: var(--attn); }
-.sb-open .sb-chip.unread, .sb-open .sb-row:hover .sb-chip.unread { background: var(--unread); }
 .sb-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .sb-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(13px * var(--font-scale)); font-weight: 600; color: var(--text); }
-.sb-chip:is(.done, .draft) + .sb-text .sb-title { font-weight: 500; }
+.sb-dot:is(.done, .draft) + .sb-text .sb-title { font-weight: 500; }
 .sb-row.current .sb-title { font-weight: 700; color: var(--lit-ink); }
 .sb-team { flex: none; display: inline-flex; align-items: center; color: var(--muted-text); }
 .sb-row.current .sb-team { color: var(--lit-ink); }
 .sb-provider { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-size: calc(10.5px * var(--font-scale)); color: var(--faint); }
 .sb-title-line .spinner { flex: none; }
 .sb-pin { flex: none; display: grid; place-items: center; color: var(--faint); }
-/* The project's coordinator: its row leads with a hub in the accent colour. */
 .sb-hub { flex: none; display: grid; place-items: center; color: var(--accent); }
-/* Resolved threads fold at the bottom of a coordinator's list, quieter than the rest. */
 .sb-resolved-wrap { list-style: none; }
 .sb-resolved-toggle { color: var(--faint); }
 .sb-status { overflow: hidden; text-overflow: ellipsis; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 .sb-status.running { color: var(--working-text); }
 .sb-status.waiting { color: var(--attn-text); }
-/* Under the pointer (or focus) a round × comes up at the row's end, in the room the row keeps for it. */
 button.sb-close { position: absolute; right: 6px; top: calc(50% - 11px); width: 22px; height: 22px; padding: 0; display: none; place-items: center; border: none; border-radius: 50%; background: var(--fill-tertiary); color: var(--text); }
 .sb-item:hover button.sb-close, .sb-item:focus-within button.sb-close { display: grid; }
 button.sb-close:hover { background: var(--fill-hover); }
-/* In the rail a row's × is a small one on its pill's corner, for the pointer (the keyboard has the context menu key). */
-.sb-corner-close { position: absolute; left: -2px; top: -5px; width: 16px; height: 16px; padding: 0; display: none; place-items: center; border: none; border-radius: 50%; background: var(--bg-active); color: var(--text); font-size: calc(12px * var(--font-scale)); line-height: 1; box-shadow: 0 0 0 2px var(--bg); }
-.sb-group > li:hover > .sb-corner-close { display: grid; }
 
-/* Open: each project is a header (a chevron, its name, its notes and to-dos, the branch when it is the one on screen, and
-   what needs you when it is folded; + and ⋯ under the pointer), then its rows. Opening and closing, the header is the rail's
-   hairline and short name, so swapping the pane for the rail changes nothing on screen. */
-.sb-section { display: flex; flex-direction: column; gap: 6px; border-radius: var(--radius-md); transition: box-shadow 0.16s, background 0.16s, scale 0.16s, margin var(--sb-close), gap var(--sb-close); }
-.sb-section + .sb-section { margin-top: 8px; }
-.sb-open .sb-section { gap: 2px; }
-.sb-open .sb-section + .sb-section { margin-top: 0; }
+/* Each project is a header (a chevron, its name, its notes and to-dos, the branch when it is the one on screen, and
+   what needs you when it is folded; + and ⋯ under the pointer), then its rows. */
+.sb-section { display: flex; flex-direction: column; gap: 2px; border-radius: var(--radius-md); transition: box-shadow 0.16s, background 0.16s, scale 0.16s; }
 .sidebar.reordering, .sidebar.reordering * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .sidebar.reordering .sb-header .sb-actions { display: none; }
-.sb-section.lifted { background: var(--bg); box-shadow: var(--lift-shadow); scale: 1.015; }
+.sb-section.lifted { background: var(--side-card); box-shadow: var(--lift-shadow); scale: 1.015; }
 .sb-header { position: relative; flex: none; height: 26px; }
-.sb-header-toggle { position: absolute; inset: 0; display: flex; align-items: center; gap: 6px; padding: 0; border: none; border-radius: var(--radius); background: none; color: var(--text); text-align: left; }
-.sb-open .sb-header-toggle { padding: 0 4px 0 10px; }
-.sb-open .sb-header:hover .sb-header-toggle { background: var(--bg-subtle); }
+.sb-header-toggle { position: absolute; inset: 0; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; border: none; border-radius: var(--radius); background: none; color: var(--text); text-align: left; }
+.sb-header:hover .sb-header-toggle { background: var(--bg-hover); }
 .sb-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--font-scale)); font-weight: 700; color: var(--text); }
 .sb-fold { flex: none; display: grid; place-items: center; color: var(--faint); transition: transform 0.16s var(--ease-out); }
 .sb-fold.open { transform: rotate(90deg); }
@@ -3423,8 +3350,8 @@ button.sb-close:hover { background: var(--fill-hover); }
 .sb-todos.overdue { color: var(--notice); font-weight: 600; }
 .sb-todos.overdue .sb-todos-ring { border-color: currentColor; }
 /* + and ⋯ come up at the header's end while the pointer (or focus) is on the project. */
-.sb-actions { position: absolute; right: 4px; top: 2px; height: 22px; display: none; align-items: center; gap: 2px; padding-left: 14px; background: linear-gradient(90deg, transparent, var(--bg-subtle) 14px); border-radius: 0 var(--radius) var(--radius) 0; }
-.sb-open .sb-header:hover .sb-actions, .sb-open .sb-header:focus-within .sb-actions { display: flex; }
+.sb-actions { position: absolute; right: 4px; top: 2px; height: 22px; display: none; align-items: center; gap: 2px; padding-left: 14px; background: linear-gradient(90deg, transparent, var(--side-card) 14px); border-radius: 0 var(--radius) var(--radius) 0; }
+.sb-header:hover .sb-actions, .sb-header:focus-within .sb-actions { display: flex; }
 .sb-actions button.icon { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-inner); color: var(--muted-text); }
 .sb-actions button.icon:hover { background: var(--fill-tertiary); color: var(--text); }
 .sb-moved { display: flex; align-items: center; gap: 2px; margin: 2px 0 0 10px; min-width: 0; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
@@ -3435,38 +3362,37 @@ button.sb-close:hover { background: var(--fill-hover); }
 /* A team's agents fold under a line "› 3 agents · 1 needs you", and open indented under its row. */
 .sb-agents-wrap { list-style: none; }
 .sb-agents-toggle { white-space: nowrap; display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; margin: 0; padding: 0 8px 0 24px; background: none; border: 0; border-radius: var(--radius); font: inherit; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); text-align: left; cursor: pointer; }
-.sb-agents-toggle:hover { color: var(--text); background: var(--bg-subtle); }
+.sb-agents-toggle:hover { color: var(--text); background: var(--bg-hover); }
 .sb-agents-toggle .sb-fold svg { width: 7px; height: 10px; }
 .sb-agents-sum { white-space: nowrap; color: var(--muted-text); }
 .sb-agents-sum.waiting { color: var(--attn-text); font-weight: 600; }
 .sb-agents { list-style: none; margin: 2px 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .sb-note { padding: 3px 10px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 nav > .sb-note { padding-left: 10px; }
-/* One project: a banner at the top of the list (a strip in the rail), and its swatch in the picker. */
+/* One project: a banner at the top of the list. */
 .sb-single { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 4px 6px 10px; border-radius: var(--radius-md); background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--lit-ink); }
 .sb-single-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--font-scale)); font-weight: 650; }
 .sb-single button.icon { width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: none; border-radius: var(--radius-chip); background: none; color: inherit; font-size: calc(15px * var(--font-scale)); line-height: 1; opacity: 0.85; }
 .sb-single button.icon:hover { opacity: 1; background: var(--bg-hover); }
-.sb-single-strip { flex: none; width: 24px; height: 3px; margin: 0 8px 2px; border-radius: 2px; background: var(--accent); }
 .sb-single-swatch { display: none; }
-/* The foot: Open folder…, then the phone that is connected (a dot in a circle in the rail). */
-.sb-foot { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; margin: 0; padding: 0 10px; border: none; background: none; border-radius: var(--radius); color: var(--muted-text); font-size: calc(12.5px * var(--font-scale)); text-align: left; }
+/* The foot: Open folder…, and the phone that is connected at its end. */
+.sb-bottom { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.sb-foot { flex: 1; display: flex; align-items: center; gap: 9px; height: 30px; margin: 0; padding: 0 8px; border: none; background: none; border-radius: var(--radius-md); color: var(--muted-text); font-size: calc(12.5px * var(--font-scale)); text-align: left; }
+.sb-foot svg { flex: none; width: 18px; }
 .sb-foot:hover { background: var(--bg-hover); color: var(--text); }
 .sb-foot span { white-space: nowrap; }
-.sb-phone { flex: none; align-self: flex-start; display: inline-flex; align-items: center; justify-content: center; height: 28px; min-width: 28px; margin-left: 6px; margin-top: -2px; padding: 0; box-sizing: border-box; border: none; border-radius: var(--radius-pill); background: var(--bg-subtle); color: var(--muted-text); font-size: calc(12px * var(--font-scale)); transition: padding var(--sb-close), margin var(--sb-close); }
-.sb-open .sb-phone { height: 26px; margin: -8px 0 0; padding: 0 11px 0 10px; }
+.sb-phone { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 26px; padding: 0 11px 0 10px; box-sizing: border-box; border: none; border-radius: var(--radius-pill); background: var(--fill-tertiary); color: var(--muted-text); font-size: calc(12px * var(--font-scale)); }
 .sb-phone:hover { color: var(--text); }
 .sb-phone-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--unread); }
-.sb-resize { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: col-resize; touch-action: none; z-index: 3; }
+.sb-resize { position: absolute; top: 14px; bottom: 14px; right: -4px; width: 7px; cursor: col-resize; touch-action: none; z-index: 3; }
 .sb-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; transition: background 0.12s; }
 .sb-resize:hover::after, .sidebar.dragging .sb-resize::after { background: var(--line-strong); }
 /* Focused from the keyboard the line is thicker and darker, as the side panel's handle's ring is. */
 .sb-resize:focus-visible { outline: none; }
 .sb-resize:focus-visible::after { left: 2px; width: 3px; border-radius: 2px; background: var(--muted); }
-/* Closing asks first when it stops something or throws work away: inline under the row, or where the user pressed. */
+/* Closing asks first when it stops something or throws work away: inline under the row. */
 .sb-confirm-wrap { list-style: none; }
-.sb-confirm { display: flex; flex-direction: column; gap: 6px; margin: 0 0 0 10px; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-card); background: var(--bg-subtle); font-size: calc(11.5px * var(--font-scale)); color: var(--text-2); white-space: normal; }
-.sb-confirm.floating { position: fixed; z-index: 40; width: 232px; margin: 0; background: var(--field); box-shadow: var(--shadow); }
+.sb-confirm { display: flex; flex-direction: column; gap: 6px; margin: 0 0 0 8px; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: var(--radius-card); background: var(--bg); font-size: calc(11.5px * var(--font-scale)); color: var(--text-2); white-space: normal; }
 .sb-confirm-actions { display: flex; gap: 6px; }
 .sb-confirm-actions button { height: 24px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text); font-size: calc(11.5px * var(--font-scale)); }
 .sb-confirm-actions button:hover:not(:disabled) { background: var(--bg-hover); }
@@ -3477,60 +3403,22 @@ nav > .sb-note { padding-left: 10px; }
 .sb-rename-save { height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text); font-size: calc(11.5px * var(--font-scale)); }
 .sb-rename-save:hover:not(:disabled) { background: var(--bg-hover); }
 @media (prefers-reduced-motion: reduce) {
-  .sidebar, .sb-panel, .sb-rail, .sb-open, .sb-row, .sb-chip, .sb-list, .sb-new-button, .sb-phone { transition: none !important; }
-  .sb-open { animation: none !important; }
+  .sidebar-slot { transition: none; }
   .sb-section { transition: none; }
   .sb-section.lifted { scale: none; }
 }
-
-/* Hidden: the title bar's button brings it back, badged with what needs you. At the window's left edge an 8px strip waits for
-   the pointer, and the sidebar then slides in over the chat until the pointer leaves it. */
-.sidebar-toggle { position: relative; color: var(--muted); }
-.sidebar-toggle:hover { color: var(--text); }
 .sidebar-toggle-badge, .inbox-badge { position: absolute; top: -6px; right: -6px; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box; border-radius: var(--radius-md); background: var(--attn); color: var(--on-attn); font-size: calc(10px * var(--font-scale)); font-weight: 700; line-height: 15px; text-align: center; }
-/* The title bar's inbox of what waits on you: a tray button, and a list under it with a row for each chat or agent. */
-.inbox { position: relative; display: flex; }
-.inbox-toggle { position: relative; color: var(--muted); }
-.inbox-toggle:hover, .inbox-toggle.pressed { color: var(--text); }
-.inbox-dot { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--unread); }
-.inbox-menu { top: calc(100% + 10px); right: 0; width: min(460px, calc(100vw - 24px)); max-height: min(520px, calc(100vh - 80px)); }
-.inbox-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: var(--radius-chip); }
-.inbox-row:hover { background: var(--bg-hover); }
-.inbox-row .node-dot { margin-top: 5px; }
-.node-dot.unread { background: var(--unread); }
-.inbox-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.inbox-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.inbox-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--font-scale)); font-weight: 600; color: var(--text); }
-.inbox-time { flex: none; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
-.inbox-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
-.inbox-need { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: calc(12.5px * var(--font-scale)); color: var(--text-2); }
-.inbox-row.paused .inbox-title { white-space: normal; }
-.inbox-row.paused .inbox-need { -webkit-line-clamp: 4; }
-.inbox-full { display: block; margin-top: 2px; padding: 4px 6px; border-radius: var(--radius-inner); background: var(--bg); font: calc(11.5px * var(--font-scale)) var(--mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
-/* Web Claude's cards: a sign-in that needs the code from the claude.ai page, and work to Run (with its project when it has none). */
-.web-card .inbox-need { -webkit-line-clamp: 3; }
-.web-message > summary { cursor: pointer; list-style: none; }
-.web-message > summary::-webkit-details-marker { display: none; }
-.web-message[open] > summary { -webkit-line-clamp: unset; }
-.web-project { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: calc(12px * var(--font-scale)); }
-.web-project select { max-width: 220px; }
-.web-card .inbox-actions button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
-.web-code-input { width: 10ch; font: 600 calc(13px * var(--font-scale)) var(--mono); letter-spacing: 0.15em; text-transform: uppercase; }
-.web-link { display: flex; align-items: flex-start; gap: 8px; font-size: calc(12.5px * var(--font-scale)); color: var(--text); }
-.web-link .node-dot { margin-top: 5px; }
-.web-link-text { flex: 1; min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
-.web-link button { flex: none; }
-.web-address { padding: 4px 8px; border-radius: var(--radius-inner); background: var(--bg); font: calc(12px * var(--font-scale)) var(--mono); overflow-wrap: anywhere; user-select: all; }
-.inbox-actions { flex: none; display: flex; align-items: center; gap: 4px; }
-.inbox-actions button { height: 24px; padding: 0 10px; font-size: calc(12px * var(--font-scale)); }
+/* Hidden, a strip at the window's edge: resting the pointer on it slides the same card in over the chat. */
 .sidebar-edge { position: absolute; z-index: 19; left: 0; top: 0; bottom: 0; width: 8px; }
-.sidebar-peek { position: absolute; z-index: 20; left: 0; top: 0; bottom: 0; display: flex; animation: peek-in 160ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
-.sidebar-peek[data-phase="out"] { pointer-events: none; animation: peek-out 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
-@keyframes peek-in { from { transform: translateX(-100%); } }
-@keyframes peek-out { to { transform: translateX(-100%); } }
+.sidebar-peek { position: absolute; z-index: 20; left: var(--edge); top: var(--edge); bottom: var(--edge); display: flex; animation: peek-in 160ms var(--ease-out) backwards; }
+.sidebar-peek .sb-card { box-shadow: var(--shadow); }
+.sidebar-peek[data-phase="out"] { pointer-events: none; animation: peek-out 160ms var(--ease-out) forwards; }
+@keyframes peek-in { from { transform: translateX(calc(-100% - var(--edge))); } }
+@keyframes peek-out { to { transform: translateX(calc(-100% - var(--edge))); } }
 @media (prefers-reduced-motion: reduce) { .sidebar-peek, .sidebar-peek[data-phase="out"] { animation: none; } }
 
 /* History: one project's past chats, under the title bar. */
+
 .history-popover { position: fixed; z-index: 30; top: 52px; left: 50%; width: min(560px, calc(100vw - 48px)); transform: translateX(-50%); display: flex; }
 .history-popover .history-menu { position: static; flex: 1; min-width: 0; max-height: min(560px, calc(100vh - 120px)); }
 .history-top { display: flex; align-items: center; gap: 6px; }
@@ -3673,7 +3561,7 @@ html.menubar-window, html.menubar-window body, html.menubar-window #root { backg
 /* The sidebar's Chats | Timeline switch, and the timeline: a line down the left, a dot per event, by day. */
 .sb-views { display: flex; gap: 2px; margin: 0; padding: 2px; border-radius: var(--radius-pill); background: var(--fill-tertiary); }
 .sb-views button { flex: 1; height: 26px; border: none; border-radius: var(--radius-pill); background: none; color: var(--muted-text); font-size: calc(12.5px * var(--font-scale)); font-weight: 500; }
-.sb-views button[aria-pressed="true"] { background: var(--accent-soft); color: var(--lit-ink); box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 700; }
+.sb-views button[aria-pressed="true"] { background: var(--accent-soft); color: var(--lit-ink); font-weight: 700; }
 .sb-views button:hover:not([aria-pressed="true"]):not(:disabled) { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text); }
 .sb-views button[aria-pressed="true"]:hover:not(:disabled) { background: var(--accent-soft); }
 .timeline { display: flex; flex-direction: column; gap: 10px; padding: 0 8px 12px; }
@@ -3779,7 +3667,7 @@ input[type="radio"] { accent-color: var(--accent); }
   .chat-pane, .tab-body, .chat-wrap, .editable-editor, .menu, .mb-card, .usage-pop, .canvas-modal, .confirm-dialog, .chat .enter, .aside, .queue-item { animation: none; }
   .chev, .msg-actions, button.code-block-copy, .composer-box { transition: none; }
   .msg.assistant.streaming > :is(p, h1, h2, h3, h4):last-child::after { animation: none; }
-  button, .sb-chip, .sb-chip::before { transition: none; }
+  button { transition: none; }
 }
 
 /* Calm chat, as the Claude app has it: your message is a soft bubble on the right (not a band across the card), Claude's words are
@@ -4197,7 +4085,7 @@ button.update-line:focus-visible, .update-more:focus-visible { outline: 2px soli
 /* A coordinator's threads, listed under it on a hairline rail once its chevron unfolds them; a thread ready to merge says so in green. */
 .sb-coord-threads > .sb-agents { margin: 2px 0 4px 14px; padding-left: 8px; border-left: 1px solid var(--line); }
 /* The chevron at the end of a coordinator's row: always there, sized to the row's title; the × comes in beside it on hover. */
-.sb-open .sb-has-fold > .sb-row { padding-right: 54px; }
+.sb-has-fold > .sb-row { padding-right: 54px; }
 button.sb-coord-fold { position: absolute; right: 6px; top: calc(50% - 11px); width: 22px; height: 22px; padding: 0; display: grid; place-items: center; border: none; border-radius: 50%; background: none; color: var(--muted-text); }
 button.sb-coord-fold:hover { background: var(--fill-tertiary); color: var(--text); }
 button.sb-coord-fold .sb-fold { color: inherit; }

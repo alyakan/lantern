@@ -32,12 +32,22 @@ describe("the message box", () => {
   });
 });
 
-describe("the sidebar's closing", () => {
-  it("keeps the pane's border while its width narrows, so the border follows the edge in, and lets it go at the end", () => {
-    // Without these, taking away `expanded` fades the border out on its own clock, while the pane is still wide.
-    expect(css.match(/^\.sb-panel\.closing \{([^}]*)\}/m)?.[1] ?? "").toMatch(/box-shadow:\s*var\(--panel-shadow\)/);
-    const bar = css.match(/^\.sb-panel:not\(\.expanded\):not\(\.closing\) \{([^}]*)\}/m)?.[1] ?? "";
-    expect(bar).toMatch(/transition:[^;]*width[^;]*box-shadow/);
+describe("the sidebar's card", () => {
+  const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+
+  it("floats --edge in from the window, rounded, with a hairline, on its own surface", () => {
+    expect(rule(".sidebar-slot")).toMatch(/padding: var\(--edge\) 0 var\(--edge\) var\(--edge\)/);
+    expect(rule(".sb-card")).toMatch(/background: var\(--side-card\); border: 1px solid var\(--line\); border-radius: var\(--radius-float\)/);
+  });
+
+  it("leaves by its margin alone, so it slides out whole and the chat glides into the room", () => {
+    expect(rule(".sidebar-slot")).toMatch(/transition: margin-left var\(--side-slide\);/);
+    expect(rule(".sidebar-slot.away")).toMatch(/margin-left: calc\(-1 \*/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.sidebar-slot \{ transition: none; \}/);
+  });
+
+  it("has nothing left of the minimized rail", () => {
+    expect(css).not.toMatch(/\.sb-(rail|panel|open|chip|initials|mark|corner-close)\b/);
   });
 });
 
@@ -50,30 +60,13 @@ describe("the sidebar (Saffron & Ink)", () => {
 
   it("lights the open chat and the view showing, and makes New the saffron action", () => {
     const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
-    expect(rule(".sb-chip.current")).toMatch(/background: var\(--accent-soft\); color: var\(--lit-ink\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
-    expect(rule(".sb-open .sb-row.current, .sb-open .sb-row.current:hover")).toMatch(/background: var\(--accent-soft\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
+    expect(rule(".sb-row.current, .sb-row.current:hover")).toMatch(/background: var\(--accent-soft\); \}/);
     expect(rule('.sb-views button[aria-pressed="true"]')).toMatch(/var\(--accent-soft\)/);
-    expect(rule(".sb-new-button")).toMatch(/background: var\(--accent\)/);
-    expect(rule(".sb-head button.sb-button.sb-new-icon")).toMatch(/background: var\(--accent\)/);
-    // In the rail: working is a cyan ring on the pill's corner, needs you a saffron dot, finished unread a green dot.
-    expect(rule(".sb-mark.waiting")).toMatch(/var\(--attn\)/);
-    expect(rule(".sb-mark.unread")).toMatch(/var\(--unread\)/);
-    expect(rule(".sb-mark.running")).toMatch(/var\(--working\)/);
-    // Open, the pill is the dot itself, in the same colours.
-    expect(rule(".sb-open .sb-chip")).toMatch(/width: 7px; height: 7px/);
-    expect(css).toMatch(/\.sb-open \.sb-chip\.running[^{]*\{ box-shadow: inset 0 0 0 1\.5px var\(--working\)/);
-    expect(css).toMatch(/\.sb-open \.sb-chip\.waiting[^{]*\{ background: var\(--attn\)/);
-    expect(css).toMatch(/\.sb-open \.sb-chip\.unread[^{]*\{ background: var\(--unread\)/);
-  });
-
-  it("opens and closes the sidebar by width and opacity only: the open pane keeps its layout and fades over the rail", () => {
-    const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
-    expect(rule(".sb-open")).toMatch(/width: var\(--sb-open/);
-    expect(rule(".sb-panel.expanded .sb-rail")).toMatch(/opacity: 0/);
-    expect(rule(".sb-panel.closing .sb-open")).toMatch(/opacity: 0/);
-    // Nothing in the sidebar's rows or headers moves its layout on the way.
-    expect(css).not.toMatch(/\.sb-panel:is\(\.closing, \.opening\)/);
-    expect(css).not.toMatch(/\.sb-away-[xy]|\.sb-unfold/);
+    expect(rule(".sb-new-disc")).toMatch(/background: var\(--accent\)/);
+    // A row's dot: a cyan ring while it works, saffron when it needs you, green when it finished unread.
+    expect(rule(".sb-dot.running")).toMatch(/box-shadow: inset 0 0 0 1\.5px var\(--working\)/);
+    expect(rule(".sb-dot.waiting")).toMatch(/var\(--attn\)/);
+    expect(rule(".sb-dot.unread")).toMatch(/var\(--unread\)/);
   });
 });
 
