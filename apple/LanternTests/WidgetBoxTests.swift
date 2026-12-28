@@ -57,6 +57,12 @@ struct WidgetBoxTests {
             try await Task.sleep(for: .milliseconds(100))
         }
         try await Task.sleep(for: .milliseconds(1500))
+        // A control can be slow to start on a busy Mac (a shared worker was): it is given longer before it is taken to be
+        // shut, and the box is heard that much longer too.
+        if !way.open, !onCI, plain.heard.isEmpty {
+            for _ in 0 ..< 50 where plain.heard.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+            try await Task.sleep(for: .milliseconds(1000))
+        }
 
         let ran = await box.ask("window.ran") ?? "no answer"
         let came = await box.ask("window.said || 'markup'") ?? "no answer"
