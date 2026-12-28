@@ -29,23 +29,23 @@ enum WidgetSamples {
         title: "What saving less often costs",
         said: "Drag the pause and see what each choice costs.",
         source: """
-        <label for="s">Save after a pause of <b id="sv">2 s</b></label>
+        <label for="s">Save after a pause of <b id="sv">2&nbsp;s</b></label>
         <input id="s" type="range" min="1" max="10" value="2" aria-valuetext="2 seconds">
-        <svg viewBox="0 0 300 130" role="img" aria-label="Writes an hour falls fast as the pause grows">
-        <text x="20" y="12" font-size="12">writes an hour</text>
-        <line x1="20" y1="115" x2="281" y2="115" stroke="var(--line-strong)"/>
-        <path d="M20 25L49 70L78 85L107 93L136 97L165 100L194 102L223 104L252 105L281 106" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
-        <circle id="dot" cx="49" cy="70" r="7" fill="var(--accent)"/>
-        <text x="20" y="129" font-size="12">1 s</text><text x="281" y="129" font-size="12" text-anchor="end">10 s</text>
+        <p class="quiet">Writes an hour</p>
+        <svg viewBox="0 0 300 100" role="img" aria-label="Writes an hour falls fast as the pause grows">
+        <line x1="10" y1="92" x2="290" y2="92" stroke="var(--line-strong)"/>
+        <path d="M10 8L41 50L72 64L103 71L134 75L166 78L197 80L228 82L259 83L290 84" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
+        <circle id="dot" cx="41" cy="50" r="7" fill="var(--accent)"/>
         </svg>
-        <div class="grid"><div class="card"><span class="big" id="w">1800</span><span class="quiet">writes an hour, at most</span></div><div class="card"><span class="big" id="l">2 s</span><span class="quiet">of typing lost, at worst</span></div></div>
+        <div class="row quiet" style="justify-content:space-between;margin-top:0"><span>1&nbsp;s pause</span><span>10&nbsp;s</span></div>
+        <div class="grid"><div class="card"><span class="big" id="w">1800</span><span class="quiet">writes an hour, at most</span></div><div class="card"><span class="big" id="l">2&nbsp;s</span><span class="quiet">of typing lost, at worst</span></div></div>
         <script>
         s.oninput = () => {
           const n = +s.value
-          sv.textContent = l.textContent = n + ' s'
+          sv.textContent = l.textContent = n + '\u{a0}s'
           w.textContent = Math.round(3600 / n)
-          dot.setAttribute('cx', 20 + (n - 1) * 29)
-          dot.setAttribute('cy', 115 - 90 / n)
+          dot.setAttribute('cx', Math.round(10 + (n - 1) * 31.1))
+          dot.setAttribute('cy', 92 - 84 / n)
           s.setAttribute('aria-valuetext', n + (n === 1 ? ' second' : ' seconds'))
         }
         </script>

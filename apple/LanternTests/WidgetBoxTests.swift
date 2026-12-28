@@ -578,7 +578,7 @@ struct WidgetBoxTests {
         ("sort", "(document.getElementById('next').click(), document.getElementById('where').textContent)", "Step 2 of 5"),
         ("moon", "document.getElementById('moon').getAttribute('transform') !== 'rotate(-30 160 90)'", "true"),
         ("day", "(document.querySelectorAll('input')[1].click(), document.getElementById('count').textContent)", "2 of 5 done"),
-        ("pause", "(() => { const s = document.getElementById('s'); s.value = 5; s.dispatchEvent(new Event('input')); return document.getElementById('w').textContent + ' ' + document.getElementById('l').textContent })()", "720 5 s"),
+        ("pause", "(() => { const s = document.getElementById('s'); s.value = 5; s.dispatchEvent(new Event('input')); return document.getElementById('w').textContent + ' ' + document.getElementById('l').textContent })()", "720 5\u{a0}s"),
         ("store", "(document.querySelectorAll('.segmented button')[2].click(), document.getElementById('cost').textContent + ' ' + document.querySelectorAll('[aria-pressed=true]').length)", "$15 1"),
         ("send", "(document.getElementById('more').click(), document.getElementById('at').textContent)", "Step 2 of 4"),
     ])
