@@ -81,7 +81,7 @@ fn said(block: &str, text: &str) -> UiEvent {
 }
 
 fn done(result: &str) -> UiEvent {
-    UiEvent::TurnDone { is_error: false, result: Some(result.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: Some(3000), auth_hint: false, denied: 0, context_window: None }
+    UiEvent::TurnDone { at: None, is_error: false, result: Some(result.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: Some(3000), auth_hint: false, denied: 0, context_window: None }
 }
 
 impl FixtureHost {

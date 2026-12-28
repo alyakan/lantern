@@ -663,12 +663,22 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
     let lastEnd = items.lastIndex { $0.kind == .turn } ?? -1
 
     // A turn that is over says when its last reply finished, once: where it says how long it took, else by the reply. A line
-    // that sums the turn up says it only when nothing came after those words, or it would read as when the turn ended.
-    func dateTurn() {
+    // that sums the turn up says it only when nothing came after those words, or it would read as when the turn ended. When
+    // something did, that line says when the turn itself ended, if `ended` tells.
+    func dateTurn(ended: Int? = nil) {
         defer { (segment, lastSaid, workedOn, hooked, cut) = (rows.count, nil, false, false, false) }
-        guard !cut, let said = lastSaid, let at = said.at else { return }
         let own = segment ..< rows.count
         func last(_ match: (TimelineRow) -> Bool) -> Int? { own.last { match(rows[$0]) } }
+        func line() -> Int? {
+            last { $0.kind == .turn }
+                ?? last { $0.kind == .summary || $0.kind == .update }
+                ?? last { if case let .steps(s) = $0 { s.took != nil } else { false } }
+        }
+        if workedOn || cut, !hooked, let ended, let holder = line() {
+            rows[holder] = rows[holder].ended(ended)
+            return
+        }
+        guard !cut, let said = lastSaid, let at = said.at else { return }
         let words = last { $0.id == "a-\(said.id)" }
         let holder: Int? = if workedOn {
             // The words' own row, unless that is the card that says how long the turn took.
@@ -676,10 +686,7 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
         } else if hooked {
             words
         } else {
-            last { $0.kind == .turn }
-                ?? last { $0.kind == .summary || $0.kind == .update }
-                ?? last { if case let .steps(s) = $0 { s.took != nil } else { false } }
-                ?? words
+            line() ?? words
         }
         if let holder { rows[holder] = rows[holder].ended(at) }
     }
@@ -786,7 +793,7 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
                 }
             }
             if lined { rows.append(.turn(t)) }
-            dateTurn()
+            dateTurn(ended: t.at)
         case let .shell(s):
             rows.append(.shell(s))
         case let .compact(c):

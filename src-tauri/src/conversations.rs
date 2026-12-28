@@ -687,7 +687,7 @@ mod tests {
         see(UiEvent::AssistantText { parent: None, block_id: "b2".into(), text: "b2".into(), at: None });
         assert_eq!(order(), ["b2", "two", "b1 third"]);
         // A block of a later turn may have the same id: the earlier turn keeps its own.
-        see(UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
+        see(UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
         see(layout("b1", "next turn"));
         assert_eq!(order(), ["b2", "two", "b1 third", "b1 next turn"]);
     }

@@ -418,7 +418,7 @@ impl Ctx {
         // The message sent while that turn ran, after its end has been shown.
         if let Some(next) = queued {
             if let Err(why) = self.begin_turn(next) {
-                (self.sink)(UiEvent::TurnDone { is_error: true, result: Some(why), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
+                (self.sink)(UiEvent::TurnDone { at: None, is_error: true, result: Some(why), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
             }
         }
     }
@@ -674,7 +674,7 @@ impl GeminiSession {
         if self.ctx.state.lock().unwrap().session_id.is_none() {
             let sink = self.ctx.sink.clone();
             if self.ctx.open_session(None, &sink).await?.is_none() {
-                (self.ctx.sink)(UiEvent::TurnDone { is_error: true, result: Some(sign_in_text(self.ctx.agent, "")), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: true, denied: 0, context_window: None });
+                (self.ctx.sink)(UiEvent::TurnDone { at: None, is_error: true, result: Some(sign_in_text(self.ctx.agent, "")), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: true, denied: 0, context_window: None });
                 return Ok(());
             }
         }

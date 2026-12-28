@@ -288,7 +288,7 @@ async fn a_turn_that_used_tools_after_a_stop_hook_and_wrote_nothing_does_not_pas
     o.observe("w1", &said("Added the form."));
     o.observe("w1", &hook_says("Before you finish: run the tests."));
     o.observe("w1", &tool());
-    o.observe("w1", &UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
+    o.observe("w1", &UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
     let wakes = host.wakes();
     assert_eq!(wakes.len(), 1, "{wakes:?}");
     assert!(wakes[0].contains("(no message)") && !wakes[0].contains("Added the form."), "{wakes:?}");

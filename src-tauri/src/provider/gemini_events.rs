@@ -319,6 +319,7 @@ impl GeminiMapper {
         };
         self.session_tokens += tokens.unwrap_or(0);
         m.events.push(UiEvent::TurnDone {
+            at: None,
             is_error,
             result,
             // Gemini reports tokens, not dollars: nothing is made up.

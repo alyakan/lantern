@@ -152,6 +152,9 @@ pub enum UiEvent {
     /// `cost_usd` and `tokens` are this turn's (None when they can't be told apart from the session's totals, see
     /// stream_parser.rs); `session_cost_usd` and `session_tokens` are the claude process's running totals.
     TurnDone {
+        /// When the turn ended, in ms: the Mac's, as it went out. None for one read back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
         is_error: bool,
         result: Option<String>,
         cost_usd: Option<f64>,
@@ -412,10 +415,10 @@ mod tests {
 }
 
 impl UiEvent {
-    /// Dates a reply of the chat's own that has no time yet. Called once, as a live one goes out, so the window, the phones
-    /// and the saved chat have the same time for it.
+    /// Dates a reply of the chat's own, and a turn's end, that has no time yet. Called once, as a live one goes out, so the
+    /// window, the phones and the saved chat have the same time for it.
     pub fn date(&mut self, now: u64) {
-        if let UiEvent::AssistantText { parent: None, at, .. } = self {
+        if let UiEvent::AssistantText { parent: None, at, .. } | UiEvent::TurnDone { at, .. } = self {
             at.get_or_insert(now);
         }
     }
@@ -441,5 +444,13 @@ mod dating_tests {
         assert_eq!(at(said(Some("t1"), None)), None);
         // A message's time is its sender's to set: one without stays without.
         assert_eq!(at(UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }), None);
+    }
+
+    #[test]
+    fn a_turns_end_is_dated_as_it_goes_out_and_goes_to_the_phone_with_it() {
+        let mut end = UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        end.date(9_000);
+        assert!(matches!(end, UiEvent::TurnDone { at: Some(9_000), .. }), "{end:?}");
+        assert!(matches!(crate::remote::protocol::to_remote(&end), Some(crate::remote::protocol::RemoteEvent::TurnDone { at: Some(9_000), .. })));
     }
 }

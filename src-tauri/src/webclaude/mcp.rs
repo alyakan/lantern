@@ -581,7 +581,7 @@ mod tests {
                 UiEvent::AgentStarted { tool_use_id: "a1".into(), subagent_type: "general".into(), description: format!("ping {ADDRESS}"), model: None },
                 UiEvent::AgentMessage { from: "helper".into(), text: format!("saw {KEY}"), record: None },
                 UiEvent::ShellStarted { id: "sh".into(), command: format!("echo {KEY}") },
-                UiEvent::TurnDone { is_error: true, result: Some(format!("401 from {ADDRESS} for {KEY}")), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
+                UiEvent::TurnDone { at: None, is_error: true, result: Some(format!("401 from {ADDRESS} for {KEY}")), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
             ])
         }
         fn guard(&self, slot: Option<&str>) -> BoxFut<Guard> {
@@ -686,7 +686,7 @@ mod tests {
         let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
         s.decide_run(&r.id, true, None).unwrap();
         s.started(&r.id, "s1", None);
-        let failed = crate::ui_event::UiEvent::TurnDone { is_error: true, result: Some(format!("{}{KEY}", "y".repeat(500 - 11))), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let failed = crate::ui_event::UiEvent::TurnDone { at: None, is_error: true, result: Some(format!("{}{KEY}", "y".repeat(500 - 11))), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         s.on_event("s1", &failed, 2);
         let v = tool_on(&LeakyMac::hiding(), &s, "check", json!({"id": r.id})).await;
         let reason = v["structuredContent"]["reason"].as_str().unwrap().to_string();
@@ -914,7 +914,7 @@ mod tests {
     }
 
     fn done() -> crate::ui_event::UiEvent {
-        crate::ui_event::UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
+        crate::ui_event::UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
     }
 
     #[tokio::test(start_paused = true)]

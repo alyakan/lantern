@@ -1145,7 +1145,16 @@ struct ReplyTimeTests {
         #expect(times(again) == [500])
     }
 
+    @Test func isToldOfATurnsEndTooAndKeptWhenTheEndComesAgainWithNone() {
+        let ends: (SyncState) -> [Int?] = { s in items(s).compactMap { if case let .turn(t) = $0 { .some(t.at) } else { nil } } }
+        let end: (Int?) -> RemoteEvent = { .turnDone(.init(at: $0, durationMs: 1, isError: false, result: "done")) }
+        #expect(ends(run(live([said(500), end(900)]))) == [900])
+        #expect(ends(run(live([said(500), end(900), end(nil)]))) == [900])
+    }
+
     @Test func isNotAskedOfAChatKeptByTheAppBefore() throws {
+        let turn = try JSONDecoder().decode(TurnItem.self, from: Data(#"{"id":"t","isError":false,"stopped":false}"#.utf8))
+        #expect(turn.at == nil)
         let kept = #"{"id":"b","text":"Done.","streaming":false}"#
         let item = try JSONDecoder().decode(AssistantItem.self, from: Data(kept.utf8))
         #expect(item.at == nil && item.text == "Done.")

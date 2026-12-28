@@ -488,6 +488,7 @@ fn result_event(v: &Value, turn: Option<&Turn>, session: &Totals, main_model: Op
     let lower = result.as_deref().unwrap_or("").to_lowercase();
     let auth_status = matches!(v["api_error_status"].as_u64(), Some(401) | Some(403));
     UiEvent::TurnDone {
+        at: None,
         is_error,
         auth_hint: is_error && (auth_status || lower.contains("/login") || lower.contains("authentication")),
         result,
@@ -1112,6 +1113,7 @@ mod tests {
         assert_eq!(
             evs.last().unwrap(),
             &UiEvent::TurnDone {
+                at: None,
                 is_error: false,
                 result: Some("Done: hello.txt overwritten, new.txt created, and Python printed 42.".into()),
                 // The first result of its process: its cost is the session's total, with no earlier one to take a share from.

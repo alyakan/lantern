@@ -450,7 +450,7 @@ impl CodexSession {
         }
         if self.ctx.state.lock().unwrap().signed_out {
             // A turn would only fail with a 401: say so now, and how to fix it.
-            (self.sink)(UiEvent::TurnDone { is_error: true, result: Some(SIGN_IN.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: true, denied: 0, context_window: None });
+            (self.sink)(UiEvent::TurnDone { at: None, is_error: true, result: Some(SIGN_IN.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: true, denied: 0, context_window: None });
             return Ok(());
         }
         {
@@ -845,7 +845,7 @@ fn notification(ctx: &Ctx, sink: &Sink, on_edit: &EditHook, mapper: &mut CodexMa
         let (ctx, sink) = (ctx.clone(), sink.clone());
         tokio::spawn(async move {
             if let Err(why) = ctx.begin_turn(&text, images).await {
-                sink(UiEvent::TurnDone { is_error: true, result: Some(why), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
+                sink(UiEvent::TurnDone { at: None, is_error: true, result: Some(why), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
             }
         });
     }

@@ -334,7 +334,7 @@ async fn spawn_idle(o: &Arc<Orchestra>, name: &str) -> String {
 }
 
 fn done(text: &str) -> UiEvent {
-    UiEvent::TurnDone { is_error: false, result: Some(text.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
+    UiEvent::TurnDone { at: None, is_error: false, result: Some(text.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
 }
 
 #[tokio::test]
@@ -948,11 +948,11 @@ async fn the_closing_message_falls_back_to_the_last_thing_it_said() {
     let (host, o, _r, _w) = setup();
     spawn(&o, "login").await;
     o.observe("w1", &UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Done, see the branch".into(), at: None });
-    o.observe("w1", &UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
+    o.observe("w1", &UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
     assert!(host.wakes()[0].ends_with(": \"Done, see the branch\"]"), "{:?}", host.wakes());
     // A subagent's text is not the worker's.
     o.observe("w1", &UiEvent::AssistantText { parent: Some("toolu_1".into()), block_id: "c".into(), text: "inner".into(), at: None });
-    o.observe("w1", &UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
+    o.observe("w1", &UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
     assert!(host.wakes()[1].ends_with(": \"Done, see the branch\"]"), "{:?}", host.wakes());
 }
 
@@ -2345,7 +2345,7 @@ fn condense_keeps_the_workers_own_thread() {
         UiEvent::ToolFinished { parent: None, tool_use_id: "t".into(), is_error: true, output: "error[E0432]: unresolved import".into() },
         UiEvent::EditApplied { parent: None, tool_use_id: "e".into(), path: "/w/a.rs".into(), created: false, hunks: vec![], original: None },
         UiEvent::EditApplied { parent: Some("sub".into()), tool_use_id: "e2".into(), path: "/w/inner.rs".into(), created: true, hunks: vec![], original: None },
-        UiEvent::TurnDone { is_error: true, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
+        UiEvent::TurnDone { at: None, is_error: true, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
     ];
     assert_eq!(condense(&events), vec!["tool Bash: cargo test", "tool error: error[E0432]: unresolved import", "edited /w/a.rs", "— turn ended with an error —"]);
 }

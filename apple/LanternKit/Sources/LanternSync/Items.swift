@@ -152,13 +152,16 @@ public struct TurnItem: Equatable, Hashable, Sendable, Codable {
     public var stopped = false
     public var result: String?
     public var durationMs: Int?
+    /// When the turn ended, in ms: the Mac's. None for one read back.
+    public var at: Int?
 
-    public init(id: String, isError: Bool, stopped: Bool = false, result: String?, durationMs: Int?) {
+    public init(id: String, isError: Bool, stopped: Bool = false, result: String?, durationMs: Int?, at: Int? = nil) {
         self.id = id
         self.isError = isError
         self.stopped = stopped
         self.result = result
         self.durationMs = durationMs
+        self.at = at
     }
 }
 

@@ -1461,7 +1461,7 @@ mod tests {
     }
 
     fn done() -> UiEvent {
-        UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
+        UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
     }
 
     fn sent(s: &Store, canvas: &str, folder: Option<&str>) -> Request {
@@ -1562,7 +1562,7 @@ mod tests {
         s.on_event("s1", &UiEvent::EditApplied { parent: None, tool_use_id: "t".into(), path: "src/Header.tsx".into(), created: false, hunks: vec![], original: None }, 12);
         s.on_event("s1", &text("Done: the header matches the canvas.", None), 13);
         s.on_event("other", &text("not mine", None), 13);
-        s.on_event("s1", &UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }, 14);
+        s.on_event("s1", &UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }, 14);
         let done = s.request(&r.id).unwrap();
         assert_eq!(done.status, Status::Done);
         assert_eq!(done.reply.as_deref(), Some("Done: the header matches the canvas."));
@@ -1709,7 +1709,7 @@ mod tests {
         assert!(s.chat_post("s1", None, OutKind::Note, "see", Some("http://x"), 1).is_err(), "previews are https links");
         let q = s.chat_post("s1", Some("Header".into()), OutKind::Question, "16 or 20?", None, 2).unwrap();
         // Once the web turn is over, the chat still works on the canvas: it may still post.
-        s.on_event("s1", &UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }, 2);
+        s.on_event("s1", &UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }, 2);
         let later = s.chat_post("s1", None, OutKind::Note, "later", None, 2).unwrap();
         assert_eq!(later.canvas, "https://claude.ai/artifact/abc");
         let first = s.outbox(None, Some(&q.id), 10);

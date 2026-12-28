@@ -295,7 +295,9 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             count += 1
             id = "\(base)-\(count)"
         }
-        let end = TurnItem(id: id, isError: e.isError && !view.stopping, stopped: view.stopping, result: e.result, durationMs: e.durationMs)
+        var end = TurnItem(id: id, isError: e.isError && !view.stopping, stopped: view.stopping, result: e.result, durationMs: e.durationMs, at: e.at)
+        // The same end applied again without its time keeps the one it had.
+        if end.at == nil, case let .turn(old)? = items.first(where: { $0.kind == .turn && $0.id == id }) { end.at = old.at }
         v.thinking = false
         v.stopping = false
         v.running = false

@@ -3470,7 +3470,7 @@ pub(crate) mod tests {
         r.bus.publish("a", UiEvent::Todos { parent: None, items: vec![todo("pending")] });
         r.bus.publish("a", UiEvent::Todos { parent: None, items: vec![todo("completed")] });
         r.bus.publish("a", UiEvent::ContextUsed { tokens: 90_000 });
-        r.bus.publish("a", UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: Some(200_000) });
+        r.bus.publish("a", UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: Some(200_000) });
         r.bus.publish("b", UiEvent::PlanUsage { used: 0.4, resets_at: Some(99), status: "allowed".into() });
         r.bus.publish("b", UiEvent::WeekUsage { used: 0.25, resets_at: Some(777) });
         let reset_of = |before: Vec<ServerMessage>| -> Vec<RemoteEvent> { before.into_iter().filter_map(|m| if let ServerMessage::Reset { events, .. } = m { Some(events) } else { None }).flatten().collect() };
@@ -6023,7 +6023,7 @@ pub(crate) mod tests {
     async fn a_reset_mid_reply_keeps_the_reply_where_it_began() {
         let sent = |text: &str, at: u64| UiEvent::UserText { text: text.into(), at: Some(at), sent_by: None, images: 0, record: None };
         let piece = |block: &str, t: &str| UiEvent::TextDelta { parent: None, block_id: block.into(), text: t.into() };
-        let end = || UiEvent::TurnDone { is_error: true, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let end = || UiEvent::TurnDone { at: None, is_error: true, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let shown = |events: Vec<UiEvent>, saved: Vec<UiEvent>| async move {
             let r = rig();
             r.hub.opened("a", "/p/lantern");
@@ -6144,7 +6144,7 @@ pub(crate) mod tests {
         let whole = |block: &str, t: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: t.into(), at: None };
         let step = || UiEvent::ToolStarted { parent: None, tool_use_id: "t".into(), name: "Run".into(), summary: "cargo test".into() };
         let stepped = || UiEvent::ToolFinished { parent: None, tool_use_id: "t".into(), is_error: false, output: "ok".into() };
-        let end = || UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let end = || UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let died = || UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() };
 
         // Each: its events, what every path shows, and the words of a reply that never came whole (the saved chat has none).
@@ -6598,7 +6598,7 @@ pub(crate) mod tests {
         let (_, mut p) = paired(&r).await;
         let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into(), at: None };
-        let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let done = UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let reply = |slot: &str, after: u64| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "cap the delay".into(), after };
         // An earlier turn with the same words, before the message was sent (event 2), isn't it.
         for (seq, e) in [user("cap the delay"), claude("Old answer."), done.clone(), user("[Lantern: a note]\n\ncap the delay"), claude("Looking.")].into_iter().enumerate() {
@@ -6638,7 +6638,7 @@ pub(crate) mod tests {
         let (_, mut p) = paired(&r).await;
         let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into(), at: None };
-        let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let done = UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let reply = |slot: &str| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "use sk-made-up-0123456789abcdef".into(), after: 0 };
         // The key sits across the cut the summary is made at.
         let said = format!("{}sk-made-up-0123456789abcdef and https://secret.test:8443", "x".repeat(DESK_FULL_MAX - 10));

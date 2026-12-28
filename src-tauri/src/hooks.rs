@@ -286,12 +286,13 @@ fn add<T: std::ops::Add<Output = T>>(a: Option<T>, b: Option<T>) -> Option<T> {
 fn merged(first: UiEvent, second: UiEvent) -> UiEvent {
     let (
         UiEvent::TurnDone { is_error: e1, result: r1, cost_usd: c1, tokens: t1, duration_ms: d1, auth_hint: a1, denied: n1, context_window: w1, .. },
-        UiEvent::TurnDone { is_error: e2, result: r2, cost_usd: c2, tokens: t2, session_cost_usd, session_tokens, duration_ms: d2, auth_hint: a2, denied: n2, context_window: w2 },
+        UiEvent::TurnDone { at, is_error: e2, result: r2, cost_usd: c2, tokens: t2, session_cost_usd, session_tokens, duration_ms: d2, auth_hint: a2, denied: n2, context_window: w2 },
     ) = (first, second)
     else {
         unreachable!("only ends of turns are merged")
     };
     UiEvent::TurnDone {
+        at,
         is_error: e1 || e2,
         result: if e2 { r2 } else { r1 },
         cost_usd: add(c1, c2),
@@ -314,7 +315,7 @@ mod tests {
     }
 
     fn done(is_error: bool, cost: Option<f64>, session: f64) -> UiEvent {
-        UiEvent::TurnDone { is_error, result: is_error.then(|| "boom".into()), cost_usd: cost, tokens: Some(100), session_cost_usd: Some(session), session_tokens: 500, duration_ms: Some(1000), auth_hint: false, denied: 0, context_window: Some(200_000) }
+        UiEvent::TurnDone { at: None, is_error, result: is_error.then(|| "boom".into()), cost_usd: cost, tokens: Some(100), session_cost_usd: Some(session), session_tokens: 500, duration_ms: Some(1000), auth_hint: false, denied: 0, context_window: Some(200_000) }
     }
 
     #[test]

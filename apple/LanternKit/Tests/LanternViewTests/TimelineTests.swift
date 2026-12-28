@@ -35,8 +35,8 @@ private func you(_ id: String, _ text: String, at: Int? = nil, sending: Bool = f
     return .user(u)
 }
 
-private func turn(_ id: String = "t", isError: Bool = false, stopped: Bool = false, result: String? = nil, durationMs: Int? = 42000) -> Item {
-    .turn(TurnItem(id: id, isError: isError, stopped: stopped, result: result, durationMs: durationMs))
+private func turn(_ id: String = "t", isError: Bool = false, stopped: Bool = false, result: String? = nil, durationMs: Int? = 42000, at: Int? = nil) -> Item {
+    .turn(TurnItem(id: id, isError: isError, stopped: stopped, result: result, durationMs: durationMs, at: at))
 }
 
 private func edit(_ path: String, added: Int, removed: Int, created: Bool = false) -> FileEdit {
@@ -444,6 +444,20 @@ struct FinishedTests {
         #expect(said(cut + [turn(stopped: true)]) == [])
         #expect(said([you("u", "go"), replied("a", "One.", at: 10), replied("b", "Tw", at: nil, streaming: true)]) == [])
         #expect(said(cut + [you("u2", "and?"), replied("c", "Two.", at: 20)]) == ["assistant:20"])
+    }
+
+    // Where the Mac said when the turn ended, the line that sums it up says that, not the earlier words' time.
+    @Test func isTheTurnsOwnEndWhenWorkFollowedTheWordsAndItIsKnown() {
+        let asked = [you("u", "go"), replied("a", "Running the tests.", at: 10), step("1", "Bash")]
+        #expect(said(asked + [turn(at: 50)]) == ["steps:50"])
+        #expect(said(asked + [turn(stopped: true, at: 50)]) == ["turn:50"])
+        #expect(said(asked + [replied("b", "They pa", at: nil, streaming: true), turn(stopped: true, at: 50)]) == ["turn:50"])
+        #expect(said([you("u", "go"), replied("a", long, at: 10), step("1", "Edit", edits: [edit("/p/a.ts", added: 1, removed: 0)]), turn(at: 50)]) == ["summary:50"])
+        // Words last: their own time, which a chat read back agrees with.
+        #expect(said([you("u", "go"), replied("a", "Hi.", at: 10), turn(at: 11)]) == ["turn:10"])
+        // A post-hook's turn ends after the answer by as long as the hook took.
+        let hook = Item.hook(HookItem(id: "hook-u", text: "Update the notes"))
+        #expect(said([you("u", "go"), replied("a", "Hi.", at: 10), hook, step("h", "Bash"), turn(at: 50)]) == ["assistant:10"])
     }
 
     // What the post-hook did came after the answer: the answer keeps its time, and no line under the hook claims it.

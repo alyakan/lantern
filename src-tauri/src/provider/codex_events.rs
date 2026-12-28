@@ -318,6 +318,7 @@ impl CodexMapper {
         };
         let tokens = self.turn.baseline.zip(self.last_total).map(|(base, now)| now.saturating_sub(base));
         m.events.push(UiEvent::TurnDone {
+            at: None,
             is_error,
             result,
             // Codex reports tokens, not dollars: nothing is made up.
@@ -1085,7 +1086,7 @@ mod tests {
         n(&mut m, "thread/tokenUsage/updated", usage(2400, 900));
         let end = n(&mut m, "turn/completed", json!({"turn": {"status": "completed", "durationMs": 1234}}));
         match &end.events[..] {
-            [UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: Some(1400), session_cost_usd: None, session_tokens: 2400, duration_ms: Some(1234), auth_hint: false, denied: 0, context_window: Some(272000) }] => {}
+            [UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: Some(1400), session_cost_usd: None, session_tokens: 2400, duration_ms: Some(1234), auth_hint: false, denied: 0, context_window: Some(272000) }] => {}
             other => panic!("{other:?}"),
         }
         // The next turn counts from where this one ended.

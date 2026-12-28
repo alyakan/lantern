@@ -333,6 +333,10 @@ pub enum RemoteEvent {
     /// the turn's own end are the stop's, not failures.
     TurnStopping,
     TurnDone {
+        /// When the turn ended, in ms: the Mac's, as it went out. None for one read back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number | null")]
+        at: Option<u64>,
         is_error: bool,
         result: Option<String>,
         #[ts(type = "number | null")]
@@ -441,7 +445,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
             R::FileEdited { tool_use_id: tool_use_id.clone(), path: path.clone(), created: *created, added: count('+'), removed: count('-') }
         }
         U::TestRun { parent: None, tool_use_id, command, run } => R::TestsRan { tool_use_id: tool_use_id.clone(), command: command.clone(), passed: run.passed, failed: run.failed, skipped: run.skipped },
-        U::TurnDone { is_error, result, duration_ms, context_window, .. } => R::TurnDone { is_error: *is_error, result: result.clone(), duration_ms: *duration_ms, context_window: *context_window },
+        U::TurnDone { at, is_error, result, duration_ms, context_window, .. } => R::TurnDone { at: *at, is_error: *is_error, result: result.clone(), duration_ms: *duration_ms, context_window: *context_window },
         U::TurnStopping => R::TurnStopping,
         U::PermissionRequested { request_id, tool_name, input } => R::PermissionRequested { request_id: request_id.clone(), tool_name: tool_name.clone(), input: trimmed(input) },
         U::PermissionWithdrawn { request_id } => R::PermissionWithdrawn { request_id: request_id.clone() },

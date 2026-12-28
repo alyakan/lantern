@@ -1454,7 +1454,7 @@ pub(crate) mod tests {
     }
 
     fn done(is_error: bool) -> UiEvent {
-        UiEvent::TurnDone { is_error, result: Some("SECRET-RESULT".into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
+        UiEvent::TurnDone { at: None, is_error, result: Some("SECRET-RESULT".into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
     }
 
     fn asked() -> UiEvent {

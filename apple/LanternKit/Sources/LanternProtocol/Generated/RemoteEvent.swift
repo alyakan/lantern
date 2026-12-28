@@ -374,13 +374,16 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
     }
 
     public struct TurnDone: Codable, Sendable, Hashable {
+        /// When the turn ended, in ms: the Mac's, as it went out. None for one read back.
+        public var at: Int?
         /// The model's context size in tokens, when this turn's result said (what "context used" is a share of).
         public var contextWindow: Int?
         public var durationMs: Int?
         public var isError: Bool
         public var result: String?
 
-        public init(contextWindow: Int? = nil, durationMs: Int? = nil, isError: Bool, result: String? = nil) {
+        public init(at: Int? = nil, contextWindow: Int? = nil, durationMs: Int? = nil, isError: Bool, result: String? = nil) {
+            self.at = at
             self.contextWindow = contextWindow
             self.durationMs = durationMs
             self.isError = isError
@@ -388,6 +391,7 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
         }
 
         enum CodingKeys: String, CodingKey {
+            case at
             case contextWindow = "context_window"
             case durationMs = "duration_ms"
             case isError = "is_error"
@@ -396,6 +400,7 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            at = try c.decodeIfPresent(Int.self, forKey: .at)
             contextWindow = try c.decodeIfPresent(Int.self, forKey: .contextWindow)
             durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
             isError = try c.decode(Bool.self, forKey: .isError)
@@ -404,6 +409,7 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(at, forKey: .at)
             try c.encodeIfPresent(contextWindow, forKey: .contextWindow)
             try c.encodeIfPresent(durationMs, forKey: .durationMs)
             try c.encode(isError, forKey: .isError)

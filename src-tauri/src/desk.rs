@@ -678,7 +678,7 @@ mod tests {
         let user = |t: &str| U::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
         let claude = |t: &str| U::AssistantText { parent: None, block_id: "b".into(), text: t.into(), at: None };
         let helper = U::AssistantText { parent: Some("t".into()), block_id: "h".into(), text: "a helper's words".into(), at: None };
-        let done = |is_error| U::TurnDone { is_error, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let done = |is_error| U::TurnDone { at: None, is_error, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let events = [user("ship it"), claude("Old."), done(false), user("ship it"), claude("Shipping."), helper, claude("Shipped.")];
         // Still running.
         assert_eq!(reply_in(seqd(&events), "ship it", 3), None);

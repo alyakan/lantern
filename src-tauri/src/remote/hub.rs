@@ -1084,7 +1084,7 @@ mod tests {
     }
 
     fn done() -> UiEvent {
-        UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
+        UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
     }
 
     fn events(s: Since) -> Vec<UiEvent> {

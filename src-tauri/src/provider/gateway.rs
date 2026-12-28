@@ -130,11 +130,11 @@ impl Failure {
             }
             // Claude Code gives up with a message of its own, which it doesn't stream, then ends the turn with the same words.
             UiEvent::AssistantText { parent: None, block_id, text, at } => UiEvent::AssistantText { parent: None, block_id, text: self.instead_of(&text).unwrap_or(text), at },
-            UiEvent::TurnDone { is_error: true, result, cost_usd, tokens, session_cost_usd, session_tokens, duration_ms, auth_hint, denied, context_window } => {
+            UiEvent::TurnDone { at, is_error: true, result, cost_usd, tokens, session_cost_usd, session_tokens, duration_ms, auth_hint, denied, context_window } => {
                 let why = self.instead_of(result.as_deref().unwrap_or_default()).or_else(|| auth_hint.then(|| self.key_refused()));
                 self.why = None;
                 // Never the "isn't logged in" hint: an endpoint has a key, not a login.
-                UiEvent::TurnDone { is_error: true, result: why.or(result), cost_usd, tokens, session_cost_usd, session_tokens, duration_ms, auth_hint: false, denied, context_window }
+                UiEvent::TurnDone { at, is_error: true, result: why.or(result), cost_usd, tokens, session_cost_usd, session_tokens, duration_ms, auth_hint: false, denied, context_window }
             }
             UiEvent::TurnDone { .. } => {
                 self.why = None;
@@ -158,7 +158,7 @@ mod tests {
     /// computer, and where the key is, in the retry line, in the reply and at the turn's end. A turn that goes on clears it.
     #[test]
     fn an_endpoint_that_is_off_or_refuses_the_key_is_told_in_plain_words() {
-        let done = |result: &str, auth_hint| UiEvent::TurnDone { is_error: true, result: Some(result.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint, denied: 0, context_window: None };
+        let done = |result: &str, auth_hint| UiEvent::TurnDone { at: None, is_error: true, result: Some(result.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint, denied: 0, context_window: None };
         let retry = |error: &str| UiEvent::Retrying { attempt: 1, max_retries: 5, error: error.into() };
         let said = |text: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into(), at: None };
         let mut f = Failure::new("http://192.168.1.20:8080");
@@ -186,7 +186,7 @@ mod tests {
             let mut f = Failure::new(url);
             f.told(UiEvent::Retrying { attempt: 1, max_retries: 5, error: NO_ANSWER.into() });
             let UiEvent::AssistantText { text, .. } = f.told(UiEvent::AssistantText { parent: None, block_id: "b".into(), text: words.into(), at: None }) else { panic!() };
-            let UiEvent::TurnDone { result, .. } = f.told(UiEvent::TurnDone { is_error: true, result: Some(words.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }) else { panic!() };
+            let UiEvent::TurnDone { result, .. } = f.told(UiEvent::TurnDone { at: None, is_error: true, result: Some(words.into()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }) else { panic!() };
             assert_eq!(result.as_deref(), Some(text.as_str()));
             text
         };

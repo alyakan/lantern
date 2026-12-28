@@ -7736,7 +7736,7 @@ mod hooks_flow_tests {
         let (slot, _rx) = chat_with_fake_claude(dir.path()).await;
         slot.hooks.follow_with(Some("save".into()));
         slot.hooks.used_tool();
-        let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let done = UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         // Held, and the hook is sent into the fake claude, which answers it; but the chat ends first.
         assert!(route_hooks(&slot, done.clone(), |_| {}).is_none());
         assert!(route_hooks(&slot, UiEvent::SessionEnded { code: Some(1), stderr_tail: String::new() }, |_| {}).is_some());
@@ -7753,7 +7753,7 @@ mod hooks_flow_tests {
         gone.stop().await;
         slot.hooks.follow_with(Some("save".into()));
         slot.hooks.used_tool();
-        let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: Some(0.5), tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
+        let done = UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: Some(0.5), tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let (told, mut told_rx) = mpsc::unbounded_channel();
         assert!(route_hooks(&slot, done.clone(), move |ev| {
             let _ = told.send(ev);

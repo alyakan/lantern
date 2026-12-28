@@ -181,7 +181,7 @@ mod tests {
     }
 
     fn done() -> UiEvent {
-        UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
+        UiEvent::TurnDone { at: None, is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None }
     }
 
     /// Every string `entries` shows of an event is one `hidden` hides: each is set to a marker here, and none may be left in what
@@ -201,7 +201,7 @@ mod tests {
             UiEvent::AgentMessage { from: m(), text: m(), record: None },
             UiEvent::PermissionRequested { request_id: "p1".into(), tool_name: m(), input: serde_json::json!({"command": MARK}) },
             UiEvent::ShellStarted { id: "sh".into(), command: m() },
-            UiEvent::TurnDone { is_error: true, result: Some(m()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
+            UiEvent::TurnDone { at: None, is_error: true, result: Some(m()), cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None },
         ];
         let shown = entries(&events).len();
         assert!(shown >= 9, "the events above are all shown: {shown}");
