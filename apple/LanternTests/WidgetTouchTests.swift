@@ -290,6 +290,30 @@ extension WidgetBoxTests {
         #expect(!session.moves.lost && session.moves.all.count == 1)
     }
 
+    /// A script can change its height for ever, and each change moves the chat. Once drawn, the card follows the person's
+    /// own doing, and only a few changes besides.
+    @Test func aViewCannotKeepMovingTheChat() async throws {
+        let window = try stage()
+        defer { strike(window) }
+        let source = "<div id=\"m\" style=\"height:100px\">m</div><script>setTimeout(() => window.t = setInterval(() => m.style.height = m.style.height === '100px' ? '300px' : '100px', 900), 1500)</script>"
+        let (session, _) = try await live(source, key: "restless", in: window)
+        defer { session.setLive(false) }
+        let around = session.height - 100
+        var seen = [session.height]
+        for _ in 0 ..< 100 {
+            try await Task.sleep(for: .milliseconds(100))
+            if let last = seen.last, abs(session.height - last) > 0.5 { seen.append(session.height) }
+        }
+        #expect(seen.count - 1 >= 1 && seen.count - 1 <= 3, "it moved \(seen.count - 1) times")
+        _ = await session.box?.ask("(clearInterval(window.t), m.style.height = '220px', 'x')")
+        try await Task.sleep(for: .milliseconds(1800))
+        #expect(abs(session.height - around - 220) > 1, "it moved with nobody touching it")
+        // Right after a finger, it follows.
+        session.box?.moved?(WidgetMove(path: [0], kind: .press, value: ""), false)
+        _ = await session.box?.ask("(m.style.height = '240px', 'x')")
+        try await wait("it follows the finger") { abs(session.height - around - 240) <= 1 }
+    }
+
     /// A view's own style can't make its controls harder to reach than Lantern's (Sonnet asked for 40 points).
     @Test func aViewCannotShrinkItsControls() async throws {
         let box = try #require(await WidgetBox.make(scripts: true))

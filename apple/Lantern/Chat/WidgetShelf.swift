@@ -209,6 +209,9 @@ final class WidgetSession {
     private static let tap = UISelectionFeedbackGenerator()
     @ObservationIgnored private var movedAt = ContinuousClock.now - .seconds(60)
     @ObservationIgnored private var hold: StillHold?
+    /// How many more times a drawn view with script may change height with no finger behind it, for what arrives late.
+    @ObservationIgnored private var free = WidgetSession.freeChanges
+    private static let freeChanges = 3
     /// Counts the times a finger made it taller: the chat then stops following its foot (see WidgetCard).
     private(set) var grown = 0
     /// The last row or page to show it has let it go out of sight.
@@ -391,6 +394,7 @@ final class WidgetSession {
     private func forget() {
         moves = WidgetMoves()
         failed = false
+        free = Self.freeChanges
     }
 
     private func moved(_ move: WidgetMove, chose: Bool) {
@@ -567,7 +571,14 @@ final class WidgetSession {
     private func keep(_ new: CGFloat, width: Int, of wanted: Source) {
         // A change a finger made happens where the finger is: the view stays put, and what is added comes below.
         let stood = heights[width] ?? height
-        if drawn, abs(new - stood) > 0.5, ContinuousClock.now - movedAt < .milliseconds(1500), let place = box?.web.superview {
+        let fingers = ContinuousClock.now - movedAt < .milliseconds(1500)
+        // A script could move the chat for as long as it is on screen. Once drawn at a width, it follows what a finger did,
+        // and a few changes besides. A width it hasn't stood at is the chat's doing, not the script's.
+        if drawn, scripted, !fingers, let was = heights[width], abs(new - was) > 0.5 {
+            guard free > 0 else { return }
+            free -= 1
+        }
+        if drawn, abs(new - stood) > 0.5, fingers, let place = box?.web.superview {
             hold?.stop()
             hold = StillHold(place)
             if new > stood { grown += 1 }
