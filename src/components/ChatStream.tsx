@@ -10,6 +10,7 @@ import { workingVerb } from "../lib/verbs";
 import { noteParts, startedThread } from "../lib/wakeNote";
 import { messageTime } from "../lib/time";
 import { finishedReplies } from "../lib/replyTimes";
+import { useToday } from "../lib/today";
 import { ActivityGroup } from "./ActivityGroup";
 import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
@@ -57,6 +58,7 @@ function NoteLine({ text }: { text: string }) {
 
 /** A thread's report, once it finishes a turn: what it said, and the way to it. Its full work stays in the thread. */
 function ReportCard({ name, message, error, at, slot, onOpen }: { name: string; message: string; error: boolean; at?: number; slot: string | null; onOpen?: (slot: string) => void }) {
+  useToday();
   return (
     <article className={`report-card${error ? " error" : ""}`} aria-label={`Report from ${name}`}>
       <div className="report-head">

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { messageTime } from "../lib/time";
+import { useToday } from "../lib/today";
 
 export interface MessageAction {
   label: string;
@@ -16,6 +17,7 @@ export interface MessageAction {
  */
 export function MessageActions({ text, align, actions = [], at }: { text: string; align: "start" | "end"; actions?: MessageAction[]; at?: number }) {
   const [copied, setCopied] = useState(false);
+  useToday();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = () =>
