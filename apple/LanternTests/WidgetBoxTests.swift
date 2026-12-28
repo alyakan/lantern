@@ -774,6 +774,46 @@ struct WidgetBoxTests {
         }
     }
 
+    /// A date, a colour and a file each open a sheet of the system's: in a view none does, written in the page, made in a
+    /// shadow root or with the page's script off. Each is first seen to open one in a plain web view. The press is made from
+    /// the guard's world, which stands in for a finger.
+    @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"),
+          arguments: ["file", "date", "time", "datetime-local", "month", "week", "color"],
+          ["written in the page", "in a shadow root", "with the page's script off"])
+    func noInputOpensASheet(_ type: String, _ way: String) async throws {
+        let shadowed = way == "in a shadow root"
+        let page = shadowed
+            ? "<div id=\"h\"></div><script>document.getElementById('h').attachShadow({ mode: 'open' }).innerHTML = '<input type=\"\(type)\">'</script>"
+            : "<input id=\"i\" type=\"\(type)\">"
+        let field = shadowed ? "document.getElementById('h').shadowRoot.querySelector('input')" : "document.getElementById('i')"
+        let press = "(\(field).focus(), \(field).click(), 'pressed')"
+        var opened: [Bool] = []
+        for plain in [true, false] {
+            let control = Control(proxy: nil)
+            let box = try #require(await WidgetBox.make(scripts: way != "with the page's script off"))
+            let web = plain ? control.web : box.web
+            let window = try shown([web])
+            defer { close(window) }
+            if plain { web.loadHTMLString(page, baseURL: nil) } else { box.show(page) }
+            if plain {
+                for _ in 0 ..< 300 where !control.settled { try await Task.sleep(for: .milliseconds(100)) }
+                #expect(control.settled, "the control never loaded")
+            } else {
+                try await loaded(box, way)
+            }
+            try await Task.sleep(for: .milliseconds(800))
+            if plain { _ = try? await web.evaluateJavaScript(press) } else { #expect(await box.ask(press, guarded: true) == "pressed") }
+            try await Task.sleep(for: .milliseconds(1500))
+            opened.append(window.rootViewController?.presentedViewController != nil)
+            window.rootViewController?.dismiss(animated: false)
+            window.endEditing(true)
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        print("WIDGETBOX | sheet, \(type) \(way) | opened in a plain web view: \(opened[0]) | by the box: \(opened[1])")
+        #expect(opened[0], "the control opened nothing, so this says nothing")
+        #expect(!opened[1], "the view opened a sheet")
+    }
+
     /// Waits for the widget's page to be there and whole.
     private func loaded(_ box: WidgetBox, _ what: String) async throws {
         for _ in 0 ..< 200 {

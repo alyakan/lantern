@@ -149,6 +149,15 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       addEventListener('click', stay, true)
       addEventListener('auxclick', stay, true)
       addEventListener('dragstart', event => event.preventDefault(), true)
+      // What opens a sheet of the system's (a date, a colour, a file) is a plain field to type in. One in a shadow root is
+      // out of that sight, so it is stopped where it is pressed or takes the keyboard instead.
+      const sheet = 'input:is([type=date i], [type=time i], [type=datetime-local i], [type=month i], [type=week i], [type=color i], [type=file i])'
+      const matches = Element.prototype.matches
+      const opens = event => { try { const node = event.composedPath()[0]; return matches.call(node, sheet) ? node : null } catch { return null } }
+      addEventListener('click', event => { if (opens(event)) event.preventDefault() }, true)
+      addEventListener('focus', event => opens(event)?.blur(), true)
+      const plain = () => { for (const input of document.querySelectorAll(sheet)) input.type = 'text' }
+      new MutationObserver(plain).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['type'] })
     })()
     """
 
