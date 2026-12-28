@@ -33,16 +33,24 @@ public struct WidgetMove: Equatable, Sendable {
 public struct WidgetMoves: Equatable, Sendable {
     public static let most = 200
     public private(set) var all: [WidgetMove] = []
+    /// One done couldn't be kept, so doing the others again would show what was never there: none is kept from then on.
+    public private(set) var lost = false
 
     public init() {}
 
+    public mutating func lose() {
+        lost = true
+        all = []
+    }
+
     public mutating func add(_ move: WidgetMove) {
+        guard !lost else { return }
         // A slider being dragged says many values: only where it came to rest is kept.
         if move.kind != .press, let last = all.last, last.kind == move.kind, last.path == move.path {
             all[all.count - 1] = move
         } else {
             all.append(move)
-            if all.count > Self.most { all.removeFirst() }
+            if all.count > Self.most { lose() }
         }
     }
 }

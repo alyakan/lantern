@@ -170,6 +170,13 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
           const body = read(Document.prototype, 'body'), closest = Element.prototype.closest, attribute = Element.prototype.getAttribute
           const typeOf = read(HTMLInputElement.prototype, 'type'), checked = read(HTMLInputElement.prototype, 'checked')
           const click = HTMLElement.prototype.click, dispatch = EventTarget.prototype.dispatchEvent
+          const targeted = read(Event.prototype, 'target'), along = Event.prototype.composedPath
+          const top = read(Document.prototype, 'documentElement'), editable = read(HTMLElement.prototype, 'isContentEditable')
+          // Something done can't be kept: said once, and then what came before isn't done again either.
+          let told = false
+          const lose = () => { if (!told) { told = true; post({ kind: 'lost' }) } }
+          // Inside a shadow root: from out here only its host is seen, and doing it again on the host would be something else.
+          const hidden = event => apply(along, event, [])[0] !== apply(targeted, event, [])
           const fields = { input: HTMLInputElement.prototype, textarea: HTMLTextAreaElement.prototype, select: HTMLSelectElement.prototype }
           // Doing it again must not keep it twice.
           let again = false
@@ -195,9 +202,9 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
           const element = node => node && apply(kind, node, []) !== 1 ? apply(parent, node, []) : node
           const keep = (node, what, value, choice) => {
             const path = place(node)
-            if (!path) return
+            if (!path) return lose()
             if (now() - since > 1000) { since = now(); said = 0 }
-            if (++said > 200) return
+            if (++said > 200) return lose()
             post({ path, kind: what, value, chose: choice && fresh })
             if (choice) fresh = false
           }
@@ -205,7 +212,10 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
           addEventListener('input', event => {
             const node = event.target
             if (!real(event) || apply(kind, node, []) !== 1) return
+            if (hidden(event)) return lose()
             const name = apply(named, node, [])
+            // Typed into something that is no field, which can't be typed into again.
+            if (name !== 'textarea' && name !== 'input' && name !== 'select') { if (apply(editable, node, [])) lose(); return }
             if (name !== 'textarea' && !(name === 'input' && !/^(checkbox|radio|file|button|submit|reset|image)$/.test(apply(typeOf, node, [])))) return
             touched = true
             keep(node, 'set', apply(read(fields[name], 'value'), node, []), false)
@@ -214,6 +224,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             const node = event.target
             // A script's own click on a box changes it with an event as real as a finger's: nothing until there was a finger.
             if (!real(event) || !touched || apply(kind, node, []) !== 1) return
+            if (hidden(event)) return lose()
             const name = apply(named, node, [])
             const box = name === 'input' && /^(checkbox|radio)$/.test(apply(typeOf, node, []))
             if (name !== 'select' && !box || choices < 1) return
@@ -223,7 +234,9 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
           }, true)
           addEventListener('click', event => {
             const node = element(event.target)
-            if (!real(event) || !node || apply(kind, node, []) !== 1) return
+            // A tap beside everything, on the page itself, does nothing.
+            if (!real(event) || !node || apply(kind, node, []) !== 1 || node === apply(top, document, [])) return
+            if (hidden(event)) return lose()
             touched = true
             // A tap without a finger down (VoiceOver's) answers for choices too. A script's own click isn't trusted.
             if (event.isTrusted) choices = 4
@@ -290,6 +303,8 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     var moved: ((WidgetMove, _ chose: Bool) -> Void)?
     /// The widget's script threw.
     var failed: (() -> Void)?
+    /// Something was done that can't be kept to be done again.
+    var missed: (() -> Void)?
     /// What was done before has been done again in this page.
     private(set) var replayed = false
     /// What the box was asked and what it answered, for the tests to print when a page isn't what they expect.
@@ -415,6 +430,9 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             failed?()
         } else if let move = WidgetMove(posted: posted) {
             moved?(move, posted["chose"] as? Bool ?? false)
+        } else {
+            // Out of bounds, or the box saying so: something was done that won't be done again.
+            missed?()
         }
     }
 

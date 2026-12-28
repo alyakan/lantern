@@ -29,11 +29,23 @@ struct WidgetMovesTests {
         #expect(moves.all == [set([1], "3"), press([2]), set([1], "4")])
     }
 
-    @Test func forgetsTheOldestPastItsMost() {
+    /// Doing again all but the first would show what was never there: past its most, nothing is kept, then or after.
+    @Test func keepsNothingOnceOneWouldBeLost() {
         var moves = WidgetMoves()
-        for n in 0 ... WidgetMoves.most { moves.add(press([n])) }
-        #expect(moves.all.count == WidgetMoves.most)
-        #expect(moves.all.first == press([1]))
+        for n in 0 ..< WidgetMoves.most { moves.add(press([n])) }
+        #expect(moves.all.count == WidgetMoves.most && !moves.lost)
+        moves.add(press([0]))
+        #expect(moves.all.isEmpty && moves.lost)
+        moves.add(press([0]))
+        #expect(moves.all.isEmpty)
+    }
+
+    @Test func keepsNothingAfterOneThatCouldNotBeKept() {
+        var moves = WidgetMoves()
+        moves.add(set([1], "3"))
+        moves.lose()
+        moves.add(set([1], "4"))
+        #expect(moves.all.isEmpty && moves.lost)
     }
 
     // What the box's script posts.

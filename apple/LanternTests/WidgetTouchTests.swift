@@ -241,6 +241,55 @@ extension WidgetBoxTests {
         #expect(!session.stopped)
     }
 
+    /// What can't be kept, or done again where it was done, leaves no history to do again: a view started afresh shows
+    /// itself untouched rather than a state it never had.
+    @Test(arguments: [
+        ("a value too long to keep", "<textarea id=\"t\"></textarea>",
+         "(t.value = 'a', t.dispatchEvent(new Event('input')), t.value = 'x'.repeat(501), t.dispatchEvent(new Event('input')), 'ok')"),
+        ("a press inside a shadow root", "<div id=\"h\"></div><button id=\"b\">B</button><script>h.attachShadow({ mode: 'open' }).innerHTML = '<button>in</button>'</script>",
+         "(b.click(), h.shadowRoot.querySelector('button').click(), 'ok')"),
+        ("a press too deep to place", String(repeating: "<div>", count: 70) + "<button id=\"d\">d</button>" + String(repeating: "</div>", count: 70),
+         "(d.click(), 'ok')"),
+        ("typing in what is no field", "<div id=\"e\" contenteditable>w</div>", "(e.dispatchEvent(new Event('input', { bubbles: true })), 'ok')"),
+    ])
+    func whatCannotBeKeptStartsTheViewAfresh(_ name: String, _ source: String, _ does: String) async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live(source + "<script>window.born = Math.random()</script>", key: "lost-\(name)", in: window)
+        defer { session.setLive(false) }
+        let born = await session.box?.ask("window.born")
+        _ = await session.box?.ask(does)
+        try await wait("nothing is kept") { session.moves.lost }
+        #expect(session.moves.all.isEmpty, "\(session.moves.all)")
+        // Its picture was of what can't be brought back.
+        #expect(session.picture(width: 340) == nil)
+        WidgetBox.trustsScriptEvents = false
+        session.shown(false)
+        try await wait("it is ended unseen") { session.box == nil }
+        #expect(session.picture(width: 340) == nil)
+        session.shown(true)
+        try await wait("it is back") { !session.asleep && session.drawn }
+        let again = await session.box?.ask("window.born")
+        #expect(again != nil && again != born)
+        #expect(!session.moves.lost && session.moves.all.isEmpty)
+    }
+
+    /// A tap on nothing is nothing to lose.
+    @Test func aTapBesideEverythingLosesNothing() async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live("<button id=\"b\">B</button>", key: "beside", in: window)
+        defer { session.setLive(false) }
+        _ = await session.box?.ask("(b.click(), document.documentElement.click(), 'ok')")
+        try await wait("the press is kept") { session.moves.all.count == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!session.moves.lost && session.moves.all.count == 1)
+    }
+
     /// A view's own style can't make its controls harder to reach than Lantern's (Sonnet asked for 40 points).
     @Test func aViewCannotShrinkItsControls() async throws {
         let box = try #require(await WidgetBox.make(scripts: true))

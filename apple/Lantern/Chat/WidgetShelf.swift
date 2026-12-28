@@ -559,7 +559,7 @@ final class WidgetSession {
         // chat being narrower and only filling a gap. Never from the checks that follow: what a page does is not a reason
         // for the app to keep writing.
         // Never how a finger left it, which the next launch doesn’t have.
-        if moves.all.isEmpty, pages.isEmpty || Self.memory.height(of: wanted) == 0 { Self.memory.keep(last.height, of: wanted) }
+        if moves.all.isEmpty, !moves.lost, pages.isEmpty || Self.memory.height(of: wanted) == 0 { Self.memory.keep(last.height, of: wanted) }
         drawn = true
         return true
     }
@@ -598,6 +598,13 @@ final class WidgetSession {
         made.stopped = { [weak self] in self?.stop() }
         made.moved = { [weak self] move, chose in self?.moved(move, chose: chose) }
         made.failed = { [weak self] in self?.failed = true }
+        // What it showed can't be brought back, so no picture of it is left to show either.
+        made.missed = { [weak self] in
+            self?.moves.lose()
+            self?.pictures = [:]
+        }
+        // A page made afresh has a history of its own.
+        if moves.lost { moves = WidgetMoves() }
         made.web.frame = CGRect(x: 0, y: 0, width: box?.web.bounds.width ?? 340, height: max(height, Self.heights(textSize: wanted.textSize).lowerBound))
         made.show(wanted.source, style: wanted.style)
         box?.web.removeFromSuperview()
@@ -693,7 +700,7 @@ final class WidgetSession {
     }
 
     private func photograph() async {
-        guard box?.web.window != nil else { return }
+        guard box?.web.window != nil, !moves.lost else { return }
         let width = Int((box?.web.bounds.width ?? 0).rounded())
         guard width > 0 else { return }
         // A page that has stopped answering may never be drawn either.
@@ -701,8 +708,8 @@ final class WidgetSession {
             guard let box = self?.box else { return finish(.success(nil)) }
             box.picture { finish(.success($0)) }
         }
-        // Moved to another width while it was taken: not a picture of either.
-        guard let image, holdsPicture, Int((box?.web.bounds.width ?? 0).rounded()) == width else { return }
+        // Moved to another width while it was taken: not a picture of either. Or its history was lost meanwhile.
+        guard let image, holdsPicture, !moves.lost, Int((box?.web.bounds.width ?? 0).rounded()) == width else { return }
         if pictures[width] == nil, pictures.count > 1 { pictures = [:] }
         pictures[width] = image
     }
