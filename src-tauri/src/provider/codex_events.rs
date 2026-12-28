@@ -620,7 +620,8 @@ pub fn thread_events(cwd: &Path, thread: &Value) -> Vec<UiEvent> {
     let mut out = Vec::new();
     for turn in thread["turns"].as_array().into_iter().flatten() {
         // Kept by Codex to the second: when the turn's first message was sent, and when the turn (so its last reply) ended.
-        let ms = |key: &str| turn[key].as_u64().map(|seconds| seconds.saturating_mul(1000));
+        // Past the year 9999 it is no date: a phone could not read the number, nor the window write the day.
+        let ms = |key: &str| turn[key].as_u64().filter(|seconds| *seconds <= 253_402_300_799).map(|seconds| seconds * 1000);
         let (mut asked, began) = (ms("startedAt"), out.len());
         for item in turn["items"].as_array().into_iter().flatten() {
             if item["type"] == "userMessage" {
@@ -1402,16 +1403,19 @@ mod tests {
             {"status": "completed", "startedAt": 1700000000, "completedAt": 1700000090, "items": [asked("u1", "fix it"), said("a1"), asked("u2", "and test it"), said("a2")]},
             {"status": "completed", "items": [asked("u3", "thanks"), said("a3")]},
             {"status": "inProgress", "startedAt": 1700000200, "completedAt": null, "items": [asked("u4", "more"), said("a4")]},
+            // A record gone wrong: no date a phone or the window could hold, so no time.
+            {"status": "completed", "startedAt": u64::MAX, "completedAt": 253402300800u64, "items": [asked("u5", "again"), said("a5")]},
         ]});
         let times: Vec<(String, Option<u64>)> = thread_events(Path::new("/p"), &thread).into_iter().filter_map(|e| match e {
             UiEvent::UserText { text, at, .. } => Some((text, at)),
             UiEvent::AssistantText { text, at, .. } => Some((text, at)),
             _ => None,
         }).collect();
-        let want: [(&str, Option<u64>); 8] = [
+        let want: [(&str, Option<u64>); 10] = [
             ("fix it", Some(1_700_000_000_000)), ("a1", None), ("and test it", None), ("a2", Some(1_700_000_090_000)),
             ("thanks", None), ("a3", None),
             ("more", Some(1_700_000_200_000)), ("a4", None),
+            ("again", None), ("a5", None),
         ];
         assert_eq!(times, want.map(|(text, at)| (text.to_string(), at)));
     }
