@@ -430,7 +430,8 @@ final class FootTracker {
         mirror()
     }
 
-    /// The motion demo (Debug builds) stands in for a finger that scrolled the reader away from the foot.
+    /// The reader is to be left where they are: a view grew under their finger. (The motion demo also stands in for a finger
+    /// that scrolled them away.)
     func readerLeft() {
         state.readerLeft()
         mirror()
@@ -541,6 +542,8 @@ private struct FootFollowing: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // For a view in the chat that must stay put when it grows (see WidgetCard).
+            .environment(tracker)
             .onChange(of: verticalSize) { tracker.turned { scrollToFootAtOnce() } }
             .onScrollPhaseChange { _, new in
                 tracker.moved(to: new)

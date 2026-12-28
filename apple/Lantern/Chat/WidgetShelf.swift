@@ -207,6 +207,10 @@ final class WidgetSession {
     @ObservationIgnored private var takingUp: Task<Void, Never>?
     @ObservationIgnored private var feltAt = ContinuousClock.now - .seconds(1)
     private static let tap = UISelectionFeedbackGenerator()
+    @ObservationIgnored private var movedAt = ContinuousClock.now - .seconds(60)
+    @ObservationIgnored private var hold: StillHold?
+    /// Counts the times a finger made it taller: the chat then stops following its foot (see WidgetCard).
+    private(set) var grown = 0
     /// The last row or page to show it has let it go out of sight.
     @ObservationIgnored private var away = false
     /// It left off because nobody could see it, and is to be taken up again.
@@ -391,6 +395,7 @@ final class WidgetSession {
 
     private func moved(_ move: WidgetMove, chose: Bool) {
         moves.add(move)
+        movedAt = .now
         woken = lowPower()
         if chose, ContinuousClock.now - feltAt > .milliseconds(80) {
             feltAt = .now
@@ -555,6 +560,13 @@ final class WidgetSession {
     }
 
     private func keep(_ new: CGFloat, width: Int, of wanted: Source) {
+        // A change a finger made happens where the finger is: the view stays put, and what is added comes below.
+        let stood = heights[width] ?? height
+        if drawn, abs(new - stood) > 0.5, ContinuousClock.now - movedAt < .milliseconds(1500), let place = box?.web.superview {
+            hold?.stop()
+            hold = StillHold(place)
+            if new > stood { grown += 1 }
+        }
         if abs(new - (heights[width] ?? 0)) > 0.5 { heights[width] = new }
         if abs(new - height) > 0.5 { height = new }
         if abs(new - laying) > 0.5 { laying = new }
@@ -654,5 +666,42 @@ final class WidgetSession {
         guard let image, holdsPicture, Int((box?.web.bounds.width ?? 0).rounded()) == width else { return }
         if pictures[width] == nil, pictures.count > 1 { pictures = [:] }
         pictures[width] = image
+    }
+}
+
+/// Keeps a view where it is on screen while its height changes: the chat holds its foot still, which would slide the view
+/// up or down from under a finger. A finger on the chat ends it.
+@MainActor
+private final class StillHold: NSObject {
+    private weak var view: UIView?
+    private weak var scroll: UIScrollView?
+    private let y: CGFloat
+    private let until = CACurrentMediaTime() + 0.6
+    private var link: CADisplayLink?
+
+    init?(_ view: UIView) {
+        var above = view.superview
+        while let at = above, !(at is UIScrollView) { above = at.superview }
+        guard let scroll = above as? UIScrollView, view.window != nil else { return nil }
+        self.view = view
+        self.scroll = scroll
+        y = view.convert(CGPoint.zero, to: nil).y
+        super.init()
+        link = CADisplayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func tick() {
+        guard let view, let scroll, view.window != nil, CACurrentMediaTime() < until, !scroll.isTracking, !scroll.isDragging else { return stop() }
+        let off = view.convert(CGPoint.zero, to: nil).y - y
+        guard abs(off) > 0.5 else { return }
+        let least = -scroll.adjustedContentInset.top
+        let most = max(least, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        scroll.contentOffset.y = min(max(scroll.contentOffset.y + off, least), most)
     }
 }

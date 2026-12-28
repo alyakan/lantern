@@ -57,6 +57,8 @@ struct WidgetCard: View {
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.overChat) private var overChat
+    /// The chat's foot, when this is drawn in the chat itself.
+    @Environment(FootTracker.self) private var foot: FootTracker?
     /// This view of the widget, among those that may show it.
     @State private var holder = UUID().uuidString
     /// How wide the widget stands here.
@@ -101,7 +103,13 @@ struct WidgetCard: View {
             content(session)
                 .padding(.top, widget.title.isEmpty ? 12 : 0)
             // Its script threw: what it draws still shows, and its words say the rest.
-            if session.failed, !words.isEmpty { inWords }
+            if session.failed, !words.isEmpty {
+                Label("Its controls don't work. In words:", systemImage: "exclamationmark.triangle")
+                    .font(.lantern(.footnote))
+                    .foregroundStyle(theme.muted)
+                    .padding(.horizontal, 14)
+                inWords
+            }
             if session.stopped { stopped(session) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -114,6 +122,8 @@ struct WidgetCard: View {
             Button("Reload", systemImage: "arrow.clockwise") { session.reload() }
         }
         .onChange(of: source, initial: true) { _, now in session.show(now) }
+        // Grown under a finger, it stays put: the chat must not carry it off to follow its foot.
+        .onChange(of: session.grown) { foot?.readerLeft() }
         .onScrollVisibilityChange(threshold: 0.05) { visible in
             visible ? WidgetShelf.shared.appeared(key, by: holder) : WidgetShelf.shared.left(key, by: holder)
         }

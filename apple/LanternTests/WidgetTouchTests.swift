@@ -1,5 +1,8 @@
 import LanternDesign
+import LanternProtocol
+import LanternSync
 import LanternView
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -175,6 +178,45 @@ extension WidgetBoxTests {
         window.rootViewController?.view.addSubview(box.web)
         try await wait("it is in") { await box.ask("document.querySelectorAll('button').length") == "2" }
         #expect(await box.ask("[...document.querySelectorAll('button')].every(b => b.getBoundingClientRect().height >= 43.5)") == "true")
+    }
+
+    /// The chat holds its foot still when something in it grows, which would slide a view up from under the finger that
+    /// grew it. It stays where it is instead, and what is added comes below.
+    @Test func aViewThatGrowsUnderAFingerStaysWhereItIs() async throws {
+        let was = WidgetBox.scripts
+        WidgetBox.scripts = true
+        WidgetBox.trustsScriptEvents = true
+        defer { (WidgetBox.scripts, WidgetBox.trustsScriptEvents) = (was, false) }
+        let source = "<button id=\"b\">More</button><div id=\"m\"></div><script>b.onclick = () => m.style.height = '160px'</script>"
+        let item = AssistantItem(id: "a1", text: "", streaming: false, parts: [ReplyPart(text: "", widget: Widget(done: true, source: source, title: "Grows"))])
+        let chat = ScrollView {
+            VStack {
+                Color.clear.frame(height: 900)
+                ReplyView(slot: "grows", item: item)
+            }
+        }
+        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .themed()
+        .environment(Fixture.chat.model(appVersion: "1"))
+        let window = try stage()
+        window.rootViewController = UIHostingController(rootView: chat)
+        defer { strike(window) }
+        let session = WidgetShelf.shared.session("grows/a1#0")
+        defer { session.setLive(false) }
+        try await wait("it is drawn") { session.drawn }
+        try await Task.sleep(for: .milliseconds(800))
+        func top(_ view: UIView) -> CGFloat? {
+            if let place = view as? WidgetPlace { return place.convert(CGPoint.zero, to: nil).y }
+            return view.subviews.lazy.compactMap(top).first
+        }
+        let before = try #require(top(window))
+        let stood = session.height
+        _ = await session.box?.ask("b.click()")
+        try await wait("it has grown") { session.height > stood + 100 }
+        try await Task.sleep(for: .milliseconds(900))
+        let after = try #require(top(window))
+        #expect(abs(after - before) <= 2, "it moved \(before - after) points up")
     }
 
     @Test func otherWordsForgetWhatWasDone() async throws {
