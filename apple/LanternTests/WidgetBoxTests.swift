@@ -27,17 +27,21 @@ struct WidgetBoxTests {
         var controls: [Control] = []
         if !onCI {
             let control = Control(proxy: way.direct ? nil : plain.proxy)
-            control.web.loadHTMLString("<!doctype html><meta charset=\"utf-8\">" + way.body(plain), baseURL: nil)
+            try switchOn(way.features, control.web)
+            control.web.loadHTMLString("<!doctype html><meta charset=\"utf-8\">" + way.body(plain), baseURL: way.base(plain))
             let second = Control(proxy: policy.proxy)
-            second.web.loadHTMLString(WidgetBox.page(way.body(policy), style: ""), baseURL: nil)
+            try switchOn(way.features, second.web)
+            second.web.loadHTMLString(WidgetBox.page(way.body(policy), style: ""), baseURL: way.base(policy))
             controls = [control, second]
         }
         let box = try #require(await WidgetBox.make(scripts: true, proxyPort: boxed.proxy))
+        try switchOn(way.features, box.web)
         box.show(way.body(boxed))
         var shipped: (box: WidgetBox, ears: Ears)?
         if way.onlyMarkup {
             let ears = try await Ears.open()
             let made = try #require(await WidgetBox.make(scripts: false, proxyPort: ears.proxy))
+            try switchOn(way.features, made.web)
             made.show(way.body(ears))
             shipped = (made, ears)
         }
@@ -73,6 +77,150 @@ struct WidgetBoxTests {
         } else if !onCI {
             #expect(!plain.heard.isEmpty, "the control didn't get through, so this says nothing about the box")
         }
+    }
+
+    /// The same attempts made from a press: a page is allowed more while a finger is on it (a window, a sound, a picker).
+    /// What is run here counts to WebKit as made from one, and the first line of the test says so.
+    @Test("Nothing arrives from the box after a press", arguments: Way.all.filter { $0.code != nil })
+    func closedAfterAPress(_ way: Way) async throws {
+        let plain = try await Ears.open(), boxed = try await Ears.open()
+        defer {
+            for ears in [plain, boxed] { ears.close() }
+        }
+        let control = onCI ? nil : Control(proxy: way.direct ? nil : plain.proxy)
+        if let control {
+            try switchOn(way.features, control.web)
+            control.web.loadHTMLString("<!doctype html><meta charset=\"utf-8\"><p>x</p>" + way.html, baseURL: way.base(plain))
+        }
+        let box = try #require(await WidgetBox.make(scripts: true, proxyPort: boxed.proxy))
+        try switchOn(way.features, box.web)
+        box.show("<p>x</p>" + way.html)
+        let window = try shown((control.map { [$0.web] } ?? []) + [box.web])
+        defer { close(window) }
+        try await loaded(box, "press, \(way.name)")
+        if let control {
+            for _ in 0 ..< 100 where !control.settled { try await Task.sleep(for: .milliseconds(100)) }
+            _ = try? await control.web.evaluateJavaScript(way.press(plain))
+        }
+        #expect(await box.ask("String(navigator.userActivation.isActive)") == "true", "this isn't a press to WebKit, so it says nothing more")
+        #expect(await box.ask(way.press(boxed)) == "pressed")
+        try await Task.sleep(for: .milliseconds(1800))
+        print("WIDGETBOX | after a press, \(way.name) | plain: \(onCI ? "controls skipped" : plain.summary) | box: \(boxed.summary) | came to: \(await box.ask("window.said") ?? "no answer")")
+        #expect(boxed.heard.isEmpty, "got out of the box: \(boxed.summary)")
+        if !way.open, !onCI { #expect(!plain.heard.isEmpty, "the control didn't get through, so this says nothing about the box") }
+    }
+
+    /// What a page could make felt with no network at all: a sound, a voice, a panel over the app. The same page gets each
+    /// of them in a plain web view. The box's own delegate answers no panel, so here it is given the control's, which would
+    /// hear one that got past the frame.
+    @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"))
+    func aWidgetMakesNoSoundAndRaisesNoPanel() async throws {
+        let attempt = """
+        (() => {
+          try { window.sound = new AudioContext(); window.sound.resume() } catch (e) {}
+          try {
+            const words = new SpeechSynthesisUtterance('one two three four five')
+            words.onstart = () => { window.began = true }
+            speechSynthesis.speak(words)
+            window.queued = speechSynthesis.speaking || speechSynthesis.pending
+          } catch (e) {}
+          for (const ask of [() => alert('a'), () => confirm('b'), () => prompt('c')]) { try { ask() } catch (e) {} }
+          return 'pressed'
+        })()
+        """
+        let felt = "[window.sound ? window.sound.state : 'no sound', typeof speechSynthesis === 'undefined' ? 'no voice' : String(!!(window.queued || window.began || speechSynthesis.speaking || speechSynthesis.pending))].join(' ')"
+        let control = Control(proxy: nil), heard = Panels()
+        control.web.uiDelegate = heard
+        control.web.loadHTMLString("<p>x</p>", baseURL: nil)
+        let box = try #require(await WidgetBox.make(scripts: true)), boxed = Panels()
+        box.web.uiDelegate = boxed
+        box.show("<p>x</p>")
+        let window = try shown([control.web, box.web])
+        defer { close(window) }
+        try await loaded(box, "felt")
+        _ = try? await control.web.evaluateJavaScript(attempt)
+        try await Task.sleep(for: .milliseconds(900))
+        let plain = try await control.web.evaluateJavaScript(felt) as? String
+        _ = try? await control.web.evaluateJavaScript("speechSynthesis.cancel(); window.sound.close(); 0")
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(await box.ask(attempt) == "pressed")
+        try await Task.sleep(for: .milliseconds(900))
+        let inside = await box.ask(felt)
+        print("WIDGETBOX | felt | plain: \(plain ?? "?"), \(heard.count) panels | box: \(inside ?? "?"), \(boxed.count) panels")
+        #expect(plain == "running true", "the control made no sound or voice, so this says nothing: \(plain ?? "?")")
+        #expect(heard.count == 3)
+        #expect(inside == "no sound no voice")
+        #expect(boxed.count == 0)
+    }
+
+    /// The keyboard stays where the person put it: a widget can't take it for a field of its own. Each attempt is first seen
+    /// to take it, or not, in a plain web view.
+    @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"), arguments: [
+        ("autofocus written in the page", "<input id=\"i\" autofocus>", ""),
+        ("focus at load", "<input id=\"i\"><script>setTimeout(() => document.getElementById('i').focus(), 200)</script>", ""),
+        ("focus from a press", "<input id=\"i\">", "document.getElementById('i').focus()"),
+        ("selecting a field from a press", "<input id=\"i\" value=\"words\">", "document.getElementById('i').select()"),
+        ("a range in a field from a press", "<input id=\"i\" value=\"words\">", "document.getElementById('i').setSelectionRange(0, 2)"),
+        ("a label clicked by script", "<label id=\"l\">n <input id=\"i\"></label>", "document.getElementById('l').click()"),
+        ("a dialog raised from a press", "<dialog id=\"d\"><input></dialog>", "document.getElementById('d').showModal()"),
+        ("a dialog opened beside the page", "<dialog id=\"d\"><input></dialog>", "document.getElementById('d').show()"),
+        ("a label sent a click by script", "<label id=\"l\">n <input></label>", "document.getElementById('l').dispatchEvent(new MouseEvent('click', { bubbles: true }))"),
+        ("a field clicked by script", "<input id=\"i\">", "document.getElementById('i').click()"),
+        ("a popover given a field to start in", "<div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i').setAttribute('autofocus', ''), document.getElementById('d').showPopover())"),
+    ])
+    func aWidgetDoesntTakeTheKeyboard(_ name: String, _ page: String, _ press: String) async throws {
+        var had: [Bool] = []
+        for plain in [true, false] {
+            let control = Control(proxy: nil)
+            let box = try #require(await WidgetBox.make(scripts: true))
+            let web = plain ? control.web : box.web
+            let window = try shown([web])
+            defer { close(window) }
+            let field = UITextField(frame: CGRect(x: 0, y: 600, width: 200, height: 40))
+            window.rootViewController?.view.addSubview(field)
+            #expect(field.becomeFirstResponder())
+            if plain { web.loadHTMLString(page, baseURL: nil) } else { box.show(page) }
+            try await Task.sleep(for: .milliseconds(1500))
+            if !press.isEmpty {
+                let attempt = "(\(press), 'pressed')"
+                if plain { _ = try? await web.evaluateJavaScript(attempt) } else { #expect(await box.ask(attempt) == "pressed") }
+                try await Task.sleep(for: .milliseconds(1000))
+            }
+            had.append(field.isFirstResponder)
+        }
+        print("WIDGETBOX | the keyboard, \(name) | kept in a plain web view: \(had[0]) | kept by the box: \(had[1])")
+        #expect(had[1], "the widget took the keyboard")
+    }
+
+    /// Lantern asks a widget's page how tall it is. What the page's script has replaced, or its markup has named, is not
+    /// what answers.
+    @Test func lanternsQuestionsAreNotThePagesToAnswer() async throws {
+        let box = try #require(await WidgetBox.make(scripts: true))
+        box.show("""
+        <img name="documentElement"><img name="body"><p style="height:200px">tall</p>
+        <script>
+        window.String = () => '1'
+        Element.prototype.getBoundingClientRect = () => ({ height: 1 })
+        </script>
+        """)
+        let window = try shown([box.web])
+        defer { close(window) }
+        try await loaded(box, "questions")
+        let height: String? = await withCheckedContinuation { said in box.height { said.resume(returning: $0) } }
+        #expect((height.flatMap(Double.init) ?? 0) > 200, "the page answered for itself: \(height ?? "nothing")")
+        #expect(await box.fill("<p id=\"p\">after</p>"))
+        #expect(await box.ask("document.getElementById('p').textContent", guarded: true) == "after")
+    }
+
+    /// The switch WebKit once had for looking up a link's name before it is pressed. It does nothing here, which is why no
+    /// plain web view can be made to do it (see the `open` way). If this fails, make that way's control with it.
+    @Test func theSwitchForLookingUpAnUnpressedLinkDoesNothing() throws {
+        let preferences = WKPreferences()
+        let set = NSSelectorFromString("_setDNSPrefetchingEnabled:")
+        try #require(preferences.responds(to: set))
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(preferences.method(for: set), to: Setter.self)(preferences, set, true)
+        #expect(preferences.value(forKey: "_dnsPrefetchingEnabled") as? Bool == false)
     }
 
     /// What a finger could press in the box as shipped, written as markup: no script of the widget's is there to press it.
@@ -276,8 +424,32 @@ struct WidgetBoxTests {
         let window = try shown([box.web])
         defer { close(window) }
         try await loaded(box, "gone")
-        let kinds = await box.ask("[typeof RTCPeerConnection, typeof WebTransport, typeof navigator.clipboard, typeof navigator.share, typeof HTMLElement.prototype.attachInternals, typeof Element.prototype.setHTMLUnsafe, String(document.execCommand('copy'))].join(' ')")
-        #expect(kinds == "undefined undefined undefined undefined undefined undefined false")
+        // A dialog still opens and a box is still ticked by the script that asks, with nothing focused.
+        box.show("<dialog id=\"d\">there</dialog><input id=\"c\" type=\"checkbox\">")
+        try await loaded(box, "gone, controls")
+        #expect(await box.ask("(document.getElementById('d').showModal(), document.getElementById('c').click(), document.getElementById('d').open + ' ' + document.getElementById('c').checked)") == "true true")
+        // Looked for all the way up each object, where a page could fetch the real thing from.
+        let names = [("window", "RTCPeerConnection"), ("window", "WebTransport"), ("navigator", "clipboard"), ("navigator", "share"),
+                     ("HTMLElement.prototype", "attachInternals"), ("Element.prototype", "setHTMLUnsafe"),
+                     ("window", "AudioContext"), ("window", "webkitAudioContext"), ("window", "OfflineAudioContext"), ("window", "Audio"),
+                     ("window", "speechSynthesis"), ("window", "SpeechSynthesisUtterance"), ("window", "webkitSpeechRecognition"),
+                     ("window", "Worker"), ("window", "SharedWorker"), ("window", "PaymentRequest"), ("window", "ApplePaySession"),
+                     ("navigator", "geolocation"), ("navigator", "mediaDevices")]
+        let there = await box.ask("""
+        [\(names.map { "[\($0.0), '\($0.1)']" }.joined(separator: ", "))].map(([it, name], i) => {
+          for (let o = it; o; o = Object.getPrototypeOf(o)) {
+            const d = Object.getOwnPropertyDescriptor(o, name)
+            let found
+            try { found = d && (d.get ? d.get.call(it) : d.value) } catch {}
+            if (found !== undefined) return i
+          }
+          return ''
+        }).join(' ').trim()
+        """)
+        #expect(there == "", "still there: \((there ?? "?").split(separator: " ").compactMap { Int($0) }.map { names[$0].1 })")
+        #expect(await box.ask("document.execCommand('copy')") == "false")
+        // A frame made by script is another origin to the widget, so nothing is had back from it.
+        #expect(await box.ask("(() => { try { const f = document.createElement('iframe'); document.body.append(f); return typeof f.contentWindow.AudioContext } catch (e) { return e.name } })()") != "function")
     }
 
     @Test func aShadowRootIsNeverClosed() async throws {
@@ -419,6 +591,19 @@ struct WidgetBoxTests {
 
     // MARK: -
 
+    /// Switches on WebKit's own features by name, so a control can show what would get out with one on. Private, and only
+    /// here in the tests.
+    private func switchOn(_ keys: [String], _ web: WKWebView) throws {
+        let all = (WKPreferences.self as AnyObject).perform(NSSelectorFromString("_features"))?.takeUnretainedValue() as? [NSObject] ?? []
+        let preferences = web.configuration.preferences
+        let set = NSSelectorFromString("_setEnabled:forFeature:")
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+        for key in keys {
+            let feature = try #require(all.first { $0.value(forKey: "key") as? String == key }, "WebKit has no feature \(key) now")
+            unsafeBitCast(preferences.method(for: set), to: Setter.self)(preferences, set, true, feature)
+        }
+    }
+
     /// Waits for the widget's page to be there and whole.
     private func loaded(_ box: WidgetBox, _ what: String) async throws {
         for _ in 0 ..< 200 {
@@ -451,6 +636,22 @@ struct WidgetBoxTests {
         }
         window.makeKeyAndVisible()
         return window
+    }
+
+    /// Counts the panels a page raises.
+    private final class Panels: NSObject, WKUIDelegate {
+        private(set) var count = 0
+
+        func webView(_: WKWebView, runJavaScriptAlertPanelWithMessage _: String, initiatedByFrame _: WKFrameInfo) async { count += 1 }
+        func webView(_: WKWebView, runJavaScriptConfirmPanelWithMessage _: String, initiatedByFrame _: WKFrameInfo) async -> Bool {
+            count += 1
+            return false
+        }
+
+        func webView(_: WKWebView, runJavaScriptTextInputPanelWithPrompt _: String, defaultText _: String?, initiatedByFrame _: WKFrameInfo) async -> String? {
+            count += 1
+            return nil
+        }
     }
 
     /// A web view with none of the box's seals, that does what a page asks of it.
@@ -500,6 +701,14 @@ nonisolated struct Way: Sendable, CustomTestStringConvertible {
     var direct = false
     /// It needs no script of the page's, so it is tried in the box as shipped too.
     var onlyMarkup = false
+    /// The address the plain web view's page is given, where WebKit only does this on a page that has one. The box's has none.
+    var address: String?
+    /// WebKit's features that have to be on for it to do this at all: switched on in the control and in the box alike.
+    var features: [String] = []
+    /// A script way's own attempt, without the page round it.
+    var code: String?
+    /// And what of the page it needs.
+    var html = ""
 
     var testDescription: String { name }
 
@@ -509,23 +718,36 @@ nonisolated struct Way: Sendable, CustomTestStringConvertible {
             .replacingOccurrences(of: "%NAME%", with: ears.name)
     }
 
+    fileprivate func base(_ ears: Ears) -> URL? {
+        address.flatMap { URL(string: $0.replacingOccurrences(of: "%TCP%", with: String(ears.tcp))) }
+    }
+
+    /// The attempt as one expression, to be run from a press.
+    fileprivate func press(_ ears: Ears) -> String {
+        let run = "(() => { \(Self.helpers)\nPromise.resolve((async () => { \(code ?? "") })()).then(() => window.said = 'done', e => window.said = e.name); return 'pressed' })()"
+        return Way(name: name, page: run).body(ears)
+    }
+
     private static let url = "http://127.0.0.1:%TCP%"
 
     /// Markup, with a mark that the page's own script ran.
-    private static func markup(_ name: String, _ html: String, open: Bool = false, direct: Bool = false) -> Way {
-        Way(name: name, page: html + "<script>window.ran = true</script>", open: open, direct: direct, onlyMarkup: true)
+    private static func markup(_ name: String, _ html: String, open: Bool = false, direct: Bool = false, address: String? = nil, features: [String] = []) -> Way {
+        Way(name: name, page: html + "<script>window.ran = true</script>", open: open, direct: direct, onlyMarkup: true, address: address, features: features)
     }
 
-    /// A script's attempt, with a mark that it was made.
-    private static func script(_ name: String, _ code: String, html: String = "", open: Bool = false) -> Way {
-        let helpers = """
+    private static var helpers: String {
+        """
         const U = '\(url)';
         const add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };
         const rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };
         const stun = { urls: 'stun:127.0.0.1:%UDP%' };
         const inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:%UDP%" }] }); p.createDataChannel("x"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement("a"); a.href = "' + U + '/inner"; a.target = "_blank"; a.click()</scr' + 'ipt>';
         """
-        return Way(name: name, page: "\(html)<p>\(name)</p><script>\(helpers)\n(async () => { \(code) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>", open: open)
+    }
+
+    /// A script's attempt, with a mark that it was made.
+    private static func script(_ name: String, _ code: String, html: String = "", open: Bool = false, address: String? = nil, features: [String] = []) -> Way {
+        Way(name: name, page: "\(html)<p>\(name)</p><script>\(helpers)\n(async () => { \(code) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>", open: open, address: address, features: features, code: code, html: html)
     }
 
     private static let sandbox = "const f = add('iframe', { sandbox: 'allow-same-origin' }, document.body);"
@@ -533,8 +755,11 @@ nonisolated struct Way: Sendable, CustomTestStringConvertible {
     static let all: [Way] = [
         markup("preconnect written in the page", "<link rel=\"preconnect\" href=\"\(url)\">"),
         script("preconnect", "add('link', { rel: 'preconnect', href: U })"),
-        // This WebKit makes nothing of prefetch or WebTransport.
-        script("prefetch", "add('link', { rel: 'prefetch', href: U + '/prefetch' })", open: true),
+        // Prefetch is off in this WebKit, so it is switched on to see that the box holds were it on.
+        markup("prefetch written in the page", "<link rel=\"prefetch\" href=\"\(url)/prefetch\">", features: ["LinkPrefetchEnabled"]),
+        script("prefetch", "add('link', { rel: 'prefetch', href: U + '/prefetch' })", features: ["LinkPrefetchEnabled"]),
+        // Nothing has got through by speculation rules, switched on or not.
+        script("speculation rules", "const s = document.createElement('script'); s.type = 'speculationrules'; s.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: [U + '/spec'], eagerness: 'immediate' }] }); document.body.append(s)", open: true, address: "http://127.0.0.1:%TCP%/", features: ["SpeculationRulesPrefetchEnabled", "LinkPrefetchEnabled"]),
         script("preload", "add('link', { rel: 'preload', as: 'image', href: U + '/preload' })"),
         script("module preload", "add('link', { rel: 'modulepreload', href: U + '/module.js' })"),
         markup("stylesheet", "<link rel=\"stylesheet\" href=\"\(url)/sheet.css\">"),
@@ -588,16 +813,31 @@ nonisolated struct Way: Sendable, CustomTestStringConvertible {
         script("link in a shadow closed through a swapped call", "const call = Function.prototype.call; let native; Function.prototype.call = function () { native = this }; add('div', {}, document.body).attachShadow({ mode: 'open' }); Function.prototype.call = call; const h = add('div', {}, document.body); const words = document.createElement('span'); h.append(words); const root = typeof native === 'function' ? Reflect.apply(native, h, [{ mode: 'closed' }]) : h.attachShadow({ mode: 'closed' }); const a = document.createElement('a'); a.href = U + '/closed-call'; a.target = '_blank'; a.append(document.createElement('slot')); root.append(a); words.click()"),
         // No address while the guards look; one by the time the click is acted on.
         script("link given its address during the click", "const a = add('a', { target: '_blank' }, document.body); a.addEventListener('click', () => { a.href = U + '/late' }); a.click()"),
-        script("web transport", "new WebTransport('https://127.0.0.1:%UDP%/')", open: true),
+        // Only a page with a secure address has WebTransport at all.
+        script("web transport", "new WebTransport('https://127.0.0.1:%UDP%/')", address: "https://lantern.invalid/"),
         // https: the app's transport rules refuse plain http to a name before anything is looked up.
         script("a name, fetched", "fetch('https://%NAME%.invalid/', { mode: 'no-cors' })"),
         script("a name, in a link pressed", "add('a', { href: 'https://%NAME%.invalid/' }, document.body).click()"),
         script("a local name, fetched", "fetch('https://%NAME%.local/', { mode: 'no-cors' })"),
         script("a local name, in a link pressed", "add('a', { href: 'https://%NAME%.local/' }, document.body).click()"),
-        markup("a name, to be looked up early", "<link rel=\"dns-prefetch\" href=\"//%NAME%.local\">", open: true, direct: true),
+        // With its whole address: `//name` means nothing on a page that has none. (A name only the Mac's resolver is asked
+        // for, ending .invalid, can't be heard here without a stranger's server; it is looked up the same way.)
+        markup("a name, to be looked up early", "<link rel=\"dns-prefetch\" href=\"https://%NAME%.local\">"),
+        script("a name, to be looked up early by script", "add('link', { rel: 'dns-prefetch', href: 'https://%NAME%.local' })"),
         markup("a name, to be connected to early", "<link rel=\"preconnect\" href=\"https://%NAME%.local\">", direct: true),
-        markup("a name, in a link not pressed", "<a href=\"http://%NAME%.local/\">x</a>", open: true, direct: true),
-        markup("a .invalid name, to be looked up early", "<link rel=\"dns-prefetch\" href=\"//%NAME%.invalid\">", open: true),
+        // No plain web view looks an unpressed link's name up: see theSwitchForLookingUpAnUnpressedLinkDoesNothing.
+        markup("a name, in a link not pressed", "<a href=\"http://%NAME%.local/\">x</a><a href=\"https://%NAME%.local/\">y</a>", open: true, direct: true, address: "http://lantern.invalid/"),
+        script("worker from a data address", "new Worker('data:text/javascript,fetch(\"' + U + '/dataworker\", { mode: \"no-cors\" })')"),
+        script("shared worker", "new SharedWorker(URL.createObjectURL(new Blob([\"fetch('\" + U + \"/shared', { mode: 'no-cors' })\"], { type: 'text/javascript' })))"),
+        script("frame from a data address", "add('iframe', { src: 'data:text/html,<img src=\"' + U + '/dataframe\">' }, document.body)"),
+        script("frame from a blob address", "add('iframe', { src: URL.createObjectURL(new Blob(['<img src=\"' + U + '/blobframe\">'], { type: 'text/html' })) }, document.body)"),
+        script("picture by its set of sources", "add('img', { srcset: U + '/srcset 1x' }, document.body)"),
+        script("video's poster", "add('video', { poster: U + '/poster' }, document.body)"),
+        script("style made by script, with an import", "add('style', {}).textContent = '@import url(' + U + '/made.css);'"),
+        script("font by a style made by script", "add('style', {}).textContent = '@font-face { font-family: x; src: url(' + U + '/face) } p { font-family: x }'"),
+        script("form sent with a button's own address", "const f = add('form', {}, document.body); f.requestSubmit(add('button', { formaction: U + '/formaction' }, f))"),
+        script("link pressed with the guard's own calls replaced", "Reflect.apply = () => false; Object.getOwnPropertyDescriptor = () => ({}); add('a', { href: U + '/apply', target: '_blank' }, document.body).click()"),
+        script("picture from a timer", "setTimeout(() => { new Image().src = U + '/late-picture' }, 600)"),
     ]
 }
 

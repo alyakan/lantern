@@ -11,7 +11,7 @@ import WebKit
 ///   no frames of its own;
 /// - a script in every frame that takes away WebRTC, which the rules don't see; stops a link being followed, for which WebKit
 ///   opens a connection before anyone is asked, and anything being dragged out; and takes away the ways to hand something to
-///   another app;
+///   another app, to be heard, to take the keyboard, or to ask anything of the device;
 /// - a policy, first in both pages;
 /// - nothing kept, no windows, no camera, no files;
 /// - a proxy that answers nothing, for what would leave this device. It doesn't cover this device's own addresses.
@@ -61,8 +61,27 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       \(tellsLinks)
       // WebRTC finds its own way out.
       for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'RTCDtlsTransport', 'RTCSctpTransport', 'WebTransport']) gone(window, name)
-      // Nothing is handed to the clipboard or another app.
-      for (const name of ['clipboard', 'share', 'canShare']) gone(Navigator.prototype, name)
+      // Nothing is handed to the clipboard or another app, and nothing is asked about the device.
+      for (const name of ['clipboard', 'share', 'canShare', 'geolocation', 'mediaDevices']) gone(Navigator.prototype, name)
+      // Nothing is heard: no policy covers a made sound or a voice. No worker, which none of this would reach into, and no
+      // sheet to pay with.
+      for (const name of ['AudioContext', 'webkitAudioContext', 'OfflineAudioContext', 'webkitOfflineAudioContext', 'Audio', 'speechSynthesis', 'SpeechSynthesis', 'SpeechSynthesisUtterance', 'SpeechRecognition', 'webkitSpeechRecognition', 'Worker', 'SharedWorker', 'PaymentRequest', 'ApplePaySession']) gone(window, name)
+      const nothing = () => {}
+      gone(HTMLMediaElement.prototype, 'play', () => Promise.resolve())
+      // The keyboard and the place in the chat stay the person's: script focuses nothing, raises no picker and scrolls to
+      // nothing. A finger on a field still focuses it.
+      for (const proto of [HTMLElement.prototype, SVGElement.prototype, window.MathMLElement && MathMLElement.prototype, window]) {
+        if (proto) gone(proto, 'focus', nothing)
+      }
+      for (const proto of [HTMLInputElement.prototype, HTMLTextAreaElement.prototype]) {
+        for (const name of ['select', 'setSelectionRange', 'setRangeText', 'showPicker']) gone(proto, name, nothing)
+      }
+      gone(HTMLSelectElement.prototype, 'showPicker', nothing)
+      // A dialog raised the usual way moves the keyboard into itself, so it only opens. A popover script raises does the same.
+      const mark = Element.prototype.setAttribute
+      for (const name of ['show', 'showModal']) gone(window.HTMLDialogElement?.prototype ?? {}, name, function () { apply(mark, this, ['open', '']) })
+      for (const name of ['showPopover', 'togglePopover']) gone(HTMLElement.prototype, name, nothing)
+      for (const name of ['scrollIntoView', 'scrollIntoViewIfNeeded']) gone(Element.prototype, name, nothing)
       gone(Document.prototype, 'execCommand', () => false)
       // No corner the link guard can't see into: every shadow root is open, and none is made from markup.
       const attach = Element.prototype.attachShadow
@@ -93,10 +112,20 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
         } catch { return true }
         return false
       }
-      gone(HTMLElement.prototype, 'click', function () { if (!linked(this)) apply(click, this, []) })
+      // A click on a label hands its field the keyboard, so script clicks no label and nothing typed in. A box to tick or a
+      // button takes none, in a label or out of one.
+      const closest = Element.prototype.closest, matches = Element.prototype.matches
+      const pressed = 'input:is([type=checkbox i], [type=radio i], [type=button i], [type=range i], [type=submit i], [type=reset i]), button'
+      const typed = target => {
+        try {
+          const element = apply(kind, target, []) === 1 ? target : apply(parent, target, [])
+          return !!element && !apply(matches, element, [pressed]) && !!apply(closest, element, ['label, textarea, select, input'])
+        } catch { return false }
+      }
+      gone(HTMLElement.prototype, 'click', function () { if (!linked(this) && !typed(this)) apply(click, this, []) })
       gone(EventTarget.prototype, 'dispatchEvent', function (event) {
         const sent = apply(type, event, [])
-        if ((sent === 'click' || sent === 'auxclick') && linked(this)) return false
+        if ((sent === 'click' || sent === 'auxclick') && (linked(this) || typed(this))) return false
         return apply(dispatch, this, [event])
       })
     })()
@@ -194,12 +223,14 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// The widget's own page.
     static func page(_ source: String, style: String, scripts: Bool = true) -> String {
-        head(scripts: scripts) + "<style>\(style)</style></head><body>\(withoutShadowRoots(source))</body></html>"
+        head(scripts: scripts) + "<style>\(style)</style></head><body>\(tamed(source))</body></html>"
     }
 
-    /// A shadow root written in markup can be closed, and what is in a closed one can't be seen to stop its links.
-    private static func withoutShadowRoots(_ source: String) -> String {
+    /// Two things markup can ask for that no script of Lantern's can take back in time: a shadow root that is closed, whose
+    /// links can't be seen to be stopped, and a field that takes the keyboard by itself.
+    private static func tamed(_ source: String) -> String {
         source.replacingOccurrences(of: "shadowrootmode", with: "data-no-shadow", options: .caseInsensitive)
+            .replacingOccurrences(of: "autofocus", with: "data-no-autofocus", options: .caseInsensitive)
     }
 
     /// What the web view is given: a page of Lantern's own with nothing in it but the widget, in a frame that may run script
@@ -222,9 +253,18 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Gives the widget's page more of itself while it is written. Script in what is added this way never runs.
     func fill(_ source: String) async -> Bool {
         guard let frame else { return false }
-        let source = Self.withoutShadowRoots(source)
-        return (try? await web.callAsyncJavaScript("document.body.innerHTML = source; return true", arguments: ["source": source], in: frame, contentWorld: .defaultClient)) as? Bool ?? false
+        return (try? await web.callAsyncJavaScript(Self.filling, arguments: ["source": Self.tamed(source)], in: frame, contentWorld: Self.guardWorld)) as? Bool ?? false
     }
+
+    /// What Lantern asks of a widget's page is asked in the guard's world, where the page's script replaces nothing, and
+    /// takes the document from its prototype, since markup can answer to any name (`<img name="body">`).
+    private static let filling = """
+    Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML').set.call(Object.getOwnPropertyDescriptor(Document.prototype, 'body').get.call(document), source)
+    return true
+    """
+    private static let standing = """
+    return '' + Element.prototype.getBoundingClientRect.call(Object.getOwnPropertyDescriptor(Document.prototype, 'documentElement').get.call(document)).height
+    """
 
     /// What an expression comes to inside the widget's frame, or nil when nothing there answers. `guarded`: asked in the
     /// link guard's world, where nothing is taken away (the tests use it to click as a finger would).
@@ -238,7 +278,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// answers, so nothing waits here holding the box: letting go of it is what ends the page's process.
     func height(_ done: @escaping @MainActor (String?) -> Void) {
         guard let frame else { return done(nil) }
-        web.callAsyncJavaScript("return String(document.documentElement.getBoundingClientRect().height)", arguments: [:], in: frame, in: .page) { result in
+        web.callAsyncJavaScript(Self.standing, arguments: [:], in: frame, in: Self.guardWorld) { result in
             done((try? result.get()) as? String)
         }
     }
