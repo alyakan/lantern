@@ -61,10 +61,19 @@ struct TimelineRowView: View {
     var flying = false
     @Environment(\.theme) private var theme
 
+    /// When the turn's last reply finished, when this reply is what says it.
+    private var ended: Int? {
+        switch row {
+        case let .assistant(_, _, at): at
+        case let .summary(summary): summary.ended
+        default: nil
+        }
+    }
+
     /// The reply this row is, when it is one: and, on a turn that did real work, what the turn did.
     private var reply: (item: AssistantItem, summary: SummaryRow?)? {
         switch row {
-        case let .assistant(item, _): (item, nil)
+        case let .assistant(item, _, _): (item, nil)
         case let .summary(summary): (summary.item, summary)
         default: nil
         }
@@ -74,7 +83,7 @@ struct TimelineRowView: View {
         // A reply that finishes becomes (same id) a summary. It is the one view before and after, so its widgets stay as they are.
         if let reply {
             // What it was and what it is must not cross-fade while the row's size changes (the words would show twice, a step apart).
-            ReplyRow(slot: actions.slot, item: reply.item, summary: reply.summary, files: actions.files)
+            ReplyRow(slot: actions.slot, item: reply.item, summary: reply.summary, ended: ended, files: actions.files)
                 .transition(.identity)
         } else {
             other
@@ -83,8 +92,8 @@ struct TimelineRowView: View {
 
     @ViewBuilder private var other: some View {
         switch row {
-        case let .user(item, showTime):
-            UserBubble(item: item, showTime: showTime, now: now, flying: flying, tiles: actions.tiles(item), photos: actions.photos, retry: actions.retry)
+        case let .user(item):
+            UserBubble(item: item, now: now, flying: flying, tiles: actions.tiles(item), photos: actions.photos, retry: actions.retry)
         // Drawn above (see `reply`).
         case .assistant, .summary:
             EmptyView()
@@ -93,9 +102,11 @@ struct TimelineRowView: View {
                 .transition(.identity)
         case let .page(page):
             PageCard(row: page, chat: actions)
+                .modifier(FinishedUnder(at: page.ended))
                 .transition(.identity)
         case let .deck(deck):
             DeckCardRow(row: deck) { actions.deck(deck) }
+                .modifier(FinishedUnder(at: deck.ended))
                 .transition(.identity)
         case let .steps(steps):
             StepsLine(row: steps) { actions.activity(steps) }
@@ -103,8 +114,8 @@ struct TimelineRowView: View {
             PromptCard(item: item, answer: actions.answer, open: { actions.decide(item.id) })
         case let .desktop(item):
             DesktopCard(item: item)
-        case let .turn(item):
-            TurnRowView(item: item, retry: actions.retryTurn)
+        case let .turn(item, ended):
+            TurnRowView(item: item, ended: ended, retry: actions.retryTurn)
         case let .shell(item):
             ShellCard(item: item, actions: actions.shell)
         case let .compact(item):
@@ -129,7 +140,6 @@ struct TimelineRowView: View {
 /// What the person wrote: on the right, in a soft bubble, as a messages app has it.
 struct UserBubble: View {
     let item: UserItem
-    let showTime: Bool
     let now: Int
     var flying = false
     var tiles: [PhotoTile]?
@@ -141,20 +151,12 @@ struct UserBubble: View {
     @State private var viewing: SentPhotosRequest?
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
+    @Environment(\.dynamicTypeSize) private var textSize
     /// A long message being read in full, once its bubble is tapped.
     @State private var reading: PastedRead?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            if showTime, let at = item.at {
-                Text(Date(timeIntervalSince1970: Double(at) / 1000), format: .dateTime.hour().minute())
-                    .font(.lantern(.caption))
-                    .foregroundStyle(theme.faint)
-                    .frame(maxWidth: .infinity)
-                    // What goes with the bubble (its time, its caption) comes in as the flight ends, not before.
-                    .opacity(flying ? 0 : 1)
-                    .animation(.calm(.smooth(duration: 0.25)), value: flying)
-            }
             // Its photos, above the words: a tile each, there before the pictures are.
             if let room {
                 PhotoGrid(side: room.count == 1 ? 112 : 72) {
@@ -176,8 +178,8 @@ struct UserBubble: View {
                 .accessibilityElement(children: room.contains { if case .picture = $0 { true } else { false } } ? .contain : .ignore)
                 .accessibilityLabel(spoken(room))
                 .sheet(item: $viewing) { SentPhotosSheet(request: $0).themed() }
-                .padding(.leading, 48)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                // The time goes beside the words; beside the photos when there are none.
+                .modifier(Stamped(time: item.text.isEmpty ? beside : nil, flying: flying))
             }
             if !item.text.isEmpty {
                 let sent = sentMessages(item.text)
@@ -186,6 +188,10 @@ struct UserBubble: View {
                 } else {
                     withCode(sent.pieces)
                 }
+            }
+            // At the large text sizes there is no room beside a message: its time goes under it.
+            if textSize.isAccessibilitySize, let at = item.at {
+                MessageTime(at: at, flying: flying)
             }
             if let failed = item.failed {
                 HStack(spacing: 6) {
@@ -228,13 +234,15 @@ struct UserBubble: View {
         return photosLabel(room.count) + (missing > 0 ? ", \(missing) missing" : "")
     }
 
+    /// The time that goes beside the message.
+    private var beside: Int? { textSize.isAccessibilitySize ? nil : item.at }
+
     /// Faint while the message is being taken; fully there once it was.
     private var faint: Bool { item.sending || item.held }
 
     /// A message of words alone.
     private func plain(_ piece: SentMessage.Piece) -> some View {
-        HStack {
-            Spacer(minLength: 48)
+        Group {
             if piece.long {
                 longBubble(item.text, piece)
             } else {
@@ -245,6 +253,7 @@ struct UserBubble: View {
                     .flightTarget(flights, row: "u-\(item.id)", flying: flying, dim: faint ? 0.6 : 1)
             }
         }
+        .modifier(Stamped(time: beside, flying: flying))
     }
 
     /// A message with code in it: the words in bubbles as ever, each block of code in a card of its own, all on the right.
@@ -267,8 +276,7 @@ struct UserBubble: View {
             }
         }
         .animation(.calm(.smooth(duration: 0.3)), value: faint)
-        .padding(.leading, 48)
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .modifier(Stamped(time: beside, flying: flying))
     }
 
     /// A block of code you sent, drawn as a reply's is, as wide as its code. A long one shows its start and opens whole.
@@ -315,6 +323,84 @@ struct UserBubble: View {
         .opacity(faint ? 0.6 : 1)
         .accessibilityLabel("Long message, \(piece.size)")
         .accessibilityHint("Opens all of it")
+    }
+}
+
+/// When a message was sent, by the clock as this device writes it.
+private struct MessageTime: View {
+    let at: Int
+    let flying: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let time = clockTime(at)
+        Text(time)
+            .font(.lantern(.caption))
+            .monospacedDigit()
+            .foregroundStyle(theme.faint)
+            .accessibilityLabel("Sent \(time)")
+            // What goes with the bubble (its time, its caption) comes in as the flight ends, not before.
+            .opacity(flying ? 0 : 1)
+            .animation(.calm(.smooth(duration: 0.25)), value: flying)
+    }
+}
+
+/// A time by the clock, as this device writes it (12 or 24 hours).
+func clockTime(_ at: Int) -> String {
+    Date(timeIntervalSince1970: Double(at) / 1000).formatted(date: .omitted, time: .shortened)
+}
+
+/// When a turn's last reply finished: after what the turn did where a line says that, else on its own under the reply.
+struct FinishedTime: View {
+    let at: Int
+    /// How long the turn took, said ahead of the time.
+    var took: String?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let time = clockTime(at)
+        Text(took.map { "\($0) · \(time)" } ?? time)
+            .font(.lantern(.caption).monospacedDigit())
+            .foregroundStyle(theme.faint)
+            .accessibilityLabel(took.map { "Took \($0), finished at \(time)" } ?? "Finished at \(time)")
+    }
+}
+
+/// A message at the right, with its time in the room it leaves on the left, so it takes no line of its own. The room is as
+/// wide as it was without one.
+private struct Stamped: ViewModifier {
+    let time: Int?
+    let flying: Bool
+
+    func body(content: Content) -> some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            Spacer(minLength: time == nil ? 48 : 0)
+            if let time {
+                MessageTime(at: time, flying: flying)
+                    .fixedSize()
+                    .frame(minWidth: 42, alignment: .trailing)
+                    .padding(.trailing, 6)
+                    // By the last line of the words, inside the bubble's own padding.
+                    .padding(.bottom, 6)
+                    // Heard after the message it is about.
+                    .accessibilitySortPriority(-1)
+            }
+            // The message has the width first, as when it stood alone: the time only takes of what is left of its left side.
+            content.layoutPriority(1)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A card that ends a turn, with when it finished under it.
+private struct FinishedUnder: ViewModifier {
+    let at: Int?
+
+    func body(content: Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            content
+            if let at { FinishedTime(at: at) }
+        }
     }
 }
 
@@ -548,13 +634,14 @@ private struct ReplyRow: View {
     let slot: String
     let item: AssistantItem
     let summary: SummaryRow?
+    let ended: Int?
     let files: ([String]) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ReplyView(slot: slot, item: item)
             if let summary {
-                ResultPills(result: summary.result, took: tookOf(summary.durationMs)) { files(summary.result.files.map(\.path)) }
+                ResultPills(result: summary.result, took: tookOf(summary.durationMs), ended: ended) { files(summary.result.files.map(\.path)) }
             }
         }
     }
@@ -564,6 +651,7 @@ private struct ReplyRow: View {
 struct ResultPills: View {
     let result: TurnResult
     let took: String?
+    var ended: Int?
     var openFiles: (() -> Void)?
     @Environment(\.theme) private var theme
 
@@ -609,13 +697,17 @@ struct ResultPills: View {
                     Text(tests.failed > 0 ? "\(tests.failed) failed" : "\(tests.passed) passed")
                 }
             }
-            if let took {
-                Text(took)
-                    .font(.lantern(.caption).monospacedDigit())
-                    .foregroundStyle(theme.faint)
-                    // As tall as a pill, so the two line up.
-                    .padding(.vertical, 5)
+            Group {
+                if let ended {
+                    FinishedTime(at: ended, took: took)
+                } else if let took {
+                    Text(took)
+                        .font(.lantern(.caption).monospacedDigit())
+                        .foregroundStyle(theme.faint)
+                }
             }
+            // As tall as a pill, so the two line up.
+            .padding(.vertical, 5)
         }
     }
 
@@ -872,6 +964,7 @@ private struct DesktopCard: View {
 /// A turn's end, only when it is worth a line: a stop, or a failure with a way to try again.
 private struct TurnRowView: View {
     let item: TurnItem
+    let ended: Int?
     let retry: (() -> Void)?
     @Environment(\.theme) private var theme
 
@@ -880,7 +973,7 @@ private struct TurnRowView: View {
         if line.bad || item.stopped {
             HStack(spacing: 10) {
                 Image(systemName: line.bad ? "exclamationmark.octagon" : "stop.circle")
-                Text(line.text)
+                Text(ended.map { "\(line.text) · \(clockTime($0))" } ?? line.text)
                     .lineLimit(3)
                 if line.bad, let retry {
                     Button("Try again", action: retry)
@@ -890,6 +983,9 @@ private struct TurnRowView: View {
             }
             .font(.lantern(.footnote))
             .foregroundStyle(line.bad ? theme.del : theme.faint)
+        } else if let ended {
+            FinishedTime(at: ended)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

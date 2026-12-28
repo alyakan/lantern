@@ -9,7 +9,7 @@ import LanternSync
 public struct HighlightPage: Equatable, Sendable, Identifiable {
     /// The reply's id (its row in the chat is "a-" and this): the same while it streams and after.
     public var id: String
-    /// When the message it followed was sent, in ms; nil when that message isn't loaded or says no time.
+    /// When its reply came, in ms. Nil where the Mac doesn't know.
     public var at: Int?
     /// What the user last asked before it, on one line, without Lantern's notes; "" when no words of theirs are loaded.
     public var asked: String
@@ -118,7 +118,6 @@ private struct Found {
 private struct Reply {
     var parts: [AssistantItem]
     var message: UserItem?
-    var at: Int?
 }
 
 private func replies(_ items: [Item]) -> Found {
@@ -131,7 +130,7 @@ private func replies(_ items: [Item]) -> Found {
     // A turn ends at its end or (a chat replayed from its transcript has no turn ends) at the next message.
     func close() {
         if said.contains(where: { $0.highlights != nil || $0.text.contains { !$0.isWhitespace } || replySegments($0) != nil }) {
-            out.append(Reply(parts: said, message: message, at: at))
+            out.append(Reply(parts: said, message: message))
         }
         said = []
     }
@@ -180,7 +179,8 @@ private func page(_ reply: Reply, _ memo: HighlightMemo?) -> HighlightPage {
     let said = card != nil ? (headline: "", next: "") : memo?.opening(id, whole) ?? opening(whole)
     return HighlightPage(
         id: id,
-        at: reply.at,
+        // When the reply came, not when it was asked for.
+        at: reply.parts.compactMap(\.at).max(),
         asked: reply.message.map(askedLine) ?? "",
         // A drawing with no words has none to make a headline of.
         headline: card?.headline ?? (whole.isEmpty && reply.parts.contains { replySegments($0) != nil } ? "A drawing" : said.headline),

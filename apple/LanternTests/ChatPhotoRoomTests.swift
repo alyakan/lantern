@@ -173,7 +173,7 @@ struct ChatPhotoRoomTests {
         (item.images, item.thumbs) = (1, [file.absoluteString])
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 400)
-        window.rootViewController = UIHostingController(rootView: UserBubble(item: item, showTime: false, now: 0) { _ in }.background(.white))
+        window.rootViewController = UIHostingController(rootView: UserBubble(item: item, now: 0) { _ in }.background(.white))
         window.isHidden = false
         defer { window.isHidden = true }
         /// How much of the window is the photo's plain blue.
@@ -207,7 +207,7 @@ struct ChatPhotoRoomTests {
         func height(_ pictures: Int) -> CGFloat {
             var item = UserItem(id: "start-1", text: "look", at: nil, sentBy: nil)
             (item.images, item.thumbs) = (pictures, (0 ..< pictures).map { "\(photo)#\($0)" })
-            return UIHostingController(rootView: UserBubble(item: item, showTime: false, now: 0) { _ in })
+            return UIHostingController(rootView: UserBubble(item: item, now: 0) { _ in })
                 .sizeThatFits(in: CGSize(width: 360, height: 10000)).height
         }
         #expect(height(2) - height(0) >= 72, "\(height(2)) with two pictures, \(height(0)) with none")

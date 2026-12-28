@@ -24,7 +24,7 @@ public extension TimelineRow {
     /// answered, a run of steps that finished, your message that was taken. A change of it is animated too.
     var shape: Int {
         switch self {
-        case let .user(u, _): (u.sending ? 1 : 0) | (u.held ? 2 : 0) | (u.failed != nil ? 4 : 0)
+        case let .user(u): (u.sending ? 1 : 0) | (u.held ? 2 : 0) | (u.failed != nil ? 4 : 0)
         case .assistant: 0
         case .summary: 1
         case .update: 2
@@ -334,7 +334,7 @@ public struct FlightWatch: Sendable, Equatable {
     public mutating func ended(by rows: [TimelineRow]) -> Bool {
         guard let found = rows.first(where: { $0.id == row }) else { return seen }
         seen = true
-        guard case let .user(item, _) = found else { return true }
+        guard case let .user(item) = found else { return true }
         return item.failed != nil
     }
 }

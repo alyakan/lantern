@@ -21,6 +21,8 @@ public struct UpdateLine: Equatable, Sendable {
 }
 
 public struct UpdateRow: Equatable, Sendable {
+    /// When the turn's last reply finished, when this is the row that says it.
+    public var ended: Int? = nil
     public var item: AssistantItem
     public var headline: String
     /// Questions first, then what is the user's to do, then what is still open.

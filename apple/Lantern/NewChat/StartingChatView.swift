@@ -28,9 +28,9 @@ struct StartingChatView: View {
     private func page(_ start: ChatStart) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                UserBubble(item: first(start), showTime: false, now: 0) { _ in model.sync.retryStart(id) }
+                UserBubble(item: first(start), now: 0) { _ in model.sync.retryStart(id) }
                 ForEach(Array(start.queued.enumerated()), id: \.offset) { i, text in
-                    UserBubble(item: queued(start, i, text), showTime: false, now: 0) { _ in }
+                    UserBubble(item: queued(start, i, text), now: 0) { _ in }
                 }
                 if start.problem != nil {
                     HStack(spacing: 18) {
@@ -83,7 +83,7 @@ struct StartingChatView: View {
     }
 
     private func first(_ start: ChatStart) -> UserItem {
-        var item = UserItem(id: "start-\(start.id)", text: start.text, at: nil, sentBy: nil)
+        var item = UserItem(id: "start-\(start.id)", text: start.text, at: start.at, sentBy: nil)
         if let problem = start.problem { item.failed = problem } else { item.sending = true }
         item.images = start.thumbs.count
         item.thumbs = start.thumbs

@@ -9,8 +9,8 @@ private func you(_ id: String, _ text: String, at: Int? = nil, images: Int = 0) 
     return .user(u)
 }
 
-private func claude(_ id: String, _ text: String, streaming: Bool = false, card: Highlights? = nil) -> Item {
-    .assistant(AssistantItem(id: id, text: text, streaming: streaming, highlights: card))
+private func claude(_ id: String, _ text: String, streaming: Bool = false, card: Highlights? = nil, at: Int? = nil) -> Item {
+    .assistant(AssistantItem(id: id, text: text, streaming: streaming, highlights: card, at: at))
 }
 
 private func step(_ id: String) -> Item { .step(StepItem(id: id, name: "Read", summary: "a.swift")) }
@@ -29,15 +29,15 @@ private func headline(_ reply: String) -> String? { pages([claude("a", reply)]).
 struct HighlightPagesTests {
     @Test func oneForEachReplyThatEndedATurnOldestFirst() {
         let out = pages([
-            you("u1", "Fix the crash", at: 100), claude("r1", "Let me look."), step("s1"), claude("a1", "Fixed it. Tests pass."), ended,
-            you("u2", "And the docs?", at: 200), claude("a2", "Done."), ended,
+            you("u1", "Fix the crash", at: 100), claude("r1", "Let me look."), step("s1"), claude("a1", "Fixed it. Tests pass.", at: 110), ended,
+            you("u2", "And the docs?", at: 200), claude("a2", "Done.", at: 210), ended,
         ])
         #expect(out.map(\.id) == ["a1", "a2"])
         #expect(out.map(\.asked) == ["Fix the crash", "And the docs?"])
-        #expect(out.map(\.at) == [100, 200])
+        #expect(out.map(\.at) == [110, 210])
         #expect(out.map(\.headline) == ["Fixed it. Tests pass.", "Done."])
-        #expect(out[0] == HighlightPage(id: "a1", at: 100, asked: "Fix the crash", headline: "Fixed it. Tests pass.", lines: [], more: 0, whole: "Fixed it. Tests pass.",
-                                        replies: [AssistantItem(id: "a1", text: "Fixed it. Tests pass.", streaming: false)], streaming: false, written: false))
+        #expect(out[0] == HighlightPage(id: "a1", at: 110, asked: "Fix the crash", headline: "Fixed it. Tests pass.", lines: [], more: 0, whole: "Fixed it. Tests pass.",
+                                        replies: [AssistantItem(id: "a1", text: "Fixed it. Tests pass.", streaming: false, at: 110)], streaming: false, written: false))
     }
 
     @Test func aChatReplayedWithNoTurnEndsIsCutAtItsMessages() {
@@ -120,9 +120,9 @@ struct HighlightPagesTests {
     }
 
     @Test func aMessageThatIsOnlyANoteAsksNothingOfItsOwn() {
-        let out = pages([you("u1", "Start the threads", at: 100), claude("a1", "Started."), ended, you("u2", "[Lantern: thread \"Docs\" (w3) stopped unexpectedly]", at: 200), claude("a2", "I'll restart it."), ended])
+        let out = pages([you("u1", "Start the threads", at: 100), claude("a1", "Started.", at: 110), ended, you("u2", "[Lantern: thread \"Docs\" (w3) stopped unexpectedly]", at: 200), claude("a2", "I'll restart it.", at: 210), ended])
         #expect(out.map(\.asked) == ["Start the threads", "Start the threads"])
-        #expect(out.map(\.at) == [100, 200])
+        #expect(out.map(\.at) == [110, 210])
     }
 
     @Test func photosWithNoWordsDoNotBorrowAnEarlierMessage() {
@@ -296,5 +296,26 @@ extension WidgetHighlightPageTests {
         #expect(page.asked == "Draw it")
         #expect(page.headline == "A drawing")
         #expect(page.replies == [said])
+    }
+}
+
+@Suite("When a highlight card's reply came")
+struct HighlightTimeTests {
+    private func pages(_ items: [Item]) -> [HighlightPage] {
+        var view = ChatView()
+        view.items = items
+        return highlightDeck(view, working: false, most: 10).pages
+    }
+
+    @Test func isTheReplysNotTheMessages() {
+        let asked = Item.user(UserItem(id: "u", text: "go", at: 100, sentBy: nil))
+        let early = Item.assistant(AssistantItem(id: "a", text: "One thing.", streaming: false, at: 900))
+        let last = Item.assistant(AssistantItem(id: "b", text: "Another.", streaming: false, at: 950))
+        #expect(pages([asked, early, last]).map(\.at) == [950])
+    }
+
+    @Test func isUnknownRatherThanTheMessages() {
+        let asked = Item.user(UserItem(id: "u", text: "go", at: 100, sentBy: nil))
+        #expect(pages([asked, .assistant(AssistantItem(id: "a", text: "One thing.", streaming: false))]).map(\.at) == [nil])
     }
 }

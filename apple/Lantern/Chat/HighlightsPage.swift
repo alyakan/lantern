@@ -542,7 +542,16 @@ private struct CardTime: View {
 
     var body: some View {
         if let at {
-            Text(Date(timeIntervalSince1970: Double(at) / 1000), format: Calendar.current.isDateInToday(Date(timeIntervalSince1970: Double(at) / 1000)) ? .dateTime.hour().minute() : .dateTime.weekday(.abbreviated).hour().minute())
+            // No day row here says which day: an older one says it itself.
+            let date = Date(timeIntervalSince1970: Double(at) / 1000)
+            let time = Date.FormatStyle.dateTime.hour().minute()
+            let style = switch stampAge(at, now: Int(Date().timeIntervalSince1970 * 1000)) {
+            case .today: time
+            case .week: time.weekday(.abbreviated)
+            case .year: time.day().month(.abbreviated)
+            case .older: time.day().month(.abbreviated).year()
+            }
+            Text(date, format: style)
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(theme.faint)
         }

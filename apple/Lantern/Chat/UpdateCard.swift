@@ -32,19 +32,27 @@ struct UpdateCard: View {
             } else if !row.needs.isEmpty {
                 group("Still open", icon: "exclamationmark.triangle.fill", tint: theme.del, lines: row.needs)
             }
+            // Its time shares the line that opens the rest, and has its own only when there is no rest.
+            if let ended = row.ended, !row.hasWords { FinishedTime(at: ended) }
             if row.hasWords {
-                Button { reading = true } label: {
-                    HStack(spacing: 5) {
-                        Text(row.more > 0 ? "Read it all, \(row.more) more inside" : "Read it all")
-                        Image(systemName: "chevron.right")
-                            .imageScale(.small)
+                HStack(spacing: 8) {
+                    Button { reading = true } label: {
+                        HStack(spacing: 5) {
+                            Text(row.more > 0 ? "Read it all, \(row.more) more inside" : "Read it all")
+                            Image(systemName: "chevron.right")
+                                .imageScale(.small)
+                        }
+                        .font(.lantern(.footnote).weight(.medium))
+                        .foregroundStyle(theme.muted)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .font(.lantern(.footnote).weight(.medium))
-                    .foregroundStyle(theme.muted)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    if let ended = row.ended {
+                        Spacer(minLength: 0)
+                        FinishedTime(at: ended)
+                    }
                 }
-                .buttonStyle(.plain)
                 .padding(.vertical, -8)
             }
         }

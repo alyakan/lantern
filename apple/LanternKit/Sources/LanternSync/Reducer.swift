@@ -61,6 +61,33 @@ private func echoed(_ view: ChatView, _ cid: String) -> Bool {
     view.items.contains { if case let .user(u) = $0 { u.id == "local-\(cid)" && u.sentBy != nil } else { false } }
 }
 
+/// The times a chat's messages had, to give back to copies that come with none (an agent whose records keep none): by each
+/// one's id, and with `byWords` by what it says, when only one message says that.
+private func knownTimes(_ items: [Item], byWords: Bool) -> [String: Int] {
+    let said = items.compactMap { if case let .user(u) = $0 { u } else { nil } }
+    var times: [String: Int] = [:]
+    for u in said { times["id:\(u.id)"] = u.at }
+    for case let .assistant(a) in items { times["reply:\(a.id)"] = a.at }
+    guard byWords else { return times }
+    for (text, alike) in Dictionary(grouping: said, by: \.text) where alike.count == 1 { times["said:\(text)"] = alike[0].at }
+    return times
+}
+
+/// Those times on the messages of `items` that have none. A time already there stays, and none is guessed.
+private func keepTimes(_ items: [Item], known: [String: Int], byWords: Bool = false) -> [Item] {
+    var said: [String: Int] = [:]
+    if byWords { for case let .user(u) in items { said[u.text, default: 0] += 1 } }
+    return items.map { item in
+        if case var .assistant(a) = item, a.at == nil {
+            a.at = known["reply:\(a.id)"]
+            return .assistant(a)
+        }
+        guard case var .user(u) = item, u.at == nil else { return item }
+        u.at = known["id:\(u.id)"] ?? (said[u.text] == 1 ? known["said:\(u.text)"] : nil)
+        return .user(u)
+    }
+}
+
 /// A message this phone sent that the Mac has no copy of: going, waiting for the Mac, or not sent. It stays when the chat is
 /// loaded again or cleared, since it is what was typed.
 private func unsent(_ item: Item) -> Bool {
@@ -154,6 +181,7 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             // An opening message keeps its id, so its row doesn't come in again; the pictures this phone sent are still where it kept them.
             if kept.opening { item.id = kept.id }
             if !kept.thumbs.isEmpty { (item.thumbs, item.places) = (kept.thumbs, kept.places) }
+            item.at = item.at ?? kept.at
             item.gone = kept.gone
             v.items[mine] = .user(item)
             v.thinking = true
@@ -161,7 +189,11 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
             return v
         }
         // A stop asked for stays until its turn ends: a message sent meanwhile doesn't make that end a failure.
-        v.items = upsert(items, .user(item))
+        v.items = upsert(items, .user(item)) { old in
+            var told = item
+            if case let .user(u) = old { told.at = told.at ?? u.at }
+            return .user(told)
+        }
         v.thinking = e.sentBy != nil
         if e.sentBy != nil { wasSent(&v, item.id) }
     case .thinking:
@@ -179,12 +211,13 @@ private func applyTold(_ view: ChatView, _ event: RemoteEvent) -> ChatView {
     case let .assistantText(e):
         atWork(&v)
         v.thinking = false
-        v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false))) { old in
+        v.items = upsert(items, .assistant(AssistantItem(id: e.blockId, text: e.text, streaming: false, at: e.at))) { old in
             // The card that came ahead of the whole text stays with it. (A finished reply under an id used again is another one.)
-            var said = AssistantItem(id: e.blockId, text: e.text, streaming: false)
+            var said = AssistantItem(id: e.blockId, text: e.text, streaming: false, at: e.at)
             if case let .assistant(a) = old, a.streaming || a.text == e.text {
                 said.highlights = a.highlights
                 said.parts = finished(a.parts)
+                said.at = e.at ?? a.at
             }
             return .assistant(said)
         }
@@ -537,7 +570,7 @@ public func reduce(_ state: SyncState, _ action: SyncAction) -> SyncState {
             return .prompt(current)
         }
         view.hidden = hidden
-        view.items = earlier + view.items.filter { it in !earlier.contains { $0.kind == it.kind && $0.id == it.id } }
+        view.items = keepTimes(earlier, known: knownTimes(view.items, byWords: false)) + view.items.filter { it in !earlier.contains { $0.kind == it.kind && $0.id == it.id } }
         s.views[slot] = view
     case let .threadResolved(slot, resolved):
         s.chats = state.chats.map {
@@ -594,6 +627,8 @@ private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
             // (Only whole sets: what is kept says which is which of the others, and puts them back.)
             for case let .user(u) in view.items where !u.thumbs.isEmpty && u.places == nil { photos[u.id] = u.thumbs }
             base.photos = photos.isEmpty ? nil : photos
+            let times = (view.resetting ? view.times ?? [:] : [:]).merging(knownTimes(view.items, byWords: true)) { $1 }
+            base.times = times.isEmpty ? nil : times
         }
         var next = applyAll(base, m.events)
         // What the Mac hasn't got from this phone was written after what it has: it stays at the end, under the history.
@@ -605,6 +640,11 @@ private func pushed(_ state: SyncState, _ msg: ServerMessage) -> SyncState {
                 return .user(u)
             }
             if m.done { next.photos = nil }
+        }
+        if let times = next.times {
+            // By words only once the whole chat is here: until then there may be another message that says the same.
+            next.items = keepTimes(next.items, known: times, byWords: m.done)
+            if m.done { next.times = nil }
         }
         next.seq = m.seq
         next.hidden = m.hidden

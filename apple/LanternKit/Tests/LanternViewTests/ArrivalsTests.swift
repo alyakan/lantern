@@ -5,7 +5,7 @@ import Testing
 private func you(_ id: String, sending: Bool = false) -> TimelineRow {
     var u = UserItem(id: id, text: id, at: nil, sentBy: nil)
     u.sending = sending
-    return .user(u, showTime: false)
+    return .user(u)
 }
 
 private func said(_ id: String, text: String = "hi") -> TimelineRow {
@@ -443,7 +443,7 @@ struct FlightWatchTests {
         _ = watch.ended(by: [said("b"), you("local-m-1", sending: true)])
         var failed = UserItem(id: "local-m-1", text: "x", at: nil, sentBy: nil)
         failed.failed = "no Mac"
-        let ended = watch.ended(by: [said("b"), .user(failed, showTime: false)])
+        let ended = watch.ended(by: [said("b"), .user(failed)])
         #expect(ended)
     }
 }

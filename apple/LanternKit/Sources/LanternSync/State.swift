@@ -81,6 +81,8 @@ public struct ChatView: Equatable, Sendable, Codable {
     /// While the Mac sends the chat over again: the photos this phone sent, by message, put back on the Mac's copies (which only
     /// say how many there were) whichever page they come in.
     public var photos: [String: [String]]?
+    /// While the Mac sends the chat over again: the times its messages had, put back on copies that come with none.
+    public var times: [String: Int]?
 
     public init() {}
 

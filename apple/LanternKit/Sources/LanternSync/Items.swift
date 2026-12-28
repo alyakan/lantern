@@ -67,13 +67,16 @@ public struct AssistantItem: Equatable, Hashable, Sendable, Codable {
     /// Its stretches of words and widgets, for a reply with a widget in it: see replySegments. `text` has the whole reply in
     /// words.
     public var parts: [ReplyPart]?
+    /// When the whole reply was said, in ms: the Mac's. None for one still being written, or where the Mac doesn't know.
+    public var at: Int?
 
-    public init(id: String, text: String, streaming: Bool, highlights: Highlights? = nil, parts: [ReplyPart]? = nil) {
+    public init(id: String, text: String, streaming: Bool, highlights: Highlights? = nil, parts: [ReplyPart]? = nil, at: Int? = nil) {
         self.id = id
         self.text = text
         self.streaming = streaming
         self.highlights = highlights
         self.parts = parts
+        self.at = at
     }
 }
 

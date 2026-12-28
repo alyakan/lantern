@@ -1,3 +1,4 @@
+import Foundation
 import LanternProtocol
 import LanternSync
 import Testing
@@ -1071,5 +1072,82 @@ struct WidgetReplyTests {
         #expect(drawn("Yes.", [Self.words("Yes.")]) == nil)
         #expect(drawn("Other words.", [Self.words("Here.\n\n"), Self.view("<p>1</p>")]) == nil)
         #expect(drawn("Here.\n\n", [Self.words("Here.\n\n"), Self.view("<p>1</p>", done: false)]) == nil)
+    }
+}
+
+@Suite("The time on a message")
+struct MessageTimeTests {
+    private func times(_ s: SyncState) -> [Int?] {
+        items(s).compactMap { if case let .user(u) = $0 { .some(u.at) } else { nil } }
+    }
+
+    private let sent = SyncAction.sending(slot: "a", clientId: "c1", text: "ship it", at: 1000, thumbs: [], opening: false)
+
+    @Test func theMacsCopyWithNoTimeKeepsThePhones() {
+        #expect(times(run([sent, event("a", 1, user("ship it", at: nil, by: "phone:p1:c1"))])) == [1000])
+    }
+
+    @Test func theMacsTimeIsTheOneKeptWhenItHasOne() {
+        #expect(times(run([sent, event("a", 1, user("ship it", at: 2000, by: "phone:p1:c1"))])) == [2000])
+    }
+
+    @Test func aChatStartedOverWithNoTimesKeepsTheOnesKnown() {
+        let told = run(live([user("ship it", at: 1000, by: "desktop"), user("and check", at: 2000, by: "phone:p1:c1")]))
+        let again = run([reset("a", 9, [user("ship it", at: nil), user("and check", at: nil, by: "phone:p1:c1")])], from: told)
+        #expect(times(again) == [1000, 2000])
+    }
+
+    @Test func aTimeIsNotGuessedForWordsSaidTwice() {
+        let told = run(live([user("go", at: 1000, by: "desktop")]))
+        let again = run([reset("a", 9, [user("go", at: nil, by: "phone:p1:c1"), user("go", at: nil, by: "phone:p1:c2")])], from: told)
+        #expect(times(again) == [nil, nil])
+    }
+
+    @Test func aChatStartedOverInPagesKeepsTheTimesOfLaterPages() {
+        let told = run(live([user("ship it", at: 1000, by: "desktop"), user("and check", at: 2000, by: "phone:p1:c1")]))
+        let again = run([reset("a", 9, [user("ship it", at: nil)], done: false),
+                         reset("a", 9, [user("and check", at: nil, by: "phone:p1:c1")], page: 1)], from: told)
+        #expect(times(again) == [1000, 2000])
+    }
+
+    @Test func anEarlierPageWithNoTimesKeepsTheOnesKnown() {
+        let told = run(live([user("ship it", at: 1000, by: "phone:p1:c1")]))
+        let more = run([.earlier(slot: "a", events: [user("before", at: 1), user("ship it", at: nil, by: "phone:p1:c1")], hidden: 0)], from: told)
+        #expect(times(more) == [1, 1000])
+    }
+}
+
+@Suite("The time on a reply")
+struct ReplyTimeTests {
+    private func times(_ s: SyncState) -> [Int?] {
+        items(s).compactMap { if case let .assistant(a) = $0 { .some(a.at) } else { nil } }
+    }
+
+    private func said(_ at: Int?) -> RemoteEvent { .assistantText(.init(at: at, blockId: "b", text: "Done.")) }
+
+    @Test func isTheOneTheMacToldAndNoneWhileItIsWritten() {
+        let writing = run(live([.textDelta(.init(blockId: "b", text: "Do"))]))
+        #expect(times(writing) == [nil])
+        #expect(times(run([event("a", 2, said(500))], from: writing)) == [500])
+    }
+
+    @Test func isKeptWhenItIsToldAgainWithNone() {
+        #expect(times(run(live([said(500), said(nil)]))) == [500])
+    }
+
+    @Test func isKeptAsItsLayoutAndCardCome() {
+        let s = run(live([said(500), .highlights(.init(blockId: "b", card: .init(headline: "Done.", lines: [], more: 0)))]))
+        #expect(times(s) == [500])
+    }
+
+    @Test func isKeptThroughAChatStartedOverWithNone() {
+        let again = run([reset("a", 9, [said(nil)])], from: run(live([said(500)])))
+        #expect(times(again) == [500])
+    }
+
+    @Test func isNotAskedOfAChatKeptByTheAppBefore() throws {
+        let kept = #"{"id":"b","text":"Done.","streaming":false}"#
+        let item = try JSONDecoder().decode(AssistantItem.self, from: Data(kept.utf8))
+        #expect(item.at == nil && item.text == "Done.")
     }
 }
