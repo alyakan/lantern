@@ -164,6 +164,52 @@ struct WidgetReplyTests {
         #expect(session.box?.web.superview === chat, "the page that let go still has it")
     }
 
+    /// A view in use is the same view, with what was set in it, after its reply finishes, and after a page over the chat
+    /// (Read it all) takes it and gives it back.
+    @Test func aViewInUseIsNotReset() async throws {
+        let source = "<input id=\"r\" type=\"range\" min=\"0\" max=\"10\" value=\"2\"><script>window.born = Math.random()</script>"
+        func item(streaming: Bool) -> AssistantItem {
+            AssistantItem(id: "a1", text: "", streaming: streaming, parts: [ReplyPart(text: "", widget: Widget(done: true, source: source, title: "Kept"))])
+        }
+        let session = WidgetShelf.shared.session("in-use/a1#0")
+        session.scriptsOn = { true }
+        defer { session.setLive(false) }
+        let shown = Shown()
+        shown.row = .assistant(item(streaming: true), files: [])
+        let window = try window(Rows(slot: "in-use", shown: shown))
+        defer { close(window) }
+        try await until("it is drawn") { session.drawn && session.box?.web.window != nil }
+        let web = try #require(session.box?.web)
+        let born = try #require(await session.box?.ask("(r.value = 7, String(window.born))"))
+        func same(_ when: String) async {
+            let now = await session.box?.ask("[r.value, String(window.born)].join()")
+            #expect(session.box?.web === web && now == "7,\(born)", "\(when): \(now ?? "no page")")
+        }
+
+        shown.row = .assistant(item(streaming: false), files: [])
+        try await Task.sleep(for: .milliseconds(1500))
+        await same("after the reply finished")
+
+        let sheet = UIViewController()
+        sheet.modalPresentationStyle = .pageSheet
+        window.rootViewController?.present(sheet, animated: false)
+        // The page's own card comes a moment after it: the view sleeps meanwhile, and its page isn't ended yet.
+        try await Task.sleep(for: .milliseconds(900))
+        let page = WidgetPlace(session: session, holder: "p", overChat: true)
+        page.frame = CGRect(x: 0, y: 40, width: 320, height: 200)
+        sheet.view.addSubview(page)
+        session.add(page)
+        session.cover(by: "p")
+        try await until("the page has it, awake") { !session.asleep && session.box?.web.superview === page }
+        await same("on the page")
+
+        session.uncover(by: "p")
+        page.removeFromSuperview()
+        window.rootViewController?.dismiss(animated: false)
+        try await until("the chat has it again") { !session.asleep && session.box?.web.window != nil && session.box?.web.superview !== page }
+        await same("back in the chat")
+    }
+
     /// While a widget is written its card holds still, and nothing of it shows; written to its end, it is shown at its height.
     @Test func aWidgetBeingWrittenHoldsStillAndIsShownWhole() async throws {
         let whole = try #require(one.parts?.last?.widget)
