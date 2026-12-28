@@ -17,8 +17,97 @@ enum WidgetSamples {
     static let all = [compare, week, fit, sort, moon, day]
 
     static func named(_ name: String) -> Sample? {
-        all.first { $0.name == name }
+        (all + touch).first { $0.name == name }
     }
+
+    /// Views that answer a finger, as Claude might write them: a slider that moves a chart, a choice, steps, and one whose
+    /// script is broken. Each makes sense untouched, with its script off too. All made up.
+    static let touch = [pause, store, send, broken]
+
+    static let pause = Sample(
+        name: "pause",
+        title: "What saving less often costs",
+        said: "Drag the pause and see what each choice costs.",
+        source: """
+        <label for="s">Save after a pause of <b id="sv">2 s</b></label>
+        <input id="s" type="range" min="1" max="10" value="2" aria-valuetext="2 seconds">
+        <svg viewBox="0 0 300 130" role="img" aria-label="Writes an hour falls fast as the pause grows">
+        <text x="20" y="12" font-size="12">writes an hour</text>
+        <line x1="20" y1="115" x2="281" y2="115" stroke="var(--line-strong)"/>
+        <path d="M20 25L49 70L78 85L107 93L136 97L165 100L194 102L223 104L252 105L281 106" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
+        <circle id="dot" cx="49" cy="70" r="7" fill="var(--accent)"/>
+        <text x="20" y="129" font-size="12">1 s</text><text x="281" y="129" font-size="12" text-anchor="end">10 s</text>
+        </svg>
+        <div class="grid"><div class="card"><span class="big" id="w">1800</span><span class="quiet">writes an hour, at most</span></div><div class="card"><span class="big" id="l">2 s</span><span class="quiet">of typing lost, at worst</span></div></div>
+        <script>
+        s.oninput = () => {
+          const n = +s.value
+          sv.textContent = l.textContent = n + ' s'
+          w.textContent = Math.round(3600 / n)
+          dot.setAttribute('cx', 20 + (n - 1) * 29)
+          dot.setAttribute('cy', 115 - 90 / n)
+          s.setAttribute('aria-valuetext', n + (n === 1 ? ' second' : ' seconds'))
+        }
+        </script>
+        """,
+        words: "**What saving less often costs**\n\nAfter a 2 s pause: at most 1800 writes an hour and 2 s of typing lost. After 10 s: 360 writes and 10 s."
+    )
+
+    static let store = Sample(
+        name: "store",
+        title: "Three places to keep notes",
+        said: "Pick one to weigh it.",
+        source: """
+        <div class="segmented" role="group" aria-label="Where notes are kept"><button aria-pressed="true">SQLite</button><button aria-pressed="false">Files</button><button aria-pressed="false">Postgres</button></div>
+        <table aria-live="polite"><tbody><tr><th scope="row">Cost a month</th><td id="cost">Nothing</td></tr><tr><th scope="row">Search</th><td id="search">Fast, built in</td></tr><tr><th scope="row">Two devices</th><td id="two">You build the sync</td></tr></tbody></table>
+        <script>
+        const all = [['Nothing', 'Fast, built in', 'You build the sync'], ['Nothing', 'Slow past a few thousand', 'Any file sync does it'], ['$15', 'Fast, with more setup', 'Built in']]
+        const picks = [...document.querySelectorAll('.segmented button')]
+        picks.forEach((pick, i) => pick.onclick = () => {
+          for (const other of picks) other.setAttribute('aria-pressed', other === pick)
+          ;[cost.textContent, search.textContent, two.textContent] = all[i]
+        })
+        </script>
+        """,
+        words: "**Three places to keep notes**\n\nSQLite: free, fast search, you build the sync. Files: free, slow past a few thousand. Postgres: $15 a month, sync built in."
+    )
+
+    static let send = Sample(
+        name: "send",
+        title: "How a message gets to the computer",
+        said: "Step through it.",
+        source: """
+        <div class="card" aria-live="polite"><span class="quiet" id="at">Step 1 of 4</span><h3 id="head">The phone seals it</h3><p id="body">The words are locked with a key only the two of them hold.</p></div>
+        <progress id="bar" value="1" max="4" aria-label="How far along"></progress>
+        <div class="row"><button id="prev" disabled>Back</button><button id="more">Next step</button></div>
+        <script>
+        const steps = [['The phone seals it', 'The words are locked with a key only the two of them hold.'], ['The network carries it', 'Whatever passes it along sees only noise.'], ['The computer opens it', 'The same key unlocks it, and it joins the chat.'], ['The answer comes back', 'Sealed the same way, a piece at a time.']]
+        let step = 0
+        const draw = () => {
+          at.textContent = 'Step ' + (step + 1) + ' of ' + steps.length
+          ;[head.textContent, body.textContent] = steps[step]
+          bar.value = step + 1
+          prev.disabled = step === 0
+          more.disabled = step === steps.length - 1
+        }
+        prev.onclick = () => { step--; draw() }
+        more.onclick = () => { step++; draw() }
+        </script>
+        """,
+        words: "**How a message gets to the computer**\n\nThe phone seals it; the network carries only noise; the computer opens it; the answer comes back the same way."
+    )
+
+    static let broken = Sample(
+        name: "broken",
+        title: "Tasks this week",
+        said: "This one's script is broken on purpose.",
+        source: """
+        <span class="big">42</span><span class="quiet">tasks done this week</span>
+        <div class="row"><button id="days">Show by day</button></div>
+        <script>showByDay()</script>
+        """,
+        words: "**Tasks this week**\n\n42 tasks done."
+    )
 
     /// The chat the `-at widget…` fixtures show.
     static func chat(_ at: String, now: Int) -> ChatView {
@@ -37,6 +126,8 @@ enum WidgetSamples {
         switch at {
         case "widgets":
             view.items = [asked] + all.enumerated().map { reply("a\($0.offset)", $0.element) } + [ended]
+        case "widgets-touch":
+            view.items = [asked] + touch.enumerated().map { reply("a\($0.offset)", $0.element) } + [ended]
         case "widget-writing":
             let half = week.source.components(separatedBy: "<button aria-pressed=\"false\" aria-label=\"Friday")[0] + "</div>"
             let said = week.said + "\n\n"

@@ -1,0 +1,214 @@
+import LanternView
+import Testing
+import UIKit
+import WebKit
+
+@testable import Lantern
+
+/// A view that answers a finger. What is done in it is kept and done again to a page drawn afresh; it is ended while nobody
+/// sees it; one whose script fails or hangs says so and stops taking touches.
+///
+/// Part of the box's suite, which runs one test at a time: they share the switches on WidgetBox.
+extension WidgetBoxTests {
+    /// One of each control. Body's children: range 0, output 1, button 2, span 3, label 4 (its box 0), select 5.
+    private static let controls = """
+    <input id="r" type="range" min="0" max="10" value="2"><output id="o">2</output>
+    <button id="b">Add</button><span id="n">0</span>
+    <label><input id="c" type="checkbox"> Extra</label>
+    <select id="s"><option>a</option><option>b</option></select>
+    <script>
+    r.oninput = () => o.textContent = r.value
+    b.onclick = () => n.textContent = +n.textContent + 1
+    </script>
+    """
+    /// Works every control as a script, which the box takes for a finger only when a test says so.
+    private static let work = """
+    (r.value = 7, r.dispatchEvent(new Event('input', {bubbles: true})), b.click(), b.click(), c.click(),
+     s.value = 'b', s.dispatchEvent(new Event('change', {bubbles: true})), 'worked')
+    """
+    private static let reads = "[r.value, o.textContent, n.textContent, c.checked, s.value].join()"
+
+    private static let kept = [
+        WidgetMove(path: [0], kind: .set, value: "7"),
+        WidgetMove(path: [2], kind: .press, value: ""),
+        WidgetMove(path: [2], kind: .press, value: ""),
+        WidgetMove(path: [4, 0], kind: .check, value: "1"),
+        WidgetMove(path: [5], kind: .set, value: "b"),
+    ]
+
+    private func stage() throws -> UIWindow {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        return window
+    }
+
+    private func strike(_ window: UIWindow) {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    private func wait(_ what: String, seconds: Double = 8, _ met: () async -> Bool) async throws {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < end {
+            if await met() { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let came = await met()
+        try #require(came, "never: \(what)")
+    }
+
+    /// A view with its script on, in a place in the window, drawn.
+    private func live(_ source: String, key: String, in window: UIWindow) async throws -> (WidgetSession, WidgetPlace) {
+        let session = WidgetSession(key: key)
+        session.scriptsOn = { true }
+        let place = WidgetPlace(session: session, holder: "c", overChat: false)
+        place.frame = CGRect(x: 0, y: 0, width: 340, height: 400)
+        window.rootViewController?.view.addSubview(place)
+        session.add(place)
+        session.show(.init(source: source, done: true, style: "", textSize: 17))
+        session.setLive(true)
+        try await wait("it is drawn") { session.drawn }
+        return (session, place)
+    }
+
+    @Test func whatIsDoneInAViewIsKept() async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live(Self.controls, key: "kept", in: window)
+        defer { session.setLive(false) }
+        _ = await session.box?.ask(Self.work)
+        try await wait("all is kept") { session.moves.all.count >= Self.kept.count }
+        #expect(session.moves.all == Self.kept)
+    }
+
+    /// The page's own events are not a finger's, and it has no way to say they were.
+    @Test func whatAPageDoesToItselfIsNotKept() async throws {
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live(Self.controls, key: "own", in: window)
+        defer { session.setLive(false) }
+        _ = await session.box?.ask(Self.work)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(session.moves.all.isEmpty, "\(session.moves.all)")
+        let handler = "String(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lanternMoves)"
+        #expect(await session.box?.ask(handler) == "undefined", "the page can post for itself")
+        // The control: it is there to be found, where Lantern's own script is.
+        #expect(await session.box?.ask(handler, guarded: true) != "undefined")
+    }
+
+    enum Unseen: CaseIterable {
+        /// Its row left the screen, the chat was left, the app went behind, a sheet came over it, or Low Power Mode came on.
+        case rowGone, noWindow, appBehind, sheetOver, lowPower
+    }
+
+    @MainActor final class Switches {
+        var front = true
+        var saving = false
+    }
+
+    /// Script that nobody sees doesn't run: the view's page is ended, and comes back as it was left.
+    @Test(arguments: Unseen.allCases)
+    func aViewNobodySeesIsEndedAndComesBackAsItWasLeft(_ unseen: Unseen) async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let window = try stage()
+        defer { strike(window) }
+        let (session, place) = try await live(Self.controls, key: "unseen-\(unseen)", in: window)
+        defer { session.setLive(false) }
+        let switches = Switches()
+        session.appIsActive = { switches.front }
+        session.lowPower = { switches.saving }
+        _ = await session.box?.ask(Self.work)
+        try await wait("all is kept") { session.moves.all.count >= Self.kept.count }
+        let was = await session.box?.ask(Self.reads)
+        #expect(was == "7,7,2,true,b")
+        // A trust left on would keep what is done again as if it were done anew.
+        WidgetBox.trustsScriptEvents = false
+        weak var web = session.box?.web
+
+        switch unseen {
+        case .rowGone: session.shown(false)
+        case .noWindow: place.removeFromSuperview()
+        case .appBehind: switches.front = false
+        case .sheetOver:
+            let sheet = UIViewController()
+            sheet.modalPresentationStyle = .pageSheet
+            window.rootViewController?.present(sheet, animated: false)
+        case .lowPower: switches.saving = true
+        }
+        try await wait("it sleeps", seconds: 2) { session.asleep }
+        #expect(web?.superview == nil)
+        try await wait("its page is ended") { session.box == nil && web == nil }
+        #expect(!session.stopped)
+        #expect(session.moves.all == Self.kept)
+        // And it stays ended.
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(session.box == nil)
+
+        switch unseen {
+        case .rowGone: session.shown(true)
+        case .noWindow: window.rootViewController?.view.addSubview(place)
+        case .appBehind: switches.front = true
+        case .sheetOver: window.rootViewController?.dismiss(animated: false)
+        // A finger on its picture brings it, Low Power Mode or not.
+        case .lowPower: session.touched()
+        }
+        try await wait("it is back") { !session.asleep && session.drawn }
+        let now = await session.box?.ask(Self.reads)
+        #expect(now == was)
+        #expect(session.moves.all == Self.kept, "doing it again added to it")
+    }
+
+    @Test func otherWordsForgetWhatWasDone() async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live(Self.controls, key: "other", in: window)
+        defer { session.setLive(false) }
+        _ = await session.box?.ask(Self.work)
+        try await wait("all is kept") { session.moves.all.count >= Self.kept.count }
+        // A new look is the same view.
+        session.show(.init(source: Self.controls, done: true, style: "body{color:red}", textSize: 17))
+        try await wait("it is drawn again") { session.drawn }
+        #expect(session.moves.all == Self.kept)
+        #expect(await session.box?.ask(Self.reads) == "7,7,2,true,b")
+        session.reload()
+        #expect(session.moves.all.isEmpty)
+    }
+
+    @Test(arguments: ["<script>nothing()</script>", "<script>let = </script>", "<button id=\"b\">Go</button><script>b.onclick = () => nothing(); setTimeout(() => b.click(), 50)</script>", "sample"])
+    func aViewWhoseScriptFailsSaysSo(_ script: String) async throws {
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live(script == "sample" ? WidgetSamples.broken.source : "<p>here</p>" + script, key: "fails\(script.count)", in: window)
+        defer { session.setLive(false) }
+        try await wait("it says so") { session.failed }
+    }
+
+    @Test func aViewWhoseScriptWorksDoesNotSayItFailed() async throws {
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live(Self.controls, key: "works", in: window)
+        defer { session.setLive(false) }
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(!session.failed)
+    }
+
+    /// A finger on a page stuck in a loop would wait with it, and the chat couldn't be scrolled from there.
+    @Test func aViewThatHangsStopsTakingTouchesBeforeItIsEnded() async throws {
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live("<p>here</p><script>setTimeout(() => { for (;;) {} }, 1500)</script>", key: "hangs", in: window)
+        defer { session.setLive(false) }
+        try await wait("touches go past it") { session.box?.web.isUserInteractionEnabled == false }
+        #expect(!session.stopped)
+        try await wait("it is ended") { session.stopped }
+        #expect(session.box == nil)
+    }
+}

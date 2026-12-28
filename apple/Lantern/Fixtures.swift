@@ -1152,6 +1152,7 @@
         // `-at widget-compare`, `-week`, `-fit`, `-sort`, `-moon`, `-day`: a reply with that sample in it. `widgets`: all six;
         // `widget-writing`: one half written; `widget-stuck`: one whose script stops answering; `widget-worked`: two in the reply a
         // turn of work ends on.
+        // `widgets-touch`: the four that answer a finger (`widget-pause`, `-store`, `-send`, `-broken` for one each).
         if Fixture.requested == .chat, Fixture.at?.hasPrefix("widget") == true { return WidgetSamples.chat(Fixture.at ?? "", now: now) }
         // `-at paste`: your own long message in the chat, as a card that opens all of it.
         if Fixture.requested == .chat, Fixture.at == "paste" {

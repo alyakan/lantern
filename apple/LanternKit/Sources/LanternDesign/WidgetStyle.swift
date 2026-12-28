@@ -87,6 +87,11 @@ public func widgetStyle(_ p: Palette, textSize: Double) -> String {
     .bad:not(tr,.card)::before,.card.bad>:first-child::before{content:"✕\\00a0" / "Bad: "}
     .card.good{color:var(--text);border-color:var(--add)}
     .card.bad{color:var(--text);border-color:var(--del)}
+    /* A row of choices with one chosen, said by a tick as well as the colour. */
+    .segmented{display:flex;flex-wrap:wrap;gap:2px;margin:.6rem 0;padding:3px;border:1px solid var(--line-strong);border-radius:var(--radius-md);background:var(--box)}
+    .segmented>button{flex:1 1 auto;margin:0;border-color:transparent;background:transparent}
+    .segmented>button[aria-pressed=true]{background:var(--soft);border-color:var(--accent-ink);box-shadow:none}
+    .segmented>button[aria-pressed=true]::after{content:"\\00a0✓" / ""}
     .pick{text-align:left}
     .chips{display:flex;flex-wrap:wrap;gap:.45rem;margin:.6rem 0}
     .chips>*{margin:0;border-radius:99px;font-size:.88rem}

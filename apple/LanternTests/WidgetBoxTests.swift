@@ -488,11 +488,13 @@ struct WidgetBoxTests {
         WidgetBox.scripts = true
         defer { WidgetBox.scripts = was }
         let session = WidgetSession(key: "stuck")
+        let window = try shown([])
+        let place = placed(session, in: window)
         session.show(.init(source: "<p>here</p><script>setTimeout(() => { for (;;) {} }, 500)</script>", done: true, style: ""))
         session.setLive(true)
         for _ in 0 ..< 100 where session.box == nil { try await Task.sleep(for: .milliseconds(50)) }
         weak var web = session.box?.web
-        let window = try shown([try #require(web)])
+        #expect(web?.superview === place)
         for _ in 0 ..< 200 where !session.stopped { try await Task.sleep(for: .milliseconds(100)) }
         #expect(session.stopped)
         close(window)
@@ -500,28 +502,25 @@ struct WidgetBoxTests {
         #expect(web == nil, "something still holds the web view, so its loop goes on")
     }
 
-    /// Script changes a page nobody sees, and can hang it there: one that runs it is still asked, off screen too.
-    @Test func aPageWhoseScriptRunsIsLookedAfterUnseen() async throws {
+    /// Script changes a page nobody sees, and can hang it there: one that runs it is ended once nobody sees it.
+    @Test func aPageWhoseScriptRunsIsEndedUnseen() async throws {
         let was = WidgetBox.scripts
         WidgetBox.scripts = true
         defer { WidgetBox.scripts = was }
         let session = WidgetSession(key: "unseen")
         let window = try shown([])
         defer { close(window) }
-        let place = WidgetPlace(session: session, holder: "c", overChat: false)
-        place.frame = CGRect(x: 0, y: 0, width: 300, height: 150)
-        window.addSubview(place)
-        session.add(place)
-        session.show(.init(source: "<p>here</p><script>setTimeout(() => { for (;;) {} }, 4000)</script>", done: true, style: ""))
+        let place = placed(session, in: window)
+        session.show(.init(source: "<p>here</p><script>setTimeout(() => { for (;;) {} }, 6000)</script>", done: true, style: ""))
         session.setLive(true)
         defer { session.setLive(false) }
-        for _ in 0 ..< 100 where session.box == nil { try await Task.sleep(for: .milliseconds(50)) }
-        session.settle()
-        for _ in 0 ..< 60 where !session.drawn { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0 ..< 100 where !session.drawn { try await Task.sleep(for: .milliseconds(50)) }
         #expect(session.drawn, "nothing is tried: it hung before it was drawn")
+        weak var web = session.box?.web
         place.removeFromSuperview()
-        for _ in 0 ..< 150 where !session.stopped { try await Task.sleep(for: .milliseconds(100)) }
-        #expect(session.stopped, "its loop goes on unseen")
+        for _ in 0 ..< 80 where session.box != nil || web != nil { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(session.box == nil && web == nil, "its script goes on unseen")
+        #expect(!session.stopped)
     }
 
     /// Reload while the stuck page is still being waited on: that wait ending mustn't stop the view that replaced it. It has
@@ -532,13 +531,14 @@ struct WidgetBoxTests {
         WidgetBox.scripts = true
         defer { WidgetBox.scripts = was }
         let session = WidgetSession(key: "reloaded")
+        let window = try shown([])
+        defer { close(window) }
+        let place = placed(session, in: window)
         session.show(.init(source: "<p>here</p><script>setTimeout(() => { for (;;) {} }, 1500)</script>", done: true, style: ""))
         session.setLive(true)
         for _ in 0 ..< 100 where session.box == nil { try await Task.sleep(for: .milliseconds(50)) }
         // Held on to, as the view it stands in holds it in a chat, so letting the box go doesn't end its page at once.
         let old = try #require(session.box?.web)
-        let window = try shown([old])
-        defer { close(window) }
         // Until it has answered and then stops: stuck, and long before the session gives up on it. Nothing here is timed to
         // the page, which may be slow to come.
         var hasAnswered = false, stuck = false
@@ -568,7 +568,7 @@ struct WidgetBoxTests {
         #expect(words == "well")
         #expect(session.box != nil)
         session.setLive(false)
-        withExtendedLifetime(old) {}
+        withExtendedLifetime((old, place)) {}
     }
 
     /// Each sample with something to work: `does` works it and reads what came of it. A script that doesn't parse shows here.
@@ -578,6 +578,9 @@ struct WidgetBoxTests {
         ("sort", "(document.getElementById('next').click(), document.getElementById('where').textContent)", "Step 2 of 5"),
         ("moon", "document.getElementById('moon').getAttribute('transform') !== 'rotate(-30 160 90)'", "true"),
         ("day", "(document.querySelectorAll('input')[1].click(), document.getElementById('count').textContent)", "2 of 5 done"),
+        ("pause", "(() => { const s = document.getElementById('s'); s.value = 5; s.dispatchEvent(new Event('input')); return document.getElementById('w').textContent + ' ' + document.getElementById('l').textContent })()", "720 5 s"),
+        ("store", "(document.querySelectorAll('.segmented button')[2].click(), document.getElementById('cost').textContent + ' ' + document.querySelectorAll('[aria-pressed=true]').length)", "$15 1"),
+        ("send", "(document.getElementById('more').click(), document.getElementById('at').textContent)", "Step 2 of 4"),
     ])
     func aSampleDoesWhatItSays(_ name: String, _ does: String, _ comes: String) async throws {
         let sample = try #require(WidgetSamples.named(name))
@@ -625,6 +628,15 @@ struct WidgetBoxTests {
     }
 
     /// The web views on screen, so their pages are drawn and their timers run.
+    /// A place in the window for a session's view, as its card gives it one: script runs only where it can be seen.
+    private func placed(_ session: WidgetSession, in window: UIWindow) -> WidgetPlace {
+        let place = WidgetPlace(session: session, holder: "c", overChat: false)
+        place.frame = CGRect(x: 0, y: 60, width: 300, height: 150)
+        window.rootViewController?.view.addSubview(place)
+        session.add(place)
+        return place
+    }
+
     private func shown(_ webs: [WKWebView]) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

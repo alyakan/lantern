@@ -128,8 +128,13 @@ public final class Session {
     public static let answerWait: Duration = .seconds(15)
     /// What a request that carries photos has: they are megabytes to get across, perhaps over a mobile connection.
     public static let uploadWait: Duration = .seconds(120)
+    /// Whether a widget's own script runs in a shipped build, so it answers a finger (see WidgetBox). Off until no way out
+    /// in WidgetBoxTests is marked open. The Mac asks Claude for touch only from a phone that says it (`widgettouch`).
+    public static let widgetTouch = false
+
     /// What this app can read beyond protocol 1, said in its hello: a Mac sends it nothing it doesn't list.
     public static let phoneFeatures = ["extras", "desk", "single", "provider_usage", "work", "webclaude", "shapeitlive", "ship", "tweakvideo", "widgets"]
+        + (widgetTouch ? ["widgettouch"] : [])
 
     public let welcome: Welcome
     private let link: any Link

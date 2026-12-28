@@ -100,6 +100,8 @@ struct WidgetCard: View {
             }
             content(session)
                 .padding(.top, widget.title.isEmpty ? 12 : 0)
+            // Its script threw: what it draws still shows, and its words say the rest.
+            if session.failed, !words.isEmpty { inWords }
             if session.stopped { stopped(session) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,11 +130,13 @@ struct WidgetCard: View {
         // A page over the chat has it: nothing of it is taken from there.
         let elsewhere = !overChat && !session.pages.isEmpty
         let stands = CGFloat(WidgetStand(written: widget.done, known: Double(session.height(width: width, of: source))).height)
-        let box = elsewhere ? nil : session.box
+        let box = elsewhere || session.asleep ? nil : session.box
         let ready = widget.done && box != nil && session.drawn
         let picture = widget.done && !ready ? session.picture(width: width) : nil
         // Written, live and not yet drawn, or being written: it is on its way. Otherwise a tap brings it.
-        let coming = !ready && !elsewhere && (!widget.done || session.isLive && !session.stopped && box == nil || box != nil)
+        let coming = !ready && !elsewhere && !session.waitsForTap && (!widget.done || session.isLive && !session.stopped && box == nil || box != nil)
+        // Its place in the window: where its view stands, and how its session knows it can be seen.
+        let place = WidgetHost(session: session, holder: holder, overChat: overChat)
         let reduce = Motion.reduced(reduceSetting)
         VStack(spacing: 0) {
             if box == nil, let picture {
@@ -145,6 +149,10 @@ struct WidgetCard: View {
                     .accessibilityLabel(words.isEmpty ? "Picture of the widget" : words)
                     .accessibilityHint("Makes it work again")
                     .accessibilityAddTraits(.isButton)
+                    .background { place.allowsHitTesting(false).accessibilityHidden(true) }
+            } else if box == nil, !coming, !elsewhere, session.stopped, !words.isEmpty {
+                inWords
+                    .background { place.allowsHitTesting(false).accessibilityHidden(true) }
             } else if box == nil, !coming, !elsewhere {
                 Button { WidgetShelf.shared.touched(key) } label: {
                     Label("Show", systemImage: "play.circle")
@@ -154,21 +162,21 @@ struct WidgetCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .background { place.allowsHitTesting(false).accessibilityHidden(true) }
             } else {
                 ZStack(alignment: .top) {
                     if let picture {
                         Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).accessibilityHidden(true)
                     }
-                    if box != nil {
-                        // At its full height from the start, behind the card's: it is painted before the card opens onto it.
-                        WidgetHost(session: session, holder: holder, overChat: overChat)
-                            .id(box.map(ObjectIdentifier.init))
-                            .frame(height: ready ? stands : max(session.laying, stands))
-                            .opacity(ready ? 1 : 0)
-                            .animation(.easeIn(duration: 0.22 * Motion.slow), value: ready)
-                            .allowsHitTesting(ready)
-                            .accessibilityHidden(!ready)
-                    }
+                    // At its full height from the start, behind the card's: it is painted before the card opens onto it.
+                    place
+                        .id(box.map(ObjectIdentifier.init))
+                        .frame(height: ready ? stands : max(session.laying, stands))
+                        .opacity(ready ? 1 : 0)
+                        // Over its own picture it is simply there: a fade would blink it.
+                        .animation(session.picture(width: width) == nil ? .easeIn(duration: 0.22 * Motion.slow) : nil, value: ready)
+                        .allowsHitTesting(ready)
+                        .accessibilityHidden(!ready)
                     if coming, late, picture == nil {
                         Label("Drawing…", systemImage: "scribble.variable")
                             .font(.lantern(.footnote))
@@ -191,6 +199,14 @@ struct WidgetCard: View {
             try? await Task.sleep(for: .milliseconds(500))
             if !Task.isCancelled { withAnimation(.easeIn(duration: 0.2)) { late = true } }
         }
+    }
+
+    /// What the view says, for when it can't say it itself.
+    private var inWords: some View {
+        MarkdownView(text: words, message: message)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
     }
 
     private func stopped(_ session: WidgetSession) -> some View {

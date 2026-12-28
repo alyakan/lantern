@@ -28,6 +28,17 @@ final class WidgetShelf {
                 for session in self?.sessions.values ?? [:].values { session.resume() }
             }
         }
+        // Behind, the app may not get to run again for a long time: script is ended now rather than in a moment.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                for session in self?.sessions.values ?? [:].values { session.sleep(now: true) }
+            }
+        }
+        _ = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                for session in self?.sessions.values ?? [:].values { session.look() }
+            }
+        }
     }
 
     func session(_ key: String) -> WidgetSession {
@@ -52,7 +63,7 @@ final class WidgetShelf {
     func touched(_ key: String) {
         live.touched(key)
         // One that stopped is started over. It may well be live still, and saying so again would change nothing.
-        if session(key).stopped { session(key).reload() }
+        session(key).touched()
         settle()
     }
 
@@ -164,6 +175,13 @@ final class WidgetSession {
     var stopped = false
     /// No box could be made (its rules didn't compile): the widget is its plain words.
     private(set) var unavailable = false
+    /// Its script is stopped because nobody can see it: its view is out of the card, and soon its page is ended. Its picture
+    /// stands.
+    private(set) var asleep = false
+    /// Its script threw: what it was to do with a finger it may not.
+    private(set) var failed = false
+    /// What was done in it, to be done again when its page is drawn afresh. In memory only, and never anything from it.
+    @ObservationIgnored private(set) var moves = WidgetMoves()
 
     private var wanted: Source?
     /// What the box was last given, and whether with its script running.
@@ -177,6 +195,18 @@ final class WidgetSession {
     private var work: Task<Void, Never>?
     /// Whether the app is the one in front. (A test says otherwise.)
     @ObservationIgnored var appIsActive = { UIApplication.shared.applicationState == .active }
+    /// Whether the phone is saving power. (A test says so.)
+    @ObservationIgnored var lowPower = { ProcessInfo.processInfo.isLowPowerModeEnabled }
+    /// Whether a widget's script runs. (A test says so for its own.)
+    @ObservationIgnored var scriptsOn = { WidgetBox.scripts }
+    /// A finger asked for it while the phone was saving power, and it hasn't left the screen since: it runs all the same.
+    @ObservationIgnored private var woken = false
+    /// Ends the page of one that stays unseen.
+    @ObservationIgnored private var ending: Task<Void, Never>?
+    /// Takes up what a finger changed: its height and its picture.
+    @ObservationIgnored private var takingUp: Task<Void, Never>?
+    @ObservationIgnored private var feltAt = ContinuousClock.now - .seconds(1)
+    private static let tap = UISelectionFeedbackGenerator()
     /// The last row or page to show it has let it go out of sight.
     @ObservationIgnored private var away = false
     /// It left off because nobody could see it, and is to be taken up again.
@@ -216,6 +246,8 @@ final class WidgetSession {
         if wanted?.style != source.style { pictures = [:] }
         // What the box holds isn't this any more.
         if wanted?.source != source.source || wanted?.done != source.done || wanted?.style != source.style { drawn = false }
+        // Another page: nothing done in the last one belongs in it. A new look is the same page.
+        if wanted?.source != source.source { forget() }
         wanted = source
         if isLive { run() }
     }
@@ -257,7 +289,7 @@ final class WidgetSession {
     func settle() {
         // Where it is now may be somewhere it can be seen again.
         defer { resume() }
-        guard let web = box?.web else { return }
+        guard !asleep, let web = box?.web else { return }
         let all = places.compactMap(\.place)
         let shown = all.filter { $0.window != nil }
         let from = shown.isEmpty ? all : shown
@@ -280,18 +312,100 @@ final class WidgetSession {
 
     func shown(_ shown: Bool) {
         away = !shown
-        if shown { resume() }
+        if shown { resume() } else { woken = false }
+    }
+
+    /// A finger on it, or on its picture.
+    func touched() {
+        woken = lowPower()
+        if stopped { reload() } else { resume() }
     }
 
     /// Takes up what was left off, if it can be seen now. A page with its script off stood still meanwhile: it shows as it
     /// was left.
     func resume() {
+        if asleep {
+            guard isLive, !stopped, seen else { return }
+            wake()
+            return run()
+        }
         guard idle, isLive, !stopped, canBePainted, !(drawn && away) else { return }
         run()
     }
 
-    /// One whose script runs changes unseen and can hang there, so it is looked after whether it is seen or not.
+    /// One whose script runs changes unseen, so it is looked after until it is put to sleep.
     private var scripted: Bool { given?.scripts == true }
+
+    /// Whether somebody can see it, so its script may run: the app in front, its row or page on screen with nothing over it,
+    /// and the phone not saving power (unless a finger asked for it).
+    private var seen: Bool {
+        appIsActive() && !away && (!lowPower() || woken) && places.contains { $0.place.map(Self.inView) ?? false }
+    }
+
+    private static func inView(_ place: UIView) -> Bool {
+        guard let window = place.window else { return false }
+        var top = window.rootViewController
+        var over: UIViewController?
+        while let next = top?.presentedViewController, !next.isBeingDismissed {
+            // A question or a small menu leaves the chat in view behind it; a sheet or a page covers it.
+            if !(next is UIAlertController), next.modalPresentationStyle != .popover { over = next }
+            top = next
+        }
+        return over.map { place.isDescendant(of: $0.view) } ?? true
+    }
+
+    /// Asleep until a finger asks for it, the phone being set to save power.
+    var waitsForTap: Bool { asleep && lowPower() }
+
+    /// Sleeps if it runs script and nobody sees it, or wakes.
+    func look() {
+        if seen { resume() } else { sleep(now: false) }
+    }
+
+    /// Takes a script's view out of its card, and ends its page: at once when the app goes behind, else when it has stayed
+    /// unseen for a moment, so one scrolled past and back is as it was. Nothing for a view with no script.
+    func sleep(now: Bool) {
+        guard isLive, !stopped, wanted?.done == true, scriptsOn(), now || !asleep else { return }
+        takingUp?.cancel()
+        asleep = true
+        box?.web.removeFromSuperview()
+        ending?.cancel()
+        guard box != nil else { return }
+        if now { return drop() }
+        ending = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled, self?.asleep == true { self?.drop() }
+        }
+    }
+
+    private func wake() {
+        ending?.cancel()
+        asleep = false
+        settle()
+    }
+
+    private func forget() {
+        moves = WidgetMoves()
+        failed = false
+    }
+
+    private func moved(_ move: WidgetMove, chose: Bool) {
+        moves.add(move)
+        woken = lowPower()
+        if chose, ContinuousClock.now - feltAt > .milliseconds(80) {
+            feltAt = .now
+            Self.tap.selectionChanged()
+        }
+        // Sooner than the next check: a view that grows under a finger isn't cut off, and its picture is of how it was left.
+        takingUp?.cancel()
+        takingUp = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            guard let self, !Task.isCancelled, !asleep, let wanted else { return }
+            if case let .stands(width, height) = await ask() { keep(height, width: width, of: wanted) }
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled, !asleep { await photograph() }
+        }
+    }
 
     /// Whether there is a window for it to be painted in, and the app in front of somebody.
     private var canBePainted: Bool { box?.web.window != nil && appIsActive() }
@@ -302,14 +416,22 @@ final class WidgetSession {
         if !holds, !pictures.isEmpty { pictures = [:] }
     }
 
+    /// Started over, as it was first: what was done may be what stopped it.
     func reload() {
         stopped = false
+        woken = lowPower()
+        forget()
+        ending?.cancel()
+        asleep = false
         drop()
         if isLive { run() }
     }
 
     private func rest() {
         work?.cancel()
+        ending?.cancel()
+        takingUp?.cancel()
+        asleep = false
         work = Task { @MainActor in
             if drawn { await photograph() }
             if !Task.isCancelled { drop() }
@@ -337,6 +459,15 @@ final class WidgetSession {
             // How often it is asked until it can be drawn: often at first, then at the pace of one already drawn.
             var pace = Duration.milliseconds(30)
             while !Task.isCancelled, let wanted {
+                // A script runs only while somebody can see it.
+                if wanted.done, scriptsOn() {
+                    if !seen {
+                        sleep(now: false)
+                        try? await Task.sleep(for: .milliseconds(600))
+                        continue
+                    }
+                    if asleep { wake() }
+                }
                 guard await put(wanted) else { return }
                 if Task.isCancelled { return }
                 guard wanted.done else {
@@ -360,6 +491,7 @@ final class WidgetSession {
                 if Task.isCancelled { return }
                 // What nobody is looking at doesn't change, its script being off: nothing to ask it.
                 guard scripted || canBePainted && !away else { return idle = true }
+                if scripted, !seen { continue }
                 let answer = await ask()
                 // A wait that outlived a Reload is about the view that was replaced.
                 if Task.isCancelled { return }
@@ -384,7 +516,11 @@ final class WidgetSession {
         var answers = 0
         for _ in 0 ..< 100 where !agreed && answers < 30 {
             // The page wasn’t up to take the last of it: back to be given it.
-            guard given?.source.source == wanted.source, scripted || canBePainted else { return true }
+            guard given?.source.source == wanted.source, scripted ? seen : canBePainted else { return true }
+            // What was done in it before is done again, before it is measured or shown.
+            if scripted, !moves.all.isEmpty, let box, !box.replayed, await box.replay(moves.all) {
+                (last, agreed, answers) = (nil, false, 0)
+            }
             let answer = await ask()
             if Task.isCancelled { return true }
             switch answer {
@@ -412,7 +548,8 @@ final class WidgetSession {
         // Kept for the next launch as it was first shown, which is how it opens again; and the chat card’s, a page over the
         // chat being narrower and only filling a gap. Never from the checks that follow: what a page does is not a reason
         // for the app to keep writing.
-        if pages.isEmpty || Self.memory.height(of: wanted) == 0 { Self.memory.keep(last.height, of: wanted) }
+        // Never how a finger left it, which the next launch doesn’t have.
+        if moves.all.isEmpty, pages.isEmpty || Self.memory.height(of: wanted) == 0 { Self.memory.keep(last.height, of: wanted) }
         drawn = true
         return true
     }
@@ -425,8 +562,9 @@ final class WidgetSession {
 
     /// The box holding `wanted`: a new one when what runs in it changes, else the same one given more.
     private func put(_ wanted: Source) async -> Bool {
-        let scripts = wanted.done && WidgetBox.scripts
-        if let box, let given, given.scripts == scripts, given.source.style == wanted.style {
+        let scripts = wanted.done && scriptsOn()
+        // Script in what is added to a page never runs, so one with script is made anew for other words.
+        if let box, let given, given.scripts == scripts, given.source.style == wanted.style, !scripts || given.source.source == wanted.source {
             guard given.source.source != wanted.source else { return true }
             drawn = false
             // While it is written the page is filled as it goes, with nothing flashing. A page still on its way in would take
@@ -441,12 +579,16 @@ final class WidgetSession {
         }
         guard !Task.isCancelled else { return false }
         made.stopped = { [weak self] in self?.stop() }
+        made.moved = { [weak self] move, chose in self?.moved(move, chose: chose) }
+        made.failed = { [weak self] in self?.failed = true }
         made.web.frame = CGRect(x: 0, y: 0, width: box?.web.bounds.width ?? 340, height: max(height, Self.heights(textSize: wanted.textSize).lowerBound))
         made.show(wanted.source, style: wanted.style)
         box?.web.removeFromSuperview()
         drawn = false
         box = made
         given = (wanted, scripts)
+        // One with script is asked from the first, so it goes where it can answer.
+        if scripts { settle() }
         return true
     }
 
@@ -465,6 +607,12 @@ final class WidgetSession {
             asks += 1
         #endif
         let said: String?
+        // A finger on a page that isn't answering would wait with it, and the chat couldn't be scrolled from there.
+        let deaf = Task { @MainActor [weak web = box?.web] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { web?.isUserInteractionEnabled = false }
+        }
+        defer { deaf.cancel() }
         do {
             said = try await timed(limit: .seconds(3)) { [weak self] finish in
                 guard let box = self?.box else { return finish(.success(nil)) }
@@ -473,6 +621,7 @@ final class WidgetSession {
         } catch {
             return .stuck
         }
+        box?.web.isUserInteractionEnabled = true
         // The height is the width's it was laid out at.
         guard let said, let value = Double(said), value > 0, let web = box?.web, web.window != nil else { return .none }
         let width = Int(web.bounds.width.rounded())
@@ -484,6 +633,11 @@ final class WidgetSession {
     private func stop() {
         stopped = true
         work?.cancel()
+        takingUp?.cancel()
+        ending?.cancel()
+        asleep = false
+        // What was done may be what hung it.
+        forget()
         drop()
     }
 

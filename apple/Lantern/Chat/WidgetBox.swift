@@ -1,3 +1,5 @@
+import LanternLink
+import LanternView
 import Network
 import UIKit
 import WebKit
@@ -18,12 +20,14 @@ import WebKit
 @MainActor
 final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Whether a widget's own script runs in a shipped build. Off until no way out in WidgetBoxTests is marked open.
-    static let shippedScripts = false
+    static let shippedScripts = Session.widgetTouch
     #if DEBUG
         /// The widget fixtures turn scripts on, to show what they would do.
         static var scripts = shippedScripts
         /// Off only for the fixture that shows what a tap on a link does without the guard.
         static var guardsLinks = true
+        /// For the tests, which have no finger: what a page's own script does is kept as if one did it.
+        static var trustsScriptEvents = false
     #else
         static let scripts = shippedScripts
         static let guardsLinks = true
@@ -148,7 +152,118 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     })()
     """
 
+    /// Sees what a person does in the widget, so it can be done again to a page drawn afresh (see WidgetMoves), and that its
+    /// script threw. In the guard's world with the only way to post: the page can neither say something was done nor hear
+    /// what is said. `trusts`: the tests' stand-in for a finger.
+    private static func listens(trusts: Bool) -> String {
+        """
+        (() => {
+          const handler = window.webkit?.messageHandlers?.lanternMoves
+          if (!handler) return
+          const post = handler.postMessage.bind(handler)
+          const apply = Reflect.apply, all = \(trusts)
+          const read = (proto, name) => Object.getOwnPropertyDescriptor(proto, name).get
+          const write = (proto, name) => Object.getOwnPropertyDescriptor(proto, name).set
+          const kind = read(Node.prototype, 'nodeType'), parent = read(Node.prototype, 'parentNode')
+          const named = read(Element.prototype, 'localName'), before = read(Element.prototype, 'previousElementSibling')
+          const children = read(Element.prototype, 'children'), item = HTMLCollection.prototype.item
+          const body = read(Document.prototype, 'body'), closest = Element.prototype.closest, attribute = Element.prototype.getAttribute
+          const typeOf = read(HTMLInputElement.prototype, 'type'), checked = read(HTMLInputElement.prototype, 'checked')
+          const click = HTMLElement.prototype.click, dispatch = EventTarget.prototype.dispatchEvent
+          const fields = { input: HTMLInputElement.prototype, textarea: HTMLTextAreaElement.prototype, select: HTMLSelectElement.prototype }
+          // Doing it again must not keep it twice.
+          let again = false
+          // Somebody has touched it, and the latest finger down hasn't been answered with a tap back.
+          let touched = all, fresh = false
+          const real = event => !again && (all || event.isTrusted)
+          const place = node => {
+            const way = [], top = apply(body, document, [])
+            while (node && node !== top) {
+              let n = 0
+              for (let left = apply(before, node, []); left; left = apply(before, left, [])) n++
+              way.unshift(n)
+              node = apply(parent, node, [])
+              if (node && apply(kind, node, []) !== 1) return null
+            }
+            return node === top && way.length <= 64 ? way : null
+          }
+          const element = node => node && apply(kind, node, []) !== 1 ? apply(parent, node, []) : node
+          const keep = (node, what, value, choice) => {
+            const path = place(node)
+            if (!path) return
+            post({ path, kind: what, value, chose: choice && fresh })
+            if (choice) fresh = false
+          }
+          addEventListener('pointerdown', event => { if (real(event)) touched = fresh = true }, true)
+          addEventListener('input', event => {
+            const node = event.target
+            if (!real(event) || apply(kind, node, []) !== 1) return
+            const name = apply(named, node, [])
+            if (name !== 'textarea' && !(name === 'input' && !/^(checkbox|radio|file|button|submit|reset|image)$/.test(apply(typeOf, node, [])))) return
+            touched = true
+            keep(node, 'set', apply(read(fields[name], 'value'), node, []), false)
+          }, true)
+          addEventListener('change', event => {
+            const node = event.target
+            // A script's own click on a box changes it with an event as real as a finger's: nothing until there was a finger.
+            if (!real(event) || !touched || apply(kind, node, []) !== 1) return
+            const name = apply(named, node, [])
+            if (name === 'select') keep(node, 'set', apply(read(HTMLSelectElement.prototype, 'value'), node, []), true)
+            else if (name === 'input' && /^(checkbox|radio)$/.test(apply(typeOf, node, []))) keep(node, 'check', apply(checked, node, []) ? '1' : '0', true)
+          }, true)
+          addEventListener('click', event => {
+            const node = element(event.target)
+            if (!real(event) || !node || apply(kind, node, []) !== 1) return
+            touched = true
+            // A field says what became of it by itself.
+            if (apply(closest, node, ['input, textarea, select, label'])) return
+            const pressed = apply(closest, node, ['button, summary, [role=button], [role=tab], [role=radio], [onclick]'])
+            keep(node, 'press', '', !!pressed && apply(attribute, pressed, ['role']) !== 'switch')
+          }, true)
+          let failed = false
+          addEventListener('error', event => {
+            if (failed || !(event instanceof ErrorEvent)) return
+            failed = true
+            post({ kind: 'failed' })
+          }, true)
+          const find = way => way.reduce((node, n) => node && apply(item, apply(children, node, []), [n]), apply(body, document, []))
+          Object.defineProperty(window, 'lanternReplay', { value: moves => {
+            again = true
+            try {
+              for (const move of moves) {
+                try {
+                  const node = find(move.path)
+                  if (!node) continue
+                  const name = apply(named, node, [])
+                  if (move.kind === 'press') {
+                    // Never a field or a link: the page may not be the one the press was made on.
+                    if (!apply(closest, node, ['input, textarea, select, label, a, area'])) apply(dispatch, node, [new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })])
+                  } else if (move.kind === 'check') {
+                    if (name === 'input' && /^(checkbox|radio)$/.test(apply(typeOf, node, [])) && apply(checked, node, []) !== (move.value === '1')) apply(click, node, [])
+                  } else if (fields[name] && !(name === 'input' && apply(typeOf, node, []) === 'file')) {
+                    apply(write(fields[name], 'value'), node, [move.value])
+                    apply(dispatch, node, [new Event('input', { bubbles: true })])
+                    apply(dispatch, node, [new Event('change', { bubbles: true })])
+                  }
+                } catch {}
+              }
+              touched = true
+            } finally { again = false }
+          } })
+        })()
+        """
+    }
+
     private static let guardWorld = WKContentWorld.world(name: "lantern-widget-guard")
+
+    /// The content controller keeps its handler, so the handler keeps no box.
+    private final class Relay: NSObject, WKScriptMessageHandler {
+        weak var box: WidgetBox?
+
+        func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+            box?.heard(message.body)
+        }
+    }
 
     private static var compiled: [String: WKContentRuleList] = [:]
 
@@ -160,6 +275,12 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var loading = false
     /// The page's process died.
     var stopped: (() -> Void)?
+    /// Something was done in the widget by a person; `chose`: a choice was made, worth a tap back.
+    var moved: ((WidgetMove, _ chose: Bool) -> Void)?
+    /// The widget's script threw.
+    var failed: (() -> Void)?
+    /// What was done before has been done again in this page.
+    private(set) var replayed = false
     /// What the box was asked and what it answered, for the tests to print when a page isn't what they expect.
     var log: [String] = []
 
@@ -188,6 +309,16 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
         if Self.guardsLinks {
             config.userContentController.addUserScript(WKUserScript(source: Self.stayHere, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.guardWorld))
         }
+        let relay = Relay()
+        if scripts {
+            config.userContentController.add(relay, contentWorld: Self.guardWorld, name: "lanternMoves")
+            #if DEBUG
+                let trusts = Self.trustsScriptEvents
+            #else
+                let trusts = false
+            #endif
+            config.userContentController.addUserScript(WKUserScript(source: Self.listens(trusts: trusts), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.guardWorld))
+        }
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         config.preferences.isElementFullscreenEnabled = false
@@ -203,6 +334,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
         web = WKWebView(frame: .zero, configuration: config)
         self.scripts = scripts
         super.init()
+        relay.box = self
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsLinkPreview = false
@@ -265,6 +397,23 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let standing = """
     return '' + Element.prototype.getBoundingClientRect.call(Object.getOwnPropertyDescriptor(Document.prototype, 'documentElement').get.call(document)).height
     """
+
+    private func heard(_ body: Any) {
+        guard let posted = body as? [String: Any] else { return }
+        if posted["kind"] as? String == "failed" {
+            failed?()
+        } else if let move = WidgetMove(posted: posted) {
+            moved?(move, posted["chose"] as? Bool ?? false)
+        }
+    }
+
+    /// Does again what was done before, once the page is in. False when it isn't yet.
+    func replay(_ moves: [WidgetMove]) async -> Bool {
+        guard let frame, !web.isLoading else { return false }
+        let said = moves.map { ["path": $0.path, "kind": $0.kind.rawValue, "value": $0.value] as [String: Any] }
+        replayed = (try? await web.callAsyncJavaScript("lanternReplay(moves); return true", arguments: ["moves": said], in: frame, contentWorld: Self.guardWorld)) as? Bool ?? false
+        return replayed
+    }
 
     /// What an expression comes to inside the widget's frame, or nil when nothing there answers. `guarded`: asked in the
     /// link guard's world, where nothing is taken away (the tests use it to click as a finger would).
