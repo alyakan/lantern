@@ -582,7 +582,7 @@ struct WidgetBoxTests {
         ("store", "(document.querySelectorAll('.segmented button')[2].click(), document.getElementById('cost').textContent + ' ' + document.querySelectorAll('[aria-pressed=true]').length)", "$15 1"),
         ("send", "(document.getElementById('more').click(), document.getElementById('at').textContent)", "Step 2 of 4"),
         // Every step is as tall as the longest, so the button stays under the finger.
-        ("send", "(() => { const b = document.getElementById('more'); const tops = new Set(); while (!b.disabled) { tops.add(b.getBoundingClientRect().top); b.click() } tops.add(b.getBoundingClientRect().top); return tops.size + ' ' + document.getElementById('at').textContent })()", "1 Step 4 of 4"),
+        ("send", "(() => { const b = document.getElementById('more'); const tops = new Set(); while (!b.disabled) { tops.add(b.getBoundingClientRect().top); b.click() } tops.add(b.getBoundingClientRect().top); const at = document.getElementById('at'); return tops.size + ' ' + at.textContent + ' ' + !!at.closest('[aria-live]') })()", "1 Step 4 of 4 true"),
     ])
     func aSampleDoesWhatItSays(_ name: String, _ does: String, _ comes: String) async throws {
         let sample = try #require(WidgetSamples.named(name))
