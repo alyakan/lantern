@@ -1,5 +1,6 @@
 import Foundation
 import LanternDesign
+import LanternView
 import Network
 import Testing
 import UIKit
@@ -108,6 +109,58 @@ struct WidgetBoxTests {
         print("WIDGETBOX | after a press, \(way.name) | plain: \(onCI ? "controls skipped" : plain.summary) | box: \(boxed.summary) | came to: \(await box.ask("window.said") ?? "no answer")")
         #expect(boxed.heard.isEmpty, "got out of the box: \(boxed.summary)")
         if !way.open, !onCI { #expect(!plain.heard.isEmpty, "the control didn't get through, so this says nothing about the box") }
+    }
+
+    /// A finger's tap isn't held by the page's replaced `click`, only by the guard that listens for it. Ways a script could
+    /// get a link past that guard, tapped as a finger would be: clicked from Lantern's side, where the page replaced nothing.
+    @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"), arguments: [
+        // A closed shadow hides its link from what listens outside it.
+        "<script>document.write('<div><template shadow' + 'rootmode=closed><a href=\"%U%\" target=\"_blank\"><slot></slot></a></template><span id=\"s\">tap</span></div>')</script>",
+        // A document opened again forgets who was listening to it.
+        "<script>addEventListener('load', () => setTimeout(() => { document.open(); document.close(); document.body.innerHTML = '<a id=\"s\" href=\"%U%\" target=\"_blank\">tap</a>' }))</script>",
+    ])
+    func aTapFollowsNoLinkAScriptHid(_ source: String) async throws {
+        let plain = try await Ears.open(), boxed = try await Ears.open()
+        defer {
+            for ears in [plain, boxed] { ears.close() }
+        }
+        func page(_ ears: Ears) -> String { source.replacingOccurrences(of: "%U%", with: "http://127.0.0.1:\(ears.tcp)/hidden") }
+        let control = Control(proxy: plain.proxy)
+        control.web.loadHTMLString("<!doctype html><meta charset=\"utf-8\">" + page(plain), baseURL: nil)
+        let box = try #require(await WidgetBox.make(scripts: true, proxyPort: boxed.proxy))
+        box.show(page(boxed))
+        let window = try shown([control.web, box.web])
+        defer { close(window) }
+        try await loaded(box, "hidden link")
+        for _ in 0 ..< 100 where !control.settled { try await Task.sleep(for: .milliseconds(100)) }
+        try await Task.sleep(for: .milliseconds(500))
+        let tap = "(() => { const s = document.getElementById('s'); if (!s) return 'gone'; s.click(); return 'tapped' })()"
+        let there = try? await control.web.evaluateJavaScript(tap)
+        let came = await box.ask(tap, guarded: true)
+        try await Task.sleep(for: .milliseconds(1800))
+        print("WIDGETBOX | a tap on a hidden link | plain: \(plain.summary) (\(there ?? "no answer")) | box: \(boxed.summary) | came to: \(came ?? "no answer")")
+        #expect(!plain.heard.isEmpty, "the control didn't get through, so this says nothing about the box")
+        #expect(boxed.heard.isEmpty, "got out of the box: \(boxed.summary)")
+    }
+
+    /// What was done is done again by Lantern's script, which the page's replaced `click` doesn't see.
+    @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"))
+    func aPressDoneAgainFollowsNoLink() async throws {
+        defer { WidgetBox.guardsLinks = true }
+        for guards in [false, true] {
+            WidgetBox.guardsLinks = guards
+            let ears = try await Ears.open()
+            defer { ears.close() }
+            let box = try #require(await WidgetBox.make(scripts: true, proxyPort: ears.proxy))
+            box.show("<div id=\"h\"><span>tap</span></div><script>h.attachShadow({ mode: 'open' }).innerHTML = '<a href=\"http://127.0.0.1:\(ears.tcp)/again\" target=\"_blank\"><slot></slot></a>'</script>")
+            let window = try shown([box.web])
+            defer { close(window) }
+            try await loaded(box, "press done again")
+            #expect(await box.replay([WidgetMove(path: [0, 0], kind: .press, value: "")]))
+            try await Task.sleep(for: .milliseconds(1800))
+            print("WIDGETBOX | a press done again | guard \(guards) | \(ears.summary)")
+            #expect(ears.heard.isEmpty == guards, "guard \(guards): \(ears.summary)")
+        }
     }
 
     /// What a page could make felt with no network at all: a sound, a voice, a panel over the app. The same page gets each

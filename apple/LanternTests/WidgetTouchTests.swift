@@ -105,6 +105,29 @@ extension WidgetBoxTests {
         #expect(await session.box?.ask(handler, guarded: true) != "undefined")
     }
 
+    /// A page can tick its own box, which changes it with an event as real as a finger's. What is heard from a view after a
+    /// touch stays bounded, however much its script does, so it can't keep the app busy.
+    @Test func aViewCannotFloodTheApp() async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live("<input id=\"c\" type=\"checkbox\"><input id=\"r\" type=\"range\">", key: "flood", in: window)
+        defer { session.setLive(false) }
+        let box = try #require(session.box)
+        var heard = 0
+        box.moved = { _, _ in heard += 1 }
+        // One finger down, then the page ticks its own box over and over.
+        _ = await box.ask("(c.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})), [...Array(3000)].forEach(() => c.click()), 'done')")
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(heard >= 1 && heard <= 4, "ticks heard: \(heard)")
+        // Nor by another road: what is heard in a second has an end.
+        heard = 0
+        _ = await box.ask("([...Array(3000)].forEach(() => r.dispatchEvent(new Event('input'))), 'done')")
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(heard >= 1 && heard <= 200, "values heard: \(heard)")
+    }
+
     enum Unseen: CaseIterable {
         /// Its row left the screen, the chat was left, the app went behind, a sheet came over it, or Low Power Mode came on.
         case rowGone, noWindow, appBehind, sheetOver, lowPower

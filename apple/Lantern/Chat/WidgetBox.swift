@@ -124,7 +124,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
         try {
           const element = apply(kind, target, []) === 1 ? target : apply(parent, target, [])
           return !!element && !apply(matches, element, [pressed]) && !!apply(closest, element, ['label, textarea, select, input'])
-        } catch { return false }
+        } catch { return true }
       }
       gone(HTMLElement.prototype, 'click', function () { if (!linked(this) && !typed(this)) apply(click, this, []) })
       gone(EventTarget.prototype, 'dispatchEvent', function (event) {
@@ -175,6 +175,11 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
           let again = false
           // Somebody has touched it, and the latest finger down hasn't been answered with a tap back.
           let touched = all, fresh = false
+          // A page can tick its own box, with an event as real as a finger's: a finger answers for a few, and no more.
+          let choices = all ? 4 : 0
+          // And whatever the road, the app is told no more than this a second.
+          let since = 0, said = 0
+          const now = performance.now.bind(performance)
           const real = event => !again && (all || event.isTrusted)
           const place = node => {
             const way = [], top = apply(body, document, [])
@@ -191,10 +196,12 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
           const keep = (node, what, value, choice) => {
             const path = place(node)
             if (!path) return
+            if (now() - since > 1000) { since = now(); said = 0 }
+            if (++said > 200) return
             post({ path, kind: what, value, chose: choice && fresh })
             if (choice) fresh = false
           }
-          addEventListener('pointerdown', event => { if (real(event)) touched = fresh = true }, true)
+          addEventListener('pointerdown', event => { if (real(event)) { touched = fresh = true; choices = 4 } }, true)
           addEventListener('input', event => {
             const node = event.target
             if (!real(event) || apply(kind, node, []) !== 1) return
@@ -208,13 +215,18 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             // A script's own click on a box changes it with an event as real as a finger's: nothing until there was a finger.
             if (!real(event) || !touched || apply(kind, node, []) !== 1) return
             const name = apply(named, node, [])
-            if (name === 'select') keep(node, 'set', apply(read(HTMLSelectElement.prototype, 'value'), node, []), true)
-            else if (name === 'input' && /^(checkbox|radio)$/.test(apply(typeOf, node, []))) keep(node, 'check', apply(checked, node, []) ? '1' : '0', true)
+            const box = name === 'input' && /^(checkbox|radio)$/.test(apply(typeOf, node, []))
+            if (name !== 'select' && !box || choices < 1) return
+            choices--
+            if (box) keep(node, 'check', apply(checked, node, []) ? '1' : '0', true)
+            else keep(node, 'set', apply(read(HTMLSelectElement.prototype, 'value'), node, []), true)
           }, true)
           addEventListener('click', event => {
             const node = element(event.target)
             if (!real(event) || !node || apply(kind, node, []) !== 1) return
             touched = true
+            // A tap without a finger down (VoiceOver's) answers for choices too. A script's own click isn't trusted.
+            if (event.isTrusted) choices = 4
             // A field says what became of it by itself.
             if (apply(closest, node, ['input, textarea, select, label'])) return
             const pressed = apply(closest, node, ['button, summary, [role=button], [role=tab], [role=radio], [onclick]'])
@@ -247,7 +259,6 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
                   }
                 } catch {}
               }
-              touched = true
             } finally { again = false }
           } })
         })()
