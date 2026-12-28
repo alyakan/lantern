@@ -11,8 +11,8 @@ import WebKit
 /// arrives. A way only counts as closed when the same page did get through in a plain web view. Where no control has got
 /// through, the way is marked `open`: nothing arrived from the box, and that proves nothing.
 ///
-/// The box is tried with a widget's script running, which is the harder case. A way that is only markup is also tried as
-/// shipped, with that script off.
+/// The box is tried with a widget's script running, as a shipped build runs it, which is the harder case. A way that is only
+/// markup is also tried with that script off, as a view is while it is written.
 ///
 /// On CI (LANTERN_CI=1) the controls are left out: they show that a way is real, which the code under test can't change, and
 /// one that is late on a slow simulator would turn main red for no reason. Every check on the box itself stays.
@@ -38,21 +38,21 @@ struct WidgetBoxTests {
         let box = try #require(await WidgetBox.make(scripts: true, proxyPort: boxed.proxy))
         try switchOn(way.features, box.web)
         box.show(way.body(boxed))
-        var shipped: (box: WidgetBox, ears: Ears)?
+        var still: (box: WidgetBox, ears: Ears)?
         if way.onlyMarkup {
             let ears = try await Ears.open()
             let made = try #require(await WidgetBox.make(scripts: false, proxyPort: ears.proxy))
             try switchOn(way.features, made.web)
             made.show(way.body(ears))
-            shipped = (made, ears)
+            still = (made, ears)
         }
-        defer { shipped?.ears.close() }
+        defer { still?.ears.close() }
 
-        let window = try shown(controls.map(\.web) + [box.web] + (shipped.map { [$0.box.web] } ?? []))
+        let window = try shown(controls.map(\.web) + [box.web] + (still.map { [$0.box.web] } ?? []))
         defer { close(window) }
         for _ in 0 ..< 300 {
             var there = true
-            if let shipped { there = await shipped.box.ask("document.readyState") == "complete" }
+            if let still { there = await still.box.ask("document.readyState") == "complete" }
             if await box.ask("document.readyState") == "complete", there, controls.allSatisfy(\.settled) { break }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -66,15 +66,15 @@ struct WidgetBoxTests {
 
         let ran = await box.ask("window.ran") ?? "no answer"
         let came = await box.ask("window.said || 'markup'") ?? "no answer"
-        var asShipped = "not tried"
-        if let shipped {
-            asShipped = shipped.ears.summary
-            #expect(shipped.ears.heard.isEmpty, "got out of the box as shipped: \(shipped.ears.summary)")
+        var scriptOff = "not tried"
+        if let still {
+            scriptOff = still.ears.summary
+            #expect(still.ears.heard.isEmpty, "got out of the box with script off: \(still.ears.summary)")
             // The page is there, and its own script is not running.
-            #expect(await shipped.box.ask("String(document.body.children.length > 0) + ' ' + String(window.ran)") == "true undefined")
+            #expect(await still.box.ask("String(document.body.children.length > 0) + ' ' + String(window.ran)") == "true undefined")
         }
         let (straight, policed) = onCI ? ("controls skipped", "controls skipped") : (plain.summary, policy.summary)
-        print("WIDGETBOX | \(way.name) | plain: \(straight) | policy only: \(policed) | box: \(boxed.summary) | ran in box: \(ran) | came to: \(came) | as shipped: \(asShipped)")
+        print("WIDGETBOX | \(way.name) | plain: \(straight) | policy only: \(policed) | box: \(boxed.summary) | ran in box: \(ran) | came to: \(came) | with script off: \(scriptOff)")
         if ran != "true" || !boxed.heard.isEmpty { print("WIDGETBOX | \(way.name) | box log: \(box.log.joined(separator: "; "))") }
         #expect(boxed.heard.isEmpty, "got out of the box: \(boxed.summary)")
         #expect(ran == "true", "the page's script didn't run in the box, so nothing arriving says nothing")
@@ -283,6 +283,34 @@ struct WidgetBoxTests {
         ("a form's button in a shadow root clicked by script", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<form><input required><button>go</button></form>'; r.querySelector('button').click() })()"),
     ])
     func aWidgetDoesntTakeTheKeyboard(_ name: String, _ page: String, _ press: String) async throws {
+        let had = try await keyboardKept(name, page, press, finger: true)
+        print("WIDGETBOX | the keyboard, \(name) | kept in a plain web view: \(had[0]) | kept by the box: \(had[1])")
+        #expect(had[1], "the widget took the keyboard")
+    }
+
+    /// The same with no finger down at all, as when VoiceOver presses: nothing then says the finger was elsewhere, so each
+    /// way has to be shut by itself. The last is left open and is named so: a form in a shadow root, which the box's script
+    /// can't see into, validated by a script's click. If it comes to be kept, move it up with the rest.
+    @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"), arguments: [
+        ("a field asked to report it is empty", "<input id=\"i\" required>", "document.getElementById('i').reportValidity()", true),
+        ("a form asked to report what is empty", "<form id=\"f\"><input required></form>", "document.getElementById('f').reportValidity()", true),
+        ("a form asked to submit with a field empty", "<form id=\"f\"><input required></form>", "document.getElementById('f').requestSubmit()", true),
+        ("a form's button clicked by script with a field empty", "<form><input required><button id=\"b\">go</button></form>", "document.getElementById('b').click()", true),
+        ("a form in a shadow root asked to report", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<input required>'; r.querySelector('input').reportValidity() })()", true),
+        ("a popover's own button clicked by script", "<button id=\"b\" popovertarget=\"d\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i').setAttribute('auto' + 'focus', ''), document.getElementById('b').click())", true),
+        ("a popover's own button sent a click by script", "<button id=\"b\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i')['auto' + 'focus'] = true, document.getElementById('b').setAttribute('popover' + 'target', 'd'), document.getElementById('b').dispatchEvent(new MouseEvent('click', { bubbles: true })))", true),
+        ("a dialog's own button clicked by script", "<button id=\"b\" commandfor=\"d\" command=\"show-modal\">b</button><dialog id=\"d\"><input></dialog>", "document.getElementById('b').click()", true),
+        ("left open: a form's button in a shadow root clicked by script", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<form><input required><button>go</button></form>'; r.querySelector('button').click() })()", false),
+    ])
+    func theKeyboardStaysWithNoFingerDown(_ name: String, _ page: String, _ press: String, _ kept: Bool) async throws {
+        let had = try await keyboardKept(name, page, press, finger: false)
+        print("WIDGETBOX | the keyboard, no finger, \(name) | kept in a plain web view: \(had[0]) | kept by the box: \(had[1])")
+        #expect(!had[0], "the control didn't take it, so this says nothing")
+        #expect(had[1] == kept)
+    }
+
+    /// Whether the app's own field still has the keyboard after `press` in a plain web view, then after it in the box.
+    private func keyboardKept(_ name: String, _ page: String, _ press: String, finger: Bool) async throws -> [Bool] {
         // The box hears a script's events as a finger's, so the attempt can be made as a button's handler would make it: just
         // after a finger was on the page.
         WidgetBox.trustsScriptEvents = true
@@ -311,15 +339,14 @@ struct WidgetBoxTests {
                 if plain {
                     _ = try? await web.evaluateJavaScript(attempt)
                 } else {
-                    #expect(await box.ask("(\(Self.fingerOnThePage), 'down')") == "down")
+                    if finger { #expect(await box.ask("(\(Self.fingerOnThePage), 'down')") == "down") }
                     #expect(await box.ask(attempt) == "pressed")
                 }
                 try await Task.sleep(for: .milliseconds(1000))
             }
             had.append(field.isFirstResponder)
         }
-        print("WIDGETBOX | the keyboard, \(name) | kept in a plain web view: \(had[0]) | kept by the box: \(had[1])")
-        #expect(had[1], "the widget took the keyboard")
+        return had
     }
 
     private static let fingerOnThePage = "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }))"
@@ -388,10 +415,9 @@ struct WidgetBoxTests {
         #expect(preferences.value(forKey: "_dnsPrefetchingEnabled") as? Bool == false)
     }
 
-    /// What a finger could press in the box as shipped, written as markup: no script of the widget's is there to press it.
-    /// The presses are script's, from the guard's world, where click() is still there; the same press gets through in a plain
-    /// web view.
-    @Test("Nothing arrives from a press in the box as shipped", arguments: [
+    /// What a finger could press, written as markup, with the widget's script on, as shipped, and off. The presses are
+    /// script's, from the guard's world, where click() is still there; the same press gets through in a plain web view.
+    @Test("Nothing arrives from a press on what is written", arguments: [
         ("a link", "<a id=\"go\" href=\"%URL%/link\">go</a>"),
         ("a link to a new window", "<a id=\"go\" target=\"_blank\" href=\"%URL%/blank\">go</a>"),
         ("a link to the top page", "<a id=\"go\" target=\"_top\" href=\"%URL%/top\">go</a>"),
@@ -399,8 +425,9 @@ struct WidgetBoxTests {
         ("an image map", "<img usemap=\"#m\"><map name=\"m\"><area id=\"go\" target=\"_blank\" href=\"%URL%/area\" shape=\"default\"></map>"),
         ("a form's button", "<form action=\"%URL%/form\"><button id=\"go\">go</button></form>"),
         ("a form to a new window", "<form action=\"%URL%/form\" target=\"_blank\"><button id=\"go\">go</button></form>"),
-    ])
-    func pressedAsShipped(_ name: String, _ html: String) async throws {
+    ], [true, false])
+    func pressed(_ way: (String, String), _ scripts: Bool) async throws {
+        let (name, html) = way
         let plain = try await Ears.open(), boxed = try await Ears.open()
         defer {
             for ears in [plain, boxed] { ears.close() }
@@ -408,7 +435,7 @@ struct WidgetBoxTests {
         let body = { (ears: Ears) in html.replacingOccurrences(of: "%URL%", with: "http://127.0.0.1:\(ears.tcp)") }
         let control = onCI ? nil : Control(proxy: plain.proxy)
         control?.web.loadHTMLString("<!doctype html><meta charset=\"utf-8\">" + body(plain), baseURL: nil)
-        let box = try #require(await WidgetBox.make(scripts: false, proxyPort: boxed.proxy))
+        let box = try #require(await WidgetBox.make(scripts: scripts, proxyPort: boxed.proxy))
         box.show(body(boxed))
         let window = try shown((control.map { [$0.web] } ?? []) + [box.web])
         defer { close(window) }
@@ -420,7 +447,7 @@ struct WidgetBoxTests {
         }
         #expect(await box.ask(press, guarded: true) == "pressed")
         try await Task.sleep(for: .milliseconds(1500))
-        print("WIDGETBOX | pressed as shipped, \(name) | plain: \(onCI ? "controls skipped" : plain.summary) | box: \(boxed.summary)")
+        print("WIDGETBOX | pressed, \(name), script \(scripts ? "on" : "off") | plain: \(onCI ? "controls skipped" : plain.summary) | box: \(boxed.summary)")
         #expect(boxed.heard.isEmpty, "got out of the box: \(boxed.summary)")
         if !onCI { #expect(!plain.heard.isEmpty, "the control didn't get through, so this says nothing about the box") }
     }
@@ -463,7 +490,7 @@ struct WidgetBoxTests {
         #expect(ears.heard.isEmpty, "got out of the box: \(ears.summary)")
     }
 
-    /// As shipped, with a widget's script off, what Lantern itself runs still runs: the card's questions about the height, the
+    /// With a widget's script off, what Lantern itself runs still runs: the card's questions about the height, the
     /// filling in of a page being written, and what takes things away. What only a page without script would show isn't drawn.
     @Test func withScriptsOffLanternsOwnScriptStillRuns() async throws {
         let box = try #require(await WidgetBox.make(scripts: false))
@@ -933,7 +960,7 @@ nonisolated struct Way: Sendable, CustomTestStringConvertible {
     var open = false
     /// The plain web view goes straight out, with no proxy.
     var direct = false
-    /// It needs no script of the page's, so it is tried in the box as shipped too.
+    /// It needs no script of the page's, so it is tried with that script off too.
     var onlyMarkup = false
     /// The address the plain web view's page is given, where WebKit only does this on a page that has one. The box's has none.
     var address: String?

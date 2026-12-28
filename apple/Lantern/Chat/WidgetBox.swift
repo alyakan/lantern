@@ -86,6 +86,11 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       for (const name of ['show', 'showModal']) gone(window.HTMLDialogElement?.prototype ?? {}, name, function () { apply(mark, this, ['open', '']) })
       for (const name of ['showPopover', 'togglePopover']) gone(HTMLElement.prototype, name, nothing)
       for (const name of ['scrollIntoView', 'scrollIntoViewIfNeeded']) gone(Element.prototype, name, nothing)
+      // Reporting what is empty moves the keyboard to it, so it only checks. Nothing is submitted in here anyway.
+      for (const proto of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLButtonElement, HTMLFormElement, HTMLFieldSetElement, HTMLObjectElement, HTMLOutputElement].map(made => made.prototype)) {
+        gone(proto, 'reportValidity', proto.checkValidity)
+      }
+      gone(HTMLFormElement.prototype, 'requestSubmit', nothing)
       gone(Document.prototype, 'execCommand', () => false)
       // No corner the link guard can't see into: every shadow root is open, and none is made from markup.
       const attach = Element.prototype.attachShadow
@@ -126,10 +131,18 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
           return !!element && !apply(matches, element, [pressed]) && !!apply(closest, element, ['label, textarea, select, input'])
         } catch { return true }
       }
-      gone(HTMLElement.prototype, 'click', function () { if (!linked(this) && !typed(this)) apply(click, this, []) })
+      // A button that opens a popover or a dialog hands the keyboard to what is in it, so that is a finger's to press: script
+      // opens none, here as with showPopover.
+      const opens = target => {
+        try {
+          const element = apply(kind, target, []) === 1 ? target : apply(parent, target, [])
+          return !!element && !!apply(closest, element, ['[popovertarget], [commandfor]'])
+        } catch { return true }
+      }
+      gone(HTMLElement.prototype, 'click', function () { if (!linked(this) && !typed(this) && !opens(this)) apply(click, this, []) })
       gone(EventTarget.prototype, 'dispatchEvent', function (event) {
         const sent = apply(type, event, [])
-        if ((sent === 'click' || sent === 'auxclick') && (linked(this) || typed(this))) return false
+        if ((sent === 'click' || sent === 'auxclick') && (linked(this) || typed(this) || opens(this))) return false
         return apply(dispatch, this, [event])
       })
     })()
@@ -149,6 +162,8 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       addEventListener('click', stay, true)
       addEventListener('auxclick', stay, true)
       addEventListener('dragstart', event => event.preventDefault(), true)
+      // A form that finds a field empty says so and moves the keyboard to it. Here it says nothing: nothing is submitted.
+      addEventListener('invalid', event => event.preventDefault(), true)
       // What opens a sheet of the system's (a date, a colour, a file) is a plain field to type in. One in a shadow root is
       // out of that sight, so it is stopped where it is pressed or takes the keyboard instead.
       const sheet = 'input:is([type=date i], [type=time i], [type=datetime-local i], [type=month i], [type=week i], [type=color i], [type=file i])'
