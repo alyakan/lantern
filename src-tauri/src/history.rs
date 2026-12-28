@@ -663,6 +663,33 @@ pub fn fill_records(events: &mut [UiEvent], transcript: &Path) {
     }
 }
 
+/// Whether a saved event is a reply of the chat's own with no time.
+pub fn undated(event: &Value) -> bool {
+    event["kind"] == "assistant_text" && event["parent"].is_null() && event["at"].is_null()
+}
+
+/// Gives a saved chat's undated replies the times of their records in `transcript`. A reply's block id starts with its
+/// message's id when it was heard live, and with its record's when it was read back.
+pub fn fill_times(events: &mut [Value], transcript: &Path) {
+    let mut written: HashMap<String, u64> = HashMap::new();
+    for r in records(transcript).filter(|r| r["type"] == "assistant") {
+        let Some(at) = r["timestamp"].as_str().and_then(iso_ms) else { continue };
+        // A message is written as a record per block: its words' record says when they were said.
+        if !r["message"]["content"].as_array().is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "text")) {
+            continue;
+        }
+        for id in [r["uuid"].as_str(), r["message"]["id"].as_str()].into_iter().flatten() {
+            written.insert(id.to_string(), at);
+        }
+    }
+    for event in events.iter_mut().filter(|e| undated(e)) {
+        let said = event["block_id"].as_str().and_then(|block| block.rsplit_once(':')).and_then(|(id, _)| written.get(id)).copied();
+        if let Some(at) = said {
+            event["at"] = at.into();
+        }
+    }
+}
+
 /// Rebuilds a session's UI events by feeding its transcript through the live stream parser.
 pub fn replay(path: &Path) -> Replay {
     let mut parser = StreamParser::default();
@@ -702,7 +729,11 @@ pub fn replay(path: &Path) -> Replay {
             Some("user") => json!({"type": "user", "message": r["message"], "tool_use_result": r["toolUseResult"], "parent_tool_use_id": null}),
             _ => continue,
         };
-        for ev in parser.parse_line(&line.to_string()) {
+        let said = r["timestamp"].as_str().and_then(iso_ms);
+        for mut ev in parser.parse_line(&line.to_string()) {
+            if let UiEvent::AssistantText { parent: None, at, .. } = &mut ev {
+                *at = said;
+            }
             // Work that ran off the stream (a workflow's agents, a background subagent): read from its transcripts
             // now, all of it, in its place.
             if let UiEvent::Offstream { tool_use_id, dir } = ev {
@@ -807,7 +838,7 @@ mod tests {
         let mut events = vec![UiEvent::ContextUsed { tokens: 1 }];
         for i in 0..n {
             events.push(UiEvent::UserText { text: format!("u{i}"), at: None, sent_by: None, images: 0, record: None });
-            events.push(UiEvent::AssistantText { parent: None, block_id: format!("a{i}"), text: format!("a{i}") });
+            events.push(UiEvent::AssistantText { parent: None, block_id: format!("a{i}"), text: format!("a{i}"), at: None });
         }
         events
     }
@@ -1177,6 +1208,47 @@ mod tests {
         assert_eq!(r.edits, vec![("/Users/me/src/acme-api/retry.ts".to_string(), Some("a\n".to_string()))]);
     }
 
+    fn written(lines: &[serde_json::Value]) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        std::fs::write(&path, lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+        (dir, path)
+    }
+
+    fn dated(uuid: &str, message_id: &str, text: &str, at: &str) -> serde_json::Value {
+        serde_json::json!({"type": "assistant", "uuid": uuid, "timestamp": at, "message": {"id": message_id, "role": "assistant", "content": [{"type": "text", "text": text}]}})
+    }
+
+    fn reply_times(events: &[UiEvent]) -> Vec<Option<u64>> {
+        events.iter().filter_map(|e| if let UiEvent::AssistantText { at, .. } = e { Some(*at) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_replayed_reply_has_its_records_time() {
+        let (_dir, path) = written(&[
+            serde_json::json!({"type": "user", "uuid": "u1", "timestamp": "2026-01-02T10:00:00.000Z", "message": {"role": "user", "content": "Add a retry."}}),
+            dated("a1", "m1", "Looking.", "2026-01-02T10:00:05.000Z"),
+            dated("a2", "m2", "Done.", "2026-01-02T10:01:00.000Z"),
+            serde_json::json!({"type": "assistant", "uuid": "a3", "message": {"id": "m3", "role": "assistant", "content": [{"type": "text", "text": "Undated."}]}}),
+        ]);
+        assert_eq!(reply_times(&replay(&path).events), vec![iso_ms("2026-01-02T10:00:05.000Z"), iso_ms("2026-01-02T10:01:00.000Z"), None]);
+    }
+
+    /// A chat saved before replies were dated: its replies take their records' times, by the id they were said under, live (the
+    /// message's) or read back (the record's). A time already there stays, and one the transcript doesn't have stays unknown.
+    #[test]
+    fn a_saved_chats_replies_take_their_times_from_its_transcript() {
+        let (_dir, path) = written(&[
+            dated("a1", "m1", "One.", "2026-01-02T10:00:05.000Z"),
+            dated("a2", "m2", "Two.", "2026-01-02T10:01:00.000Z"),
+        ]);
+        let said = |block: &str, at: Option<u64>| UiEvent::AssistantText { parent: None, block_id: block.into(), text: "x".into(), at };
+        let mut kept: Vec<serde_json::Value> = [said("m1:0", None), said("a2:0", None), said("m2:0", Some(5)), said("gone:0", None)].iter().map(crate::conversations::encode).collect();
+        fill_times(&mut kept, &path);
+        let events: Vec<UiEvent> = kept.into_iter().map(|e| serde_json::from_value(e).unwrap()).collect();
+        assert_eq!(reply_times(&events), vec![iso_ms("2026-01-02T10:00:05.000Z"), iso_ms("2026-01-02T10:01:00.000Z"), Some(5), None]);
+    }
+
     /// A coordinator's update is a card again when its chat is read back, and its block is never shown as words.
     #[test]
     fn a_replayed_reply_keeps_its_card() {
@@ -1191,7 +1263,7 @@ mod tests {
         let events = replay(&path).events;
         let card = events.iter().find_map(|e| if let UiEvent::Highlights { block_id, card } = e { Some((block_id, card)) } else { None }).expect("a card");
         assert_eq!((card.1.headline.as_str(), card.1.lines.len()), ("The login form is merged.", 1));
-        assert!(events.contains(&UiEvent::AssistantText { parent: None, block_id: card.0.clone(), text: "All of it.".into() }), "{events:?}");
+        assert!(events.contains(&UiEvent::AssistantText { parent: None, block_id: card.0.clone(), text: "All of it.".into(), at: None }), "{events:?}");
     }
 
     /// A reply's widgets are drawn again when its chat is read back, and one the user wrote stays words.
@@ -1208,7 +1280,7 @@ mod tests {
         let events = replay(&path).events;
         let (block, parts) = events.iter().find_map(|e| if let UiEvent::Widgets { block_id, parts } = e { Some((block_id, parts)) } else { None }).expect("widgets");
         let words: String = parts.iter().map(|p| p.text.as_str()).collect();
-        assert!(events.contains(&UiEvent::AssistantText { parent: None, block_id: block.clone(), text: words }), "{events:?}");
+        assert!(events.contains(&UiEvent::AssistantText { parent: None, block_id: block.clone(), text: words, at: None }), "{events:?}");
         assert!(events.iter().any(|e| matches!(e, UiEvent::UserText { text, .. } if text == reply)), "{events:?}");
     }
 

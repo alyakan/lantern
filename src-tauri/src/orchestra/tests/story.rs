@@ -7,7 +7,7 @@ fn todo(status: &str, content: &str) -> crate::ui_event::Todo {
 }
 
 fn said(text: &str) -> UiEvent {
-    UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into() }
+    UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into(), at: None }
 }
 
 fn test_run(framework: &str, passed: u32, failed: u32) -> UiEvent {

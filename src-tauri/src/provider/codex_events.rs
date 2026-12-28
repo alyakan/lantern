@@ -202,7 +202,7 @@ impl CodexMapper {
             "agentMessage" => {
                 let text = str_of(item, "text");
                 if !text.trim().is_empty() {
-                    m.events.push(UiEvent::AssistantText { parent: None, block_id: id, text });
+                    m.events.push(UiEvent::AssistantText { parent: None, block_id: id, text, at: None });
                 }
             }
             "commandExecution" => {
@@ -619,17 +619,24 @@ pub fn thread_events(cwd: &Path, thread: &Value) -> Vec<UiEvent> {
     let mut mapper = CodexMapper::new(cwd);
     let mut out = Vec::new();
     for turn in thread["turns"].as_array().into_iter().flatten() {
+        // Kept by Codex to the second: when the turn's first message was sent, and when the turn (so its last reply) ended.
+        let ms = |key: &str| turn[key].as_u64().map(|seconds| seconds.saturating_mul(1000));
+        let (mut asked, began) = (ms("startedAt"), out.len());
         for item in turn["items"].as_array().into_iter().flatten() {
             if item["type"] == "userMessage" {
                 let text = item["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n");
                 if !text.trim().is_empty() {
-                    out.push(UiEvent::UserText { text, at: None, sent_by: None, images: 0, record: None });
+                    out.push(UiEvent::UserText { text, at: asked.take(), sent_by: None, images: 0, record: None });
                 }
             } else {
                 out.extend(mapper.notification("item/completed", &json!({"item": item})).events);
             }
         }
         out.extend(mapper.notification("turn/completed", &json!({"turn": turn})).events);
+        let last = out[began..].iter_mut().rev().find_map(|e| if let UiEvent::AssistantText { parent: None, at, .. } = e { Some(at) } else { None });
+        if let Some(at) = last {
+            *at = ms("completedAt");
+        }
     }
     out
 }
@@ -1383,6 +1390,30 @@ mod tests {
         assert!(matches!(&s.events[..], [UiEvent::ToolStarted { name, .. }] if name == "dynamic__Bash"));
         let s = n(&mut m, "item/started", json!({"item": {"type": "commandExecution", "id": "c", "command": "ls \u{202E}x"}}));
         assert!(matches!(&s.events[..], [UiEvent::ToolStarted { name, summary, .. }] if name == "Bash" && summary == "ls \\u{202e}x"));
+    }
+
+    /// Codex keeps when each turn started and ended, to the second: the message that began it and its last reply get those, and
+    /// nothing else gets a time it doesn't have.
+    #[test]
+    fn a_turns_message_and_last_reply_read_back_with_its_times() {
+        let asked = |id: &str, text: &str| json!({"type": "userMessage", "id": id, "content": [{"type": "text", "text": text}]});
+        let said = |id: &str| json!({"type": "agentMessage", "id": id, "text": id});
+        let thread = json!({"turns": [
+            {"status": "completed", "startedAt": 1700000000, "completedAt": 1700000090, "items": [asked("u1", "fix it"), said("a1"), asked("u2", "and test it"), said("a2")]},
+            {"status": "completed", "items": [asked("u3", "thanks"), said("a3")]},
+            {"status": "inProgress", "startedAt": 1700000200, "completedAt": null, "items": [asked("u4", "more"), said("a4")]},
+        ]});
+        let times: Vec<(String, Option<u64>)> = thread_events(Path::new("/p"), &thread).into_iter().filter_map(|e| match e {
+            UiEvent::UserText { text, at, .. } => Some((text, at)),
+            UiEvent::AssistantText { text, at, .. } => Some((text, at)),
+            _ => None,
+        }).collect();
+        let want: [(&str, Option<u64>); 8] = [
+            ("fix it", Some(1_700_000_000_000)), ("a1", None), ("and test it", None), ("a2", Some(1_700_000_090_000)),
+            ("thanks", None), ("a3", None),
+            ("more", Some(1_700_000_200_000)), ("a4", None),
+        ];
+        assert_eq!(times, want.map(|(text, at)| (text.to_string(), at)));
     }
 
     #[test]

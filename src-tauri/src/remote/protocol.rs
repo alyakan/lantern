@@ -299,7 +299,14 @@ pub enum RemoteEvent {
     /// Claude is thinking (the main thread; a subagent's thinking isn't sent).
     Thinking,
     TextDelta { block_id: String, text: String },
-    AssistantText { block_id: String, text: String },
+    AssistantText {
+        block_id: String,
+        text: String,
+        /// When the whole reply was said, left out when the Mac doesn't know.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number | null")]
+        at: Option<u64>,
+    },
     /// The card of the highlights block Claude wrote at the top of the reply `block_id`. A reply's text comes without the
     /// block; AssistantText leaves a reply with no card until this follows it.
     Highlights { block_id: String, card: crate::highlights::Highlights },
@@ -424,7 +431,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         U::UserText { text, at, sent_by, images, record } => R::UserText { text: super::hub::without_notes(text).to_string(), at: *at, sent_by: sent_by.clone(), images: (*images > 0).then_some(*images), record: record.clone().filter(|_| *images > 0) },
         U::Thinking { parent: None } => R::Thinking,
         U::TextDelta { parent: None, block_id, text } => R::TextDelta { block_id: block_id.clone(), text: text.clone() },
-        U::AssistantText { parent: None, block_id, text } => R::AssistantText { block_id: block_id.clone(), text: text.clone() },
+        U::AssistantText { parent: None, block_id, text, at } => R::AssistantText { block_id: block_id.clone(), text: text.clone(), at: *at },
         U::Highlights { block_id, card } => R::Highlights { block_id: block_id.clone(), card: card.clone() },
         U::Widgets { block_id, parts } => R::Widgets { block_id: block_id.clone(), parts: parts.clone() },
         U::ToolStarted { parent: None, tool_use_id, name, summary } => R::ToolStarted { tool_use_id: tool_use_id.clone(), name: name.clone(), summary: summary.clone() },
@@ -2636,7 +2643,7 @@ mod tests {
         // The account's usage is a message of its own, never a chat's event.
         assert_eq!(to_remote_for(&UiEvent::PlanUsage { used: 0.5, resets_at: Some(1), status: "allowed".into() }, true), None);
         // What was already sent is sent whatever the phone says.
-        let said = UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "hi".into() };
+        let said = UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "hi".into(), at: None };
         assert!(to_remote_for(&said, false).is_some());
     }
 

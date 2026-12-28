@@ -579,7 +579,7 @@ mod tests {
             remote.bus.publish(slot, UiEvent::UserText { text: format!("first {slot}"), at: Some(i as u64), sent_by: None, images: 0, record: None });
         }
         remote.bus.publish("c", UiEvent::UserText { text: "second thing\n\n   in c".into(), at: Some(100), sent_by: None, images: 0, record: None });
-        remote.bus.publish("c", UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "reply  in c".into() });
+        remote.bus.publish("c", UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "reply  in c".into(), at: None });
         let got = digests(&remote.hub, &clear(&remote.hub));
         assert_eq!(got.len(), CHATS, "only the most recent");
         let c = got.iter().find(|d| d.slot == "c").expect("c is recent");
@@ -653,7 +653,7 @@ mod tests {
             remote.hub.titled(slot, &format!("Fix {ADDRESS}"));
             // The cut at SAID_CHARS falls in the middle of the key.
             remote.bus.publish(slot, UiEvent::UserText { text: format!("{}{KEY} {}", "y ".repeat(SAID_CHARS / 2 - 6), "z".repeat(40)), at: Some(1), sent_by: None, images: 0, record: None });
-            remote.bus.publish(slot, UiEvent::AssistantText { parent: None, block_id: "x".into(), text: format!("on {ADDRESS}") });
+            remote.bus.publish(slot, UiEvent::AssistantText { parent: None, block_id: "x".into(), text: format!("on {ADDRESS}"), at: None });
         }
         let mut words: Words = [("hid".to_string(), secret_words()), ("blind".to_string(), Err("(withheld: the key of \"Secret\" can't be read right now)".to_string()))].into();
         let got = digests(&remote.hub, &words);
@@ -954,7 +954,7 @@ mod tests {
         }
         let streaming = digests(&remote.hub, &clear(&remote.hub));
         assert_eq!(state_key(&before, &projects()), state_key(&streaming, &projects()), "every piece moves the event number, not the key");
-        remote.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Doing it now".into() });
+        remote.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Doing it now".into(), at: None });
         let finished = digests(&remote.hub, &clear(&remote.hub));
         assert_ne!(state_key(&before, &projects()), state_key(&finished, &projects()), "a finished reply does");
     }

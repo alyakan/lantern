@@ -73,7 +73,7 @@ mod tests {
     use super::*;
 
     fn text(t: &str) -> UiEvent {
-        UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() }
+        UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into(), at: None }
     }
 
     #[test]

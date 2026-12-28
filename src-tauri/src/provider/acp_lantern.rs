@@ -289,7 +289,7 @@ mod tests {
         use crate::ui_event::UiEvent;
         let name = server_name(AcpAgent::Antigravity, Path::new("/p"));
         let events = [
-            UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: format!("I'll call mcp_{name}_start_thread now.") },
+            UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: format!("I'll call mcp_{name}_start_thread now."), at: None },
             UiEvent::TextDelta { parent: None, block_id: "b1".into(), text: format!("server {name}") },
             UiEvent::ToolStarted { parent: None, tool_use_id: "t1".into(), name: format!("mcp_{name}_list_threads"), summary: "Run".into() },
             UiEvent::ToolFinished { parent: None, tool_use_id: "t1".into(), is_error: true, output: format!("MCP server {name} timed out") },
@@ -306,7 +306,7 @@ mod tests {
         assert!(seen.iter().all(|e| !e.contains(&name)), "{seen:#?}");
         assert!(seen[0].contains("lantern start_thread") && seen[5].contains("lantern failed"), "{seen:#?}");
         // Gemini's server is plainly `lantern`: nothing to hide, and events pass as they are.
-        let plain = UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "mcp_lantern_x".into() };
+        let plain = UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "mcp_lantern_x".into(), at: None };
         assert_eq!(serde_json::to_string(&shown_event("lantern", plain.clone()).unwrap()).unwrap(), serde_json::to_string(&plain).unwrap());
     }
 

@@ -113,7 +113,15 @@ pub enum UiEvent {
     },
     Thinking { parent: Option<String> },
     TextDelta { parent: Option<String>, block_id: String, text: String },
-    AssistantText { parent: Option<String>, block_id: String, text: String },
+    AssistantText {
+        parent: Option<String>,
+        block_id: String,
+        text: String,
+        /// When the whole reply was said (ms since the epoch): stamped as it goes out live, the transcript record's own when
+        /// replayed. None where neither says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<u64>,
+    },
     /// The card of a reply's highlights block (see highlights.rs), of the main thread's text `block_id`: after its block
     /// closes, and again after the whole text.
     Highlights { block_id: String, card: crate::highlights::Highlights },
@@ -400,5 +408,38 @@ mod tests {
         let v = serde_json::to_value(&ev).unwrap();
         assert_eq!(v["kind"], "edit_applied");
         assert!(v.get("original").is_none());
+    }
+}
+
+impl UiEvent {
+    /// Dates a reply of the chat's own that has no time yet. Called once, as a live one goes out, so the window, the phones
+    /// and the saved chat have the same time for it.
+    pub fn date(&mut self, now: u64) {
+        if let UiEvent::AssistantText { parent: None, at, .. } = self {
+            at.get_or_insert(now);
+        }
+    }
+}
+
+#[cfg(test)]
+mod dating_tests {
+    use super::UiEvent;
+
+    #[test]
+    fn a_reply_is_dated_as_it_goes_out_and_a_time_it_has_stays() {
+        let at = |mut e: UiEvent| {
+            e.date(7_000);
+            match e {
+                UiEvent::AssistantText { at, .. } | UiEvent::UserText { at, .. } => at,
+                _ => None,
+            }
+        };
+        let said = |parent: Option<&str>, at: Option<u64>| UiEvent::AssistantText { parent: parent.map(String::from), block_id: "b".into(), text: "Done.".into(), at };
+        assert_eq!(at(said(None, None)), Some(7_000));
+        assert_eq!(at(said(None, Some(5))), Some(5));
+        // A helper's words are no reply of the chat's.
+        assert_eq!(at(said(Some("t1"), None)), None);
+        // A message's time is its sender's to set: one without stays without.
+        assert_eq!(at(UiEvent::UserText { text: "go".into(), at: None, sent_by: None, images: 0, record: None }), None);
     }
 }

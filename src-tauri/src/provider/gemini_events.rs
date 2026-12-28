@@ -187,7 +187,7 @@ impl GeminiMapper {
             self.message.clear();
             return;
         }
-        m.events.push(UiEvent::AssistantText { parent: None, block_id: self.block(), text: std::mem::take(&mut self.message) });
+        m.events.push(UiEvent::AssistantText { parent: None, block_id: self.block(), text: std::mem::take(&mut self.message), at: None });
         self.messages += 1;
     }
 

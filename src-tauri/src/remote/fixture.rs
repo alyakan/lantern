@@ -77,7 +77,7 @@ fn in_words(allow: bool, updated_input: Option<&serde_json::Value>) -> String {
 }
 
 fn said(block: &str, text: &str) -> UiEvent {
-    UiEvent::AssistantText { parent: None, block_id: block.into(), text: text.into() }
+    UiEvent::AssistantText { parent: None, block_id: block.into(), text: text.into(), at: None }
 }
 
 fn done(result: &str) -> UiEvent {
@@ -159,7 +159,7 @@ impl FixtureHost {
                 tokio::time::sleep(pace).await;
                 bus.publish(&slot, UiEvent::TextDelta { parent: None, block_id: block.clone(), text: String::from_utf8_lossy(piece).into_owned() });
             }
-            bus.publish(&slot, UiEvent::AssistantText { parent: None, block_id: block, text });
+            bus.publish(&slot, UiEvent::AssistantText { parent: None, block_id: block, text, at: None });
             bus.publish(&slot, done("ok"));
         });
     }

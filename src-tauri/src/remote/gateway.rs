@@ -3426,7 +3426,7 @@ pub(crate) mod tests {
         let (ok, err, before) = p.ask(Request::Subscribe { slot: "a".into(), after: 0, epoch: EPOCH }).await;
         assert_eq!((ok, err), (None, None), "done: no result, no error");
         assert!(before.iter().any(|m| matches!(m, ServerMessage::Reset { slot, done: true, events, .. } if slot == "a" && events.len() == 1)));
-        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "now".into() });
+        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "now".into(), at: None });
         r.bus.publish("b", user("another chat"));
         let live = loop {
             match p.next().await.unwrap() {
@@ -3434,7 +3434,7 @@ pub(crate) mod tests {
                 _ => continue,
             }
         };
-        assert_eq!(live, ("a".into(), 1, RemoteEvent::AssistantText { block_id: "b".into(), text: "now".into() }));
+        assert_eq!(live, ("a".into(), 1, RemoteEvent::AssistantText { block_id: "b".into(), text: "now".into(), at: None }));
         drop(p);
         // Away for a bit: two more events, then it comes back from number 1.
         r.bus.publish("a", user("x"));
@@ -3500,7 +3500,7 @@ pub(crate) mod tests {
 
         // Live, too: one that said it can read them gets a new plan at once; the other doesn't.
         r.bus.publish("a", UiEvent::Todos { parent: None, items: vec![todo("in_progress")] });
-        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "done".into() });
+        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "done".into(), at: None });
         async fn next_event(p: &mut Phone) -> RemoteEvent {
             loop {
                 if let ServerMessage::Event { event, .. } = p.next().await.unwrap() {
@@ -3794,7 +3794,7 @@ pub(crate) mod tests {
         r.hub.opened("a", "/p");
         // A turn still going: what a phone that opens the chat is sent of it comes from the hub.
         r.bus.publish("a", user("how did the week go?"));
-        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "In words.".into() });
+        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "In words.".into(), at: None });
         r.bus.publish("a", UiEvent::Widgets { block_id: "b".into(), parts: vec![crate::widgets::ReplyPart { text: "In words.".into(), widget: None }] });
         for (features, drawn) in [(&[][..], false), (&["widgets"][..], true)] {
             let mut p = paired_saying(&r, features).await;
@@ -3809,7 +3809,7 @@ pub(crate) mod tests {
             assert_eq!(replayed.iter().any(|e| matches!(e, RemoteEvent::Widgets { .. })), drawn, "{features:?}: {replayed:?}");
             // And as it comes, not only in what is replayed.
             r.bus.publish("a", UiEvent::Widgets { block_id: "c".into(), parts: vec![] });
-            r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "c".into(), text: "After.".into() });
+            r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "c".into(), text: "After.".into(), at: None });
             let mut live = Vec::new();
             while !live.iter().any(|e| matches!(e, RemoteEvent::AssistantText { text, .. } if text == "After.")) {
                 if let ServerMessage::Event { event, .. } = p.next().await.expect("an event") {
@@ -5371,7 +5371,7 @@ pub(crate) mod tests {
         r.hub.opened("a", "/Users/me/app");
         r.hub.titled("a", "Release 0.1.53");
         r.bus.publish("a", UiEvent::UserText { text: "Cut the release".into(), at: Some(1), sent_by: None, images: 0, record: None });
-        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Done: tests pass.".into() });
+        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Done: tests pass.".into(), at: None });
     }
 
     const REPLY: &str = r#"[{"kind":"continue","slot":"a","title":"Write the notes","why":"The release is cut.","message":"Write the release notes."},{"kind":"new","project":"site","title":"Fix the footer","why":"It says 2025.","message":"Update the year."}]"#;
@@ -5641,7 +5641,7 @@ pub(crate) mod tests {
         assert_eq!(r.host.cruise_prompts.lock().unwrap().len(), 1);
         p.ask(Request::Cruise { slot: "a".into(), refresh: true }).await;
         assert_eq!(r.host.cruise_prompts.lock().unwrap().len(), 2);
-        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "c".into(), text: "Notes written.".into() });
+        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "c".into(), text: "Notes written.".into(), at: None });
         p.ask(Request::Cruise { slot: "a".into(), refresh: false }).await;
         assert_eq!(r.host.cruise_prompts.lock().unwrap().len(), 3, "a turn ended, so the kept step is for what was done");
     }
@@ -5805,7 +5805,7 @@ pub(crate) mod tests {
         p.ask(Request::Subscribe { slot: "a".into(), after: 0, epoch: EPOCH }).await;
         // It stops reading while far more than its outbox holds goes out, and the gateway gets to all of it.
         for i in 0..crate::remote::transport::OUTBOX * 2 {
-            r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: format!("b{i}"), text: "x".into() });
+            r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: format!("b{i}"), text: "x".into(), at: None });
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
         let mut seen = 0u64;
@@ -5826,10 +5826,10 @@ pub(crate) mod tests {
         let r = rig();
         r.hub.opened("a", "/p");
         let (_, mut p) = paired(&r).await;
-        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "first".into(), text: "first".into() });
+        r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: "first".into(), text: "first".into(), at: None });
         let after = r.bus.last_seq("a");
         for i in 0..crate::remote::transport::OUTBOX * 2 {
-            r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: format!("b{i}"), text: "x".into() });
+            r.bus.publish("a", UiEvent::AssistantText { parent: None, block_id: format!("b{i}"), text: "x".into(), at: None });
         }
         let (_, error, before) = p.ask(Request::Subscribe { slot: "a".into(), after, epoch: EPOCH }).await;
         assert!(error.is_none());
@@ -5981,7 +5981,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_catch_up_in_the_middle_of_a_turn_shows_its_message_once() {
-        let reply = |t: &str| RemoteEvent::AssistantText { block_id: t.into(), text: t.into() };
+        let reply = |t: &str| RemoteEvent::AssistantText { block_id: t.into(), text: t.into(), at: None };
         // The transcript already has the turn's message (a moment after the hub's copy) and part of its reply.
         let history = vec![said("earlier", Some(100)), reply("old"), said("go", Some(2_001)), reply("partial")];
         let live = vec![said("go", Some(2_000)), RemoteEvent::Thinking, reply("so far")];
@@ -6077,7 +6077,7 @@ pub(crate) mod tests {
                         row.1.push_str(text);
                     }
                 }
-                RemoteEvent::AssistantText { block_id, text } => {
+                RemoteEvent::AssistantText { block_id, text, .. } => {
                     let (row, _) = self.row(format!("reply {block_id}"), text, true);
                     (row.1, row.2) = (text.clone(), true);
                 }
@@ -6141,7 +6141,7 @@ pub(crate) mod tests {
     async fn every_path_to_a_chat_keeps_the_same_order() {
         let you = |text: &str, at: u64| UiEvent::UserText { text: text.into(), at: Some(at), sent_by: None, images: 0, record: None };
         let piece = |block: &str, t: &str| UiEvent::TextDelta { parent: None, block_id: block.into(), text: t.into() };
-        let whole = |block: &str, t: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: t.into() };
+        let whole = |block: &str, t: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: t.into(), at: None };
         let step = || UiEvent::ToolStarted { parent: None, tool_use_id: "t".into(), name: "Run".into(), summary: "cargo test".into() };
         let stepped = || UiEvent::ToolFinished { parent: None, tool_use_id: "t".into(), is_error: false, output: "ok".into() };
         let end = || UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
@@ -6205,7 +6205,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_long_chat_goes_in_pages_and_an_empty_one_in_one() {
-        let big = |i: u32| RemoteEvent::AssistantText { block_id: format!("b{i}"), text: "x".repeat(200_000) };
+        let big = |i: u32| RemoteEvent::AssistantText { block_id: format!("b{i}"), text: "x".repeat(200_000), at: None };
         let p = pages((0..5).map(big).collect());
         assert!(p.len() >= 2);
         assert!(p.iter().take(p.len() - 1).all(|(_, done)| !done) && p.last().unwrap().1);
@@ -6597,7 +6597,7 @@ pub(crate) mod tests {
         r.hub.desk.set(desk_said(&["a", "b"]));
         let (_, mut p) = paired(&r).await;
         let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
-        let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
+        let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into(), at: None };
         let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let reply = |slot: &str, after: u64| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "cap the delay".into(), after };
         // An earlier turn with the same words, before the message was sent (event 2), isn't it.
@@ -6637,7 +6637,7 @@ pub(crate) mod tests {
         r.host.private_words.lock().unwrap().insert("b".into(), Err("(withheld: the key of \"Secret\" can't be read right now)".into()));
         let (_, mut p) = paired(&r).await;
         let user = |t: &str| UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
-        let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
+        let claude = |t: &str| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into(), at: None };
         let done = UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None };
         let reply = |slot: &str| Request::DeskReply { desk: "home".into(), slot: slot.into(), text: "use sk-made-up-0123456789abcdef".into(), after: 0 };
         // The key sits across the cut the summary is made at.

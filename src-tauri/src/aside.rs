@@ -388,8 +388,8 @@ mod tests {
 
     #[test]
     fn only_the_answer_is_shown() {
-        let text = UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "hi".into() };
-        let sub = UiEvent::AssistantText { parent: Some("t".into()), block_id: "b".into(), text: "hi".into() };
+        let text = UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "hi".into(), at: None };
+        let sub = UiEvent::AssistantText { parent: Some("t".into()), block_id: "b".into(), text: "hi".into(), at: None };
         assert!(shown(&text) && !shown(&sub));
         assert!(!shown(&UiEvent::ContextUsed { tokens: 5 }));
         assert!(!shown(&UiEvent::PermissionRequested { request_id: "r".into(), tool_name: "Bash".into(), input: serde_json::json!({}) }));

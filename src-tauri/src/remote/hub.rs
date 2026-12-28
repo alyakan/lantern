@@ -1178,7 +1178,7 @@ mod tests {
     #[test]
     fn a_finished_block_stands_for_the_pieces_it_streamed_in() {
         let hub = hub();
-        let whole = |block: &str, t: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: t.into() };
+        let whole = |block: &str, t: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: t.into(), at: None };
         feed(&hub, "a", vec![user("hi"), delta("b1", "Hel"), user("and"), delta("b1", "lo"), delta("b2", "other")]);
         feed(&hub, "a", vec![whole("b1", "Hello")]);
         // The first piece stays where it was, so a client that catches up draws the block above what was sent meanwhile.
@@ -1199,7 +1199,7 @@ mod tests {
         let sub = UiEvent::TextDelta { parent: Some("t1".into()), block_id: "b2".into(), text: "sub".into() };
         feed(&hub, "a", vec![sub.clone(), whole("b2", "other")]);
         assert!(events(hub.since("a", 0).unwrap()).contains(&sub));
-        feed(&hub, "a", vec![UiEvent::AssistantText { parent: Some("t1".into()), block_id: "b2".into(), text: "sub".into() }]);
+        feed(&hub, "a", vec![UiEvent::AssistantText { parent: Some("t1".into()), block_id: "b2".into(), text: "sub".into(), at: None }]);
         assert!(!events(hub.since("a", 0).unwrap()).contains(&sub));
     }
 
@@ -1207,7 +1207,7 @@ mod tests {
     fn a_finished_reply_keeps_its_highlights_card() {
         let hub = hub();
         let card = || UiEvent::Highlights { block_id: "b1".into(), card: crate::highlights::Highlights { headline: "Built.".into(), lines: vec![], more: 0 } };
-        let whole = UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: "Hello".into() };
+        let whole = UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: "Hello".into(), at: None };
         // As it streams (the card with the first words), then as it ends (the card ahead of the whole text).
         feed(&hub, "a", vec![card(), delta("b1", "Hel"), delta("b1", "lo"), card(), whole.clone()]);
         assert_eq!(events(hub.since("a", 0).unwrap()), vec![card(), delta("b1", "Hel"), card(), whole]);
@@ -1217,7 +1217,7 @@ mod tests {
     fn a_finished_reply_keeps_its_widgets_and_only_the_last_layout() {
         let hub = hub();
         let layout = || UiEvent::Widgets { block_id: "b1".into(), parts: vec![crate::widgets::ReplyPart { text: "Hello".into(), widget: None }] };
-        let whole = UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: "Hello".into() };
+        let whole = UiEvent::AssistantText { parent: None, block_id: "b1".into(), text: "Hello".into(), at: None };
         feed(&hub, "a", vec![layout(), delta("b1", "Hel"), delta("b1", "lo"), layout(), whole.clone()]);
         // Each layout says all the one before it did: only the last is kept.
         assert_eq!(events(hub.since("a", 0).unwrap()), vec![delta("b1", "Hel"), layout(), whole]);
@@ -1227,7 +1227,7 @@ mod tests {
     fn a_chat_keeps_no_more_than_its_cap_and_a_client_too_far_behind_starts_again() {
         let hub = SessionHub { chats: Mutex::default(), parked_now: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 400, now: || 1 };
         let long = "x".repeat(150);
-        feed(&hub, "a", (0..6).map(|_| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: long.clone() }).collect());
+        feed(&hub, "a", (0..6).map(|_| UiEvent::AssistantText { parent: None, block_id: "b".into(), text: long.clone(), at: None }).collect());
         let Some(Since::TooOld { kept }) = hub.since("a", 0) else { panic!("events 1.. are gone") };
         assert!(!kept.is_empty() && kept.len() < 6);
         let first_kept = kept[0].seq;
@@ -1347,7 +1347,7 @@ mod tests {
         let hub = SessionHub { chats: Mutex::default(), parked_now: Mutex::default(), told: Mutex::default(), presets: Mutex::default(), providers: Mutex::default(), models: Mutex::default(), accounts: Mutex::default(), runs: Mutex::default(), plan: Mutex::default(), desk: Default::default(), single: Default::default(), work: Default::default(), web: Default::default(), cap: 10, now: || 1 };
         hub.set_accounts(vec![super::super::protocol::RemoteAccount { id: "work".into(), name: "Work".into() }]);
         feed(&hub, "a", vec![UiEvent::PlanUsage { used: 0.2, resets_at: Some(5), status: "allowed".into() }]);
-        feed(&hub, "b", vec![UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "y".into() }]);
+        feed(&hub, "b", vec![UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "y".into(), at: None }]);
         hub.set_account_of("b", Some("work"));
         feed(&hub, "b", vec![UiEvent::PlanUsage { used: 0.6, resets_at: Some(7), status: "allowed".into() }, UiEvent::WeekUsage { used: 0.86, resets_at: Some(900) }]);
         assert_eq!(hub.plan(), Some((0.2, Some(5), "allowed".to_string())), "the default login's is not overwritten");
@@ -1367,7 +1367,7 @@ mod tests {
         feed(&hub, "a", vec![UiEvent::Todos { parent: None, items: vec![todo("pending")] }, UiEvent::Todos { parent: None, items: vec![todo("completed")] }, UiEvent::ContextUsed { tokens: 50_000 }, UiEvent::PlanUsage { used: 0.2, resets_at: None, status: "allowed".into() }]);
         feed(&hub, "b", vec![UiEvent::PlanUsage { used: 0.3, resets_at: Some(5), status: "allowed".into() }]);
         // Pushed out of the few events kept, they are still told.
-        feed(&hub, "a", (0..4).map(|_| UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "y".repeat(200) }).collect());
+        feed(&hub, "a", (0..4).map(|_| UiEvent::AssistantText { parent: None, block_id: "x".into(), text: "y".repeat(200), at: None }).collect());
         use super::super::protocol::RemoteEvent as R;
         let told = hub.extras("a");
         assert!(matches!(&told[0], R::Todos { items } if items[0].status == "completed"));
@@ -1679,7 +1679,7 @@ mod tests {
     }
 
     fn said(text: &str) -> UiEvent {
-        UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into() }
+        UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into(), at: None }
     }
 
     fn started(parent: Option<&str>, name: &str, summary: &str) -> UiEvent {
@@ -1736,7 +1736,7 @@ mod tests {
     #[test]
     fn a_helpers_steps_and_words_never_move_a_chats_preview() {
         let hub = hub();
-        feed(&hub, "a", vec![said("Done."), UiEvent::Thinking { parent: Some("t1".into()) }, started(Some("t1"), "Bash", "rm -rf x"), UiEvent::AssistantText { parent: Some("t1".into()), block_id: "s".into(), text: "helper".into() }]);
+        feed(&hub, "a", vec![said("Done."), UiEvent::Thinking { parent: Some("t1".into()) }, started(Some("t1"), "Bash", "rm -rf x"), UiEvent::AssistantText { parent: Some("t1".into()), block_id: "s".into(), text: "helper".into(), at: None }]);
         assert_eq!(hub.chat("a").unwrap().preview.as_deref(), Some("Done."));
     }
 

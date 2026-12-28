@@ -292,7 +292,7 @@ impl StreamParser {
                     let card = card.filter(|_| parent.is_none());
                     out.extend(card.map(|card| UiEvent::Highlights { block_id: block_id.clone(), card }));
                     out.extend(layout(&parent, &block_id, (coming || !parts.is_empty()).then_some(parts)));
-                    out.push(UiEvent::AssistantText { parent: parent.clone(), block_id, text });
+                    out.push(UiEvent::AssistantText { parent: parent.clone(), block_id, text, at: None });
                 }
                 "tool_use" => {
                     let id = block["id"].as_str().unwrap_or("").to_string();
@@ -1017,7 +1017,7 @@ mod tests {
         assert!(evs.contains(&UiEvent::AssistantText {
             parent: None,
             block_id: block.into(),
-            text: "I need to read hello.txt first before overwriting it.".into(),
+            text: "I need to read hello.txt first before overwriting it.".into(), at: None
         }));
     }
 
@@ -1032,15 +1032,15 @@ mod tests {
         assert_eq!(
             one_line,
             vec![
-                UiEvent::AssistantText { parent: None, block_id: "m1:0".into(), text: "a".into() },
-                UiEvent::AssistantText { parent: None, block_id: "m1:1".into(), text: "b".into() },
+                UiEvent::AssistantText { parent: None, block_id: "m1:0".into(), text: "a".into(), at: None },
+                UiEvent::AssistantText { parent: None, block_id: "m1:1".into(), text: "b".into(), at: None },
             ]
         );
         let tool = r#"{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}"#;
         p.parse_line(&text("m2", tool));
-        assert_eq!(p.parse_line(&text("m2", &block("c"))), vec![UiEvent::AssistantText { parent: None, block_id: "m2:1".into(), text: "c".into() }]);
+        assert_eq!(p.parse_line(&text("m2", &block("c"))), vec![UiEvent::AssistantText { parent: None, block_id: "m2:1".into(), text: "c".into(), at: None }]);
         // The next message starts counting again.
-        assert_eq!(p.parse_line(&text("m3", &block("d")))[0], UiEvent::AssistantText { parent: None, block_id: "m3:0".into(), text: "d".into() });
+        assert_eq!(p.parse_line(&text("m3", &block("d")))[0], UiEvent::AssistantText { parent: None, block_id: "m3:0".into(), text: "d".into(), at: None });
     }
 
     /// Shapes from a real CLI 2.1.284 run.

@@ -137,27 +137,33 @@ public enum RemoteEvent: Codable, Sendable, Hashable {
     }
 
     public struct AssistantText: Codable, Sendable, Hashable {
+        /// When the whole reply was said, left out when the Mac doesn't know.
+        public var at: Int?
         public var blockId: String
         public var text: String
 
-        public init(blockId: String, text: String) {
+        public init(at: Int? = nil, blockId: String, text: String) {
+            self.at = at
             self.blockId = blockId
             self.text = text
         }
 
         enum CodingKeys: String, CodingKey {
+            case at
             case blockId = "block_id"
             case text
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            at = try c.decodeIfPresent(Int.self, forKey: .at)
             blockId = try c.decode(String.self, forKey: .blockId)
             text = try c.decode(String.self, forKey: .text)
         }
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encodeIfPresent(at, forKey: .at)
             try c.encode(blockId, forKey: .blockId)
             try c.encode(text, forKey: .text)
         }

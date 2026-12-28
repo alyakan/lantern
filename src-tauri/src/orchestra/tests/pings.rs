@@ -11,7 +11,7 @@ fn jobs(list: &[(&str, &str)]) -> UiEvent {
 }
 
 fn said(text: &str) -> UiEvent {
-    UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into() }
+    UiEvent::AssistantText { parent: None, block_id: "b".into(), text: text.into(), at: None }
 }
 
 fn tool() -> UiEvent {

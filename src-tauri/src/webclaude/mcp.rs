@@ -525,7 +525,7 @@ mod tests {
         fn chat_events(&self, slot: &str) -> Option<Vec<crate::ui_event::UiEvent>> {
             (slot == "s1").then(|| vec![
                 crate::ui_event::UiEvent::UserText { text: "Make it blue".into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None },
-                crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "It's blue.".into() },
+                crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "It's blue.".into(), at: None },
             ])
         }
         fn guard(&self, _: Option<&str>) -> BoxFut<Guard> {
@@ -573,7 +573,7 @@ mod tests {
             let pad = "x".repeat(super::super::transcript::OUTPUT_MAX - 10);
             (slot == "s1").then(|| vec![
                 UiEvent::UserText { text: format!("use {ADDRESS} with {KEY}"), at: None, sent_by: Some("desktop".into()), images: 0, record: None },
-                UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("calling {ADDRESS}") },
+                UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("calling {ADDRESS}"), at: None },
                 UiEvent::ToolStarted { parent: None, tool_use_id: "t1".into(), name: "Bash".into(), summary: format!("curl {ADDRESS} -H 'x-api-key: {KEY}'") },
                 // The key lies across the place the output is cut: hiding after the cut would leave the start of it.
                 UiEvent::ToolFinished { parent: None, tool_use_id: "t1".into(), is_error: false, output: format!("{pad}{KEY}") },
@@ -603,7 +603,7 @@ mod tests {
         let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
         s.decide_run(&r.id, true, None).unwrap();
         s.started(&r.id, "s1", Some(format!("Fix {ADDRESS}")));
-        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}") }, 2);
+        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}"), at: None }, 2);
         s.on_event("s1", &done(), 2);
         s.chat_post("s1", Some(format!("Fix {ADDRESS}")), store::OutKind::Note, &format!("preview of {ADDRESS}"), Some("https://claude.ai/artifact/x"), 3).unwrap();
         (s, r.id)
@@ -669,7 +669,7 @@ mod tests {
         s.decide_run(&r.id, true, None).unwrap();
         s.started(&r.id, "s1", None);
         let said = format!("{}{KEY}{}", "y".repeat(12_000 - 11), " and more");
-        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said }, 2);
+        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: said, at: None }, 2);
         s.on_event("s1", &done(), 2);
         let mac = LeakyMac::hiding();
         for (tool, v) in [("check", tool_on(&mac, &s, "check", json!({"id": r.id})).await), ("read_outbox", tool_on(&mac, &s, "read_outbox", json!({})).await)] {
@@ -735,7 +735,7 @@ mod tests {
         let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
         s.decide_run(&r.id, true, None).unwrap();
         s.started(&r.id, "s1", Some(format!("Fix {ADDRESS}")));
-        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}") }, 2);
+        s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}"), at: None }, 2);
         s.on_event("s1", &done(), 2);
         s.chat_post("s1", Some(format!("Fix {ADDRESS}")), store::OutKind::Note, &format!("preview of {ADDRESS} with {KEY}"), Some("https://claude.ai/artifact/x"), 3).unwrap();
         // Nothing is kept of it: not the words of the Mac that wrote it down, which no longer has them, nor the file.
@@ -794,7 +794,7 @@ mod tests {
             let r = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
             s.decide_run(&r.id, true, None).unwrap();
             s.started(&r.id, "s1", Some(name.clone()));
-            s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}") }, 2);
+            s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: format!("Done on {ADDRESS} with {KEY}"), at: None }, 2);
             s.on_event("s1", &done(), 2);
             s.chat_post("s1", Some(name.clone()), store::OutKind::Note, "a note", Some(&format!("https://claude.ai/artifact/{KEY}")), 3).unwrap();
             let again = s.propose(Kind::Send, "https://claude.ai/artifact/abc", "Rayak", "m", Some("/dev/rayak".into()), "g", 1).unwrap();
@@ -932,7 +932,7 @@ mod tests {
 
         let finish = async {
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
-            s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "The header is blue.".into() }, 2);
+            s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "The header is blue.".into(), at: None }, 2);
             s.on_event("s1", &done(), 2);
         };
         let started = tokio::time::Instant::now();
@@ -947,7 +947,7 @@ mod tests {
         let next = async {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             s.on_event("s1", &crate::ui_event::UiEvent::UserText { text: "Make it red".into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None }, 3);
-            s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "c".into(), text: "Red now.".into() }, 3);
+            s.on_event("s1", &crate::ui_event::UiEvent::AssistantText { parent: None, block_id: "c".into(), text: "Red now.".into(), at: None }, 3);
             s.on_event("s1", &done(), 3);
         };
         let (followed, ()) = tokio::join!(tool(&s, "wait", json!({"canvas": canvas, "after": got["after"]})), next);

@@ -379,6 +379,7 @@ fn publish(app: &AppHandle, slot: &str, event: ui_event::UiEvent) {
 }
 
 fn publish_state(state: &AppState, slot: &str, mut event: ui_event::UiEvent) {
+    event.date(remote::now_ms());
     state.conversations.observe(slot, &mut event);
     state.remote.publish(slot, event);
 }
@@ -4579,6 +4580,27 @@ async fn replayed_with_ids(state: &AppState, chat: &conversations::Conversation)
     .unwrap_or(before)
 }
 
+/// A chat saved before replies were dated takes their times from its transcript: kept in the saved chat, so every page of
+/// it has them, here and on a phone.
+async fn date_replies(state: &AppState, chat: &mut conversations::Conversation) {
+    if !matches!(chat.provider, ProviderId::Claude | ProviderId::Gateway) || !chat.events.iter().any(history::undated) {
+        return;
+    }
+    let Ok(root) = projects_root() else { return };
+    let (folder, id, aliases) = (std::path::PathBuf::from(&chat.folder), chat.native_id.clone(), aliases_for(state, &chat.folder));
+    let mut events = chat.events.clone();
+    let dated = tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(path) = history::transcript_path_with_aliases(&root, &folder, &aliases, &id) {
+            history::fill_times(&mut events, &path);
+        }
+        events
+    })
+    .await;
+    if let Ok(events) = dated {
+        chat.events = events;
+    }
+}
+
 /// Who a message to a chat is from, which decides whether the user's hooks run for it and how it counts toward the cap on
 /// automatic turns (see auto_turns.rs).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -6751,6 +6773,7 @@ async fn open_session(
             if w.adopted { state.orchestra.mark_adopted(&slot); }
         }
         state.orchestra.restore_suggested(&slot, chat.suggested());
+        date_replies(&state, &mut chat).await;
         state.conversations.attach(&slot, chat.clone());
         if let Err(e) = launch(&app, &slot, &s, cfg, Start::Reopened).await { state.orchestra.forget(&slot); return Err(e); }
         if native_import {
@@ -8505,7 +8528,7 @@ mod tests {
     fn a_model_told_of_a_chat_never_gets_its_endpoints_address_or_key() {
         let words = secret_words();
         let user = |t: &str| ui_event::UiEvent::UserText { text: t.into(), at: None, sent_by: None, images: 0, record: None };
-        let claude = |t: &str| ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into() };
+        let claude = |t: &str| ui_event::UiEvent::AssistantText { parent: None, block_id: "b".into(), text: t.into(), at: None };
         // The cut at the last 33 characters falls inside the key.
         let events = vec![user(&format!("{}{KEY}{}", "y".repeat(50), "z".repeat(20))), claude(&format!("on {ADDRESS}"))];
         let said = told_said(&events, &words, 120);

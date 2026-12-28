@@ -1556,7 +1556,7 @@ mod tests {
         let r = sent(&s, "c", Some("/p"));
         s.decide_run(&r.id, true, None).unwrap();
         s.started(&r.id, "s1", None);
-        let text = |t: &str, parent: Option<&str>| UiEvent::AssistantText { parent: parent.map(String::from), block_id: "b".into(), text: t.into() };
+        let text = |t: &str, parent: Option<&str>| UiEvent::AssistantText { parent: parent.map(String::from), block_id: "b".into(), text: t.into(), at: None };
         s.on_event("s1", &text("Working on it", None), 11);
         s.on_event("s1", &text("a subagent's words", Some("t")), 11);
         s.on_event("s1", &UiEvent::EditApplied { parent: None, tool_use_id: "t".into(), path: "src/Header.tsx".into(), created: false, hunks: vec![], original: None }, 12);
@@ -1583,12 +1583,12 @@ mod tests {
         // Web Claude's own message comes before `started`: it doesn't start a turn of the user's.
         s.on_event("s1", &user("[Web Claude sent this…] Build the header", Some(SENT_BY)), 10);
         s.started(&r.id, "s1", Some("Header".into()));
-        s.on_event("s1", &UiEvent::AssistantText { parent: None, block_id: "a".into(), text: "Built it.".into() }, 11);
+        s.on_event("s1", &UiEvent::AssistantText { parent: None, block_id: "a".into(), text: "Built it.".into(), at: None }, 11);
         s.on_event("s1", &done(), 11);
         assert_eq!(s.outbox(None, None, 10).len(), 1);
         s.on_event("s1", &user("[Lantern note: a hook ran]\n\nMake it blue too", Some("desktop")), 12);
         s.on_event("s1", &UiEvent::EditApplied { parent: None, tool_use_id: "t".into(), path: "src/Header.css".into(), created: false, hunks: vec![], original: None }, 13);
-        s.on_event("s1", &UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "It's blue.".into() }, 13);
+        s.on_event("s1", &UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "It's blue.".into(), at: None }, 13);
         // Mid-turn, the chat may still write to web Claude.
         assert!(s.chat_post("s1", None, OutKind::Note, "Preview is up", None, 13).is_ok());
         s.on_event("s1", &done(), 14);
@@ -1637,7 +1637,7 @@ mod tests {
         s.started(&r.id, "s7", None);
         s.on_event("s7", &UiEvent::ConversationReset, 11);
         s.on_event("s7", &user("[Web Claude sent this…]", Some("desktop")), 12);
-        s.on_event("s7", &UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Done.".into() }, 13);
+        s.on_event("s7", &UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "Done.".into(), at: None }, 13);
         s.on_event("s7", &done(), 14);
         let r = s.request(&r.id).unwrap();
         assert_eq!((r.status, r.reply.as_deref()), (Status::Done, Some("Done.")));

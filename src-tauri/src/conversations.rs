@@ -632,7 +632,7 @@ mod tests {
         store.attach("s1", Conversation { id: "aaaa-bbbb".into(), native_id: "aaaa-bbbb".into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Claude, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] });
         let user = |text: &str| UiEvent::UserText { text: text.into(), at: None, sent_by: Some("desktop".into()), images: 0, record: None };
         let piece = |block: &str| UiEvent::TextDelta { parent: None, block_id: block.into(), text: "An".into() };
-        let whole = |block: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: block.into() };
+        let whole = |block: &str| UiEvent::AssistantText { parent: None, block_id: block.into(), text: block.into(), at: None };
         let see = |event: UiEvent| store.observe("s1", &mut event.clone());
         let order = || store.events_of_slot("s1").unwrap().into_iter().filter_map(|e| match e {
             UiEvent::UserText { text, .. } => Some(text),
@@ -684,7 +684,7 @@ mod tests {
         see(layout("b1", "second"));
         see(layout("b1", "third"));
         // What an earlier layout left open moves no reply that is still streaming.
-        see(UiEvent::AssistantText { parent: None, block_id: "b2".into(), text: "b2".into() });
+        see(UiEvent::AssistantText { parent: None, block_id: "b2".into(), text: "b2".into(), at: None });
         assert_eq!(order(), ["b2", "two", "b1 third"]);
         // A block of a later turn may have the same id: the earlier turn keeps its own.
         see(UiEvent::TurnDone { is_error: false, result: None, cost_usd: None, tokens: None, session_cost_usd: None, session_tokens: 0, duration_ms: None, auth_hint: false, denied: 0, context_window: None });
@@ -988,7 +988,7 @@ mod regression_tests {
         store.attach("s1", chat("aaaa"));
         store.observe("s1", &mut UiEvent::UserText { text: "plain".into(), at: Some(5), sent_by: Some("desktop".into()), images: 0, record: None });
         store.observe("s1", &mut UiEvent::UserText { text: "with photos".into(), at: None, sent_by: Some("phone-x".into()), images: 2, record: None });
-        store.observe("s1", &mut UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "ok".into() });
+        store.observe("s1", &mut UiEvent::AssistantText { parent: None, block_id: "b".into(), text: "ok".into(), at: None });
         let saved = store.get("aaaa");
         let events = saved.as_ref().map(|c| c.events.clone()).unwrap_or_default();
         assert!(events.iter().any(|e| e["kind"] == "user_text" && e.get("images").is_none()), "a message with no pictures is saved without `images`: {events:?}");
