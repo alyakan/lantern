@@ -143,21 +143,22 @@ struct WidgetReplyTests {
     }
 
     /// A page’s card can go from view (its deck swiped on) while its view is still there: the chat has the widget then.
-    @Test func aPageThatLetGoGivesTheWidgetBackToTheChat() async throws {
-        let session = WidgetSession(key: "let-go/a1#1")
-        WidgetBox.scripts = WidgetBox.shippedScripts
+    @Test(arguments: [true, false]) func aPageThatLetGoGivesTheWidgetBackToTheChat(scripts: Bool) async throws {
+        let session = WidgetSession(key: "let-go-\(scripts)/a1#1")
+        let window = try window(Color.clear)
+        defer { close(window) }
+        session.scriptsOn = { scripts }
         session.show(.init(source: "<p>Hello</p>", done: true, style: "", textSize: 17))
         session.setLive(true)
         defer { session.setLive(false) }
-        try await until("its box is made") { session.box != nil }
-        let window = try window(Color.clear)
-        defer { close(window) }
         let chat = WidgetPlace(session: session, holder: "c", overChat: false), page = WidgetPlace(session: session, holder: "p", overChat: true)
         for (n, place) in [chat, page].enumerated() {
             place.frame = CGRect(x: 0, y: CGFloat(n) * 300, width: 300, height: 200)
             window.addSubview(place)
             session.add(place)
         }
+        // One that runs script has no web view until it can be seen.
+        try await until("its box is made") { session.box?.web.superview === chat }
         session.cover(by: "p")
         #expect(session.box?.web.superview === page)
         session.uncover(by: "p")
@@ -424,6 +425,7 @@ struct WidgetReplyTests {
         defer { close(window) }
         let shelf = WidgetShelf()
         let key = "away\(away)/a1#0"
+        shelf.session(key).scriptsOn = { false }
         let (session, place) = try await shelved(shelf, key, in: window)
         defer { session.setLive(false) }
         let front = Front()
@@ -456,11 +458,13 @@ struct WidgetReplyTests {
         withExtendedLifetime(shelf) {}
     }
 
-    /// One finished while its chat is not on screen waits for a window to be painted in.
+    /// One with its script off, finished while its chat is not on screen, waits for a window to be painted in. (One that
+    /// runs script has no web view at all until it can be seen.)
     @Test func aWidgetWithNoWindowIsNotAskedUntilItHasOne() async throws {
         let window = try window(Color.clear)
         defer { close(window) }
         let session = WidgetSession(key: "unplaced/a1#0")
+        session.scriptsOn = { false }
         session.show(.init(source: "<div style='height:200px'>Not placed yet</div>", done: true, style: "", textSize: 17))
         session.setLive(true)
         defer { session.setLive(false) }
