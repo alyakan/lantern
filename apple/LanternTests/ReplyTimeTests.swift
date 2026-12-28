@@ -11,7 +11,9 @@ struct DrawnReplyTimeTests {
     private let reply = AssistantItem(id: "a", text: "All of it is in.", streaming: false)
 
     private func height(_ row: TimelineRow) -> CGFloat {
-        let host = UIHostingController(rootView: TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0))
+        // At the usual text size, whatever the simulator was left on: what fits on a line is what is measured.
+        let view = TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0).environment(\.dynamicTypeSize, .large)
+        let host = UIHostingController(rootView: view)
         return host.sizeThatFits(in: CGSize(width: 370, height: 2000)).height
     }
 
@@ -63,7 +65,8 @@ struct DrawnReplyTimeTests {
     }
 
     private func picture(_ row: TimelineRow) throws -> Data {
-        let renderer = ImageRenderer(content: TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0).frame(width: 370))
+        let view = TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0).environment(\.dynamicTypeSize, .large)
+        let renderer = ImageRenderer(content: view.frame(width: 370))
         return try #require(renderer.uiImage?.pngData())
     }
 }

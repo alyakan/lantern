@@ -593,7 +593,8 @@ private struct StepsLine: View {
                 button(beside: ended)
                 VStack(alignment: .leading, spacing: 0) {
                     button(beside: nil)
-                    FinishedTime(at: ended, took: row.took)
+                    // Under the words: past the icon and the space beside it.
+                    FinishedTime(at: ended, took: row.took).padding(.leading, 24)
                 }
             }
         } else {
