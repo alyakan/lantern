@@ -558,3 +558,14 @@ describe("themes", () => {
   });
 
 });
+
+describe("the buttons under a message", () => {
+  it("show a disabled one at half strength wherever a usable one is shown in full", () => {
+    const rules = css.split("}").map((rule) => rule.replace(/\/\*[\s\S]*?\*\//g, "").split("{")).filter((r) => r.length === 2);
+    const full = rules.filter(([, body]) => /opacity:\s*1\b/.test(body)).flatMap(([names]) => names.split(",").map((s) => s.trim())).filter((s) => /\.msg-action(?![\w-])/.test(s));
+    expect(full.length).toBeGreaterThan(0);
+    expect(full.filter((s) => !s.endsWith(":not(:disabled)"))).toEqual([]);
+    const half = rules.filter(([, body]) => /opacity:\s*0\.5\b/.test(body)).flatMap(([names]) => names.split(",").map((s) => s.trim()));
+    for (const s of full) expect(half).toContain(s.replace(/:not\(:disabled\)$/, ":disabled"));
+  });
+});
