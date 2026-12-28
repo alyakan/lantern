@@ -319,6 +319,11 @@ impl Remote {
         self.gateway().is_some_and(|g| g.draws_widgets(sent_by))
     }
 
+    /// Whether that phone runs a widget's script too.
+    pub fn runs_widgets(&self, sent_by: &str) -> bool {
+        self.gateway().is_some_and(|g| g.runs_widgets(sent_by))
+    }
+
     /// The gateway while Remote control is listening.
     pub fn gateway(&self) -> Option<Arc<gateway::Gateway>> {
         self.running.lock().unwrap().as_ref().map(|r| r.gateway.clone())

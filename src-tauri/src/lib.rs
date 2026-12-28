@@ -4712,7 +4712,9 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     state.orchestra.wake_agent(slot).await?;
     // Who reads the reply: the last to write. Only a paired phone that says it draws widgets gets them (see widgets::note).
     if says_who_reads(sender, sent_by) {
-        s.widgets.lock().unwrap().switch(state.remote.draws_widgets(sent_by));
+        let mut widgets = s.widgets.lock().unwrap();
+        widgets.switch(state.remote.draws_widgets(sent_by));
+        widgets.which(state.remote.runs_widgets(sent_by));
     }
     // It goes under an id of its own, which its pictures are asked for by later.
     let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), record);
@@ -4848,7 +4850,7 @@ async fn send_text(app: &AppHandle, id: &str, s: &Arc<Slot>, text: &str, images:
     let cards = if claudes && carries { s.highlights.lock().unwrap().note() } else { None };
     // Widgets, on or off, since Claude last heard.
     let drawn = widgets_due(s, carries);
-    let widgets_note = drawn.map(widgets::note);
+    let widgets_note = drawn.map(|on| widgets::note(on, s.widgets.lock().unwrap().other()));
     let noted = in_front(&[cleared.as_deref(), cards.as_deref(), widgets_note.as_deref(), note.as_deref()], text);
     if let Err(e) = claude.send_as(noted.as_deref().unwrap_or(text), images, record).await {
         if let Some(note) = note {

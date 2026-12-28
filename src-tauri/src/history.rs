@@ -1662,8 +1662,8 @@ mod tests {
         assert_eq!(typed(&format!("{off}\n\n[Lantern note: moved]\n\nwhy?")), Some("why?".into()));
         assert_eq!(crate::remote::hub::without_notes(&format!("{on}\n\nwhy?")), "why?");
         // So have the widget notes.
-        for drawn in [true, false] {
-            let noted = format!("{}\n\nwhy?", crate::widgets::note(drawn));
+        for (drawn, touch) in [(true, false), (true, true), (false, false)] {
+            let noted = format!("{}\n\nwhy?", crate::widgets::note(drawn, touch));
             assert_eq!(typed(&noted), Some("why?".into()));
             assert_eq!(crate::remote::hub::without_notes(&noted), "why?");
         }

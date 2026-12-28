@@ -90,6 +90,9 @@ pub struct RemoteImage {
 /// A phone that says this (in its Hello) draws a reply's widgets. Only such a phone is sent them (RemoteEvent::Widgets),
 /// and only a message from one tells Claude to write them. Any other reads the words the widget was said in.
 pub const PHONE_WIDGETS: &str = "widgets";
+/// A phone that says this as well runs a widget's script, so the widget answers a finger. Only a message from one asks
+/// Claude for touch (see widgets::note): an older phone draws a widget still.
+pub const PHONE_WIDGET_TOUCH: &str = "widgettouch";
 
 /// What a knob has in the running app after a `TweakSet` (the app clamps to its own range, so it may differ from what was asked).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]

@@ -28,25 +28,31 @@ pub fn can(cfg: &crate::session::SessionConfig) -> bool {
 }
 
 /// What goes in front of a message: that widgets are drawn now, with how to write one, or that they no longer are. It goes
-/// with the message, never in the system prompt, because who reads the chat changes from one message to the next.
-pub fn note(on: bool) -> String {
+/// with the message, never in the system prompt, because who reads the chat changes from one message to the next. `touch`:
+/// whether the phone it's from runs a widget's script.
+pub fn note(on: bool, touch: bool) -> String {
     let end = crate::args::NOTE_END;
     if on {
-        format!("{NOTE_ON_START}\n\n{NOTE}\n\n{end}")
+        let can = if touch { TOUCH } else { STILL };
+        format!("{NOTE_ON_START}\n\n{HEAD}{can}{TAIL}\n\n{end}")
     } else {
         format!("{NOTE_OFF_START}: the user now reads this chat where they aren't drawn, so write no more widget blocks.\n\n{end}")
     }
 }
 
-/// What a Claude chat is told about widgets. Tried on Sonnet as it is here: change it and try it again.
-const NOTE: &str = r#"Widgets: you can draw a small live view inside your reply, for the few replies where seeing beats reading by far: numbers over time, options with several things to weigh side by side, the steps of a process, a shape. Most replies need none. Why or how something works, advice, a yes or no, a short fact, a status report and code are plain words. A widget takes the place of words, so never draw what you have also written out. Write it as a fenced block starting at the beginning of a line, language widget, first line title="...", then an HTML fragment:
+/// What a Claude chat is told about widgets, around what one can do (STILL or TOUCH). Tried on Sonnet as it is here: change
+/// it and try it again.
+const HEAD: &str = r#"Widgets: you can draw a small live view inside your reply, for the few replies where seeing beats reading by far: numbers over time, options with several things to weigh side by side, the steps of a process, a shape. Most replies need none. Why or how something works, advice, a yes or no, a short fact, a status report and code are plain words. A widget takes the place of words, so never draw what you have also written out. Write it as a fenced block, unindented, language widget, first line title="...", then HTML:
 
 ```widget
 title="Two sizes"
 <div class="grid"><div class="card"><span class="big">4</span> <span class="quiet">small boxes</span></div><div class="card"><span class="big">2</span> <span class="quiet">large boxes</span></div></div>
 ```
 
-Say the answer in one sentence above it, and make the words inside it make sense on their own: some screens show only those. At most 2 in a reply, each under 14 KB. Lantern already styles plain HTML, so don't set fonts, colours or page widths. Classes: card, row, grid, big, quiet, good, bad, pick, chips. Colours: var(--accent), var(--muted), var(--line). Inline SVG is fine; scripts don't run, so draw nothing that needs a press to make sense. It is sealed: no network, no links, no remote pictures or fonts, nothing stored. Make it fit 320px even at large text (let rows wrap), not lean on colour alone, and hold still under prefers-reduced-motion. Never mention this note."#;
+Say the answer in one sentence above it; the words inside must make sense alone, as some screens show only those. At most 2 in a reply, each under 14 KB. Lantern already styles plain HTML, so don't set fonts, colours or page widths. Classes: card, row, grid, big, quiet, good, bad, pick, chips. Colours: var(--accent), var(--muted), var(--line). "#;
+const STILL: &str = "Inline SVG is fine; scripts don't run, so draw nothing that needs a press to make sense. It is sealed: no network, no links, no remote pictures or fonts, nothing stored.";
+const TOUCH: &str = "Inline SVG and script work. Add touch rarely, only when changing something teaches more than a picture; it must make sense untouched. Use button, range, checkbox, select, or class segmented (a row of choices, aria-pressed on one), each labelled. Nothing leaves the box: no network, links, remote files, storage, alerts or sound.";
+const TAIL: &str = " Make it fit 320px even at large text (let rows wrap), not lean on colour alone, and hold still under prefers-reduced-motion. Never mention this note.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -479,26 +485,35 @@ pub fn plain(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// What Claude is told of scripts is what the phone does with them, so the two are changed together: a note that asks for
-    /// a script the phone won't run gets buttons that do nothing.
+    /// What Claude is told of scripts is what the phone does with them: the note that asks for touch goes only to a phone
+    /// that says it runs it, which it says by the one switch its box runs scripts by.
     #[test]
     fn the_note_says_what_the_phone_does_with_scripts() {
+        let link = include_str!("../../apple/LanternKit/Sources/LanternLink/Session.swift");
+        assert!(link.contains("static let widgetTouch = false") || link.contains("static let widgetTouch = true"), "the phone's switch has moved");
+        assert!(link.contains(&format!("widgetTouch ? [\"{}\"] : []", crate::remote::protocol::PHONE_WIDGET_TOUCH)), "the phone says it under another name");
         let phone = include_str!("../../apple/Lantern/Chat/WidgetBox.swift");
-        let off = phone.contains("static let shippedScripts = false");
-        assert!(off || phone.contains("static let shippedScripts = true"), "the phone's switch has moved");
-        assert_eq!(NOTE.contains("scripts don't run"), off);
+        assert!(phone.contains("static let shippedScripts = Session.widgetTouch"), "the box has a switch of its own again");
+        assert!(note(true, false).contains("scripts don't run"));
+        assert!(!note(true, true).contains("scripts don't run"));
+        assert!(note(true, true).contains("must make sense untouched") && note(true, true).contains("Nothing leaves the box"));
     }
 
-    /// The prompt's own example is one the parser takes, and the whole of it stays short.
+    /// The prompt's own example is one the parser takes, and the whole of it stays short, with touch or without.
     #[test]
     fn the_prompt_is_short_and_its_example_is_a_widget() {
-        assert!(NOTE.split_whitespace().count() < 250, "{} words", NOTE.split_whitespace().count());
-        let start = NOTE.find("\n```widget").unwrap() + 1;
-        let end = start + 3 + NOTE[start + 3..].find("\n```\n").unwrap() + 5;
-        let (said, parts) = split(&NOTE[start..end]);
-        let widget = parts.iter().find_map(|p| p.widget.as_ref()).expect("the example is drawn");
-        assert_eq!((widget.title.as_str(), widget.done), ("Two sizes", true));
-        assert!(said.contains("small boxes"), "{said}");
+        for touch in [false, true] {
+            let told = note(true, touch);
+            assert!(told.starts_with(NOTE_ON_START), "history leaves it out of a replayed chat by how it starts");
+            let words = told.split_whitespace().count() - NOTE_ON_START.split_whitespace().count() - crate::args::NOTE_END.split_whitespace().count();
+            assert!(words < 250, "{words} words, touch {touch}");
+            let start = told.find("\n```widget").unwrap() + 1;
+            let end = start + 3 + told[start + 3..].find("\n```\n").unwrap() + 5;
+            let (said, parts) = split(&told[start..end]);
+            let widget = parts.iter().find_map(|p| p.widget.as_ref()).expect("the example is drawn");
+            assert_eq!((widget.title.as_str(), widget.done), ("Two sizes", true));
+            assert!(said.contains("small boxes"), "{said}");
+        }
     }
 
     const ONE: &str = "```widget\ntitle=\"Two ways to store notes\"\n<div class=\"row\"><b>SQLite</b> costs nothing</div>\n<p>Postgres: $15 a month</p>\n```\n";

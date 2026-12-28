@@ -488,8 +488,8 @@ pub struct Gateway {
     cruiser: super::suggest::Cruiser,
     /// Which phone started each command, so only that phone answers or stops it.
     shells: Mutex<ShellOwners>,
-    /// The phones whose last Hello said they draw widgets (see draws_widgets).
-    drawers: Mutex<HashSet<String>>,
+    /// The phones whose last Hello said they draw widgets, and whether it said they run them (see runs_widgets).
+    drawers: Mutex<HashMap<String, bool>>,
     /// The ids of each phone's latest messages, so one sent again (its answer was lost on the way) isn't sent twice.
     sent: SentIds,
     /// Each phone's line of messages to each chat (see send_line), by device and slot.
@@ -1513,6 +1513,7 @@ impl Gateway {
         let clips = said(protocol::TWEAK_VIDEO);
         let ship = said(protocol::PHONE_SHIP);
         let widgets = said(protocol::PHONE_WIDGETS);
+        let touch = said(protocol::PHONE_WIDGET_TOUCH);
         drop(permit);
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (kill, mut killed) = watch::channel(false);
@@ -1526,7 +1527,7 @@ impl Gateway {
         self.changed();
         {
             let mut drawers = self.drawers.lock().unwrap();
-            if widgets { drawers.insert(device.clone()) } else { drawers.remove(&device) };
+            if widgets { drawers.insert(device.clone(), touch) } else { drawers.remove(&device) };
         }
         let mut session = Session { gw: &self, device: device.clone(), extras, shape, clips, ship, widgets, provider_usage: said("provider_usage"), last_provider_usage: Vec::new(), desk, last_desk: None, single, last_single: None, work, last_work: None, web, last_web: None, last_plan: None, subscribed: HashMap::new(), unnamed: HashSet::new(), last_chats: Vec::new(), pieces: Arc::default(), pictures: Pictures::default() };
         let _ = session.run(&mut link, &mut channel, &mut killed).await;
@@ -1539,8 +1540,17 @@ impl Gateway {
     /// Whether the phone a message is from said, the last time it came in, that it draws widgets. `sent_by` is the
     /// message's sender as Lantern has it: the phone's id, with the message's after a ':' (see queue_send).
     pub fn draws_widgets(&self, sent_by: &str) -> bool {
+        self.widget_phone(sent_by).is_some()
+    }
+
+    /// Whether that phone also said it runs a widget's script, so a finger can work one.
+    pub fn runs_widgets(&self, sent_by: &str) -> bool {
+        self.widget_phone(sent_by) == Some(true)
+    }
+
+    fn widget_phone(&self, sent_by: &str) -> Option<bool> {
         let device = sent_by.split(':').next().unwrap_or(sent_by);
-        self.drawers.lock().unwrap().contains(device)
+        self.drawers.lock().unwrap().get(device).copied()
     }
 
     /// The public name to tell a phone, while "Reach this Mac from anywhere" is on.
@@ -3826,13 +3836,13 @@ pub(crate) mod tests {
     async fn the_sender_of_a_message_is_known_as_a_phone_that_draws_widgets_or_not() {
         let r = rig();
         r.hub.opened("a", "/p");
-        for (nth, (features, draws)) in [(&["widgets"][..], true), (&[][..], false)].into_iter().enumerate() {
+        for (nth, (features, draws, runs)) in [(&["widgets"][..], true, false), (&[][..], false, false), (&["widgets", "widgettouch"][..], true, true)].into_iter().enumerate() {
             let mut p = paired_saying(&r, features).await;
             let id = format!("m-{nth}");
             p.ask(Request::Send { slot: "a".into(), text: "hello".into(), client_id: id.clone(), images: None }).await;
             let by = r.host.sent.lock().unwrap()[nth].2.clone();
             assert!(by.ends_with(&format!(":{id}")), "{by}");
-            assert_eq!(r.gw.draws_widgets(&by), draws, "{by}");
+            assert_eq!((r.gw.draws_widgets(&by), r.gw.runs_widgets(&by)), (draws, runs), "{by}");
         }
         assert!(!r.gw.draws_widgets(crate::remote::SENT_BY_DESKTOP) && !r.gw.draws_widgets(""));
     }

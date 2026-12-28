@@ -31,6 +31,8 @@ pub struct Told {
     fresh: bool,
     /// It was told "on" somewhere in this conversation: what a compaction keeps of it may still say so.
     ever: bool,
+    /// Which of two ways of being on, for what has two (widgets, with touch or without).
+    other: bool,
 }
 
 impl Told {
@@ -40,6 +42,17 @@ impl Told {
 
     pub fn on(&self) -> bool {
         self.on
+    }
+
+    /// Which way of being on it is now: a change is told again with the next message.
+    pub fn which(&mut self, other: bool) {
+        if self.other != other {
+            (self.other, self.fresh) = (other, false);
+        }
+    }
+
+    pub fn other(&self) -> bool {
+        self.other
     }
 
     /// What there is to tell with the next message: that it is on (`Some(true)`), that it is off, or nothing. `can`: whether
@@ -555,6 +568,30 @@ fn fit(mut lines: Vec<HighlightLine>) -> (Vec<HighlightLine>, u32) {
 
 #[cfg(test)]
 mod tests {
+    /// Widgets have two ways of being on (with touch or without), and a chat is told again when which one changes.
+    #[test]
+    fn a_change_of_which_note_is_on_tells_the_chat_again() {
+        let mut told = Told::default();
+        told.switch(true);
+        told.which(false);
+        assert_eq!(told.due(true), Some(true));
+        told.heard_that(true);
+        told.which(false);
+        assert_eq!(told.due(true), None);
+        told.which(true);
+        assert!(told.other());
+        assert_eq!(told.due(true), Some(true));
+        told.heard_that(true);
+        assert_eq!(told.due(true), None);
+        // Off says nothing of which.
+        told.switch(false);
+        told.which(false);
+        assert_eq!(told.due(true), Some(false));
+        told.heard_that(false);
+        told.which(true);
+        assert_eq!(told.due(true), None);
+    }
+
     use super::*;
 
     #[test]
