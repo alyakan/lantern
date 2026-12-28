@@ -579,10 +579,20 @@ private struct StepsLine: View {
     let row: StepsRow
     let open: () -> Void
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // At the largest sizes the finish time has a line of its own: beside them the words would be cut to nothing.
+        let under = typeSize.isAccessibilitySize
+        VStack(alignment: .leading, spacing: 0) {
+            button
+            if under, let ended = row.ended { FinishedTime(at: ended, took: row.took) }
+        }
+    }
+
+    private var button: some View {
         let line = activityLine(row.chips)
-        Button(action: open) {
+        return Button(action: open) {
             HStack(spacing: 8) {
                 Group {
                     if line.running {
@@ -611,7 +621,11 @@ private struct StepsLine: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if let took = row.took {
+                if let ended = row.ended {
+                    if !typeSize.isAccessibilitySize {
+                        FinishedTime(at: ended, took: row.took).fixedSize()
+                    }
+                } else if let took = row.took {
                     Text(took)
                         .font(.lantern(.caption).monospacedDigit())
                         .foregroundStyle(theme.faint)
