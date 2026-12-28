@@ -753,12 +753,12 @@
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()
-                m.sync.pretend(chatView(), for: "a")
+                m.sync.pretend(dated(chatView()), for: "a")
             case .chat where Fixture.at == "paste":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()
-                m.sync.pretend(chatView(), for: "a")
+                m.sync.pretend(dated(chatView()), for: "a")
                 m.drafts.save("a", "And here is the fix I think:")
                 m.drafts.setHeld("a", [Self.samplePaste, Self.sampleCode])
             case .byproject:
@@ -812,7 +812,7 @@
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()
-                m.sync.pretend(chatView(), for: "b")
+                m.sync.pretend(dated(chatView()), for: "b")
                 // `-at coordinatorunloaded`: the chat didn't load, and has nothing to draw; `coordinatorunsent`: nothing but a message still to go.
                 if Fixture.at == "coordinatorunloaded" || Fixture.at == "coordinatorunsent" {
                     var view = ChatView()
@@ -822,15 +822,15 @@
                         mine.held = true
                         view.items = [.user(mine)]
                     }
-                    m.sync.pretend(view, for: "b")
+                    m.sync.pretend(dated(view), for: "b")
                 }
                 // `-at coordinatorupdate`: the coordinator's updates as cards (`coordinatorupdate-open`: the last one then opens into its page).
-                if Fixture.at?.hasPrefix("coordinatorupdate") == true { m.sync.pretend(updatesView(), for: "b") }
-                if Fixture.at == "thread" { m.sync.pretend(chatView(), for: "t1") }
-                if Fixture.at?.hasPrefix("threads-five") == true { for slot in ["w1", "d", "o1"] { m.sync.pretend(threadView(), for: slot) } }
+                if Fixture.at?.hasPrefix("coordinatorupdate") == true { m.sync.pretend(dated(updatesView()), for: "b") }
+                if Fixture.at == "thread" { m.sync.pretend(dated(chatView()), for: "t1") }
+                if Fixture.at?.hasPrefix("threads-five") == true { for slot in ["w1", "d", "o1"] { m.sync.pretend(dated(threadView()), for: slot) } }
                 if Fixture.at?.hasPrefix("thread-") == true {
-                    m.sync.pretend(threadView(), for: "t2")
-                    m.sync.pretend(threadView(), for: "t3")
+                    m.sync.pretend(dated(threadView()), for: "t2")
+                    m.sync.pretend(dated(threadView()), for: "t3")
                 }
             }
             m.sync.flush()
@@ -1032,6 +1032,19 @@
             .user(UserItem(id: "u1", text: "Rebuild the chat rows in the Saffron & Ink style.", at: now - 38 * 60000, sentBy: nil)),
             .assistant(AssistantItem(id: "a1", text: "Starting with the rows: the message, the steps line and the summary card.", streaming: false)),
         ]
+        return v
+    }
+
+    /// Replies said a little after what was asked, as a Mac tells them.
+    private func dated(_ view: ChatView) -> ChatView {
+        var v = view
+        var asked = Int(Date().timeIntervalSince1970 * 1000) - 5 * 60000
+        v.items = v.items.map { item in
+            if case let .user(u) = item { asked = u.at ?? asked }
+            guard case var .assistant(a) = item, !a.streaming, a.at == nil else { return item }
+            a.at = asked + 42000
+            return .assistant(a)
+        }
         return v
     }
 

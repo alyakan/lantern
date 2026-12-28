@@ -123,7 +123,9 @@ export function mockAutoTurnsSaved(sessionId: string, saved: { paused: boolean; 
 // A test installs a fresh mock over the last one, whose turns may still be running: theirs say nothing more.
 const installs = globalThis as unknown as { mockInstalls?: number };
 let installed = 0;
-const sendTo = (slot: string) => (event: UiEvent) => (installed === installs.mockInstalls ? emit("ui-event", { slot, event }).catch(() => {}) : Promise.resolve());
+// A reply of the chat's own goes out with its time, as the app sends it (see UiEvent::date).
+const dated = (event: UiEvent): UiEvent => (event.kind === "assistant_text" && event.parent === null ? { at: Date.now(), ...event } : event);
+const sendTo = (slot: string) => (event: UiEvent) => (installed === installs.mockInstalls ? emit("ui-event", { slot, event: dated(event) }).catch(() => {}) : Promise.resolve());
 type Send = ReturnType<typeof sendTo>;
 
 async function streamText(send: Send, blockId: string, text: string) {
@@ -1418,16 +1420,16 @@ const LONG_REPLY = Array.from({ length: 8 }, (_, i) => `**Step ${i + 1}.** Retry
 
 // A past session's replayed events, as the backend's open_session would return them.
 const REPLAY: UiEvent[] = [
-  { kind: "user_text", text: "Add retries with backoff to fetchJson for transient errors" },
+  { kind: "user_text", text: "Add retries with backoff to fetchJson for transient errors", at: Date.now() - 26 * 3_600_000 },
   { kind: "assistant_text", parent: null, block_id: "r1", text: "I'll add retries limited to 429 and 5xx gateway errors." },
   { kind: "tool_started", parent: null, tool_use_id: "r2", name: "Read", summary: FILE },
   { kind: "tool_finished", parent: null, tool_use_id: "r2", is_error: false, output: "ok" },
   { kind: "tool_started", parent: null, tool_use_id: "r3", name: "Edit", summary: FILE },
   { kind: "edit_applied", parent: null, tool_use_id: "r3", path: FILE, created: false, hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 2, lines: ["+const RETRYABLE = new Set([429, 502, 503, 504]);", " export async function fetchJson(url: string) {"] }] },
   { kind: "tool_finished", parent: null, tool_use_id: "r3", is_error: false, output: "updated" },
-  { kind: "assistant_text", parent: null, block_id: "r4", text: "Done. `fetchJson` now retries up to 3 times.\n\n" + LONG_REPLY },
-  { kind: "user_text", text: "Should the backoff have jitter so clients don't retry in lockstep?" },
-  { kind: "assistant_text", parent: null, block_id: "r5", text: "Yes — adding full jitter.\n\n" + LONG_REPLY },
+  { kind: "assistant_text", parent: null, block_id: "r4", text: "Done. `fetchJson` now retries up to 3 times.\n\n" + LONG_REPLY, at: Date.now() - 26 * 3_600_000 + 90_000 },
+  { kind: "user_text", text: "Should the backoff have jitter so clients don't retry in lockstep?", at: Date.now() - 12 * 60_000 },
+  { kind: "assistant_text", parent: null, block_id: "r5", text: "Yes — adding full jitter.\n\n" + LONG_REPLY, at: Date.now() - 11 * 60_000 },
 ];
 
 // /?mock=demo drives the UI by itself (open folder, send a message) so headless screenshots show a real turn;

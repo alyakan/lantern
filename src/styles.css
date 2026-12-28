@@ -466,6 +466,8 @@ button.code-block-copy:hover:not(:disabled) { background: var(--bg-hover); color
 .msg-actions.timed > .msg-action { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .msg:hover + .msg-actions > .msg-action, .msg-actions:hover > .msg-action, .msg-actions:focus-within > .msg-action { opacity: 1; }
 .msg-time { padding: 0 8px; line-height: 20px; color: var(--muted-text); font-size: calc(11px * var(--font-scale)); font-variant-numeric: tabular-nums; cursor: default; }
+/* Flush with the reply's words. */
+.msg-actions.start > .msg-time { padding-left: 0; }
 button.msg-action { height: 20px; padding: 0 8px; border: none; border-radius: var(--radius-chip); background: none; color: var(--muted-text); font-size: calc(11px * var(--font-scale)); }
 button.msg-action:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 button.msg-action:disabled { opacity: 0.5; cursor: default; }
