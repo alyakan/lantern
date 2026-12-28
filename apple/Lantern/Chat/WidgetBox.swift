@@ -208,7 +208,38 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             post({ path, kind: what, value, chose: choice && fresh })
             if (choice) fresh = false
           }
-          addEventListener('pointerdown', event => { if (real(event)) { touched = fresh = true; choices = 4 } }, true)
+          // The keyboard stays where the person has it: a field that takes it just after a finger was on something else, or
+          // while something is done again, gives it straight back, before the app hears of it. VoiceOver puts no finger
+          // down, and going from one field of the view to another moves nothing.
+          let down = null, downAt = 0
+          const control = read(HTMLLabelElement.prototype, 'control'), blur = HTMLElement.prototype.blur
+          const takesTyping = node => {
+            try {
+              if (apply(kind, node, []) !== 1) return false
+              const name = apply(named, node, [])
+              if (name === 'input') return !/^(checkbox|radio|button|submit|reset|image|range|file|hidden)$/.test(apply(typeOf, node, []))
+              return name === 'textarea' || name === 'select' || apply(editable, node, [])
+            } catch { return false }
+          }
+          const on = (from, field) => {
+            for (let node = from; node; node = apply(parent, node, [])) {
+              if (node === field || apply(kind, node, []) === 1 && apply(named, node, []) === 'label' && apply(control, node, []) === field) return true
+            }
+            return false
+          }
+          addEventListener('focus', event => {
+            const field = apply(along, event, [])[0], from = event.relatedTarget
+            if (!takesTyping(field) || from && takesTyping(from)) return
+            if (!again && (!down || now() - downAt > 3000 || on(down, field))) return
+            apply(blur, field, [])
+          }, true)
+          addEventListener('pointerdown', event => {
+            if (!real(event)) return
+            down = apply(along, event, [])[0]
+            downAt = now()
+            touched = fresh = true
+            choices = 4
+          }, true)
           addEventListener('input', event => {
             const node = event.target
             if (!real(event) || apply(kind, node, []) !== 1) return

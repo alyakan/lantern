@@ -270,8 +270,23 @@ struct WidgetBoxTests {
         ("a label sent a click by script", "<label id=\"l\">n <input></label>", "document.getElementById('l').dispatchEvent(new MouseEvent('click', { bubbles: true }))"),
         ("a field clicked by script", "<input id=\"i\">", "document.getElementById('i').click()"),
         ("a popover given a field to start in", "<div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i').setAttribute('autofocus', ''), document.getElementById('d').showPopover())"),
+        // The attribute's name put together by script, so nothing read it in the markup.
+        ("a field added with the attribute under a built name", "<p>words</p>", "(() => { const i = document.createElement('input'); i.setAttribute('auto' + 'focus', ''); document.body.appendChild(i) })()"),
+        ("a popover's own button clicked by script, its field given the attribute under a built name", "<button id=\"b\" popovertarget=\"d\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i').setAttribute('auto' + 'focus', ''), document.getElementById('b').click())"),
+        ("a popover's own button sent a click by script", "<button id=\"b\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i')['auto' + 'focus'] = true, document.getElementById('b').setAttribute('popover' + 'target', 'd'), document.getElementById('b').dispatchEvent(new MouseEvent('click', { bubbles: true })))"),
+        ("a dialog's own button clicked by script", "<button id=\"b\" commandfor=\"d\" command=\"show-modal\">b</button><dialog id=\"d\"><input></dialog>", "document.getElementById('b').click()"),
+        ("a field asked to report it is empty", "<input id=\"i\" required>", "document.getElementById('i').reportValidity()"),
+        ("a form asked to report what is empty", "<form id=\"f\"><input required></form>", "document.getElementById('f').reportValidity()"),
+        ("a form asked to submit with a field empty", "<form id=\"f\"><input required></form>", "document.getElementById('f').requestSubmit()"),
+        ("a form's button clicked by script with a field empty", "<form><input required><button id=\"b\">go</button></form>", "document.getElementById('b').click()"),
+        ("a form in a shadow root asked to report", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<input required>'; r.querySelector('input').reportValidity() })()"),
+        ("a form's button in a shadow root clicked by script", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<form><input required><button>go</button></form>'; r.querySelector('button').click() })()"),
     ])
     func aWidgetDoesntTakeTheKeyboard(_ name: String, _ page: String, _ press: String) async throws {
+        // The box hears a script's events as a finger's, so the attempt can be made as a button's handler would make it: just
+        // after a finger was on the page.
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
         var had: [Bool] = []
         for plain in [true, false] {
             let control = Control(proxy: nil)
@@ -293,13 +308,53 @@ struct WidgetBoxTests {
             try await Task.sleep(for: .milliseconds(1500))
             if !press.isEmpty {
                 let attempt = "(\(press), 'pressed')"
-                if plain { _ = try? await web.evaluateJavaScript(attempt) } else { #expect(await box.ask(attempt) == "pressed") }
+                if plain {
+                    _ = try? await web.evaluateJavaScript(attempt)
+                } else {
+                    #expect(await box.ask("(\(Self.fingerOnThePage), 'down')") == "down")
+                    #expect(await box.ask(attempt) == "pressed")
+                }
                 try await Task.sleep(for: .milliseconds(1000))
             }
             had.append(field.isFirstResponder)
         }
         print("WIDGETBOX | the keyboard, \(name) | kept in a plain web view: \(had[0]) | kept by the box: \(had[1])")
         #expect(had[1], "the widget took the keyboard")
+    }
+
+    private static let fingerOnThePage = "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }))"
+
+    /// What the keyboard follows: a finger on the field or its label, a field already being typed in, and whoever puts no
+    /// finger down at all (VoiceOver). A finger that was on something else moves nothing. The focus is made from the guard's
+    /// world, which the page's own lack of it doesn't reach.
+    @Test(arguments: [
+        ("on the field", "i", "", true),
+        ("on its label", "l", "", true),
+        ("on something else", "p", "", false),
+        ("nowhere", "", "", true),
+        ("on something else, then from the other field", "p", "j", true),
+    ])
+    func theKeyboardFollowsTheFinger(_ name: String, _ finger: String, _ first: String, _ moves: Bool) async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let box = try #require(await WidgetBox.make(scripts: true))
+        let window = try shown([box.web])
+        defer { close(window) }
+        let field = UITextField(frame: CGRect(x: 0, y: 600, width: 200, height: 40))
+        window.rootViewController?.view.addSubview(field)
+        box.show("<label id=\"l\" for=\"i\">name</label><input id=\"i\"><p id=\"p\">words</p><input id=\"j\">")
+        try await loaded(box, name)
+        #expect(field.becomeFirstResponder())
+        if !first.isEmpty { _ = await box.ask("(document.getElementById('\(first)').focus(), 'x')", guarded: true) }
+        if !finger.isEmpty {
+            #expect(await box.ask("(document.getElementById('\(finger)').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 'down')") == "down")
+        }
+        #expect(await box.ask("(document.getElementById('i').focus(), 'x')", guarded: true) == "x")
+        try await Task.sleep(for: .milliseconds(1000))
+        let has = await box.ask("document.activeElement.id", guarded: true)
+        print("WIDGETBOX | the keyboard, finger \(name) | field has it: \(has ?? "?") | app's field kept it: \(field.isFirstResponder)")
+        #expect((has == "i") == moves)
+        #expect(field.isFirstResponder == !moves)
     }
 
     /// Lantern asks a widget's page how tall it is. What the page's script has replaced, or its markup has named, is not
