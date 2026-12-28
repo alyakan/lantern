@@ -5,7 +5,7 @@ use crate::stream_parser::StreamParser;
 use crate::ui_event::UiEvent;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -672,7 +672,20 @@ pub fn undated(event: &Value) -> bool {
 /// message's id when it was heard live, and with its record's when it was read back.
 pub fn fill_times(events: &mut [Value], transcript: &Path) {
     let mut written: HashMap<String, u64> = HashMap::new();
-    for r in records(transcript).filter(|r| r["type"] == "assistant") {
+    // An id that comes back after another message's records is two messages', and dates neither. A record written again (a
+    // session that goes on from another copies them) is not another one.
+    let (mut seen, mut shared) = (HashSet::new(), HashSet::new());
+    let (mut open, mut closed) = (None::<String>, HashSet::new());
+    for r in records(transcript).filter(|r| r["type"] == "assistant" && r["isSidechain"] != true) {
+        if r["uuid"].as_str().is_some_and(|uuid| !seen.insert(uuid.to_string())) {
+            continue;
+        }
+        if let Some(id) = r["message"]["id"].as_str().filter(|id| open.as_deref() != Some(id)) {
+            closed.extend(open.replace(id.to_string()));
+            if closed.contains(id) {
+                shared.insert(id.to_string());
+            }
+        }
         let Some(at) = r["timestamp"].as_str().and_then(iso_ms) else { continue };
         // A message is written as a record per block: its words' record says when they were said.
         if !r["message"]["content"].as_array().is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "text")) {
@@ -682,6 +695,7 @@ pub fn fill_times(events: &mut [Value], transcript: &Path) {
             written.insert(id.to_string(), at);
         }
     }
+    written.retain(|id, _| !shared.contains(id));
     for event in events.iter_mut().filter(|e| undated(e)) {
         let said = event["block_id"].as_str().and_then(|block| block.rsplit_once(':')).and_then(|(id, _)| written.get(id)).copied();
         if let Some(at) = said {
@@ -1247,6 +1261,34 @@ mod tests {
         fill_times(&mut kept, &path);
         let events: Vec<UiEvent> = kept.into_iter().map(|e| serde_json::from_value(e).unwrap()).collect();
         assert_eq!(reply_times(&events), vec![iso_ms("2026-01-02T10:00:05.000Z"), iso_ms("2026-01-02T10:01:00.000Z"), Some(5), None]);
+    }
+
+    fn said_live(block: &str) -> serde_json::Value {
+        crate::conversations::encode(&UiEvent::AssistantText { parent: None, block_id: block.into(), text: "x".into(), at: None })
+    }
+
+    fn times_of(events: &[serde_json::Value]) -> Vec<Option<u64>> {
+        events.iter().map(|e| e["at"].as_u64()).collect()
+    }
+
+    /// An endpoint can name two messages the same: neither's time is the other's, so the id dates none. A message written as
+    /// several records, with a tool's result between, or a record written twice, is still one message.
+    #[test]
+    fn an_id_two_messages_share_dates_neither() {
+        let result = serde_json::json!({"type": "user", "uuid": "r1", "timestamp": "2026-01-02T10:00:07.000Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}});
+        let more = serde_json::json!({"type": "assistant", "uuid": "a2b", "timestamp": "2026-01-02T10:00:08.000Z", "message": {"id": "m2", "role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {}}]}});
+        let (_dir, path) = written(&[
+            dated("a1", "m1", "One.", "2026-01-02T10:00:05.000Z"),
+            dated("a2", "m2", "Two.", "2026-01-02T10:00:06.000Z"),
+            result,
+            more,
+            dated("a2", "m2", "Two.", "2026-01-02T10:00:06.000Z"),
+            dated("a3", "m1", "Three.", "2026-01-02T10:00:20.000Z"),
+        ]);
+        let mut events: Vec<_> = ["m1:0", "m2:0", "a1:0", "a3:0"].map(said_live).into();
+        fill_times(&mut events, &path);
+        let at = |t: &str| iso_ms(t);
+        assert_eq!(times_of(&events), vec![None, at("2026-01-02T10:00:06.000Z"), at("2026-01-02T10:00:05.000Z"), at("2026-01-02T10:00:20.000Z")]);
     }
 
     /// A coordinator's update is a card again when its chat is read back, and its block is never shown as words.
