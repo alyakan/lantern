@@ -210,8 +210,12 @@ final class WidgetSession {
     @ObservationIgnored private var movedAt = ContinuousClock.now - .seconds(60)
     @ObservationIgnored private var hold: StillHold?
     /// How many more times a drawn view with script may change height with no finger behind it, for what arrives late.
+    /// Each finger or key on it gives them back.
     @ObservationIgnored private var free = WidgetSession.freeChanges
     private static let freeChanges = 3
+    /// The width its last height was for, and when it came to that width.
+    @ObservationIgnored private var laidWidth: Int?
+    @ObservationIgnored private var widened = ContinuousClock.now - .seconds(60)
     /// Counts the times a finger made it taller: the chat then stops following its foot (see WidgetCard).
     private(set) var grown = 0
     /// The last row or page to show it has let it go out of sight.
@@ -397,9 +401,15 @@ final class WidgetSession {
         free = Self.freeChanges
     }
 
+    /// A finger or a key is on it: what its height does next is the person's doing.
+    private func fingered() {
+        movedAt = .now
+        free = Self.freeChanges
+    }
+
     private func moved(_ move: WidgetMove, chose: Bool) {
         moves.add(move)
-        movedAt = .now
+        fingered()
         woken = lowPower()
         if chose, ContinuousClock.now - feltAt > .milliseconds(80) {
             feltAt = .now
@@ -573,8 +583,12 @@ final class WidgetSession {
         let stood = heights[width] ?? height
         let fingers = ContinuousClock.now - movedAt < .milliseconds(1500)
         // A script could move the chat for as long as it is on screen. Once drawn at a width, it follows what a finger did,
-        // and a few changes besides. A width it hasn't stood at is the chat's doing, not the script's.
-        if drawn, scripted, !fingers, let was = heights[width], abs(new - was) > 0.5 {
+        // and a few changes besides. A width it has just come to (the phone was turned) is the chat's doing, not the script's,
+        // for as long as the page takes to settle there.
+        if let laidWidth, laidWidth != width { widened = .now }
+        laidWidth = width
+        let settling = ContinuousClock.now - widened < .milliseconds(1500)
+        if drawn, scripted, !fingers, !settling, let was = heights[width], abs(new - was) > 0.5 {
             guard free > 0 else { return }
             free -= 1
         }
@@ -609,6 +623,7 @@ final class WidgetSession {
         made.stopped = { [weak self] in self?.stop() }
         made.moved = { [weak self] move, chose in self?.moved(move, chose: chose) }
         made.failed = { [weak self] in self?.failed = true }
+        made.felt = { [weak self] in self?.fingered() }
         // What it showed can't be brought back, so no picture of it is left to show either.
         made.missed = { [weak self] in
             self?.moves.lose()

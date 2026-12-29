@@ -314,6 +314,56 @@ extension WidgetBoxTests {
         try await wait("it follows the finger") { abs(session.height - around - 240) <= 1 }
     }
 
+    /// The card follows what any finger or key does, not only what is kept to be done again (a drag of its own, a tap in a
+    /// shadow root), and what comes of it a while later. None of it counts as something done that can't be kept.
+    @Test(arguments: ["pointerdown", "pointermove", "pointerup", "keydown"])
+    func aFingerIsAFinger(_ event: String) async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let window = try stage()
+        defer { strike(window) }
+        let (session, _) = try await live("<div id=\"m\" style=\"height:100px\">m</div>", key: "felt-\(event)", in: window)
+        defer { session.setLive(false) }
+        let around = session.height - 100
+        try await spend(session, around)
+        let made = event == "keydown" ? "KeyboardEvent('keydown', { key: 'a', bubbles: true })" : "PointerEvent('\(event)', { bubbles: true, buttons: 1 })"
+        _ = await session.box?.ask("(m.dispatchEvent(new \(made)), 'x')")
+        _ = await session.box?.ask("(m.style.height = '240px', 'x')")
+        try await wait("it follows the finger") { abs(session.height - around - 240) <= 1 }
+        try await Task.sleep(for: .milliseconds(1800))
+        _ = await session.box?.ask("(m.style.height = '260px', 'x')")
+        try await wait("it follows what came of it") { abs(session.height - around - 260) <= 1 }
+        #expect(!session.moves.lost && session.moves.all.isEmpty)
+    }
+
+    /// Turning the phone is the chat's doing: the heights it brings use up none of the view's own changes.
+    @Test func aNewWidthUsesNoneUp() async throws {
+        let window = try stage()
+        defer { strike(window) }
+        let (session, place) = try await live("<div id=\"m\" style=\"height:100px\">m</div>", key: "turned", in: window)
+        defer { session.setLive(false) }
+        let around = session.height - 100
+        try await spend(session, around)
+        place.frame.size.width = 300
+        _ = await session.box?.ask("(m.style.height = '220px', 'x')")
+        try await wait("it stands at this width") { abs(session.height - around - 220) <= 1 }
+        try await Task.sleep(for: .milliseconds(1800))
+        place.frame.size.width = 340
+        _ = await session.box?.ask("(m.style.height = '240px', 'x')")
+        try await wait("and back at the first") { abs(session.height - around - 240) <= 1 }
+    }
+
+    /// Uses up the changes a view has with nobody touching it.
+    private func spend(_ session: WidgetSession, _ around: CGFloat) async throws {
+        for height in [140, 160, 180] {
+            _ = await session.box?.ask("(m.style.height = '\(height)px', 'x')")
+            try await wait("a free change to \(height)") { abs(session.height - around - CGFloat(height)) <= 1 }
+        }
+        _ = await session.box?.ask("(m.style.height = '200px', 'x')")
+        try await Task.sleep(for: .milliseconds(1800))
+        #expect(abs(session.height - around - 180) <= 1, "it has a change left")
+    }
+
     /// A view's own style can't make its controls harder to reach than Lantern's (Sonnet asked for 40 points).
     @Test func aViewCannotShrinkItsControls() async throws {
         let box = try #require(await WidgetBox.make(scripts: true))

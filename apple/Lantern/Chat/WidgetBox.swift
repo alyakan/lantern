@@ -322,6 +322,14 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             touched = fresh = true
             choices = 4
           }, true)
+          // Any finger or key is told, whatever comes of it, so the card follows: a drag of the view's own is never a move.
+          let felt = -Infinity
+          const touching = event => {
+            if (!real(event) || event.type === 'pointermove' && !event.buttons || now() - felt < 200) return
+            felt = now()
+            post({ kind: 'finger' })
+          }
+          for (const type of ['pointerdown', 'pointermove', 'pointerup', 'keydown']) addEventListener(type, touching, true)
           addEventListener('input', event => {
             const node = event.target
             if (!real(event) || apply(kind, node, []) !== 1) return
@@ -418,6 +426,8 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     var failed: (() -> Void)?
     /// Something was done that can't be kept to be done again.
     var missed: (() -> Void)?
+    /// A finger or a key is on the view.
+    var felt: (() -> Void)?
     /// What was done before has been done again in this page.
     private(set) var replayed = false
     /// What the box was asked and what it answered, for the tests to print when a page isn't what they expect.
@@ -543,7 +553,9 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func heard(_ body: Any) {
         guard let posted = body as? [String: Any] else { return }
-        if posted["kind"] as? String == "failed" {
+        if posted["kind"] as? String == "finger" {
+            felt?()
+        } else if posted["kind"] as? String == "failed" {
             failed?()
         } else if let move = WidgetMove(posted: posted) {
             moved?(move, posted["chose"] as? Bool ?? false)
