@@ -113,7 +113,6 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       for (const proto of [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLButtonElement, HTMLFormElement, HTMLFieldSetElement, HTMLObjectElement, HTMLOutputElement].map(made => made.prototype)) {
         gone(proto, 'reportValidity', proto.checkValidity)
       }
-      gone(HTMLFormElement.prototype, 'requestSubmit', nothing)
       gone(Document.prototype, 'execCommand', () => false)
       // No corner the link guard can't see into: every shadow root is open, and none is made from markup.
       // What a field in one says when it is found empty doesn't come out of it, so it is silenced there, before the page has
@@ -353,12 +352,21 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             if (box) keep(node, 'check', apply(checked, node, []) ? '1' : '0', true)
             else keep(node, 'set', apply(read(HTMLSelectElement.prototype, 'value'), node, []), true)
           }, true)
+          // A form sent by Return alone presses nothing, so there is nothing to do it again by. The keyboard's Return says no
+          // key either: what is left is a `submit` with no button behind it, while a field is typed in and nothing was just
+          // pressed (a press that sends the form is done again, and sends it again).
+          let tapped = -Infinity
+          const focused = read(Document.prototype, 'activeElement')
+          addEventListener('submit', event => {
+            if (real(event) && !event.submitter && now() - tapped > 200 && takesTyping(apply(focused, document, []))) lose()
+          }, true)
           addEventListener('click', event => {
             const node = element(event.target)
             // A tap beside everything, on the page itself, does nothing.
             if (!real(event) || !node || apply(kind, node, []) !== 1 || node === apply(top, document, [])) return
             if (hidden(event)) return lose()
             touched = true
+            tapped = now()
             // A tap without a finger down (VoiceOver's) answers for choices too. A script's own click isn't trusted.
             if (event.isTrusted) choices = 4
             // A field says what became of it by itself.

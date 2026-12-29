@@ -449,6 +449,74 @@ struct WidgetBoxTests {
         #expect(!field.isFirstResponder)
     }
 
+    /// A form in a view runs its own handler however it is sent, once, and nothing goes anywhere: the view's frame may send
+    /// no form, and WebKit says `submit` all the same. A field left empty, or a press the page refused, sends nothing.
+    @Test(arguments: [
+        ("a button", "<input id=\"t\"><button id=\"b\">go</button>", "event.preventDefault(); ", 1),
+        ("a button, the handler letting it go", "<input id=\"t\"><button id=\"b\">go</button>", "", 1),
+        ("an input button", "<input id=\"t\"><input id=\"b\" type=\"submit\">", "event.preventDefault(); ", 1),
+        ("requestSubmit", "<input id=\"t\"><button id=\"b\">go</button>", "event.preventDefault(); ", 1),
+        ("Enter, with a button", "<input id=\"t\"><button id=\"b\" onclick=\"this.dataset.trusted = event.isTrusted\">go</button>", "event.preventDefault(); ", 1),
+        ("Enter, with no button", "<input id=\"t\">", "event.preventDefault(); ", 1),
+        ("requestSubmit from a press, a field typed in", "<input id=\"t\"><button id=\"b\" type=\"button\" onclick=\"document.getElementById('f').requestSubmit()\">go</button>", "event.preventDefault(); ", 1),
+        ("a button, a field required and empty", "<input id=\"t\" required><button id=\"b\">go</button>", "event.preventDefault(); ", 0),
+        ("a button whose press is refused", "<input id=\"t\"><button id=\"b\" onclick=\"event.preventDefault()\">go</button>", "event.preventDefault(); ", 0),
+    ])
+    func aFormsOwnHandlerRuns(_ way: String, _ inside: String, _ first: String, _ runs: Int) async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let ears = try await Ears.open()
+        defer { ears.close() }
+        let box = try #require(await WidgetBox.make(scripts: true, proxyPort: ears.proxy))
+        var missed = 0, pressed = 0
+        box.missed = { missed += 1 }
+        box.moved = { move, _ in if move.kind == .press { pressed += 1 } }
+        let window = try shown([box.web])
+        defer { close(window) }
+        box.show("<form id=\"f\" action=\"http://127.0.0.1:\(ears.tcp)/sent\" onsubmit=\"\(first)document.getElementById('o').textContent += 'x'\">\(inside)</form><p id=\"o\"></p>")
+        try await loaded(box, way)
+        if way == "requestSubmit" {
+            _ = await box.ask("(document.getElementById('f').requestSubmit(), 'x')")
+        } else if way.hasPrefix("Enter") {
+            _ = await box.ask("(document.getElementById('t').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 'x')")
+            _ = await box.ask("(document.getElementById('t').focus(), 'x')", guarded: true)
+            try await Task.sleep(for: .milliseconds(800))
+            // The keyboard's own Return.
+            let typing = box.web.scrollView.subviews.first { $0.isFirstResponder } as? UIKeyInput
+            try #require(typing, "nothing has the keyboard").insertText("\n")
+        } else {
+            if way.hasSuffix("a field typed in") {
+                _ = await box.ask("(document.getElementById('t').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 'x')")
+                _ = await box.ask("(document.getElementById('t').focus(), 'x')", guarded: true)
+            }
+            _ = await box.ask("(document.getElementById('b').click(), 'x')", guarded: true)
+        }
+        try await Task.sleep(for: .milliseconds(1000))
+        #expect(await box.ask("document.getElementById('o').textContent") == String(repeating: "x", count: runs))
+        #expect(ears.heard.isEmpty, "got out of the box: \(ears.summary)")
+        // What a Return alone sent can't be done again, so it is said.
+        #expect(missed == (way == "Enter, with no button" ? 1 : 0))
+        // The press a Return makes on the form's button is as real as a finger's, and kept, so it is sent again with it.
+        if way == "Enter, with a button" {
+            #expect(pressed == 1)
+            #expect(await box.ask("document.getElementById('b').dataset.trusted") == "true")
+        }
+    }
+
+    /// A view drawn again is sent what it was sent, in its place among what else was pressed.
+    @Test func aSubmissionIsDoneAgain() async throws {
+        let box = try #require(await WidgetBox.make(scripts: true))
+        let window = try shown([box.web])
+        defer { close(window) }
+        box.show("<form onsubmit=\"event.preventDefault(); document.getElementById('o').textContent += 'a'\"><button>go</button></form><button type=\"button\" onclick=\"document.getElementById('o').textContent += 'b'\">other</button><p id=\"o\"></p>")
+        try await loaded(box, "done again")
+        let moves = [[0, 0], [1], [0, 0]].map { WidgetMove(path: $0, kind: .press, value: "") }
+        let did = await withCheckedContinuation { done in box.replay(moves) { done.resume(returning: $0) } }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(did)
+        #expect(await box.ask("document.getElementById('o').textContent") == "aba")
+    }
+
     /// Lantern asks a widget's page how tall it is. What the page's script has replaced, or its markup has named, is not
     /// what answers.
     @Test func lanternsQuestionsAreNotThePagesToAnswer() async throws {
