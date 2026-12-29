@@ -266,6 +266,8 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
           const click = HTMLElement.prototype.click, dispatch = EventTarget.prototype.dispatchEvent
           const targeted = read(Event.prototype, 'target'), along = Event.prototype.composedPath
           const top = read(Document.prototype, 'documentElement'), editable = read(HTMLElement.prototype, 'isContentEditable')
+          // What says what became of it by itself. An input that is a button says nothing but that it was pressed.
+          const fielded = 'input:not([type=button i], [type=submit i], [type=reset i], [type=image i]), textarea, select, label'
           // Something done can't be kept: said once, and then what came before isn't done again either.
           let told = false
           const lose = () => { if (!told) { told = true; post({ kind: 'lost' }) } }
@@ -403,8 +405,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             tapped = now()
             // A tap without a finger down (VoiceOver's) answers for choices too. A script's own click isn't trusted.
             if (event.isTrusted) choices = 4
-            // A field says what became of it by itself.
-            if (apply(closest, node, ['input, textarea, select, label'])) return
+            if (apply(closest, node, [fielded])) return
             const pressed = apply(closest, node, ['button, summary, [role=button], [role=tab], [role=radio], [onclick]'])
             keep(node, 'press', '', !!pressed && apply(attribute, pressed, ['role']) !== 'switch')
           }, true)
@@ -425,7 +426,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
                   const name = apply(named, node, [])
                   if (move.kind === 'press') {
                     // Never a field or a link: the page may not be the one the press was made on.
-                    if (!apply(closest, node, ['input, textarea, select, label, a, area'])) apply(dispatch, node, [new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })])
+                    if (!apply(closest, node, [fielded + ', a, area'])) apply(dispatch, node, [new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })])
                   } else if (move.kind === 'check') {
                     if (name === 'input' && /^(checkbox|radio)$/.test(apply(typeOf, node, [])) && apply(checked, node, []) !== (move.value === '1')) apply(click, node, [])
                   } else if (fields[name] && !(name === 'input' && /^(file|password)$/.test(apply(typeOf, node, [])))) {

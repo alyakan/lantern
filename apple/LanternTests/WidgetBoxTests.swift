@@ -609,6 +609,23 @@ struct WidgetBoxTests {
         #expect(await box.ask("document.getElementById('i').value") == "")
     }
 
+    /// A press on an input that is a button is kept like any button's, to be done again.
+    @Test(arguments: ["button", "submit", "reset"])
+    func anInputButtonsPressIsKept(_ type: String) async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let box = try #require(await WidgetBox.make(scripts: true))
+        var kept: [WidgetMove] = []
+        box.moved = { move, _ in kept.append(move) }
+        let window = try shown([box.web])
+        defer { close(window) }
+        box.show("<input id=\"b\" type=\"\(type)\">")
+        try await loaded(box, "input \(type)")
+        _ = await box.ask("(document.getElementById('b').click(), 'x')", guarded: true)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(kept == [WidgetMove(path: [0], kind: .press, value: "")])
+    }
+
     /// Lantern asks a widget's page how tall it is. What the page's script has replaced, or its markup has named, is not
     /// what answers.
     @Test func lanternsQuestionsAreNotThePagesToAnswer() async throws {
