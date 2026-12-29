@@ -818,16 +818,16 @@ struct WidgetBoxTests {
     }
 
     /// A date, a colour and a file each open a sheet of the system's: in a view none does, written in the page, made in a
-    /// shadow root or with the page's script off. Each is first seen to open one in a plain web view. The press is made from
+    /// shadow root, with the page's script off, or beside an image named after what the box looks for them with. Each is first seen to open one in a plain web view. The press is made from
     /// the guard's world, which stands in for a finger.
     @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"),
           arguments: ["file", "date", "time", "datetime-local", "month", "week", "color"],
-          ["written in the page", "in a shadow root", "with the page's script off"])
+          ["written in the page", "in a shadow root", "with the page's script off", "beside an image named querySelectorAll"])
     func noInputOpensASheet(_ type: String, _ way: String) async throws {
         let shadowed = way == "in a shadow root"
         let page = shadowed
             ? "<div id=\"h\"></div><script>document.getElementById('h').attachShadow({ mode: 'open' }).innerHTML = '<input type=\"\(type)\">'</script>"
-            : "<input id=\"i\" type=\"\(type)\">"
+            : "\(way.hasSuffix("querySelectorAll") ? "<img name=\"querySelectorAll\">" : "")<input id=\"i\" type=\"\(type)\">"
         let field = shadowed ? "document.getElementById('h').shadowRoot.querySelector('input')" : "document.getElementById('i')"
         let press = "(\(field).focus(), \(field).click(), 'pressed')"
         var opened: [Bool] = []
@@ -845,6 +845,8 @@ struct WidgetBoxTests {
                 try await loaded(box, way)
             }
             try await Task.sleep(for: .milliseconds(800))
+            // The box's own field is a plain one to type in; one in a shadow root is only stopped.
+            if !plain, !shadowed { #expect(await box.ask("\(field).type") == "text") }
             if plain { _ = try? await web.evaluateJavaScript(press) } else { #expect(await box.ask(press, guarded: true) == "pressed") }
             try await Task.sleep(for: .milliseconds(1500))
             opened.append(window.rootViewController?.presentedViewController != nil)

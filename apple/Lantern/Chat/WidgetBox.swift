@@ -178,7 +178,10 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       const opens = event => { try { const node = event.composedPath()[0]; return matches.call(node, sheet) ? node : null } catch { return null } }
       addEventListener('click', event => { if (opens(event)) event.preventDefault() }, true)
       addEventListener('focus', event => opens(event)?.blur(), true)
-      const plain = () => { for (const input of document.querySelectorAll(sheet)) input.type = 'text' }
+      // Both taken now: an image can answer to the name of anything a document has (`<img name="querySelectorAll">`), in
+      // this world too.
+      const found = Document.prototype.querySelectorAll, retype = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type').set
+      const plain = () => { for (const input of apply(found, document, [sheet])) apply(retype, input, ['text']) }
       new MutationObserver(plain).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['type'] })
     })()
     """
