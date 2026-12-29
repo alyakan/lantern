@@ -207,8 +207,42 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       // Both taken now: an image can answer to the name of anything a document has (`<img name="querySelectorAll">`), in
       // this world too.
       const found = Document.prototype.querySelectorAll, retype = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type').set
-      const plain = () => { for (const input of apply(found, document, [sheet])) apply(retype, input, ['text']) }
-      new MutationObserver(plain).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['type'] })
+      // No password is typed here, so none is offered from the phone's own: the field is shut, however and whenever it
+      // became one, and no other field asks for a saved login or a code.
+      const secret = 'input[type=password i]'
+      const asks = ['username', 'current-password', 'new-password', 'one-time-code'].map(what => '[autocomplete~=' + what + ' i]').join()
+      const set = Element.prototype.setAttribute
+      const shut = event => {
+        try {
+          const node = event.composedPath()[0]
+          if (!matches.call(node, secret)) return
+          apply(set, node, ['disabled', ''])
+          apply(HTMLElement.prototype.blur, node, [])
+        } catch {}
+      }
+      addEventListener('focus', shut, true)
+      addEventListener('pointerdown', shut, true)
+      // The page and every shadow root in it. Only what isn't put right yet is picked, so what is written here doesn't call
+      // for it to be written again.
+      \(hearsRoots)
+      const roots = []
+      const put = (scope, query) => {
+        for (const input of apply(query, scope, [sheet])) apply(retype, input, ['text'])
+        for (const input of apply(query, scope, [secret + ':not([disabled])'])) {
+          apply(HTMLElement.prototype.blur, input, [])
+          apply(set, input, ['disabled', ''])
+        }
+        for (const field of apply(query, scope, [':is(' + asks + ')'])) apply(set, field, ['autocomplete', 'off'])
+      }
+      const seen = { subtree: true, childList: true, attributes: true, attributeFilter: ['type', 'disabled', 'autocomplete'] }
+      const watcher = new MutationObserver(() => { put(document, found); for (const root of roots) put(root, under) })
+      watcher.observe(document, seen)
+      const hear = EventTarget.prototype.addEventListener
+      rooted(root => {
+        roots.push(root)
+        apply(hear, root, ['focus', shut, true])
+        watcher.observe(root, seen)
+      })
     })()
     """
 
@@ -336,7 +370,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             const name = apply(named, node, [])
             // Typed into something that is no field, which can't be typed into again.
             if (name !== 'textarea' && name !== 'input' && name !== 'select') { if (apply(editable, node, [])) lose(); return }
-            if (name !== 'textarea' && !(name === 'input' && !/^(checkbox|radio|file|button|submit|reset|image)$/.test(apply(typeOf, node, [])))) return
+            if (name !== 'textarea' && !(name === 'input' && !/^(checkbox|radio|file|button|submit|reset|image|password)$/.test(apply(typeOf, node, [])))) return
             touched = true
             keep(node, 'set', apply(read(fields[name], 'value'), node, []), false)
           }, true)
@@ -394,7 +428,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
                     if (!apply(closest, node, ['input, textarea, select, label, a, area'])) apply(dispatch, node, [new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })])
                   } else if (move.kind === 'check') {
                     if (name === 'input' && /^(checkbox|radio)$/.test(apply(typeOf, node, [])) && apply(checked, node, []) !== (move.value === '1')) apply(click, node, [])
-                  } else if (fields[name] && !(name === 'input' && apply(typeOf, node, []) === 'file')) {
+                  } else if (fields[name] && !(name === 'input' && /^(file|password)$/.test(apply(typeOf, node, [])))) {
                     apply(write(fields[name], 'value'), node, [move.value])
                     apply(dispatch, node, [new Event('input', { bubbles: true })])
                     apply(dispatch, node, [new Event('change', { bubbles: true })])

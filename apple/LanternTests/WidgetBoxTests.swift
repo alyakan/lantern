@@ -517,6 +517,98 @@ struct WidgetBoxTests {
         #expect(await box.ask("document.getElementById('o').textContent") == "aba")
     }
 
+    /// A view takes no password: the field is shut as soon as it is there, and stays shut, so the phone offers it nothing
+    /// saved.
+    @Test(arguments: [
+        "written in the page", "with the page's script off", "in a shadow root", "in a root made before it is in the page",
+        "made one later", "made one later in a root", "opened again by script", "in a root the page has stripped",
+    ])
+    func aPasswordFieldIsShut(_ way: String) async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let rooted = way.contains("root")
+        let host = "const h = document.createElement('div'); h.id = 'h'; const r = h.attachShadow({ mode: 'open' });"
+        let page = switch way {
+        case "in a shadow root": "<div id=\"h\"></div><script>document.getElementById('h').attachShadow({ mode: 'open' }).innerHTML = '<input type=\"password\">'</script>"
+        case "in a root made before it is in the page": "<script>\(host) r.innerHTML = '<input type=\"password\">'; setTimeout(() => document.body.append(h), 100)</script>"
+        case "made one later": "<input id=\"i\"><script>setTimeout(() => document.getElementById('i').type = 'password', 100)</script>"
+        case "made one later in a root": "<script>\(host) r.innerHTML = '<input>'; document.body.append(h); setTimeout(() => r.querySelector('input').type = 'password', 100)</script>"
+        case "opened again by script": "<input id=\"i\" type=\"password\"><script>setTimeout(() => document.getElementById('i').disabled = false, 100)</script>"
+        case "in a root the page has stripped": "<script>\(host) h.removeAttribute('data-lantern-root'); r.innerHTML = '<input type=\"password\">'; document.body.append(h)</script>"
+        default: "<input id=\"i\" type=\"password\">"
+        }
+        let box = try #require(await WidgetBox.make(scripts: way != "with the page's script off"))
+        let window = try shown([box.web])
+        defer { close(window) }
+        box.show(page)
+        try await loaded(box, way)
+        try await Task.sleep(for: .milliseconds(500))
+        let field = rooted ? "document.getElementById('h').shadowRoot.querySelector('input')" : "document.getElementById('i')"
+        #expect(await box.ask("\(field).disabled") == "true", "open before anything reached for it")
+        _ = await box.ask("(\(field).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true })), \(field).focus(), 'x')", guarded: true)
+        #expect(await box.ask("\(field).disabled + ' ' + \(field).matches(':focus')") == "true false")
+    }
+
+    /// No other field asks for a saved login or a code either; what else a field says it is for stays.
+    @Test(arguments: [true, false])
+    func noFieldAsksForASavedLogin(_ scripts: Bool) async throws {
+        let box = try #require(await WidgetBox.make(scripts: scripts))
+        let window = try shown([box.web])
+        defer { close(window) }
+        box.show("<input id=\"a\" autocomplete=\"username\"><input id=\"b\" autocomplete=\"section-x current-password\"><input id=\"c\" autocomplete=\"one-time-code\"><textarea id=\"d\" autocomplete=\"NEW-PASSWORD\"></textarea><input id=\"e\" autocomplete=\"name\">")
+        try await loaded(box, "autocomplete")
+        #expect(await box.ask("['a','b','c','d','e'].map(id => document.getElementById(id).getAttribute('autocomplete')).join()") == "off,off,off,off,name")
+    }
+
+    /// A field already being typed in that is made a password is shut there and then, in a root that has stripped its host too.
+    @Test func aFieldMadeAPasswordWhileTypedInIsShut() async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let box = try #require(await WidgetBox.make(scripts: true))
+        let window = try shown([box.web])
+        defer { close(window) }
+        box.show("<script>const h = document.createElement('div'); h.id = 'h'; const r = h.attachShadow({ mode: 'open' }); h.removeAttribute('data-lantern-root'); r.innerHTML = '<input>'; document.body.append(h)</script>")
+        try await loaded(box, "made a password")
+        let field = "document.getElementById('h').shadowRoot.querySelector('input')"
+        _ = await box.ask("(\(field).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true })), \(field).focus(), 'x')", guarded: true)
+        #expect(await box.ask("\(field).matches(':focus')") == "true")
+        _ = await box.ask("(\(field).type = 'password', 'x')")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await box.ask("\(field).disabled + ' ' + \(field).matches(':focus')") == "true false")
+    }
+
+    /// No field in a shadow root asks for a saved login either, whatever the page does to its host.
+    @Test func aSavedLoginIsNotAskedForFromAShadowRoot() async throws {
+        let box = try #require(await WidgetBox.make(scripts: true))
+        let window = try shown([box.web])
+        defer { close(window) }
+        box.show("<script>const h = document.createElement('div'); h.id = 'h'; const r = h.attachShadow({ mode: 'open' }); h.removeAttribute('data-lantern-root'); r.innerHTML = '<input autocomplete=\"one-time-code\">'; document.body.append(h)</script>")
+        try await loaded(box, "in a root")
+        let field = "document.getElementById('h').shadowRoot.querySelector('input')"
+        #expect(await box.ask("\(field).getAttribute('autocomplete')") == "off")
+    }
+
+    /// And a password's value is neither kept nor put back.
+    @Test func aPasswordIsNeverKept() async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let box = try #require(await WidgetBox.make(scripts: true))
+        var kept: [WidgetMove] = []
+        var missed = 0
+        box.moved = { move, _ in kept.append(move) }
+        box.missed = { missed += 1 }
+        let window = try shown([box.web])
+        defer { close(window) }
+        box.show("<input id=\"i\" type=\"password\">")
+        try await loaded(box, "never kept")
+        _ = await box.ask("(document.getElementById('i').value = 'secret', document.getElementById('i').dispatchEvent(new Event('input', { bubbles: true })), 'x')")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(kept.isEmpty && missed == 0, "kept \(kept.count)")
+        _ = await box.ask("(document.getElementById('i').value = '', 'x')")
+        _ = await withCheckedContinuation { done in box.replay([WidgetMove(path: [0], kind: .set, value: "secret")]) { done.resume(returning: $0) } }
+        #expect(await box.ask("document.getElementById('i').value") == "")
+    }
+
     /// Lantern asks a widget's page how tall it is. What the page's script has replaced, or its markup has named, is not
     /// what answers.
     @Test func lanternsQuestionsAreNotThePagesToAnswer() async throws {
