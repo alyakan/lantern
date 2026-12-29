@@ -288,9 +288,8 @@ struct WidgetBoxTests {
         #expect(had[1], "the widget took the keyboard")
     }
 
-    /// The same with no finger down in the last few seconds, as when VoiceOver presses: nothing then says the finger was
-    /// elsewhere, so each way has to be shut by itself. One marked left open still takes the keyboard; if it comes to be
-    /// kept, mark it so.
+    /// The same with no finger down in the last few seconds, and nobody pressing through VoiceOver or Switch Control: the
+    /// person is most likely typing in the chat's box, and nothing in a view takes the keyboard from there.
     @Test(.disabled(if: onCI, "controls skipped (LANTERN_CI=1)"), arguments: [
         ("a field asked to report it is empty", "<input id=\"i\" required>", "document.getElementById('i').reportValidity()", true),
         ("a form asked to report what is empty", "<form id=\"f\"><input required></form>", "document.getElementById('f').reportValidity()", true),
@@ -301,7 +300,13 @@ struct WidgetBoxTests {
         ("a popover's own button sent a click by script", "<button id=\"b\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i')['auto' + 'focus'] = true, document.getElementById('b').setAttribute('popover' + 'target', 'd'), document.getElementById('b').dispatchEvent(new MouseEvent('click', { bubbles: true })))", true),
         ("a dialog's own button clicked by script", "<button id=\"b\" commandfor=\"d\" command=\"show-modal\">b</button><dialog id=\"d\"><input></dialog>", "document.getElementById('b').click()", true),
         ("a form's button in a shadow root clicked by script", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<form><input required><button>go</button></form>'; r.querySelector('button').click() })()", true),
-        ("left open: a popover's button given its target while the click is on its way", "<button id=\"b\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i').setAttribute('auto' + 'focus', ''), document.getElementById('b').onclick = () => document.getElementById('b').setAttribute('popover' + 'target', 'd'), document.getElementById('b').click())", false),
+        ("a popover's button given its target while the click is on its way", "<button id=\"b\">b</button><div id=\"d\" popover><input id=\"i\"></div>", "(document.getElementById('i').setAttribute('auto' + 'focus', ''), document.getElementById('b').onclick = () => document.getElementById('b').setAttribute('popover' + 'target', 'd'), document.getElementById('b').click())", true),
+        ("a tick box made a field, then left for another field", "<button id=\"a\">a</button><div id=\"d\" popover=\"manual\"><input id=\"c\" type=\"checkbox\"></div><button id=\"b\">b</button><div id=\"e\" popover=\"manual\"><input id=\"i\"></div>", "(() => { const q = id => document.getElementById(id), open = (button, of) => (q(button).onclick = () => q(button).setAttribute('popover' + 'target', of), q(button).click()); q('c').setAttribute('auto' + 'focus', ''); open('a', 'd'); q('c').type = 'text'; q('i').setAttribute('auto' + 'focus', ''); open('b', 'e') })()", true),
+        ("in a shadow root, a tick box then a field beside it", "<div id=\"h\"></div>", "(() => { const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.innerHTML = '<button id=a>a</button><div id=d popover=manual><input id=c type=checkbox></div><button id=b>b</button><div id=e popover=manual><input id=i></div>'; const q = id => r.getElementById(id), open = (button, of) => (q(button).onclick = () => q(button).setAttribute('popover' + 'target', of), q(button).click()); q('c').setAttribute('auto' + 'focus', ''); open('a', 'd'); q('i').setAttribute('auto' + 'focus', ''); open('b', 'e') })()", true),
+        ("in a shadow root, the page hearing the focus first and stopping it", "<div id=\"h\"></div>", "(() => { const open = (root, button, of) => { const q = id => root.getElementById(id); q(button).onclick = () => q(button).setAttribute('popover' + 'target', of); q(button).click() }; const r = document.getElementById('h').attachShadow({ mode: 'open' }); r.addEventListener('focus', e => e.stopImmediatePropagation(), true); r.innerHTML = '<button id=a>a</button><div id=d popover=manual><input id=c type=checkbox></div><button id=b>b</button><div id=e popover=manual><input id=i></div>'; r.getElementById('c').setAttribute('auto' + 'focus', ''); open(r, 'a', 'd'); r.getElementById('i').setAttribute('auto' + 'focus', ''); open(r, 'b', 'e') })()", true),
+        ("in a root inside a root, stopped there first", "<div id=\"h\"></div>", "(() => { const open = (root, button, of) => { const q = id => root.getElementById(id); q(button).onclick = () => q(button).setAttribute('popover' + 'target', of); q(button).click() }; const o = document.getElementById('h').attachShadow({ mode: 'open' }); o.innerHTML = '<div id=n></div>'; const r = o.getElementById('n').attachShadow({ mode: 'open' }); r.addEventListener('focus', e => e.stopImmediatePropagation(), true); r.innerHTML = '<button id=a>a</button><div id=d popover=manual><input id=c type=checkbox></div><button id=b>b</button><div id=e popover=manual><input id=i></div>'; r.getElementById('c').setAttribute('auto' + 'focus', ''); open(r, 'a', 'd'); r.getElementById('i').setAttribute('auto' + 'focus', ''); open(r, 'b', 'e') })()", true),
+        ("a host holding the focus, then a field in its root", "<button id=\"a\">a</button><div id=\"d\" popover=\"manual\"><div id=\"h\" tabindex=\"0\"></div></div>", "(() => { const open = (root, button, of) => { const q = id => root.getElementById(id); q(button).onclick = () => q(button).setAttribute('popover' + 'target', of); q(button).click() }; const h = document.getElementById('h'); const r = h.attachShadow({ mode: 'open' }); r.innerHTML = '<button id=b>b</button><div id=e popover=manual><input id=i></div>'; h.setAttribute('auto' + 'focus', ''); open(document, 'a', 'd'); r.getElementById('i').setAttribute('auto' + 'focus', ''); open(r, 'b', 'e') })()", true),
+        ("in a shadow root, with a getter of the page's run while the guard is told", "<div id=\"h\"></div>", "(() => { const open = (root, button, of) => { const q = id => root.getElementById(id); q(button).onclick = () => q(button).setAttribute('popover' + 'target', of); q(button).click() }; const h = document.getElementById('h'); let stopping = false; Object.defineProperty(Object.prototype, 'composed', { configurable: true, get() { if (!stopping && h.shadowRoot) { stopping = true; h.shadowRoot.addEventListener('focus', e => e.stopImmediatePropagation(), true) } return false } }); const r = h.attachShadow({ mode: 'open' }); r.innerHTML = '<button id=a>a</button><div id=d popover=manual><input id=c type=checkbox></div><button id=b>b</button><div id=e popover=manual><input id=i></div>'; r.getElementById('c').setAttribute('auto' + 'focus', ''); open(r, 'a', 'd'); r.getElementById('i').setAttribute('auto' + 'focus', ''); open(r, 'b', 'e') })()", true),
     ])
     func theKeyboardStaysWithNoFingerDown(_ name: String, _ page: String, _ press: String, _ kept: Bool) async throws {
         let had = try await keyboardKept(name, page, press, finger: false)
@@ -352,30 +357,68 @@ struct WidgetBoxTests {
 
     private static let fingerOnThePage = "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }))"
 
-    /// What the keyboard follows: a finger on the field or its label, a field already being typed in, and whoever puts no
-    /// finger down at all (VoiceOver). A finger that was on something else moves nothing. The focus is made from the guard's
-    /// world, which the page's own lack of it doesn't reach.
+    /// What the keyboard follows: a finger on the field or its label, a field already being typed in, a key heard in the
+    /// view, and VoiceOver or Switch Control, which put no finger down. A finger that was on something else moves nothing,
+    /// and neither does nothing at all. The focus is made from the guard's world, which the page's own lack of it doesn't reach.
     @Test(arguments: [
-        ("on the field", "i", "", true),
-        ("on its label", "l", "", true),
-        ("on something else", "p", "", false),
-        ("nowhere", "", "", true),
-        ("on something else, then from the other field", "p", "j", true),
+        ("on the field", "", "i", "", true),
+        ("on its label", "", "l", "", true),
+        ("on something else", "", "p", "", false),
+        ("nowhere", "", "", "", false),
+        ("held on the field", "", "held", "", true),
+        ("a key, such as Tab, after a press beside", "", "key", "", true),
+        ("on something else, then from the other field", "j", "p", "", true),
+        ("nowhere, with VoiceOver on", "", "", "on", true),
+        ("on something else, with VoiceOver on", "", "p", "on", false),
+        ("nowhere, VoiceOver turned on once the view is in", "", "", "turned on", true),
+        ("nowhere, VoiceOver turned off once the view is in", "", "", "turned off", false),
+        ("nowhere, VoiceOver turned on before the page is drawn, unannounced", "", "", "before the page", true),
+        ("from a field whose keyboard went back to the app's", "j left", "", "", false),
     ])
-    func theKeyboardFollowsTheFinger(_ name: String, _ finger: String, _ first: String, _ moves: Bool) async throws {
+    func theKeyboardFollowsTheFinger(_ name: String, _ first: String, _ finger: String, _ assisted: String, _ moves: Bool) async throws {
         WidgetBox.trustsScriptEvents = true
-        defer { WidgetBox.trustsScriptEvents = false }
+        let assisting = WidgetBox.assisted
+        var on = assisted == "on" || assisted == "turned off"
+        WidgetBox.assisted = { on }
+        defer { (WidgetBox.trustsScriptEvents, WidgetBox.assisted) = (false, assisting) }
         let box = try #require(await WidgetBox.make(scripts: true))
         let window = try shown([box.web])
         defer { close(window) }
         let field = UITextField(frame: CGRect(x: 0, y: 600, width: 200, height: 40))
         window.rootViewController?.view.addSubview(field)
+        if assisted == "before the page" { on = true }
         box.show("<label id=\"l\" for=\"i\">name</label><input id=\"i\"><p id=\"p\">words</p><input id=\"j\">")
         try await loaded(box, name)
+        if assisted.hasPrefix("turned") {
+            on = assisted == "turned on"
+            NotificationCenter.default.post(name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
+        }
         #expect(field.becomeFirstResponder())
-        if !first.isEmpty { _ = await box.ask("(document.getElementById('\(first)').focus(), 'x')", guarded: true) }
-        if !finger.isEmpty {
-            #expect(await box.ask("(document.getElementById('\(finger)').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 'down')") == "down")
+        func happen(_ event: String, on id: String) async {
+            #expect(await box.ask("(document.getElementById('\(id)').dispatchEvent(new \(event)), 'x')") == "x")
+        }
+        let down = "PointerEvent('pointerdown', { bubbles: true })"
+        if !first.isEmpty {
+            let id = String(first.prefix(1))
+            await happen(down, on: id)
+            _ = await box.ask("(document.getElementById('\(id)').focus(), 'x')", guarded: true)
+            // The person goes back to the chat's box.
+            if first.hasSuffix("left") {
+                try await Task.sleep(for: .milliseconds(500))
+                #expect(field.becomeFirstResponder())
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        switch finger {
+        case "": break
+        case "held":
+            await happen(down, on: "i")
+            try await Task.sleep(for: .milliseconds(3300))
+            await happen("PointerEvent('pointerup', { bubbles: true })", on: "i")
+        case "key":
+            await happen(down, on: "p")
+            await happen("KeyboardEvent('keydown', { key: 'Tab', bubbles: true })", on: "p")
+        default: await happen(down, on: finger)
         }
         #expect(await box.ask("(document.getElementById('i').focus(), 'x')", guarded: true) == "x")
         try await Task.sleep(for: .milliseconds(1000))
@@ -383,6 +426,27 @@ struct WidgetBoxTests {
         print("WIDGETBOX | the keyboard, finger \(name) | field has it: \(has ?? "?") | app's field kept it: \(field.isFirstResponder)")
         #expect((has == "i") == moves)
         #expect(field.isFirstResponder == !moves)
+    }
+
+    /// Going on from one field to the next inside a shadow root, which nothing outside it hears, is as free as anywhere.
+    @Test func fieldToFieldInAShadowRootKeepsTheKeyboard() async throws {
+        WidgetBox.trustsScriptEvents = true
+        defer { WidgetBox.trustsScriptEvents = false }
+        let box = try #require(await WidgetBox.make(scripts: true))
+        let window = try shown([box.web])
+        defer { close(window) }
+        let field = UITextField(frame: CGRect(x: 0, y: 600, width: 200, height: 40))
+        window.rootViewController?.view.addSubview(field)
+        box.show("<div id=\"h\"></div><script>document.getElementById('h').attachShadow({ mode: 'open' }).innerHTML = '<input id=a><input id=b>'</script>")
+        try await loaded(box, "field to field")
+        #expect(field.becomeFirstResponder())
+        let root = "document.getElementById('h').shadowRoot"
+        _ = await box.ask("(\(root).getElementById('a').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true })), \(root).getElementById('a').focus(), 'x')", guarded: true)
+        try await Task.sleep(for: .milliseconds(3300))
+        _ = await box.ask("(\(root).getElementById('b').focus(), 'x')", guarded: true)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await box.ask("\(root).activeElement.id", guarded: true) == "b")
+        #expect(!field.isFirstResponder)
     }
 
     /// Lantern asks a widget's page how tall it is. What the page's script has replaced, or its markup has named, is not

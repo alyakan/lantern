@@ -28,10 +28,16 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
         static var guardsLinks = true
         /// For the tests, which have no finger: what a page's own script does is kept as if one did it.
         static var trustsScriptEvents = false
+        /// Whether presses are made with no finger. (A test says so.)
+        static var assisted: () -> Bool = { WidgetBox.assisting() }
     #else
         static let scripts = shippedScripts
         static let guardsLinks = true
+        static let assisted: () -> Bool = { WidgetBox.assisting() }
     #endif
+
+    /// VoiceOver and Switch Control press with no finger down. UIKit says nothing of Full Keyboard Access or Voice Control.
+    private static func assisting() -> Bool { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
 
     /// What the widget's page may do: its own style and pictures, and its own script or none.
     static func policy(scripts: Bool) -> String {
@@ -55,6 +61,23 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       const name = apply(named, node, [])
       return name === 'a' || name === 'area' || apply(space, node, []) === 'http://www.w3.org/1998/Math/MathML'
         || apply(has, node, ['href']) || apply(hasIn, node, ['http://www.w3.org/1999/xlink', 'href'])
+    }
+    """
+
+    /// For the guard: every shadow root, handed to `adopt` as it is made, before the page has it, so that what listens there
+    /// is first. The page's world says so with the host (see takeAway), which from out here is the outermost one when it sits
+    /// in another root, so all under that are looked at too.
+    private static let hearsRoots = """
+    const rootOf = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get, under = DocumentFragment.prototype.querySelectorAll
+    const rooted = adopt => {
+      const known = new WeakSet()
+      const look = host => {
+        const root = Reflect.apply(rootOf, host, [])
+        if (!root) return
+        if (!known.has(root)) { known.add(root); adopt(root) }
+        for (const each of Reflect.apply(under, root, ['*'])) look(each)
+      }
+      addEventListener('lantern-root', event => { try { look(event.relatedTarget) } catch {} }, true)
     }
     """
 
@@ -97,9 +120,13 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
       // the root. (A copy of a root would be without that, so none is made.)
       const attach = Element.prototype.attachShadow, listen = EventTarget.prototype.addEventListener, refuse = Event.prototype.preventDefault
       const quiet = event => apply(refuse, event, [])
+      const tell = EventTarget.prototype.dispatchEvent, Told = FocusEvent
       gone(Element.prototype, 'attachShadow', function (init) {
         const root = apply(attach, this, [{ ...init, mode: 'open', clonable: false }])
         apply(listen, root, ['invalid', quiet, true])
+        // The guard hears of it before the page has it (see `hearsRoots`). The options take nothing from the page's
+        // Object.prototype, whose getters would run its own code in between.
+        apply(tell, window, [new Told('lantern-root', { __proto__: null, relatedTarget: this })])
         return root
       })
       gone(HTMLElement.prototype, 'attachInternals')
@@ -189,7 +216,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Sees what a person does in the widget, so it can be done again to a page drawn afresh (see WidgetMoves), and that its
     /// script threw. In the guard's world with the only way to post: the page can neither say something was done nor hear
     /// what is said. `trusts`: the tests' stand-in for a finger.
-    private static func listens(trusts: Bool) -> String {
+    private static func listens(trusts: Bool, assisted: Bool) -> String {
         """
         (() => {
           const handler = window.webkit?.messageHandlers?.lanternMoves
@@ -242,10 +269,12 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             post({ path, kind: what, value, chose: choice && fresh })
             if (choice) fresh = false
           }
-          // The keyboard stays where the person has it: a field that takes it just after a finger was on something else, or
-          // while something is done again, gives it straight back, before the app hears of it. VoiceOver puts no finger
-          // down, and going from one field of the view to another moves nothing.
-          let down = null, downAt = 0
+          // The keyboard stays where the person has it, which is most likely the chat's box: a field here keeps it only when
+          // a finger has just been on it, when it goes on from the field that has the keyboard, just after a key heard here,
+          // or while somebody presses with no finger (VoiceOver, Switch Control). Else it gives it straight back, before the app
+          // hears of it.
+          let down = null, downAt = 0, keyAt = -Infinity, assisted = \(assisted)
+          Object.defineProperty(window, 'lanternAssisted', { value: on => { assisted = !!on } })
           const control = read(HTMLLabelElement.prototype, 'control'), blur = HTMLElement.prototype.blur
           const takesTyping = node => {
             try {
@@ -261,12 +290,31 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             return false
           }
-          addEventListener('focus', event => {
-            const field = apply(along, event, [])[0], from = event.relatedTarget
-            if (!takesTyping(field) || from && takesTyping(from)) return
-            if (!again && (!down || now() - downAt > 3000 || on(down, field))) return
-            apply(blur, field, [])
-          }, true)
+          // The field let through last, and whether the view has the keyboard: a page keeps its field focused after the app's
+          // own has taken it back.
+          let held = null
+          const focusing = Document.prototype.hasFocus
+          const hear = EventTarget.prototype.addEventListener, answered = new WeakSet()
+          const answer = event => {
+            if (answered.has(event)) return
+            answered.add(event)
+            const path = apply(along, event, []), field = path[0], from = event.relatedTarget
+            if (!takesTyping(field)) return
+            const here = apply(focusing, document, [])
+            // Going on from the field let through moves nothing. Only from that one: what else held the focus may have been
+            // made a field since.
+            if (!(from && from === held && here)) {
+              if (again || !(now() - keyAt < 1000 || (down && now() - downAt < 3000 ? on(down, field) : assisted))) return apply(blur, field, [])
+            }
+            held = field
+          }
+          addEventListener('focus', answer, true)
+          // Moving about inside a shadow root is heard in it and nowhere else.
+          \(hearsRoots)
+          rooted(root => apply(hear, root, ['focus', answer, true]))
+          // A finger held on a field is answered when it lifts.
+          addEventListener('pointerup', event => { if (real(event) && down) downAt = now() }, true)
+          addEventListener('keydown', event => { if (real(event)) keyAt = now() }, true)
           addEventListener('pointerdown', event => {
             if (!real(event)) return
             down = apply(along, event, [])[0]
@@ -408,7 +456,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
             #else
                 let trusts = false
             #endif
-            config.userContentController.addUserScript(WKUserScript(source: Self.listens(trusts: trusts), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.guardWorld))
+            config.userContentController.addUserScript(WKUserScript(source: Self.listens(trusts: trusts, assisted: Self.assisted()), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.guardWorld))
         }
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.preferences.isFraudulentWebsiteWarningEnabled = false
@@ -436,6 +484,15 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
         web.scrollView.isScrollEnabled = false
         web.scrollView.bounces = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(assistanceChanged), name: name, object: nil)
+        }
+    }
+
+    /// Told to the page's guard, once it is in and whenever it changes.
+    @objc private func assistanceChanged() {
+        guard scripts, let frame else { return }
+        web.callAsyncJavaScript("lanternAssisted(on)", arguments: ["on": Self.assisted()], in: frame, in: Self.guardWorld)
     }
 
     /// The start of both pages Lantern writes: the policy comes before anything the widget says. Then WebKit is asked not to
@@ -556,6 +613,7 @@ final class WidgetBox: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_: WKWebView, didFinish _: WKNavigation!) {
         log.append("finished")
+        assistanceChanged()
     }
 
     func webView(_: WKWebView, didFail _: WKNavigation!, withError error: Error) {
