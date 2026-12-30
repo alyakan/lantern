@@ -5,7 +5,7 @@ import SwiftUI
 extension Theme {
     /// A state's colour. Only what needs you is loud (red blocked, saffron your call, amber a ticket to move); the rest is quiet.
     func hue(_ tone: WorkTone) -> Color {
-        let dark = palette == .dark
+        let dark = palette.isDark
         switch tone {
         case .bad: return del
         case .you: return accent
@@ -29,7 +29,7 @@ extension Theme {
     }
 
     /// The stages still ahead on a track.
-    var trackAhead: Color { palette == .dark ? Color(hex: "#39393d") : line }
+    var trackAhead: Color { Color(palette.track) }
 }
 
 /// An item's pipeline as Saffron & Ink's track, a bar a stage (issue, branch, pull request, checks, review, merge, release):

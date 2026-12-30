@@ -145,7 +145,7 @@ struct PicturePlaceholder: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(theme.palette == .dark ? theme.raised : theme.surface)
+            RoundedRectangle(cornerRadius: corner, style: .continuous).fill(theme.palette.isDark ? theme.raised : theme.surface)
             if case .failed = state {
                 // The sheen stops where a failure stands: nothing is on its way.
             } else if !reduceMotion {
@@ -187,7 +187,7 @@ private struct Sheen: View {
 
     var body: some View {
         GeometryReader { geo in
-            LinearGradient(colors: [.clear, theme.palette == .dark ? Color.white.opacity(0.07) : theme.raised.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing)
+            LinearGradient(colors: [.clear, theme.palette.isDark ? Color.white.opacity(0.07) : theme.raised.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing)
                 .frame(width: geo.size.width * 0.7)
                 .offset(x: across ? geo.size.width : -geo.size.width * 0.7)
                 .onAppear {

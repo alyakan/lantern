@@ -48,8 +48,8 @@ describe("monacoTheme", () => {
     expect(syntaxFor(false).keyword).toBe("#9b2393");
   });
 
-  it("falls back to Saffron & Ink's own ground, black in Dark and white in Light", () => {
-    expect(monacoTheme(dark, true, syntaxFor(true)).colors["editor.background"]).toBe("#000000");
+  it("falls back to Saffron & Ink's own ground, near-black in Dark and white in Light", () => {
+    expect(monacoTheme(dark, true, syntaxFor(true)).colors["editor.background"]).toBe("#1c1c1e");
     expect(monacoTheme(light, false, syntaxFor(false)).colors["editor.background"]).toBe("#ffffff");
   });
 });

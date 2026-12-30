@@ -2138,6 +2138,9 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
   // `&theme=light|dark`: the theme a screenshot is taken in (the setting the app reads at start).
   const wantedTheme = new URLSearchParams(location.search).get("theme");
   if (wantedTheme) localStorage.setItem("settings.theme", JSON.stringify(wantedTheme));
+  // `&dark=warm|deep`: the shade of dark.
+  const wantedDark = new URLSearchParams(location.search).get("dark");
+  if (wantedDark) localStorage.setItem("settings.darkShade", JSON.stringify(wantedDark));
   mockEndpoints = (options.endpoints ?? new URLSearchParams(location.search).has("endpoints")) ? [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: null, models: ["qwen3:8b", "llama3"] }] : [];
   // In the browser console: `mockEmit("check-for-updates")` fires a backend event, as the app menu's item does.
   (globalThis as unknown as { mockEmit: (event: string, payload?: unknown) => Promise<void> }).mockEmit = (event, payload) => emit(event, payload);

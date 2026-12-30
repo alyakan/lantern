@@ -8,6 +8,9 @@ struct ThemeTests {
     @Test func themeFollowsTheScheme() {
         #expect(Theme.for(.dark).palette == Palette.dark)
         #expect(Theme.for(.light).palette == Palette.light)
+        // The dark picked in Settings changes the dark, never the light.
+        #expect(Theme.for(.dark, dark: .deep).palette == Palette.deep)
+        #expect(Theme.for(.light, dark: .deep).palette == Palette.light)
     }
 
     @Test func colorFromRGBA() {

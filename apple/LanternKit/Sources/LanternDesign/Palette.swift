@@ -37,6 +37,8 @@ public struct Palette: Sendable, Hashable {
     public var raised: RGBA
     public var line: RGBA
     public var lineStrong: RGBA
+    /// A ring's or a bar's empty part (--track).
+    public var track: RGBA
     /// Ink (--text).
     public var ink: RGBA
     /// Secondary text (--text-2).
@@ -72,6 +74,7 @@ public struct Palette: Sendable, Hashable {
         raised: RGBA(hex: "#efede7"),
         line: RGBA(hex: "#e3e0d8"),
         lineStrong: RGBA(hex: "#d2cec4"),
+        track: RGBA(hex: "#e3e0d8"),
         ink: RGBA(hex: "#1a1712"),
         ink2: RGBA(hex: "#3f3b34"),
         muted: RGBA(hex: "#5e5a52"),
@@ -89,16 +92,19 @@ public struct Palette: Sendable, Hashable {
         codeBackground: RGBA(hex: "#efede7")
     )
 
+    /// Dark as warm charcoal, the usual one: a warm off-white on a near-black, never pure white on pure black (that much contrast
+    /// glares).
     public static let dark = Palette(
-        ground: RGBA(hex: "#000000"),
-        surface: RGBA(hex: "#1c1c1e"),
-        raised: RGBA(hex: "#2c2c2e"),
-        line: RGBA(hex: "#38383a"),
-        lineStrong: RGBA(hex: "#48484a"),
-        ink: RGBA(hex: "#ffffff"),
-        ink2: RGBA(hex: "#c7c7cc"),
-        muted: RGBA(hex: "#9a9aa1"),
-        faint: RGBA(hex: "#6e6e73"),
+        ground: RGBA(hex: "#1c1c1e"),
+        surface: RGBA(hex: "#262628"),
+        raised: RGBA(hex: "#323234"),
+        line: RGBA(hex: "#3c3c3f"),
+        lineStrong: RGBA(hex: "#515154"),
+        track: RGBA(hex: "#444447"),
+        ink: RGBA(hex: "#e8e6e1"),
+        ink2: RGBA(hex: "#c1bfba"),
+        muted: RGBA(hex: "#a4a29d"),
+        faint: RGBA(hex: "#83817c"),
         accent: RGBA(hex: "#f2b705"),
         accentSoft: RGBA(hex: "#3a2e05"),
         onAccent: RGBA(hex: "#1a1712"),
@@ -109,6 +115,55 @@ public struct Palette: Sendable, Hashable {
         notice: RGBA(hex: "#c4a6ff"),
         add: RGBA(hex: "#30d158"),
         del: RGBA(hex: "#ff6a4d"),
-        codeBackground: RGBA(hex: "#0f0f11")
+        codeBackground: RGBA(hex: "#121214")
     )
+
+    /// Dark as deep ink: the neutrals cooler and deeper, every other colour the same (styles.css's data-dark="deep").
+    public static let deep = Palette(
+        ground: RGBA(hex: "#0f1115"),
+        surface: RGBA(hex: "#1e222a"),
+        raised: RGBA(hex: "#2a2f38"),
+        line: RGBA(hex: "#31363f"),
+        lineStrong: RGBA(hex: "#464c57"),
+        track: RGBA(hex: "#383e48"),
+        ink: RGBA(hex: "#e3e5ea"),
+        ink2: RGBA(hex: "#bbbfc8"),
+        muted: RGBA(hex: "#989ca5"),
+        faint: RGBA(hex: "#757a84"),
+        accent: RGBA(hex: "#f2b705"),
+        accentSoft: RGBA(hex: "#3a2e05"),
+        onAccent: RGBA(hex: "#1a1712"),
+        accentInk: RGBA(hex: "#f2b705"),
+        attn: RGBA(hex: "#f2b705"),
+        working: RGBA(hex: "#5ad8ff"),
+        done: RGBA(hex: "#30d158"),
+        notice: RGBA(hex: "#c4a6ff"),
+        add: RGBA(hex: "#30d158"),
+        del: RGBA(hex: "#ff6a4d"),
+        codeBackground: RGBA(hex: "#171b21")
+    )
+
+    /// Either of the two darks.
+    public var isDark: Bool { self != .light }
+}
+
+/// Which dark the app wears when it is dark, kept in the app's settings under `key`.
+public enum DarkShade: String, CaseIterable, Sendable {
+    case warm, deep
+
+    public static let key = "darkShade"
+
+    public var palette: Palette {
+        switch self {
+        case .warm: .dark
+        case .deep: .deep
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .warm: "Warm charcoal"
+        case .deep: "Deep ink"
+        }
+    }
 }

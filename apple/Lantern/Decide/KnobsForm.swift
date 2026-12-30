@@ -199,7 +199,7 @@ struct KnobsForm: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity)
-        .background(theme.palette == .dark ? Color.white.opacity(0.06) : theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(theme.palette.isDark ? Color.white.opacity(0.06) : theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     // MARK: Controls
@@ -367,7 +367,7 @@ struct KnobsForm: View {
                             .font(.lantern(.footnote).weight(on ? .semibold : .medium)).monospacedDigit()
                             .foregroundStyle(on ? theme.ink : theme.muted)
                             .frame(minWidth: 40, minHeight: 38)
-                            .background { if on { Capsule().fill(theme.palette == .dark ? Color.white.opacity(0.15) : Color.white) } }
+                            .background { if on { Capsule().fill(theme.palette.isDark ? Color.white.opacity(0.15) : Color.white) } }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -376,7 +376,7 @@ struct KnobsForm: View {
                 }
             }
             .padding(3)
-            .background(Capsule().fill(theme.palette == .dark ? Color.white.opacity(0.06) : theme.surface))
+            .background(Capsule().fill(theme.palette.isDark ? Color.white.opacity(0.06) : theme.surface))
             .overlay(Capsule().stroke(theme.line, lineWidth: 0.5))
             .fixedSize()
         }
@@ -608,7 +608,7 @@ private struct ChoiceRow: View {
                             .foregroundStyle(on ? theme.ink : theme.muted)
                             .lineLimit(1).minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity, minHeight: 40)
-                            .background { if on { Capsule().fill(theme.palette == .dark ? Color.white.opacity(0.15) : Color.white).shadow(color: .black.opacity(theme.palette == .dark ? 0 : 0.08), radius: 3, y: 1) } }
+                            .background { if on { Capsule().fill(theme.palette.isDark ? Color.white.opacity(0.15) : Color.white).shadow(color: .black.opacity(theme.palette.isDark ? 0 : 0.08), radius: 3, y: 1) } }
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -616,7 +616,7 @@ private struct ChoiceRow: View {
                 }
             }
             .padding(3)
-            .background(Capsule().fill(theme.palette == .dark ? Color.white.opacity(0.06) : theme.surface))
+            .background(Capsule().fill(theme.palette.isDark ? Color.white.opacity(0.06) : theme.surface))
             .overlay(Capsule().stroke(theme.line, lineWidth: 0.5))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Choices")

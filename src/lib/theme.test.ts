@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { applySaved, applyTheme, cssToHex, onThemeChange, readTheme, usePrefersDark, useThemeVersion } from "./theme";
+import { applySaved, applyTheme, cssToHex, onThemeChange, readDarkShade, readTheme, usePrefersDark, useThemeVersion } from "./theme";
 
 const root = document.documentElement;
 const reset = () => {
@@ -58,6 +58,28 @@ describe("the saved theme", () => {
     applySaved();
     expect(root.dataset.theme).toBe("dark");
     expect(root.style.getPropertyValue("--font-scale")).toBe("1.15");
+  });
+});
+
+describe("the shade of dark", () => {
+  afterEach(reset);
+
+  it("is warm charcoal until deep ink is chosen, and for anything that isn't a shade", () => {
+    expect(readDarkShade()).toBe("warm");
+    for (const bad of ["black", null, 5, {}]) {
+      localStorage.setItem("settings.darkShade", JSON.stringify(bad));
+      expect(readDarkShade(), JSON.stringify(bad)).toBe("warm");
+    }
+    localStorage.setItem("settings.darkShade", "{not json");
+    expect(readDarkShade()).toBe("warm");
+  });
+
+  it("is on <html> before the first paint, and changes there while the page is shown", () => {
+    localStorage.setItem("settings.darkShade", JSON.stringify("deep"));
+    applySaved();
+    expect(root.dataset.dark).toBe("deep");
+    applyTheme("dark", "default", "warm");
+    expect(root.dataset.dark).toBe("warm");
   });
 });
 

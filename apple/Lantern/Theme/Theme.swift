@@ -5,8 +5,8 @@ import LanternDesign
 struct Theme: Equatable {
     let palette: Palette
 
-    static func `for`(_ scheme: ColorScheme) -> Theme {
-        Theme(palette: scheme == .dark ? .dark : .light)
+    static func `for`(_ scheme: ColorScheme, dark: DarkShade = .warm) -> Theme {
+        Theme(palette: scheme == .dark ? dark.palette : .light)
     }
 
     var ground: Color { Color(palette.ground) }
@@ -29,14 +29,14 @@ struct Theme: Equatable {
     var del: Color { Color(palette.del) }
     var codeBackground: Color { Color(palette.codeBackground) }
     /// A card on a sheet's glass: white in light, iOS's raised grey in dark (the surface grey would sink into the glass).
-    var sheetCard: Color { palette == .dark ? raised : ground }
+    var sheetCard: Color { palette.isDark ? raised : ground }
     /// A page, and a card on it: a page over the app stands a step up from the ground in the dark, or its edge is lost in it.
-    func page(overApp: Bool) -> Color { overApp && palette == .dark ? surface : ground }
-    func card(overApp: Bool) -> Color { overApp && palette == .dark ? raised : surface }
+    func page(overApp: Bool) -> Color { overApp && palette.isDark ? surface : ground }
+    func card(overApp: Bool) -> Color { overApp && palette.isDark ? raised : surface }
     /// A sheet's content standing as a page of its own (Work's details beside its list), and the cards on it: there is no glass under
     /// it, so the page is the ground in the dark and grey in the light, as iOS draws a page of grouped cards.
-    var pageOfCards: Color { palette == .dark ? ground : surface }
-    func card(onPage: Bool) -> Color { onPage && palette == .dark ? surface : sheetCard }
+    var pageOfCards: Color { palette.isDark ? ground : surface }
+    func card(onPage: Bool) -> Color { onPage && palette.isDark ? surface : sheetCard }
 }
 
 extension Theme {
@@ -45,11 +45,37 @@ extension Theme {
     var overChat: Glass { .regular.tint(surface.opacity(0.7)) }
 }
 
+extension DarkShade {
+    /// The dark picked in Settings, for what is drawn outside a view.
+    static var saved: DarkShade { UserDefaults.standard.string(forKey: key).flatMap(DarkShade.init) ?? .warm }
+}
+
+extension Theme {
+    /// Navigation titles are the system's label colour, which is pure white in the dark: there they take the ink the rest of
+    /// the page is in. Light keeps the system's own. Called before the first bar is made, and when the dark picked changes:
+    /// the bars on screen take a new appearance only when told.
+    @MainActor static func softenBarTitles(_ shade: DarkShade = .saved) {
+        let dark = UIColor(Color(shade.palette.ink))
+        let ink = UIColor { $0.userInterfaceStyle == .dark ? dark : .label }
+        let paint = { (bar: UINavigationBar) in
+            bar.titleTextAttributes = [.foregroundColor: ink]
+            bar.largeTitleTextAttributes = [.foregroundColor: ink]
+        }
+        paint(.appearance())
+        var views = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).map { $0 as UIView }
+        while let view = views.popLast() {
+            if let bar = view as? UINavigationBar { paint(bar) } else { views += view.subviews }
+        }
+    }
+}
+
 private struct ThemeReader: ViewModifier {
     @Environment(\.colorScheme) private var scheme
+    /// Read here, so a new pick reaches every screen and sheet at once.
+    @AppStorage(DarkShade.key) private var shade = DarkShade.warm
 
     func body(content: Content) -> some View {
-        let theme = Theme.for(scheme)
+        let theme = Theme.for(scheme, dark: shade)
         // An iPad's tall sheet in clear glass takes a green cast from what is behind it in the dark. There it is a page
         // of its own; a phone's half sheet stays glass. (Outside a sheet this does nothing.)
         if UIDevice.current.userInterfaceIdiom == .pad {
@@ -67,7 +93,7 @@ private struct ThemeReader: ViewModifier {
 
 extension EnvironmentValues {
     @Entry var theme = Theme.for(.light)
-    /// This page is a card over the app (an iPad's), not the whole screen: in the dark it is lifted off the black behind it.
+    /// This page is a card over the app (an iPad's), not the whole screen: in the dark it is lifted off the ground behind it.
     @Entry var overApp = false
     /// A sheet's content stands as a page of its own (see `Theme.pageOfCards`).
     @Entry var onPage = false

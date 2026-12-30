@@ -178,7 +178,7 @@ import WebKit
         #expect(try await web.evaluateJavaScript(ground) as? String == "rgb(255, 255, 255)")
         window.overrideUserInterfaceStyle = .dark
         try await Task.sleep(for: .seconds(1))
-        #expect(try await web.evaluateJavaScript(ground) as? String == "rgb(28, 28, 30)")
+        #expect(try await web.evaluateJavaScript(ground) as? String == "rgb(38, 38, 40)")
         #expect(drawn == 1)
     }
 

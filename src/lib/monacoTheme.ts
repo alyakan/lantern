@@ -10,7 +10,7 @@ export const EDITOR_TOKENS = ["pane", "sidebar", "field", "text", "muted", "fain
 /** Light's and Dark's own values, for a token the page can't be asked for (the editor still needs every colour). */
 export const FALLBACK_TOKENS: Record<"light" | "dark", Record<string, string>> = {
   light: { pane: "#ffffff", sidebar: "#ffffff", field: "#f7f6f2", text: "#1a1712", muted: "#5e5a52", faint: "#8c877d", line: "#e3e0d8", "line-strong": "#d2cec4", add: "#17703a", del: "#b83a1f", accent: "#f2b705" },
-  dark: { pane: "#000000", sidebar: "#000000", field: "#1c1c1e", text: "#ffffff", muted: "#9a9aa1", faint: "#6e6e73", line: "#38383a", "line-strong": "#48484a", add: "#30d158", del: "#ff6a4d", accent: "#f2b705" },
+  dark: { pane: "#1c1c1e", sidebar: "#1c1c1e", field: "#262628", text: "#e8e6e1", muted: "#a4a29d", faint: "#83817c", line: "#3c3c3f", "line-strong": "#515154", add: "#30d158", del: "#ff6a4d", accent: "#f2b705" },
 };
 
 export interface MonacoRule {

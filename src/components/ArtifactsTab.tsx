@@ -49,9 +49,9 @@ function useArtifactTheme(): number {
       api.artifactsTheme(vars).then(() => setStamp((n) => n + 1), () => {});
     };
     send();
-    // The theme is data-theme on <html>, and the text size is in its style.
+    // The theme is data-theme and data-dark on <html>, and the text size is in its style.
     const watch = new MutationObserver(send);
-    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme"] });
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-dark"] });
     return () => watch.disconnect();
   }, [dark]);
   return stamp;

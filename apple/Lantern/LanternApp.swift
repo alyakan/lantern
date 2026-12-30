@@ -10,6 +10,7 @@ struct LanternApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        Theme.softenBarTitles()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         // Artifacts are kept in temporary files only while they are open: what a killed app left goes now.
         ArtifactDownload.clearLeftovers()

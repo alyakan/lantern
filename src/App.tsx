@@ -57,8 +57,8 @@ import { readStored, stepFile, usePersistentState } from "./lib/layout";
 import { fromKept, markRead, markUnread, toKeep, unreadBySlot, UNREAD_KEY, type Unread } from "./lib/unread";
 import { PROJECT_COLORS } from "./lib/projectColors";
 import { NOTIFY_DEFAULTS, NOTIFY_KEY, shouldNotify, type NotifyPrefs } from "./lib/notifyPrefs";
-import { applyTheme, readTheme, type TextSize } from "./lib/theme";
-import { THEMES, isThemeId, type ThemeId } from "./lib/themes";
+import { applyTheme, readDarkShade, readTheme, type TextSize } from "./lib/theme";
+import { DARK_SHADES, THEMES, isDarkShade, isThemeId, type DarkShade, type ThemeId } from "./lib/themes";
 import { notify } from "./lib/notify";
 import { useWebClaudeInbox } from "./lib/useWebClaude";
 import { parseTodoCommand, todoPrompt, useTodos, type Todo, type TodoReminder } from "./lib/todos";
@@ -322,7 +322,9 @@ export default function App() {
   // What was saved may be anything (storage is editable, and a theme may have gone): only a known theme is used.
   const theme = isThemeId(savedTheme) ? savedTheme : "system";
   const [textSize, setTextSize] = usePersistentState<TextSize>("settings.textSize", "default");
-  useEffect(() => applyTheme(theme, textSize), [theme, textSize]);
+  const [savedShade, setDarkShade] = usePersistentState<DarkShade>("settings.darkShade", readDarkShade());
+  const darkShade = isDarkShade(savedShade) ? savedShade : "warm";
+  useEffect(() => applyTheme(theme, textSize, darkShade), [theme, textSize, darkShade]);
   // Each open chat's preset.
   const [presetBySlot, setPresetBySlot] = useState<Record<string, string>>({});
   // The Permissions a paired phone last put each chat on, so that they aren't taken for the project's own choice.
@@ -3511,12 +3513,13 @@ export default function App() {
       .map((t): PaletteEntry => ({ id: `settings:${t}`, title: `Settings: ${TAB_LABEL[t]}`, group: "Settings", shortcut: null, run: () => setSettingsAt(t) }));
     const routinesEntry: PaletteEntry = { id: "routines", title: "Routines…", group: "Routines", shortcut: null, run: () => setSettingsAt("routines") };
     const themes = THEMES.filter((t) => t.id !== theme).map((t): PaletteEntry => ({ id: `theme:${t.id}`, title: `Theme: ${t.label}`, group: "Theme", shortcut: null, run: () => setTheme(t.id) }));
+    const shades = DARK_SHADES.filter((s) => s.id !== darkShade).map((s): PaletteEntry => ({ id: `dark:${s.id}`, title: `Dark theme: ${s.label}`, group: "Theme", shortcut: null, run: () => setDarkShade(s.id) }));
     // History with its search box ready: what was said in any past chat.
     const storageEntry: PaletteEntry = { id: "storage", title: "Storage", group: "View", shortcut: null, run: () => setStorageOpen(true) };
     const insightsEntry: PaletteEntry = { id: "insights", title: "Insights", group: "View", shortcut: null, run: () => setInsightsOpen(true) };
     const searchChats: PaletteEntry = { id: "search-chats", title: "Search all chats…", group: "View", shortcut: null, run: () => void openHistory() };
     const project = state.folder ? [{ id: "project-notes", title: "Project notes…", group: "Project", shortcut: null, run: () => setEditingNotes(state.folder) } satisfies PaletteEntry] : [];
-    return [...availableActions(), searchChats, storageEntry, insightsEntry, ...project, ...permissions, ...workflows, ...presetes, routinesEntry, ...themes, ...tabs];
+    return [...availableActions(), searchChats, storageEntry, insightsEntry, ...project, ...permissions, ...workflows, ...presetes, routinesEntry, ...themes, ...shades, ...tabs];
   };
   // The Work menu: Build, Debug and Design are Step by step in that flavour; Review a PR lists the open pull requests and
   // starts a review on the one chosen; New Thread (its own action, beside the Threads line) starts a thread of this chat.
@@ -4596,7 +4599,7 @@ export default function App() {
               if (removed) setAccountByFolder(Object.fromEntries(Object.entries(accountByFolder).filter(([, id]) => id !== removed)));
             },
           }}
-          general={{ keepAwake, onKeepAwake: setKeepAwake, heavyTurns, onHeavyTurns: changeHeavyTurns, heavyTurnsError, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
+          general={{ keepAwake, onKeepAwake: setKeepAwake, heavyTurns, onHeavyTurns: changeHeavyTurns, heavyTurnsError, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, darkShade, onDarkShade: setDarkShade, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
           routines={{
             ...routines,
             loadProjects: () => api.recentFolders().then((recent) => sidebarProjects({ recent, hidden: hiddenFolders, open: openByProject, order: projectOrder }).map((p) => ({ folder: p.folder, label: p.label }))),
