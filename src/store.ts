@@ -177,7 +177,10 @@ export interface TestRunItem {
 
 /** A worker's branch the main agent asked the user to merge, and how that stands. */
 export interface MergeProposal {
+  /** The thread's slot; for one shown again whose thread isn't open, an id no chat has ("past:…"). Slots are given out again after a restart. */
   worker: string;
+  /** The thread's lasting id, which is what "Tidy up" acts on (none: a merge saved before threads had one). */
+  thread?: string | null;
   name: string;
   branch: string;
   into: string;
@@ -1024,9 +1027,13 @@ function applyEvent(state: State, ev: UiEvent): State {
     case "review_target":
       return { ...state, reviewTarget: { pr: ev.pr, base: ev.base } };
     case "merge_proposed": {
-      const proposal: MergeProposal = { worker: ev.worker, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, verdict: ev.verdict ?? null, status: "open", problem: null, attempts: 0, at: Date.now() };
-      return { ...state, proposals: [...state.proposals.filter((p) => p.worker !== ev.worker), proposal] };
+      const proposal: MergeProposal = { worker: ev.worker, thread: ev.thread ?? null, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, verdict: ev.verdict ?? null, status: "open", problem: null, attempts: 0, at: Date.now() };
+      // One card per thread, and per branch: a name is free again only once the thread that had it is gone, so an earlier merge of
+      // the same branch is a closed thread's, and its card would only repeat this one.
+      return { ...state, proposals: [...state.proposals.filter((p) => p.worker !== ev.worker && p.branch !== ev.branch && (!p.thread || p.thread !== ev.thread)), proposal] };
     }
+    case "thread_closed":
+      return { ...state, proposals: state.proposals.map((p) => (p.status === "merged" && p.thread === ev.thread ? { ...p, tidied: true } : p)) };
     case "thread_suggestions":
       return { ...state, suggestions: ev.suggestions };
     case "merge_resolved":

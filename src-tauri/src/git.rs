@@ -446,6 +446,26 @@ pub fn existing_worktree(repo: &Path, folder: &Path, branch: Option<&str>, path_
     Some(Worktree { folder: folder.to_path_buf(), root: root.to_path_buf(), branch, base: None })
 }
 
+/// The file in a worktree's own git directory that holds its thread's lasting id (see `thread_id`).
+const THREAD_ID: &str = "lantern-thread";
+
+/// The lasting id of the thread that has the worktree `root` of `repo`: made and written down the first time it is asked for,
+/// and the same after that, whatever short id ("w2") the thread goes by since Lantern was last opened. It is kept in the
+/// worktree's directory in the repository's git directory, so it goes when the worktree does and no later one ever has it.
+/// Where it can't be kept (or what is there isn't one) the id is a new one, good until Lantern quits.
+pub fn thread_id(repo: &Path, root: &Path, path_env: Option<&str>) -> String {
+    use std::io::Write;
+    let new = crate::pictures::new_id();
+    let Ok(checked) = verify_worktree(repo, root, path_env) else { return new };
+    let file = checked.admin.join(THREAD_ID);
+    // Only ever created: a link or a file that is there already is never written through.
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
+        let _ = f.write_all(new.as_bytes());
+        return new;
+    }
+    std::fs::read_to_string(&file).ok().map(|s| s.trim().to_string()).filter(|s| crate::pictures::is_id(s)).unwrap_or(new)
+}
+
 /// The files a checked worktree has changed but not committed, by name: each untracked one on its own (not its folder),
 /// and a rename as the two names it touches.
 pub fn loose_files(wt: &Checked, path_env: Option<&str>) -> Result<Vec<String>, String> {
@@ -776,7 +796,7 @@ fn is_listed(repo: &Path, root: &Path, path_env: Option<&str>) -> bool {
 /// What git keeps for the worktree `wt` alone and that would be lost with its record: a rebase or a bisect under way, a lock,
 /// settings of its own. The first thing found there that isn't known to be nothing of the kind.
 pub fn only_there(wt: &Checked) -> Option<String> {
-    const KNOWN: [&str; 9] = ["HEAD", "ORIG_HEAD", "FETCH_HEAD", "COMMIT_EDITMSG", "AUTO_MERGE", "commondir", "gitdir", "index", "logs"];
+    const KNOWN: [&str; 10] = [THREAD_ID, "HEAD", "ORIG_HEAD", "FETCH_HEAD", "COMMIT_EDITMSG", "AUTO_MERGE", "commondir", "gitdir", "index", "logs"];
     let names = |dir: &Path| -> Option<Vec<String>> { std::fs::read_dir(dir).ok()?.map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned())).collect() };
     let Some(all) = names(&wt.admin) else { return Some("its folder".into()) };
     // `refs` holds the refs of this worktree alone, and `lantern-index-` begins the name of a checkpoint's own index.

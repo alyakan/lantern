@@ -1034,6 +1034,7 @@ async function playOrchestraWake(slot: string, text: string) {
     mockMerge.proposed = true;
     await send({
       kind: "merge_proposed",
+      thread: "thread-w1",
       worker: "w1",
       name: "Login form",
       branch: "lantern/login-form",
@@ -2468,6 +2469,12 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         // show the question, except for the one worker that shares the folder.
         case "orchestra_close_check":
           return a.worker === "w3" ? { worktree: false, branch: null, uncommitted: 0, unmerged_commits: 0 } : { worktree: true, branch: `lantern/${String(a.worker)}`, uncommitted: 2, unmerged_commits: 1 };
+        case "orchestra_tidy_check": {
+          const worker = String(a.thread).replace("thread-", "");
+          return { worker, worktree: true, branch: a.branch, uncommitted: 2, unmerged_commits: 1 };
+        }
+        case "orchestra_tidy":
+          return String(a.thread).replace("thread-", "");
         case "orchestra_close_worker":
           return null;
         // The backend stops an idle agent's claude and says so on its chat.

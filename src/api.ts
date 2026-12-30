@@ -221,6 +221,10 @@ export const api = {
   answerSetup: (worker: string, answer: "start" | "again" | "stop") => invoke<void>("orchestra_setup_answer", { worker, answer }),
   /** Starts the project's saved Run command in the chat's folder; `id` starts with "run-". Output comes as shell_output, then shell_done. */
   runProject: (slot: string, id: string) => invoke<void>("run_project", { slot, id }),
+  /** What tidying up after the merge of `thread`'s `branch` would close and throw away; null when that thread is gone. */
+  tidyCheck: (thread: string, branch: string) => invoke<(CloseCheck & { worker: string }) | null>("orchestra_tidy_check", { thread, branch }),
+  /** Closes that thread, as closeWorker does: the slot it had, or null (nothing was touched) when it is gone. */
+  tidy: (thread: string, branch: string, agreed?: CloseAgreed) => invoke<string | null>("orchestra_tidy", { thread, branch, agreed: agreed ?? null }),
   closeWorker: (worker: string, agreed?: CloseAgreed) => invoke<void>("orchestra_close_worker", { worker, agreed: agreed ?? null }),
   /** Starts a worker for the main agent `main`, as the user's own doing (the main agent is told). Resolves to the worker's id. */
   /** Moves the open chat `slot` under the Lead `main` as a thread (starting a coordinator moves its project's chats). */

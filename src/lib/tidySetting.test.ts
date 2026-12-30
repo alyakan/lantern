@@ -32,7 +32,7 @@ describe("which merges are new", () => {
   it("reports a merge that went through since, once", () => {
     const before = newlyMerged(null, lead(proposal("w1", "open"), proposal("w2", "merged")));
     const after = newlyMerged(before.seen, lead(proposal("w1", "merged"), proposal("w2", "merged")));
-    expect(after.fresh).toEqual(["w1"]);
+    expect(after.fresh.map((p) => p.worker)).toEqual(["w1"]);
     expect(newlyMerged(after.seen, lead(proposal("w1", "merged"), proposal("w2", "merged"))).fresh).toEqual([]);
   });
 
@@ -41,7 +41,7 @@ describe("which merges are new", () => {
     expect(newlyMerged(seen, lead(proposal("w1", "merged", { tidied: true }))).fresh).toEqual([]);
     const merged = newlyMerged(seen, lead(proposal("w1", "merged")));
     const open = newlyMerged(merged.seen, lead(proposal("w1", "open")));
-    expect(newlyMerged(open.seen, lead(proposal("w1", "merged"))).fresh).toEqual(["w1"]);
+    expect(newlyMerged(open.seen, lead(proposal("w1", "merged"))).fresh.map((p) => p.worker)).toEqual(["w1"]);
   });
 });
 

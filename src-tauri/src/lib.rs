@@ -1359,6 +1359,10 @@ impl remote::gateway::Host for RemoteHost {
         })
     }
 
+    fn thread_id(&self, slot: &str) -> Option<String> {
+        self.app.state::<AppState>().orchestra.thread_id(slot)
+    }
+
     fn close_team(&self, slot: &str, agreed: std::collections::BTreeMap<String, orchestra::Agreed>) -> Result<(), String> {
         self.app.emit("remote-close-chat", remote::CloseRequest { slot: slot.to_string(), agreed: Some(agreed) }).map_err(|e| e.to_string())
     }
@@ -4591,6 +4595,7 @@ async fn in_transcripts<T: Send + 'static>(app: AppHandle, slot: &str, look: imp
 /// A saved chat's events, those with pictures given the ids they are asked for by when they were saved without one.
 async fn replayed_with_ids(state: &AppState, chat: &conversations::Conversation) -> Vec<ui_event::UiEvent> {
     let mut events = chat.replay();
+    state.orchestra.rebind(&mut events);
     let wanting = matches!(chat.provider, ProviderId::Claude | ProviderId::Gateway) && events.iter().any(|e| matches!(e, ui_event::UiEvent::UserText { images, record: None, .. } if *images > 0));
     let Ok(root) = projects_root() else { return events };
     if !wanting {
@@ -5024,6 +5029,19 @@ async fn orchestra_close_check(state: State<'_, AppState>, worker: String) -> Re
 #[tauri::command]
 async fn orchestra_close_worker(state: State<'_, AppState>, worker: String, agreed: Option<orchestra::Agreed>) -> Result<(), String> {
     state.orchestra.close_worker(&worker, agreed).await
+}
+
+/// What "Tidy up" on a merge card would close and throw away. The card names its thread by the lasting id and the branch, never by
+/// the short id, which may be another thread's by now. None: that thread is gone.
+#[tauri::command]
+async fn orchestra_tidy_check(state: State<'_, AppState>, thread: String, branch: String) -> Result<Option<orchestra::TidyCheck>, String> {
+    state.orchestra.tidy_check(&thread, &branch).await
+}
+
+/// Tidies up after a merge: closes that thread and removes its worktree and branch. The slot it had, or None when it is gone.
+#[tauri::command]
+async fn orchestra_tidy(state: State<'_, AppState>, thread: String, branch: String, agreed: Option<orchestra::Agreed>) -> Result<Option<String>, String> {
+    state.orchestra.tidy(&thread, &branch, agreed).await
 }
 
 /// The user's answer on a worker whose setup failed: "start" it anyway, or run setup "again".
@@ -7496,6 +7514,8 @@ pub fn run() {
             orchestra_thread_story,
             orchestra_thread_picture,
             orchestra_close_worker,
+            orchestra_tidy_check,
+            orchestra_tidy,
             orchestra_spawn,
             orchestra_adopt_chat,
             orchestra_adopt_asleep,

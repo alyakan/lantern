@@ -198,6 +198,10 @@ pub trait Host: Send + Sync + 'static {
     fn close_check(&self, _slot: String) -> BoxFut<Result<Vec<(String, crate::orchestra::CloseCheck)>, String>> {
         Box::pin(async { Err("Close a team's chats on your Mac.".to_string()) })
     }
+    /// The lasting id of the thread chat `slot` is now (None: it isn't one).
+    fn thread_id(&self, _slot: &str) -> Option<String> {
+        None
+    }
     /// Asks the window to close a team's Lead or agent as its sidebar does, losing no more than `agreed` (the gateway has checked it
     /// against close_check; the window and the orchestra check again).
     fn close_team(&self, _slot: &str, _agreed: std::collections::BTreeMap<String, crate::orchestra::Agreed>) -> Result<(), String> {
@@ -497,6 +501,15 @@ pub struct Gateway {
     /// The starts each phone named (Request::NewChat's `start_id`), newest last, each with the chat made for it once there is one:
     /// asked again, it is that chat. Held while it is being made, so a second ask waits for the first instead of making another.
     starts: Mutex<HashMap<String, std::collections::VecDeque<(String, NamedStart)>>>,
+}
+
+/// Refuses to close a chat for a phone that was shown another thread in its place (`shown`, its lasting id): a slot is given to
+/// another thread once Lantern restarted.
+fn same_thread(now: Option<String>, shown: Option<String>) -> Result<(), String> {
+    match shown {
+        Some(shown) if now.as_ref() != Some(&shown) => Err("That thread is closed already, and another chat has its place now. Nothing was closed.".into()),
+        _ => Ok(()),
+    }
 }
 
 /// Why a team's chat can't be closed with what the person agreed to lose (None: it can): an agent has work they weren't shown, or
@@ -2186,14 +2199,16 @@ impl<'a> Session<'a> {
                 self.chat_known(&slot)?;
                 host.wake(&slot).map(|()| serde_json::Value::Null)
             }
-            Request::CloseCheck { slot } => {
+            Request::CloseCheck { slot, thread } => {
                 self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+                same_thread(host.thread_id(&slot), thread)?;
                 let agents = host.close_check(slot).await?.into_iter().map(|(slot, c)| protocol::RemoteAgentLoss { slot, uncommitted: c.uncommitted.min(u32::MAX as usize) as u32, unmerged_commits: c.unmerged_commits, worktree: c.worktree }).collect();
                 serde_json::to_value(protocol::RemoteCloseCheck { agents }).map_err(|e| e.to_string())
             }
-            Request::Close { slot, agreed } => {
+            Request::Close { slot, thread, agreed } => {
                 use super::hub::ChatStatus as S;
                 let chat = self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
+                same_thread(host.thread_id(&slot), thread)?;
                 // A team's chat closes the Mac's way, with what the person agreed to lose, whether it works or not (it is stopped).
                 if chat.team.is_some() || chat.workflow.as_deref() == Some("team") {
                     let agreed = agreed.unwrap_or_default();
@@ -2748,6 +2763,7 @@ pub(crate) mod tests {
         /// What the host says is private in each chat (none: nothing is).
         pub private_words: Mutex<HashMap<String, Result<Vec<crate::endpoints::Private>, String>>>,
         /// What closing each team's chat would throw away (slot: its agents and theirs), and the team closes it was asked for.
+        pub threads: Mutex<HashMap<String, String>>,
         pub team_losses: Mutex<HashMap<String, Vec<(String, crate::orchestra::CloseCheck)>>>,
         pub team_closed: Mutex<Vec<(String, std::collections::BTreeMap<String, crate::orchestra::Agreed>)>>,
         /// What it was asked about releases: "card", "start folder action which token" and "stop".
@@ -2839,6 +2855,10 @@ pub(crate) mod tests {
             let checks = self.team_losses.lock().unwrap().get(&slot).cloned().unwrap_or_default();
             Box::pin(async move { Ok(checks) })
         }
+        fn thread_id(&self, slot: &str) -> Option<String> {
+            self.threads.lock().unwrap().get(slot).cloned()
+        }
+
         fn close_team(&self, slot: &str, agreed: std::collections::BTreeMap<String, crate::orchestra::Agreed>) -> Result<(), String> {
             self.team_closed.lock().unwrap().push((slot.into(), agreed));
             Ok(())
@@ -4589,24 +4609,42 @@ pub(crate) mod tests {
         r.host.team_losses.lock().unwrap().insert("lead".into(), vec![("w1".into(), loss(3, 2)), ("w2".into(), loss(0, 0))]);
         let (_, mut p) = paired(&r).await;
         // What it would lose, as the phone shows it.
-        let (v, err, _) = p.ask(Request::CloseCheck { slot: "lead".into() }).await;
+        let (v, err, _) = p.ask(Request::CloseCheck { slot: "lead".into(), thread: None }).await;
         assert!(err.is_none());
         let check: protocol::RemoteCloseCheck = serde_json::from_value(v.unwrap()).unwrap();
         assert_eq!(check.agents.iter().map(|a| (a.slot.as_str(), a.uncommitted, a.unmerged_commits)).collect::<Vec<_>>(), vec![("w1", 3, 2), ("w2", 0, 0)]);
         // Not shown, or shown less than there is: refused.
         let agreed = |u: u32, c: u32| Some([("w1".to_string(), protocol::RemoteAgreed { uncommitted: u, unmerged_commits: c })].into_iter().collect());
         for a in [None, agreed(3, 1)] {
-            let (_, err, _) = p.ask(Request::Close { slot: "w1".into(), agreed: a }).await;
+            let (_, err, _) = p.ask(Request::Close { slot: "w1".into(), thread: None, agreed: a }).await;
             assert!(err.is_some_and(|e| e.contains("more work than you were shown")));
         }
         assert!(r.host.team_closed.lock().unwrap().is_empty());
         // Agreed: closed the Mac's way, though the agent is working; the Lead with each of its agents, nothing lost given as nothing.
-        assert!(p.ask(Request::Close { slot: "w1".into(), agreed: agreed(3, 2) }).await.1.is_none());
-        assert!(p.ask(Request::Close { slot: "lead".into(), agreed: agreed(3, 2) }).await.1.is_none());
+        assert!(p.ask(Request::Close { slot: "w1".into(), thread: None, agreed: agreed(3, 2) }).await.1.is_none());
+        assert!(p.ask(Request::Close { slot: "lead".into(), thread: None, agreed: agreed(3, 2) }).await.1.is_none());
         let closed = r.host.team_closed.lock().unwrap().clone();
         assert_eq!(closed[0], ("w1".to_string(), [("w1".to_string(), Agreed { uncommitted: 3, unmerged_commits: 2 })].into_iter().collect()));
         assert_eq!(closed[1].1.get("w2"), Some(&Agreed { uncommitted: 0, unmerged_commits: 0 }));
         assert!(r.host.closed.lock().unwrap().is_empty(), "never the plain close, which would leave the worktrees and the Lead unknowing");
+    }
+
+    #[tokio::test]
+    async fn a_phone_never_closes_the_thread_that_got_the_short_id_of_the_one_it_shows() {
+        let r = rig();
+        r.hub.opened("lead", "/p");
+        r.hub.opened("w2", "/p-wt/w2");
+        r.hub.teamed("w2", Some("lead"), Some("Timestamps"), Some("/p"));
+        r.host.team_losses.lock().unwrap().insert("w2".into(), vec![("w2".into(), crate::orchestra::CloseCheck { worktree: true, gone: false, branch: Some("b".into()), uncommitted: 0, unmerged_commits: 0 })]);
+        r.host.threads.lock().unwrap().insert("w2".into(), "now".into());
+        let (_, mut p) = paired(&r).await;
+        let (check, err, _) = p.ask(Request::CloseCheck { slot: "w2".into(), thread: Some("before".into()) }).await;
+        assert!(check.is_none() && err.is_some_and(|e| e.contains("closed already")));
+        let (_, err, _) = p.ask(Request::Close { slot: "w2".into(), thread: Some("before".into()), agreed: None }).await;
+        assert!(err.is_some_and(|e| e.contains("Nothing was closed")));
+        assert!(r.host.team_closed.lock().unwrap().is_empty());
+        assert!(p.ask(Request::Close { slot: "w2".into(), thread: Some("now".into()), agreed: None }).await.1.is_none());
+        assert_eq!(r.host.team_closed.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -4620,14 +4658,14 @@ pub(crate) mod tests {
         r.hub.record(&BusEvent { slot: "asks".into(), seq: 1, event: UiEvent::PermissionRequested { request_id: "q".into(), tool_name: "Bash".into(), input: json!({}) } });
         let (_, mut p) = paired(&r).await;
         for slot in ["idle", "asleep"] {
-            assert!(p.ask(Request::Close { slot: slot.into(), agreed: None }).await.1.is_none(), "{slot}");
+            assert!(p.ask(Request::Close { slot: slot.into(), thread: None, agreed: None }).await.1.is_none(), "{slot}");
         }
         assert_eq!(*r.host.closed.lock().unwrap(), vec!["idle".to_string(), "asleep".to_string()]);
         for slot in ["busy", "asks"] {
-            let (_, err, _) = p.ask(Request::Close { slot: slot.into(), agreed: None }).await;
+            let (_, err, _) = p.ask(Request::Close { slot: slot.into(), thread: None, agreed: None }).await;
             assert!(err.is_some_and(|e| e.contains("Stop it first")), "{slot}");
         }
-        let (_, err, _) = p.ask(Request::Close { slot: "nope".into(), agreed: None }).await;
+        let (_, err, _) = p.ask(Request::Close { slot: "nope".into(), thread: None, agreed: None }).await;
         assert!(err.is_some_and(|e| e.contains("isn't open")));
         assert_eq!(r.host.closed.lock().unwrap().len(), 2, "nothing busy or unknown reached the app");
     }

@@ -235,12 +235,12 @@ fn tree_bytes(root: &Path) -> u64 {
 impl Orchestra {
     /// What thread `worker`'s story header and Ready to merge sheet show.
     pub async fn thread_story(self: &Arc<Self>, worker: &str) -> Result<RemoteThreadStory, String> {
-        let (main, name, goal, story, wt, session, state, proposed) = {
+        let (main, name, goal, story, wt, session, state, proposed, thread) = {
             let inner = self.inner.lock().unwrap();
             let w = inner.workers.get(worker).ok_or(GONE)?;
             let s = &w.story;
             let copy = Story { started_ms: s.started_ms, model: s.model.clone(), todos: s.todos.clone(), tests: s.tests.clone(), shots: s.shots.clone(), tidy_bytes: s.tidy_bytes };
-            (w.parent.clone(), w.name.clone(), w.area.clone(), copy, w.worktree.clone(), w.session_id.clone(), w.merge, w.proposed.clone())
+            (w.parent.clone(), w.name.clone(), w.area.clone(), copy, w.worktree.clone(), w.session_id.clone(), w.merge, w.proposed.clone(), w.thread.clone())
         };
         let repo = self.host.main_folder(&main).ok();
         let env = self.host.path_env().await;
@@ -304,6 +304,7 @@ impl Orchestra {
         });
         Ok(RemoteThreadStory {
             slot: worker.to_string(),
+            thread: Some(thread),
             name,
             goal: plain(&goal, 160),
             started_ms: story.started_ms,

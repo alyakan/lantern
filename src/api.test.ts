@@ -131,6 +131,8 @@ const wrappers: [string, () => unknown, unknown[]][] = [
     () => api.adoptAsleep("s1", "s2", "Fix login", "/repo", "sid", null, true),
     ["orchestra_adopt_asleep", { main: "s1", slot: "s2", name: "Fix login", folder: "/repo", sessionId: "sid", branch: null, userChat: true }],
   ],
+  ["tidyCheck", () => api.tidyCheck("uuid", "lantern/login"), ["orchestra_tidy_check", { thread: "uuid", branch: "lantern/login" }]],
+  ["tidy", () => api.tidy("uuid", "lantern/login", { uncommitted: 1, unmerged_commits: 0 }), ["orchestra_tidy", { thread: "uuid", branch: "lantern/login", agreed: { uncommitted: 1, unmerged_commits: 0 } }]],
   ["renamedSessions", () => api.renamedSessions(), ["renamed_sessions"]],
   ["sessionEvents", () => api.sessionEvents("/repo", "sid"), ["session_events", { folder: "/repo", sessionId: "sid" }]],
   [

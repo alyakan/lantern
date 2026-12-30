@@ -2383,6 +2383,108 @@ async fn a_merged_branch_has_nothing_unmerged_left() {
     assert!(!o.close_check("w1").await.unwrap().lost());
 }
 
+/// The lasting id and the branch of the last merge proposed to the user: what its card names its thread by.
+fn merge_card(host: &FakeHost) -> (String, String) {
+    host.events_for("s1").into_iter().rev().find_map(|e| if let UiEvent::MergeProposed { thread, branch, .. } = e { Some((thread.unwrap(), branch)) } else { None }).unwrap()
+}
+
+/// Lantern restarted: another orchestra over the same project, with nothing held and its short ids starting from w1 again.
+fn restarted(host: &Arc<FakeHost>) -> Arc<Orchestra> {
+    let o = Orchestra::with_wait_notice(host.clone(), Duration::from_millis(50));
+    o.register_main("s1");
+    o
+}
+
+#[tokio::test]
+async fn tidying_up_an_old_merge_never_touches_the_thread_that_got_its_short_id() {
+    let (host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    o.approve_merge("w1").await.unwrap();
+    let (thread, branch) = merge_card(&host);
+    o.close_worker("w1", None).await.unwrap();
+    // The very same name, so the same short id and the same branch name too, with work in it.
+    let o = restarted(&host);
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "new.txt", "new\n");
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    std::fs::write(wt.folder.join("loose.txt"), "x\n").unwrap();
+    assert_eq!(wt.branch, branch);
+    assert_ne!(o.thread_id("w1").unwrap(), thread);
+
+    assert_eq!(o.tidy_check(&thread, &branch).await.unwrap(), None);
+    let all = Some(Agreed { uncommitted: 99, unmerged_commits: 99 });
+    assert_eq!(o.tidy(&thread, &branch, all).await.unwrap(), None);
+    assert!(o.is_worker("w1") && wt.folder.join("loose.txt").is_file() && wt.folder.join("new.txt").is_file());
+}
+
+#[tokio::test]
+async fn after_a_restart_an_old_merge_still_tidies_its_own_thread_under_its_new_short_id() {
+    let (host, o, repo, _w) = setup();
+    proposed_worker(&o).await;
+    o.approve_merge("w1").await.unwrap();
+    let (thread, branch) = merge_card(&host);
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    std::fs::write(wt.folder.join("loose.txt"), "x\n").unwrap();
+    let o = restarted(&host);
+    spawn_idle(&o, "other").await;
+    o.adopt("s7", "s1", "login", &wt.folder, Some(&branch)).await.unwrap();
+
+    // What it says is lost is that thread's own, and it is asked about.
+    let found = o.tidy_check(&thread, &branch).await.unwrap().unwrap();
+    assert_eq!((found.worker.as_str(), found.check.uncommitted, found.check.unmerged_commits), ("s7", 1, 0));
+    assert!(o.tidy(&thread, &branch, None).await.is_err());
+    assert_eq!(o.tidy(&thread, &branch, Some(Agreed { uncommitted: 1, unmerged_commits: 0 })).await.unwrap().as_deref(), Some("s7"));
+    assert!(!wt.root.exists() && branches_like(repo.path(), &branch).is_empty());
+    assert!(o.is_worker("w1") && o.worktree_of("w1").unwrap().2.root.exists());
+}
+
+#[tokio::test]
+async fn a_merge_whose_branch_is_gone_tidies_nothing() {
+    let (host, o, repo, _w) = setup();
+    proposed_worker(&o).await;
+    o.approve_merge("w1").await.unwrap();
+    let (thread, branch) = merge_card(&host);
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    git(&wt.folder, &["checkout", "-q", "--detach"]);
+    git(repo.path(), &["branch", "-D", &branch]);
+    assert_eq!(o.tidy_check(&thread, &branch).await.unwrap(), None);
+    assert_eq!(o.tidy(&thread, &branch, None).await.unwrap(), None);
+    assert!(o.is_worker("w1") && wt.root.exists());
+}
+
+#[tokio::test]
+async fn merges_shown_again_lose_the_short_ids_other_threads_may_have_now() {
+    let (host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    o.approve_merge("w1").await.unwrap();
+    let (thread, _) = merge_card(&host);
+    let ids = |o: &Orchestra| {
+        let mut events = host.events_for("s1");
+        o.rebind(&mut events);
+        events.into_iter().filter_map(|e| if let UiEvent::MergeProposed { worker, .. } | UiEvent::MergeResolved { worker, .. } = e { Some(worker) } else { None }).collect::<Vec<_>>()
+    };
+    // The window was reloaded: its thread is still w1.
+    assert_eq!(ids(&o), ["w1", "w1"]);
+    let after = restarted(&host);
+    spawn_idle(&after, "timestamps").await;
+    assert_eq!(ids(&after), [format!("past:{thread}"), format!("past:{thread}")]);
+    // One from before threads had a lasting id names no thread at all.
+    let mut old = vec![UiEvent::MergeResolved { worker: "w1".into(), outcome: "merged".into(), detail: "main".into() }];
+    after.rebind(&mut old);
+    assert!(matches!(&old[0], UiEvent::MergeResolved { worker, .. } if worker == "past:w1"));
+}
+
+#[tokio::test]
+async fn closing_a_thread_is_said_once_by_its_lasting_id() {
+    let (host, o, _r, _w) = setup();
+    proposed_worker(&o).await;
+    o.approve_merge("w1").await.unwrap();
+    let (thread, branch) = merge_card(&host);
+    o.tidy(&thread, &branch, None).await.unwrap();
+    let closed: Vec<String> = host.events_for("s1").into_iter().filter_map(|e| if let UiEvent::ThreadClosed { thread } = e { Some(thread) } else { None }).collect();
+    assert_eq!(closed, [thread]);
+}
+
 /// Says what GitHub's main is, as the last fetch left it: `at` becomes `refs/remotes/origin/main`, and the remote's default.
 /// Nothing can be fetched from it, so a check that went to the network would fail.
 fn origin_main(repo: &Path, at: &str) {

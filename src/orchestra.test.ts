@@ -172,6 +172,24 @@ describe("merge proposals", () => {
     expect(ev(open, { kind: "merge_resolved", worker: "w2", outcome: "merged", detail: "main" }).proposals).toEqual(open.proposals);
   });
 
+  it("are one card for one merge, however often it is told, and tidied once their thread is closed", () => {
+    const told: UiEvent = { ...proposed, thread: "uuid-1" } as UiEvent;
+    const merged: UiEvent = { kind: "merge_resolved", worker: "w1", outcome: "merged", detail: "main" };
+    const s = [told, merged, merged].reduce(ev, main);
+    expect(s.proposals).toHaveLength(1);
+    expect(ev(s, { kind: "thread_closed", thread: "uuid-2" }).proposals[0].tidied).toBeUndefined();
+    expect(ev(s, { kind: "thread_closed", thread: "uuid-1" }).proposals[0]).toMatchObject({ status: "merged", tidied: true });
+  });
+
+  it("are one card for a branch name used again by a later thread, in a chat shown again after a restart", () => {
+    // As it was saved: the same branch merged twice, by two threads, then another thread under the second one's short id.
+    const merge = (thread: string, branch: string): UiEvent[] => [{ ...proposed, worker: `past:${thread}`, thread, branch } as UiEvent, { kind: "merge_resolved", worker: `past:${thread}`, outcome: "merged", detail: "main" }];
+    const events = [...merge("a", "lantern/gateway"), ...merge("b", "lantern/gateway"), ...merge("c", "lantern/timestamps")];
+    const s = reducer(main, { type: "history_loaded", sessionId: "x", events });
+    expect(s.proposals.map((p) => [p.thread, p.branch])).toEqual([["b", "lantern/gateway"], ["c", "lantern/timestamps"]]);
+    expect(s.proposals.every((p) => p.status === "merged")).toBe(true);
+  });
+
   it("count each answer from the backend, so an approval that fails the same way twice is still answered", () => {
     let s = ev(main, proposed);
     expect(s.proposals[0].attempts).toBe(0);

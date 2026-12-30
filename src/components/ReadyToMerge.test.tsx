@@ -14,6 +14,7 @@ vi.mock("../api", async (orig) => {
 
 const proposal: MergeProposal = {
   worker: "w1",
+  thread: "uuid-login",
   name: "Login form",
   branch: "lantern/login-form",
   into: "main",
@@ -57,6 +58,7 @@ const actions = (over: Partial<NodeActions> = {}): NodeActions =>
   ({
     send: vi.fn(), approveMerge: vi.fn(), declineMerge: vi.fn(() => Promise.resolve()), reviewMerge: vi.fn(),
     closeCheck: vi.fn(() => Promise.resolve({ worktree: true, branch: null, uncommitted: 0, unmerged_commits: 0 })), closeWorker: vi.fn(() => Promise.resolve()),
+    tidyCheck: vi.fn(() => Promise.resolve({ worker: "w1", worktree: true, branch: null, uncommitted: 0, unmerged_commits: 0, working: false })), tidy: vi.fn(() => Promise.resolve(true)),
     ...over,
   }) as unknown as NodeActions;
 
@@ -171,19 +173,31 @@ describe("the Ready to merge sheet", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
     });
-    await waitFor(() => expect(a.closeWorker).toHaveBeenCalledWith("w1", undefined));
+    await waitFor(() => expect(a.tidy).toHaveBeenCalledWith({ ...proposal, status: "merged" }, undefined));
     expect(await screen.findByText(/Tidied up/)).toBeTruthy();
   });
 
   it("asks before tidying up over work that would be lost", async () => {
-    const a = actions({ closeCheck: vi.fn(() => Promise.resolve({ worktree: true, branch: null, uncommitted: 2, unmerged_commits: 0 })) });
+    const a = actions({ tidyCheck: vi.fn(() => Promise.resolve({ worker: "w1", worktree: true, branch: null, uncommitted: 2, unmerged_commits: 0, working: false })) });
     show({ ...proposal, status: "merged" }, story(), a);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
     });
     expect(await screen.findByRole("alertdialog", { name: "Tidy up Login form?" })).toBeTruthy();
-    expect(a.closeWorker).not.toHaveBeenCalled();
+    expect(a.tidy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(a.tidy).not.toHaveBeenCalled();
+  });
+
+  it("tidies nothing once its thread is gone, whoever has its short id now", async () => {
+    const a = actions({ tidyCheck: vi.fn(() => Promise.resolve(null)) });
+    show({ ...proposal, status: "merged" }, story(), a);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+    });
+    expect(screen.getByText("There is nothing to tidy up: the thread this was for is gone.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Tidy up" })).toBeNull();
+    expect(a.tidy).not.toHaveBeenCalled();
     expect(a.closeWorker).not.toHaveBeenCalled();
   });
 

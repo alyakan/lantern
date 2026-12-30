@@ -117,7 +117,7 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
     }
     await w({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
     if (t.state === "ready" || t.state === "resolved" || t.state === "stuck") {
-      await to({ kind: "merge_proposed", worker: t.id, name: t.name, branch: `lantern/${t.id}`, into: "main", summary: "Splits settings into tabs.", verdict: null, commits: 3, files: [{ path: "src/settings.tsx", added: 147, removed: 12 }], uncommitted: 0, loose: [] });
+      await to({ kind: "merge_proposed", thread: `thread-${t.id}`, worker: t.id, name: t.name, branch: `lantern/${t.id}`, into: "main", summary: "Splits settings into tabs.", verdict: null, commits: 3, files: [{ path: "src/settings.tsx", added: 147, removed: 12 }], uncommitted: 0, loose: [] });
       if (t.state === "resolved") merged.push(t.id);
       if (t.state === "stuck") await to({ kind: "merge_resolved", worker: t.id, outcome: "conflicts", detail: "src/settings.tsx and src/App.tsx" });
     }
