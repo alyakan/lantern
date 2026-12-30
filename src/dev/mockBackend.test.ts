@@ -58,7 +58,9 @@ describe("mock providers", () => {
   it("has Claude Code alone, as the real backend does until another CLI is installed", async () => {
     const list = (await invoke("list_providers")) as { id: string; capabilities: Record<string, boolean>; models: string[]; binary: string | null }[];
     expect(list.map((p) => p.id)).toEqual(["claude"]);
-    expect(Object.values(list[0].capabilities).every(Boolean)).toBe(true);
+    const { auto_bypasses_permissions, ...rest } = list[0].capabilities;
+    expect(auto_bypasses_permissions).toBe(false);
+    expect(Object.values(rest).every(Boolean)).toBe(true);
   });
 
   it("adds a second, fake one with what such a CLI lacks, when asked to", async () => {

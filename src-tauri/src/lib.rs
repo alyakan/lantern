@@ -490,16 +490,17 @@ fn capabilities_of(provider: ProviderId) -> provider::Capabilities {
     provider.provider().capabilities()
 }
 
-/// What a chat on an endpoint can do: a gateway's, with Auto only where the user allowed it for that endpoint.
-fn endpoint_capabilities(auto_mode: bool) -> provider::Capabilities {
-    provider::Capabilities { supports_auto_mode: auto_mode, ..capabilities_of(ProviderId::Gateway) }
+/// What a chat on an endpoint can do: a gateway's, with Auto only where the user allowed it for that endpoint,
+/// and permission-check bypass only when both Auto and bypass are enabled there.
+fn endpoint_capabilities(auto_mode: bool, bypass_permissions: bool) -> provider::Capabilities {
+    provider::Capabilities { supports_auto_mode: auto_mode, auto_bypasses_permissions: auto_mode && bypass_permissions, ..capabilities_of(ProviderId::Gateway) }
 }
 
 /// What chat `cfg` can do: its provider's, and on an endpoint what the user allowed there. A read-only thread has no Auto on one:
 /// its model would have nothing to allow itself but reading outside the project.
 fn chat_capabilities(cfg: &SessionConfig) -> provider::Capabilities {
     match &cfg.endpoint {
-        Some(e) if cfg.provider == ProviderId::Gateway => endpoint_capabilities(e.auto_mode && !cfg.helper.role.reads_only()),
+        Some(e) if cfg.provider == ProviderId::Gateway => endpoint_capabilities(e.auto_mode && !cfg.helper.role.reads_only(), e.bypass_permissions),
         _ => capabilities_of(cfg.provider),
     }
 }
@@ -508,8 +509,24 @@ fn chat_capabilities(cfg: &SessionConfig) -> provider::Capabilities {
 /// in Settings, or the endpoint removed.
 fn capabilities_now(store: &endpoints::EndpointStore, cfg: &SessionConfig) -> provider::Capabilities {
     match &cfg.endpoint {
-        Some(e) if cfg.provider == ProviderId::Gateway => endpoint_capabilities(store.get(&e.id).is_some_and(|saved| saved.auto_mode) && !cfg.helper.role.reads_only()),
+        Some(e) if cfg.provider == ProviderId::Gateway => {
+            let saved = store.get(&e.id);
+            endpoint_capabilities(saved.as_ref().is_some_and(|s| s.auto_mode) && !cfg.helper.role.reads_only(), saved.as_ref().is_some_and(|s| s.bypass_permissions))
+        }
         _ => capabilities_of(cfg.provider),
+    }
+}
+
+/// Refreshes an open gateway chat's endpoint flags (`auto_mode`, `bypass_permissions`, `context_tokens`, `lean`) from
+/// `store`, clearing `auto_mode` and `bypass_permissions` if the endpoint was removed.
+fn refresh_endpoint_flags(store: &endpoints::EndpointStore, cfg: &mut SessionConfig) {
+    if let Some(e) = cfg.endpoint.as_mut() {
+        let saved = store.get(&e.id);
+        e.auto_mode = saved.as_ref().is_some_and(|s| s.auto_mode);
+        e.bypass_permissions = saved.as_ref().is_some_and(|s| s.auto_mode && s.bypass_permissions);
+        if let Some(saved) = saved {
+            (e.context_tokens, e.lean) = (saved.context_tokens, saved.lean);
+        }
     }
 }
 
@@ -807,6 +824,7 @@ async fn lower_worker_checked(app: &AppHandle, state: &AppState, worker: &str, c
         // Read under its session: a restart of it by anything else has written its config before letting the session go.
         let Some(mut cfg) = s.config.lock().unwrap().clone() else { return Ok(()) };
         let Some((mode, auto)) = lowered_to(&state.endpoints, &cfg, ceiling) else { return Ok(()) };
+        refresh_endpoint_flags(&state.endpoints, &mut cfg);
         cfg.mode = mode;
         cfg.auto_approve = auto;
         cfg.resume = session.as_ref().and_then(|x| x.session_id()).or(cfg.resume);
@@ -2090,7 +2108,7 @@ impl orchestra::Host for AppHost {
 
     fn worker_mode(&self, main: &str, provider: ProviderId, endpoint: Option<&endpoints::ThreadEndpoint>) -> Mode {
         let ceiling = main_ceiling(&self.app.state::<AppState>(), main);
-        let caps = endpoint.map_or_else(|| capabilities_of(provider), |e| endpoint_capabilities(e.auto_mode));
+        let caps = endpoint.map_or_else(|| capabilities_of(provider), |e| endpoint_capabilities(e.auto_mode, false));
         args::capped_mode(ceiling, false, ceiling, &caps).0
     }
 
@@ -3473,7 +3491,7 @@ async fn endpoint_launch(store: &endpoints::EndpointStore, keys: &provider_keys:
     };
     // Another chat never reads either, for as long as Lantern is open.
     store.note_seen(&endpoint.id, &endpoint.url, key.as_ref());
-    Ok((GatewayLaunch { id: endpoint.id, url: endpoint.url, key, auto_mode: endpoint.auto_mode, context_tokens: endpoint.context_tokens, lean: endpoint.lean }, model))
+    Ok((GatewayLaunch { id: endpoint.id, url: endpoint.url, key, auto_mode: endpoint.auto_mode, bypass_permissions: endpoint.auto_mode && endpoint.bypass_permissions, context_tokens: endpoint.context_tokens, lean: endpoint.lean }, model))
 }
 
 /// A chat's config from what the window sent. A worker's mode is no freer than its main agent allows now, whatever the
@@ -3731,7 +3749,7 @@ async fn list_providers(state: State<'_, AppState>) -> Result<Vec<ProviderListin
             })
             .collect();
         if all.iter().any(|p| p.info.id == ProviderId::Claude) {
-            all.extend(endpoints.into_iter().map(|e| ProviderListing { info: ProviderInfo { id: ProviderId::Gateway, capabilities: endpoint_capabilities(e.auto_mode) }, models: e.models, binary: None, endpoint: Some(EndpointRef { id: e.id, name: e.name, context_tokens: e.context_tokens }) }));
+            all.extend(endpoints.into_iter().map(|e| ProviderListing { info: ProviderInfo { id: ProviderId::Gateway, capabilities: endpoint_capabilities(e.auto_mode, e.bypass_permissions) }, models: e.models, binary: None, endpoint: Some(EndpointRef { id: e.id, name: e.name, context_tokens: e.context_tokens }) }));
         }
         all
     })
@@ -3905,7 +3923,7 @@ async fn hosted_provider_disconnect(state: State<'_, AppState>, id: String) -> R
 #[tauri::command]
 async fn fetch_endpoint_models(state: State<'_, AppState>, url: String, key_env: Option<String>, endpoint_id: Option<String>) -> Result<endpoints::Served, String> {
     // The same checks as saving it: only an http or https URL, and a key only over https or a local network.
-    let probe = endpoints::clean(endpoints::Endpoint { id: String::new(), name: "probe".into(), url, key_env, models: vec![], auto_mode: false, context_tokens: None, lean: false, threads: false })?;
+    let probe = endpoints::clean(endpoints::Endpoint { id: String::new(), name: "probe".into(), url, key_env, models: vec![], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false })?;
     // A key saved for the endpoint (by its id) wins over a named variable, as it does when a chat starts.
     let saved = match endpoint_id.as_deref() {
         Some(id) => state.provider_keys.endpoint_key(id)?,
@@ -4154,6 +4172,8 @@ async fn continue_fresh(app: AppHandle, state: State<'_, AppState>, slot: String
     let lead = format!("Conversation continued in a fresh session, with only its words carried over.{}", worktree.map(|w| format!(" {}", workdir::handoff_line(&w))).unwrap_or_default());
     // Its provider may not be the one it said all of this on.
     let private = private_of(&state.endpoints, &state.provider_keys, cfg.endpoint.clone(), &chat.ran_on).await?;
+    refresh_endpoint_flags(&state.endpoints, &mut cfg);
+    let lowered = cap_mode(&mut cfg, worker_ceiling(&state, &slot));
     let handoff = conversations::handoff_note(&lead, &chat.handoff(handoff_room(&cfg), &private));
     cfg.resume = None;
     cfg.helper.project_notes = conversations::notes_with(cfg.helper.project_notes.as_deref(), Some(&handoff));
@@ -4167,6 +4187,9 @@ async fn continue_fresh(app: AppHandle, state: State<'_, AppState>, slot: String
     }
     *s.config.lock().unwrap() = Some(cfg.clone());
     state.conversations.configure(&slot, &cfg);
+    if lowered {
+        told_ask(&app, &slot);
+    }
     Ok(())
 }
 
@@ -4206,9 +4229,20 @@ async fn conversation_action_inner(app: &AppHandle, slot: &str, action: &str, ty
             if !running {
                 on_saved_endpoint(&state, &mut cfg).await?;
             }
+            refresh_endpoint_flags(&state.endpoints, &mut cfg);
+            let lowered = cap_mode(&mut cfg, worker_ceiling(&state, slot));
+            let ceiling = args::worker_mode(cfg.mode, cfg.auto_approve, &chat_capabilities(&cfg));
             launch(app, slot, &s, cfg, Start::New).await?;
             state.conversations.set_handoff(slot, None);
             s.hooks.arm_pre();
+            if lowered {
+                told_ask(app, slot);
+            }
+            if state.orchestra.is_main(slot) {
+                for worker in state.orchestra.workers_of(slot) {
+                    lower_worker(app, &state, &worker, ceiling).await;
+                }
+            }
             Ok(())
         },
         _ => Err("Unknown conversation operation".into()),
@@ -4269,15 +4303,9 @@ async fn restart_session(app: AppHandle, state: State<'_, AppState>, slot: Strin
     if !running {
         on_saved_endpoint(&state, &mut cfg).await?;
     }
-    // An endpoint's Auto as it is saved now: switched off in Settings since the chat started, a restart doesn't keep it. Its
-    // context size and lean the same, while it is still there.
-    if let Some(e) = cfg.endpoint.as_mut() {
-        let saved = state.endpoints.get(&e.id);
-        e.auto_mode = saved.as_ref().is_some_and(|saved| saved.auto_mode);
-        if let Some(saved) = saved {
-            (e.context_tokens, e.lean) = (saved.context_tokens, saved.lean);
-        }
-    }
+    // An endpoint's Auto and bypass flags as saved now: switched off in Settings since the chat started, a restart doesn't
+    // keep them. Its context size and lean the same, while it is still there.
+    refresh_endpoint_flags(&state.endpoints, &mut cfg);
     // A worker asked for more freedom than its main agent allows gets what it allows (the window is told).
     let lowered = cap_mode(&mut cfg, worker_ceiling(&state, &slot));
     // What its threads may have under it (with its endpoint's Auto as it is saved, read above).
@@ -8039,7 +8067,7 @@ mod tests {
     #[test]
     fn a_moved_thread_stays_under_its_coordinators_permissions() {
         let auto = || SessionConfig { mode: Mode::Auto, ..thread_config() };
-        let endpoint = |auto_mode| Some((GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode, context_tokens: None, lean: false }, "qwen4".to_string()));
+        let endpoint = |auto_mode| Some((GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode, bypass_permissions: false, context_tokens: None, lean: false }, "qwen4".to_string()));
         let moved = |to, there, ceiling| {
             let mut cfg = auto();
             move_to(&mut cfg, to, "/bin/x".into(), there, None, Some("high".into()), ceiling).unwrap();
@@ -8070,7 +8098,7 @@ mod tests {
     /// What another provider's chat is handed over as must leave a small window room to work in.
     #[test]
     fn a_handoff_to_a_small_window_is_kept_small() {
-        let on = |context_tokens| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode: false, context_tokens, lean: true }), ..thread_config() };
+        let on = |context_tokens| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode: false, bypass_permissions: false, context_tokens, lean: true }), ..thread_config() };
         assert_eq!(handoff_room(&thread_config()), 80_000);
         assert_eq!(handoff_room(&on(None)), 80_000);
         assert_eq!(handoff_room(&on(Some(98_304))), 49_152);
@@ -8079,7 +8107,7 @@ mod tests {
     /// A coordinator on an endpoint that starts a thread on Claude: the thread is Claude's, not the endpoint's under Claude's name.
     #[test]
     fn a_thread_on_another_provider_than_its_coordinators_keeps_nothing_of_its_endpoint_or_account() {
-        let mut cfg = SessionConfig { provider: ProviderId::Gateway, model: Some("deepseek-chat".into()), config_dir: Some("/accounts/work".into()), endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true, context_tokens: None, lean: false }), ..thread_config() };
+        let mut cfg = SessionConfig { provider: ProviderId::Gateway, model: Some("deepseek-chat".into()), config_dir: Some("/accounts/work".into()), endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true, bypass_permissions: false, context_tokens: None, lean: false }), ..thread_config() };
         on_other_provider(&mut cfg, ProviderId::Claude, "/bin/claude".into());
         assert_eq!((cfg.provider, cfg.binary.to_str(), cfg.model, cfg.config_dir), (ProviderId::Claude, Some("/bin/claude"), None, None));
         assert!(cfg.endpoint.is_none());
@@ -8089,7 +8117,7 @@ mod tests {
     /// lean start, and nothing the coordinator runs on.
     #[test]
     fn a_thread_on_an_endpoint_runs_as_a_chat_there_with_nothing_of_its_coordinators() {
-        let launch = |id: &str, url: &str, key: &str, context_tokens, lean| endpoints::GatewayLaunch { id: id.into(), url: url.into(), key: Some(endpoints::Secret::new(key.into())), auto_mode: false, context_tokens, lean };
+        let launch = |id: &str, url: &str, key: &str, context_tokens, lean| endpoints::GatewayLaunch { id: id.into(), url: url.into(), key: Some(endpoints::Secret::new(key.into())), auto_mode: false, bypass_permissions: false, context_tokens, lean };
         let deepseek = || Some(launch("deepseek", "https://api.deepseek.test/anthropic", "lead-key", Some(64_000), false));
         for (provider, endpoint) in [(ProviderId::Claude, None), (ProviderId::Codex, None), (ProviderId::Gemini, None), (ProviderId::Antigravity, None), (ProviderId::Gateway, deepseek())] {
             let mut cfg = SessionConfig { provider, endpoint, model: Some("leads-model".into()), config_dir: Some("/accounts/work".into()), effort: Some("high".into()), advisor: Some("opus".into()), subagent_model: Some("haiku".into()), plugins_off: true, ..thread_config() };
@@ -8109,7 +8137,7 @@ mod tests {
     #[test]
     fn a_thread_needs_the_endpoints_switch_to_wake_there_unless_its_coordinator_runs_there_or_the_user_started_it() {
         let worker = Role::Worker { name: "w".into(), read_only: false };
-        let lead = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.test".into(), key: None, auto_mode: false, context_tokens: None, lean: false }), ..thread_config() };
+        let lead = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.test".into(), key: None, auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false }), ..thread_config() };
         assert!(wake_needs_switch(Some(&lead), &worker, "llama-cpp") && wake_needs_switch(Some(&thread_config()), &worker, "llama-cpp") && wake_needs_switch(None, &worker, "llama-cpp"));
         assert!(!wake_needs_switch(Some(&lead), &worker, "deepseek") && !wake_needs_switch(Some(&thread_config()), &Role::Normal, "llama-cpp"));
     }
@@ -8117,14 +8145,14 @@ mod tests {
     /// The checks made as a thread starts or wakes, on the endpoints as they are saved then.
     #[test]
     fn a_thread_starts_and_wakes_only_on_an_endpoint_that_is_there_and_on_or_its_coordinators_own() {
-        let saved = |id: &str, threads| endpoints::Endpoint { id: id.into(), name: format!("{id} name"), url: format!("https://{id}.test"), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads };
+        let saved = |id: &str, threads| endpoints::Endpoint { id: id.into(), name: format!("{id} name"), url: format!("https://{id}.test"), key_env: None, models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("endpoints.json");
         let store = |all: &[endpoints::Endpoint]| {
             std::fs::write(&path, serde_json::to_vec(all).unwrap()).unwrap();
             endpoints::EndpointStore::load(Some(path.clone()))
         };
-        let on = |id: &str| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.test"), key: Some(endpoints::Secret::new(format!("{id}-key"))), auto_mode: false, context_tokens: None, lean: false }), ..thread_config() };
+        let on = |id: &str| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.test"), key: Some(endpoints::Secret::new(format!("{id}-key"))), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false }), ..thread_config() };
         let worker = Role::Worker { name: "w".into(), read_only: false };
         let gateway = ProviderId::Gateway;
 
@@ -8163,10 +8191,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
         let keys = provider_keys::ProviderKeys::new(Arc::new(provider_keys::Memory::default()), None);
-        let saved = |url: &str, auto_mode| endpoints::Endpoint { id: String::new(), name: "pc".into(), url: url.into(), key_env: None, models: vec!["new-model".into()], auto_mode, context_tokens: Some(98_304), lean: true, threads: false };
+        let saved = |url: &str, auto_mode| endpoints::Endpoint { id: String::new(), name: "pc".into(), url: url.into(), key_env: None, models: vec!["new-model".into()], auto_mode, bypass_permissions: false, context_tokens: Some(98_304), lean: true, threads: false };
         let id = store.replace(vec![saved("https://new.test", false)]).unwrap()[0].id.clone();
         keys.set_endpoint_key(&id, "new-placeholder-key").unwrap();
-        let old = endpoints::GatewayLaunch { id: id.clone(), url: "https://old.test".into(), key: Some(endpoints::Secret::new("old-placeholder-key".into())), auto_mode: true, context_tokens: None, lean: false };
+        let old = endpoints::GatewayLaunch { id: id.clone(), url: "https://old.test".into(), key: Some(endpoints::Secret::new("old-placeholder-key".into())), auto_mode: true, bypass_permissions: false, context_tokens: None, lean: false };
         let lead = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(old), model: Some("leads/model:30b".into()), mode: Mode::Auto, ..thread_config() };
 
         let mut cfg = lead.clone();
@@ -8199,7 +8227,7 @@ mod tests {
         let path = dir.path().join("endpoints.json");
         let vault = Arc::new(provider_keys::Memory::default());
         let open = || (endpoints::EndpointStore::load(Some(path.clone())), provider_keys::ProviderKeys::new(vault.clone(), Some(dir.path().join("auth.json"))), conversations::Store::load(Some(dir.path().join("chats"))));
-        let saved = |name: &str, url: String| endpoints::Endpoint { id: String::new(), name: name.into(), url, key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let saved = |name: &str, url: String| endpoints::Endpoint { id: String::new(), name: name.into(), url, key_env: None, models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let (store, keys, chats) = open();
         let all = store.replace(vec![saved("First", "https://a.test".into()), saved("Second", "https://b.test".into())]).unwrap();
         let (a, b) = (all[0].id.clone(), all[1].id.clone());
@@ -8289,7 +8317,7 @@ mod tests {
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
         let vault = Arc::new(LockedVault::default());
         let auth = Some(dir.path().join("auth.json"));
-        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let ids: Vec<String> = store.replace(vec![saved("First"), saved("Open")]).unwrap().into_iter().map(|e| e.id).collect();
         provider_keys::ProviderKeys::new(vault.clone(), auth.clone()).set_endpoint_key(&ids[0], "made-up-key-of-first").unwrap();
         vault.locked.store(true, SeqCst);
@@ -8316,7 +8344,7 @@ mod tests {
         let words = chat_words(&store, &keys, None, &known).await.unwrap();
         assert_eq!(endpoints::hide(said(), &words), "https://first.test with (its key), and Open".replace("https://first.test", &ids[0]));
         // The endpoint it is on now is hidden too, even before any chat of it was noted.
-        let on = endpoints::GatewayLaunch { id: ids[1].clone(), url: "https://elsewhere.test".into(), key: Some(endpoints::Secret::new("made-up-key-of-open".into())), auto_mode: false, context_tokens: None, lean: false };
+        let on = endpoints::GatewayLaunch { id: ids[1].clone(), url: "https://elsewhere.test".into(), key: Some(endpoints::Secret::new("made-up-key-of-open".into())), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false };
         let words = chat_words(&store, &keys, Some(on), &ids[..1]).await.unwrap();
         assert_eq!(endpoints::hide("https://elsewhere.test made-up-key-of-open".into(), &words), "Open (its key)");
     }
@@ -8330,7 +8358,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
         let vault = Arc::new(LockedVault::default());
-        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let ids: Vec<String> = store.replace(vec![saved("First")]).unwrap().into_iter().map(|e| e.id).collect();
         provider_keys::ProviderKeys::new(vault.clone(), None).set_endpoint_key(&ids[0], "made-up-key-of-first").unwrap();
         vault.locked.store(true, SeqCst);
@@ -8389,7 +8417,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
         let vault = Arc::new(LockedVault::default());
-        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let ids: Vec<String> = store.replace(vec![saved("First")]).unwrap().into_iter().map(|e| e.id).collect();
         let auth = Some(dir.path().join("auth.json"));
         provider_keys::ProviderKeys::new(vault.clone(), auth.clone()).set_endpoint_key(&ids[0], "made-up-key-of-first").unwrap();
@@ -8414,7 +8442,7 @@ mod tests {
     fn a_chats_words_are_those_of_the_endpoints_its_open_or_saved_conversation_ran_on() {
         let dir = tempfile::tempdir().unwrap();
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
-        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let ids: Vec<String> = store.replace(vec![saved("First"), saved("Second")]).unwrap().into_iter().map(|e| e.id).collect();
         store.note_seen("removed-1", "https://removed.test", None);
         let chats = conversations::Store::load(Some(dir.path().join("chats")));
@@ -8463,7 +8491,7 @@ mod tests {
     fn what_is_written_down_as_it_happens_is_hidden_or_says_the_key_isnt_known() {
         let dir = tempfile::tempdir().unwrap();
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
-        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let saved = |name: &str| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: None, models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let ids: Vec<String> = store.replace(vec![saved("First")]).unwrap().into_iter().map(|e| e.id).collect();
         let said = || told("at https://first.test with made-up-key-of-first".into(), &words_now(&store, None, &ids));
         assert!(said().starts_with("(withheld") && said().contains("\"First\""), "{}", said());
@@ -8557,7 +8585,7 @@ mod tests {
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
         let vault = Arc::new(LockedVault::default());
         let auth = Some(dir.path().join("auth.json"));
-        let saved = |name: &str, key_env: Option<&str>| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: key_env.map(Into::into), models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let saved = |name: &str, key_env: Option<&str>| endpoints::Endpoint { id: String::new(), name: name.into(), url: format!("https://{}.test", name.to_lowercase()), key_env: key_env.map(Into::into), models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let ids: Vec<String> = store.replace(vec![saved("First", None), saved("Open", None), saved("Unset", Some("LANTERN_TEST_NEVER_SET"))]).unwrap().into_iter().map(|e| e.id).collect();
         provider_keys::ProviderKeys::new(vault.clone(), auth.clone()).set_endpoint_key(&ids[0], "made-up-key-of-first").unwrap();
         vault.locked.store(true, SeqCst);
@@ -8628,7 +8656,7 @@ mod tests {
         assert!(matches!(key_from_shell(Err(cli_locator::NoAnswer)), Err(endpoints::NoKey::NoAnswer)));
         assert!(matches!(key_from_shell(Ok(None)), Err(endpoints::NoKey::Unset)));
         assert_eq!(key_from_shell(Ok(Some("made-up-key".into()))).ok().flatten().map(|k| k.expose().to_string()).as_deref(), Some("made-up-key"));
-        let saved = endpoints::Endpoint { id: String::new(), name: "Shell".into(), url: "https://shell.test".into(), key_env: Some("LANTERN_TEST_KEY_9".into()), models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let saved = endpoints::Endpoint { id: String::new(), name: "Shell".into(), url: "https://shell.test".into(), key_env: Some("LANTERN_TEST_KEY_9".into()), models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let id = store.replace(vec![saved]).unwrap()[0].id.clone();
         let ids = vec![id.clone()];
         store.note_keyless(&id, "https://shell.test", endpoints::NoKey::NoAnswer);
@@ -8651,10 +8679,10 @@ mod tests {
     fn a_thread_on_an_endpoint_stays_on_auto_while_that_endpoint_and_its_coordinator_both_allow_it() {
         let dir = tempfile::tempdir().unwrap();
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
-        let saved = |name: &str, id: &str, auto_mode| endpoints::Endpoint { id: id.into(), name: name.into(), url: format!("https://{name}.test"), key_env: None, models: vec!["m".into()], auto_mode, context_tokens: None, lean: false, threads: true };
+        let saved = |name: &str, id: &str, auto_mode| endpoints::Endpoint { id: id.into(), name: name.into(), url: format!("https://{name}.test"), key_env: None, models: vec!["m".into()], auto_mode, bypass_permissions: false, context_tokens: None, lean: false, threads: true };
         store.replace(vec![saved("pc", "", true), saved("other", "", true)]).unwrap();
         // `auto_mode` here is what the chat was started with: only what is saved counts.
-        let on = |id: &str, auto_mode, mode| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.test"), key: None, auto_mode, context_tokens: None, lean: false }), mode, ..thread_config() };
+        let on = |id: &str, auto_mode, mode| SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.test"), key: None, auto_mode, bypass_permissions: false, context_tokens: None, lean: false }), mode, ..thread_config() };
         let thread = |read_only, mode| {
             let mut cfg = on("pc", true, mode);
             cfg.helper.role = Role::Worker { name: "w".into(), read_only };
@@ -8703,8 +8731,8 @@ mod tests {
     fn a_coordinator_moving_to_an_endpoint_shows_what_that_endpoint_allows() {
         let dir = tempfile::tempdir().unwrap();
         let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
-        let id = store.replace(vec![endpoints::Endpoint { id: String::new(), name: "pc".into(), url: "https://pc.test".into(), key_env: None, models: vec!["m".into()], auto_mode: true, context_tokens: None, lean: false, threads: false }]).unwrap()[0].id.clone();
-        let next = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id, url: "https://pc.test".into(), key: None, auto_mode: true, context_tokens: None, lean: false }), mode: Mode::Auto, ..thread_config() };
+        let id = store.replace(vec![endpoints::Endpoint { id: String::new(), name: "pc".into(), url: "https://pc.test".into(), key_env: None, models: vec!["m".into()], auto_mode: true, bypass_permissions: false, context_tokens: None, lean: false, threads: false }]).unwrap()[0].id.clone();
+        let next = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(endpoints::GatewayLaunch { id, url: "https://pc.test".into(), key: None, auto_mode: true, bypass_permissions: false, context_tokens: None, lean: false }), mode: Mode::Auto, ..thread_config() };
         let lead = std::sync::Mutex::new(Some(SessionConfig { mode: Mode::Auto, ..thread_config() }));
         {
             let _ahead = CeilingAhead::show(&lead, &next);
@@ -8718,7 +8746,7 @@ mod tests {
     fn a_thread_on_an_endpoint_is_on_auto_only_where_both_it_and_its_coordinator_allow_it() {
         let start = |auto_mode, ceiling| {
             let mut cfg = SessionConfig { mode: Mode::Auto, ..thread_config() };
-            on_endpoint(&mut cfg, endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode, context_tokens: None, lean: true }, "qwen4".into(), "/bin/claude".into());
+            on_endpoint(&mut cfg, endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode, bypass_permissions: false, context_tokens: None, lean: true }, "qwen4".into(), "/bin/claude".into());
             let lowered = cap_mode(&mut cfg, Some(ceiling));
             (cfg.mode, lowered)
         };
@@ -9159,7 +9187,7 @@ mod tests {
     fn a_chat_on_an_endpoint_runs_auto_only_where_the_user_allowed_it() {
         let on = |auto_mode: bool, mode: Mode, auto_approve: bool| SessionConfig {
             provider: ProviderId::Gateway,
-            endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode, context_tokens: None, lean: false }),
+            endpoint: Some(endpoints::GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode, bypass_permissions: false, context_tokens: None, lean: false }),
             ..config(mode, auto_approve)
         };
         let mut allowed = on(true, Mode::Auto, false);
@@ -9174,7 +9202,54 @@ mod tests {
         assert_eq!((not.mode, not.auto_approve), (Mode::Ask, false));
         assert!(!chat_info(&not).capabilities.supports_auto_mode);
         // Allowing Auto changes nothing else an endpoint can't do.
-        assert_eq!(endpoint_capabilities(true), provider::Capabilities { supports_auto_mode: true, ..capabilities_of(ProviderId::Gateway) });
+        assert_eq!(endpoint_capabilities(true, false), provider::Capabilities { supports_auto_mode: true, auto_bypasses_permissions: false, ..capabilities_of(ProviderId::Gateway) });
+        assert_eq!(endpoint_capabilities(true, true), provider::Capabilities { supports_auto_mode: true, auto_bypasses_permissions: true, ..capabilities_of(ProviderId::Gateway) });
+        assert_eq!(endpoint_capabilities(false, true), provider::Capabilities { supports_auto_mode: false, auto_bypasses_permissions: false, ..capabilities_of(ProviderId::Gateway) });
+    }
+
+    #[tokio::test]
+    async fn endpoint_bypass_flag_refreshes_from_store_and_respects_read_only_and_ceilings() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = endpoints::EndpointStore::load(Some(dir.path().join("endpoints.json")));
+        let keys = provider_keys::ProviderKeys::new(Arc::new(provider_keys::Memory::default()), None);
+        let ep = |auto_mode, bypass_permissions| endpoints::Endpoint { id: String::new(), name: "Local".into(), url: "http://127.0.0.1:8080".into(), key_env: None, models: vec!["glimmer".into()], auto_mode, bypass_permissions, context_tokens: None, lean: true, threads: true };
+        let saved = store.replace(vec![ep(true, true)]).unwrap();
+        let id = saved[0].id.clone();
+
+        // endpoint_launch picks up bypass_permissions.
+        let (launch, model) = endpoint_launch(&store, &keys, dir.path(), Some(&id), None, dir.path()).await.unwrap();
+        assert_eq!(model, "glimmer");
+        assert!(launch.auto_mode && launch.bypass_permissions);
+        let mut cfg = SessionConfig { provider: ProviderId::Gateway, endpoint: Some(launch), model: Some(model), mode: Mode::Auto, ..config(Mode::Auto, false) };
+        assert!(chat_capabilities(&cfg).auto_bypasses_permissions && capabilities_now(&store, &cfg).auto_bypasses_permissions);
+
+        // Read-only thread never gets Auto or auto_bypasses_permissions.
+        let mut reader = cfg.clone();
+        reader.helper.role = Role::Worker { name: "r".into(), read_only: true };
+        assert!(!chat_capabilities(&reader).supports_auto_mode && !chat_capabilities(&reader).auto_bypasses_permissions);
+        assert!(!capabilities_now(&store, &reader).supports_auto_mode && !capabilities_now(&store, &reader).auto_bypasses_permissions);
+
+        // Coordinator ceiling still lowers a bypass-enabled gateway thread when coordinator is on Ask.
+        let mut worker = cfg.clone();
+        worker.helper.role = Role::Worker { name: "w".into(), read_only: false };
+        assert!(cap_mode(&mut worker, Some(Mode::Ask)) && worker.mode == Mode::Ask);
+
+        // Turning bypass off in EndpointStore updates refresh_endpoint_flags and capabilities_now.
+        store.replace(vec![endpoints::Endpoint { id: id.clone(), ..ep(true, false) }]).unwrap();
+        assert!(!capabilities_now(&store, &cfg).auto_bypasses_permissions && capabilities_now(&store, &cfg).supports_auto_mode);
+        refresh_endpoint_flags(&store, &mut cfg);
+        assert!(cfg.endpoint.as_ref().unwrap().auto_mode && !cfg.endpoint.as_ref().unwrap().bypass_permissions);
+
+        // Turning auto_mode off or removing the endpoint clears both flags and caps mode to Ask.
+        store.replace(vec![endpoints::Endpoint { id: id.clone(), ..ep(false, true) }]).unwrap();
+        refresh_endpoint_flags(&store, &mut cfg);
+        assert!(!cfg.endpoint.as_ref().unwrap().auto_mode && !cfg.endpoint.as_ref().unwrap().bypass_permissions);
+        assert!(cap_mode(&mut cfg, None) && cfg.mode == Mode::Ask);
+
+        // Turning both back on is picked up on refresh.
+        store.replace(vec![endpoints::Endpoint { id: id.clone(), ..ep(true, true) }]).unwrap();
+        refresh_endpoint_flags(&store, &mut cfg);
+        assert!(cfg.endpoint.as_ref().unwrap().auto_mode && cfg.endpoint.as_ref().unwrap().bypass_permissions);
     }
 
     /// Workflow Team on a running chat: it becomes the Lead (restart with the Lead's role), and goes back to an ordinary chat
@@ -9297,7 +9372,7 @@ mod tests {
 
     #[test]
     fn a_chat_on_an_endpoint_that_is_gone_or_has_no_model_never_starts_on_claude() {
-        let ep = |models: &[&str]| endpoints::Endpoint { id: "o".into(), name: "Ollama".into(), url: "http://localhost:11434".into(), key_env: None, models: models.iter().map(|m| m.to_string()).collect(), auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let ep = |models: &[&str]| endpoints::Endpoint { id: "o".into(), name: "Ollama".into(), url: "http://localhost:11434".into(), key_env: None, models: models.iter().map(|m| m.to_string()).collect(), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         assert!(pick_endpoint(None, Some("opus".into())).unwrap_err().contains("won't start on Claude instead"));
         assert!(pick_endpoint(Some(ep(&[])), None).unwrap_err().contains("has no models yet"));
         assert!(pick_endpoint(Some(ep(&["qwen3:8b"])), Some("--bare".into())).unwrap_err().contains("not a model id"));

@@ -42,6 +42,11 @@ pub struct Endpoint {
     /// its own actions, which is why it is off unless the user turns it on for this endpoint.
     #[serde(default)]
     pub auto_mode: bool,
+    /// In Auto mode, skip permission checks (`--permission-mode bypassPermissions --allow-dangerously-skip-permissions`)
+    /// instead of judging each tool call on the endpoint's model (`EndpointJudge`). Off by default; requires `auto_mode: true`
+    /// (enforced in `clean`). Never affects Ask mode or read-only threads.
+    #[serde(default)]
+    pub bypass_permissions: bool,
     /// How many tokens the server holds in one conversation (llama.cpp's `--ctx-size` for each slot). None (and every endpoint
     /// saved before there was one) leaves it to Claude Code, which takes a model it doesn't know for one with a million.
     #[serde(default)]
@@ -130,6 +135,9 @@ pub struct GatewayLaunch {
     pub key: Option<Secret>,
     /// Its chats may run on Auto (see `Endpoint::auto_mode`), as the endpoint was saved when the chat started.
     pub auto_mode: bool,
+    /// Its chats on Auto skip permission checks instead of running `EndpointJudge` (see `Endpoint::bypass_permissions`).
+    /// Only effective when `auto_mode` is also true.
+    pub bypass_permissions: bool,
     /// What its server holds in one conversation (see `Endpoint::context_tokens`).
     pub context_tokens: Option<u32>,
     /// It starts on lean (see `Endpoint::lean`).
@@ -374,7 +382,8 @@ pub fn clean(e: Endpoint) -> Result<Endpoint, String> {
     if let Some(n) = e.context_tokens.filter(|n| !CONTEXT_TOKENS.contains(n)) {
         return Err(format!("A context size of {n} tokens won't work: Claude Code needs at least {} (and Lantern takes up to {}).", CONTEXT_TOKENS.start(), CONTEXT_TOKENS.end()));
     }
-    Ok(Endpoint { id: e.id, name, url: parsed.as_str().trim_end_matches('/').to_string(), key_env, models, auto_mode: e.auto_mode, context_tokens: e.context_tokens, lean: e.lean, threads: e.threads })
+    let bypass_permissions = e.auto_mode && e.bypass_permissions;
+    Ok(Endpoint { id: e.id, name, url: parsed.as_str().trim_end_matches('/').to_string(), key_env, models, auto_mode: e.auto_mode, bypass_permissions, context_tokens: e.context_tokens, lean: e.lean, threads: e.threads })
 }
 
 /// An id from a name: lower-case letters and digits with '-', and made unique among `taken` by a number.
@@ -893,7 +902,7 @@ mod tests {
     use super::*;
 
     fn ep(name: &str, url: &str) -> Endpoint {
-        Endpoint { id: String::new(), name: name.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, context_tokens: None, lean: false, threads: false }
+        Endpoint { id: String::new(), name: name.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false }
     }
 
     #[test]
@@ -987,6 +996,32 @@ mod tests {
     }
 
     #[test]
+    fn bypass_permissions_defaults_off_requires_auto_mode_and_persists_when_allowed() {
+        let old: Endpoint = serde_json::from_str(r#"{"id":"ollama","name":"Ollama","url":"http://localhost:11434","key_env":null,"models":["qwen3"]}"#).unwrap();
+        assert!(!old.bypass_permissions);
+        // `clean` forces bypass_permissions off whenever auto_mode is off.
+        let cleaned_off = clean(Endpoint { auto_mode: false, bypass_permissions: true, ..ep("Local", "http://localhost:8080") }).unwrap();
+        assert!(!cleaned_off.auto_mode && !cleaned_off.bypass_permissions);
+        let cleaned_on = clean(Endpoint { auto_mode: true, bypass_permissions: true, ..ep("Local", "http://localhost:8080") }).unwrap();
+        assert!(cleaned_on.auto_mode && cleaned_on.bypass_permissions);
+        // Hand-edited JSON on disk with auto_mode: false and bypass_permissions: true is also cleaned on load.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("endpoints.json");
+        std::fs::write(&path, r#"[{"id":"local","name":"Local","url":"http://localhost:8080","models":["glimmer"],"auto_mode":false,"bypass_permissions":true}]"#).unwrap();
+        let loaded = EndpointStore::load(Some(path.clone())).list();
+        assert_eq!(loaded.len(), 1);
+        assert!(!loaded[0].auto_mode && !loaded[0].bypass_permissions);
+        // Turning both on saves and loads back; turning auto_mode off clears bypass_permissions too.
+        let store = EndpointStore::load(Some(path.clone()));
+        let saved = store.replace(vec![Endpoint { id: "local".into(), auto_mode: true, bypass_permissions: true, models: vec!["glimmer".into()], ..ep("Local", "http://localhost:8080") }]).unwrap();
+        assert!(saved[0].auto_mode && saved[0].bypass_permissions);
+        let reloaded = EndpointStore::load(Some(path.clone())).list();
+        assert!(reloaded[0].auto_mode && reloaded[0].bypass_permissions);
+        let disabled = store.replace(vec![Endpoint { auto_mode: false, ..reloaded[0].clone() }]).unwrap();
+        assert!(!disabled[0].auto_mode && !disabled[0].bypass_permissions);
+    }
+
+    #[test]
     fn an_endpoint_is_cleaned_or_refused_with_why() {
         let ok = clean(Endpoint { models: vec![" qwen3 ".into(), "qwen3".into(), "".into(), "llama3".into()], ..ep("  Ollama  ", "http://localhost:11434/") }).unwrap();
         assert_eq!((ok.name.as_str(), ok.url.as_str(), ok.models.as_slice()), ("Ollama", "http://localhost:11434", ["qwen3".to_string(), "llama3".to_string()].as_slice()));
@@ -1062,7 +1097,7 @@ mod tests {
 
     #[test]
     fn an_endpoints_address_and_key_are_hidden_from_what_a_coordinator_reads() {
-        let on = |url: &str| GatewayLaunch { id: "pc".into(), url: url.into(), key: Some(Secret::new("sk-secret".into())), auto_mode: false, context_tokens: None, lean: false };
+        let on = |url: &str| GatewayLaunch { id: "pc".into(), url: url.into(), key: Some(Secret::new("sk-secret".into())), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false };
         let said = "No answer from 192.168.1.20:8080 (http://192.168.1.20:8080/v1, 192.168.1.20) with sk-secret";
         assert_eq!(hide(said.into(), &on("http://192.168.1.20:8080").private_words("My PC")), "No answer from My PC (My PC/v1, My PC) with (its key)");
         // "localhost" is every project's own word, not this endpoint's address.
@@ -1120,7 +1155,7 @@ mod tests {
 
     #[test]
     fn a_key_is_hidden_everywhere_and_only_what_is_no_secret_is_left() {
-        let hidden = |key: &str, text: &str| hide(text.into(), &GatewayLaunch { id: "pc".into(), url: "http://192.168.1.2:8080".into(), key: Some(Secret::new(key.into())), auto_mode: false, context_tokens: None, lean: false }.private_words("My PC"));
+        let hidden = |key: &str, text: &str| hide(text.into(), &GatewayLaunch { id: "pc".into(), url: "http://192.168.1.2:8080".into(), key: Some(Secret::new(key.into())), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false }.private_words("My PC"));
         assert_eq!(hidden("sk-1", "xsk-1x sk-1sk-1"), "x(its key)x (its key)(its key)");
         // Overlapping itself, or part of the address: no piece of either is left.
         assert_eq!(hidden("abab", "xabababx"), "x(its key)x");
@@ -1136,7 +1171,7 @@ mod tests {
     /// A key is never sent in the clear across the internet, but a local server (or one on the network) is fine without https.
     #[test]
     fn a_key_is_dropped_when_its_endpoint_moves_to_another_address_and_only_then() {
-        let ep = |id: &str, url: &str| Endpoint { id: id.into(), name: id.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, context_tokens: None, lean: false, threads: false };
+        let ep = |id: &str, url: &str| Endpoint { id: id.into(), name: id.into(), url: url.into(), key_env: None, models: vec![], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
         let (old, new) = (vec![ep("a", "https://one.test"), ep("b", "https://two.test"), ep("c", "https://three.test")], vec![ep("a", "https://elsewhere.test"), ep("b", "https://two.test")]);
         let keyed = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         // a moved; b stayed; c is gone altogether (its key is forgotten with it, elsewhere).
@@ -1214,7 +1249,7 @@ mod tests {
 
     #[test]
     fn a_key_never_prints() {
-        let g = GatewayLaunch { id: "x".into(), url: "https://x.test".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens: None, lean: false };
+        let g = GatewayLaunch { id: "x".into(), url: "https://x.test".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false };
         assert!(!format!("{g:?}").contains("sk-secret-value"));
     }
 
@@ -1222,10 +1257,10 @@ mod tests {
     /// `--settings` env block, which has no secret.
     #[test]
     fn a_gateway_launch_sets_the_token_in_the_environment_and_everything_else_in_settings() {
-        let keyed = gateway_env(&GatewayLaunch { id: "x".into(), url: "https://x.test".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens: None, lean: false }, "gpt-5");
+        let keyed = gateway_env(&GatewayLaunch { id: "x".into(), url: "https://x.test".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false }, "gpt-5");
         assert_eq!(keyed.set, vec![("ANTHROPIC_AUTH_TOKEN", "sk-secret-value".to_string())]);
         assert!(!keyed.settings.to_string().contains("sk-secret-value"));
-        let local = gateway_env(&GatewayLaunch { id: "x".into(), url: "http://localhost:11434".into(), key: None, auto_mode: false, context_tokens: None, lean: false }, "qwen3");
+        let local = gateway_env(&GatewayLaunch { id: "x".into(), url: "http://localhost:11434".into(), key: None, auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false }, "qwen3");
         assert_eq!(local.set, vec![("ANTHROPIC_AUTH_TOKEN", PLACEHOLDER_TOKEN.to_string())], "never empty: an empty token falls back to the user's own login");
         let env = &local.settings["env"];
         assert_eq!(env["ANTHROPIC_BASE_URL"], "http://localhost:11434");
@@ -1245,7 +1280,7 @@ mod tests {
     fn an_endpoint_saved_before_context_sizes_loads_and_starts_as_it_did() {
         let old: Endpoint = serde_json::from_str(r#"{"id":"ollama","name":"Ollama","url":"http://localhost:11434","key_env":null,"models":["qwen3:8b"]}"#).unwrap();
         assert!(old.context_tokens.is_none() && !old.lean);
-        let env = gateway_env(&GatewayLaunch { id: old.id, url: old.url, key: None, auto_mode: false, context_tokens: old.context_tokens, lean: old.lean }, "qwen3:8b").settings;
+        let env = gateway_env(&GatewayLaunch { id: old.id, url: old.url, key: None, auto_mode: false, bypass_permissions: false, context_tokens: old.context_tokens, lean: old.lean }, "qwen3:8b").settings;
         assert_eq!(env["env"], settings_env("http://localhost:11434", "qwen3:8b"), "nothing added");
     }
 
@@ -1261,7 +1296,7 @@ mod tests {
 
     #[test]
     fn a_context_size_sets_the_window_and_leaves_room_for_the_answer() {
-        let env = |url: &str, context_tokens, lean| gateway_env(&GatewayLaunch { id: "x".into(), url: url.into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens, lean }, "qwen4").settings["env"].clone();
+        let env = |url: &str, context_tokens, lean| gateway_env(&GatewayLaunch { id: "x".into(), url: url.into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, bypass_permissions: false, context_tokens, lean }, "qwen4").settings["env"].clone();
         let pc = env("http://192.168.1.20:8080", Some(98_304), false);
         assert_eq!(pc["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "98304");
         assert_eq!(pc["CLAUDE_CODE_MAX_OUTPUT_TOKENS"], "12288");

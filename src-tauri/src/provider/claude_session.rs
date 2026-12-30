@@ -186,9 +186,12 @@ fn command_with(cfg: &SessionConfig, prompt_file: Option<&std::path::Path>) -> R
     if let Some(g) = &gateway {
         add_settings(&mut args, g.settings.clone());
     }
-    // A gateway chat's Auto is its provider's own (see gateway_auto.rs): Claude Code's would deny nearly everything on this
-    // model, so it runs on Ask's permissions and every request reaches Lantern, whose judge answers it.
-    if cfg.endpoint.is_some() {
+    // A gateway chat's Auto is either bypassed (only when the endpoint explicitly opted into `bypass_permissions`, the chat
+    // is on Auto, and it is not read-only) or judged on the endpoint's model (see gateway_auto.rs): Claude Code's own auto
+    // mode would deny nearly everything on a non-Claude model, so every other gateway launch swaps `auto` for Ask's permissions.
+    if crate::provider::gateway::bypasses_permissions(cfg) {
+        crate::args::set_bypass_permissions(&mut args);
+    } else if cfg.endpoint.is_some() {
         unset_auto(&mut args);
     }
     // Heavy jobs take turns (turns/): a hook before them here, the stand-ins on its PATH below. A read-only thread has no shell.
@@ -748,7 +751,7 @@ mod tests {
         let mut cfg = config("/bin/claude".into(), dir.path(), None);
         cfg.provider = crate::provider::ProviderId::Gateway;
         cfg.model = Some("qwen3-coder:30b".into());
-        cfg.endpoint = Some(GatewayLaunch { id: "ollama".into(), url: "http://localhost:11434".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens: None, lean: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "ollama".into(), url: "http://localhost:11434".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false });
         cfg.config_dir = Some("/accounts/work".into());
         let envs: std::collections::HashMap<String, Option<String>> = command(&cfg).as_std().get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
         assert_eq!(envs["ANTHROPIC_AUTH_TOKEN"].as_deref(), Some("sk-secret-value"));
@@ -774,7 +777,7 @@ mod tests {
 
         cfg.provider = ProviderId::Gateway;
         cfg.model = Some("deepseek-v4-pro".into());
-        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true, context_tokens: None, lean: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: true, bypass_permissions: false, context_tokens: None, lean: false });
         assert_eq!(mode(&cfg), "acceptEdits");
         assert_eq!(ProviderId::Gateway.provider().auto_judge(&cfg).map(|j| j.name()).as_deref(), Some("deepseek-v4-pro"));
         // Step by step with Permissions Auto is Auto too.
@@ -787,8 +790,73 @@ mod tests {
         cfg.auto_approve = false;
         assert!(ProviderId::Gateway.provider().auto_judge(&cfg).is_none());
         cfg.mode = Mode::Auto;
-        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: false, context_tokens: None, lean: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "deepseek".into(), url: "https://api.deepseek.com/anthropic".into(), key: None, auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false });
         assert!(ProviderId::Gateway.provider().auto_judge(&cfg).is_none());
+    }
+
+    #[test]
+    fn an_opted_in_gateway_endpoint_bypasses_permissions_only_on_auto_and_not_for_read_only_threads() {
+        use crate::args::{Mode, Role};
+        use crate::endpoints::GatewayLaunch;
+        use crate::provider::ProviderId;
+        let dir = tempfile::tempdir().unwrap();
+        let args_of = |cfg: &SessionConfig| -> Vec<String> {
+            command(cfg).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+        let perm_mode = |args: &[String]| args[args.iter().position(|a| a == "--permission-mode").unwrap() + 1].clone();
+        let has_flag = |args: &[String], flag: &str| args.iter().any(|a| a == flag);
+
+        let mut cfg = config("/bin/claude".into(), dir.path(), None);
+        cfg.provider = ProviderId::Gateway;
+        cfg.model = Some("glimmer".into());
+        cfg.mode = Mode::Auto;
+        cfg.endpoint = Some(GatewayLaunch { id: "local".into(), url: "http://127.0.0.1:8080".into(), key: None, auto_mode: true, bypass_permissions: true, context_tokens: None, lean: true });
+
+        // Auto and Cards+auto_approve both launch with bypassPermissions + --allow-dangerously-skip-permissions,
+        // keeping Lantern's MCP flags and without attaching EndpointJudge.
+        for (mode, auto_approve) in [(Mode::Auto, false), (Mode::Steps, true)] {
+            let mut c = cfg.clone();
+            c.mode = mode;
+            c.auto_approve = auto_approve;
+            let args = args_of(&c);
+            assert_eq!(perm_mode(&args), "bypassPermissions");
+            assert!(has_flag(&args, "--allow-dangerously-skip-permissions"));
+            assert!(has_flag(&args, "--mcp-config") && has_flag(&args, "--allowedTools") && has_flag(&args, "--permission-prompt-tool"));
+            assert!(ProviderId::Gateway.provider().auto_judge(&c).is_none());
+        }
+
+        // Ask and Cards without auto_approve stay on acceptEdits with no bypass flag.
+        for (mode, auto_approve) in [(Mode::Ask, false), (Mode::Steps, false)] {
+            let mut c = cfg.clone();
+            c.mode = mode;
+            c.auto_approve = auto_approve;
+            let args = args_of(&c);
+            assert_eq!(perm_mode(&args), "acceptEdits");
+            assert!(!has_flag(&args, "--allow-dangerously-skip-permissions"));
+            assert!(ProviderId::Gateway.provider().auto_judge(&c).is_none());
+        }
+
+        // Read-only thread never bypasses permissions, even if mode is Auto.
+        let mut reader = cfg.clone();
+        reader.helper.role = Role::Worker { name: "r".into(), read_only: true };
+        let args = args_of(&reader);
+        assert_eq!(perm_mode(&args), "acceptEdits");
+        assert!(!has_flag(&args, "--allow-dangerously-skip-permissions"));
+        assert!(ProviderId::Gateway.provider().auto_judge(&reader).is_none());
+
+        // bypass_permissions without auto_mode never bypasses either.
+        let mut no_auto = cfg.clone();
+        no_auto.endpoint.as_mut().unwrap().auto_mode = false;
+        let args = args_of(&no_auto);
+        assert_eq!(perm_mode(&args), "acceptEdits");
+        assert!(!has_flag(&args, "--allow-dangerously-skip-permissions"));
+
+        // Anthropic Claude on Auto is unaffected.
+        let mut claude = config("/bin/claude".into(), dir.path(), None);
+        claude.mode = Mode::Auto;
+        let args = args_of(&claude);
+        assert_eq!(perm_mode(&args), "auto");
+        assert!(!has_flag(&args, "--allow-dangerously-skip-permissions"));
     }
 
     /// A gateway chat: the token is in the environment and never on the command line (any process of the user reads that),
@@ -800,7 +868,7 @@ mod tests {
         let mut cfg = config("/bin/claude".into(), dir.path(), Some("sess-1"));
         cfg.provider = crate::provider::ProviderId::Gateway;
         cfg.model = Some("qwen3-coder:30b".into());
-        cfg.endpoint = Some(GatewayLaunch { id: "ollama".into(), url: "http://localhost:11434".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, context_tokens: None, lean: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "ollama".into(), url: "http://localhost:11434".into(), key: Some(Secret::new("sk-secret-value".into())), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false });
         let cmd = command(&cfg);
         let cmd = cmd.as_std();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -841,7 +909,7 @@ mod tests {
         let mut cfg = config(claude.into(), dir.path(), None);
         cfg.provider = crate::provider::ProviderId::Gateway;
         cfg.model = Some(MODEL.into());
-        cfg.endpoint = Some(GatewayLaunch { id: "fake".into(), url, key: None, auto_mode: false, context_tokens: None, lean: false });
+        cfg.endpoint = Some(GatewayLaunch { id: "fake".into(), url, key: None, auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false });
         let (sink, mut rx) = channel_sink();
         let hook: EditHook = Arc::new(|_: &str, _: Option<String>| {});
         let mut s = Session::spawn(&cfg, sink, hook).unwrap();
@@ -883,7 +951,7 @@ mod tests {
             if let Some(lean) = lean {
                 cfg.provider = crate::provider::ProviderId::Gateway;
                 cfg.model = Some("qwen4".into());
-                cfg.endpoint = Some(GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode: false, context_tokens: lean.then_some(98_304), lean });
+                cfg.endpoint = Some(GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: None, auto_mode: false, bypass_permissions: false, context_tokens: lean.then_some(98_304), lean });
             }
             command(&cfg).as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n")
         };

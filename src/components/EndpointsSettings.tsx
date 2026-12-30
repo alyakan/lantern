@@ -50,7 +50,7 @@ const LEAST_CONTEXT = 32_768;
 let nextKey = 0;
 
 const rowOf = (e: Endpoint, keySet: boolean | null, savedKey = false): Row => ({ ...e, key: `row-${nextKey++}`, modelsText: e.models.join("\n"), contextText: e.context_tokens ? String(e.context_tokens) : "", keySet, savedKey, savedUrl: e.url, keyDraft: "", keyError: null, fetchError: null, fetching: false });
-const endpointOf = (r: Row): Endpoint => ({ id: r.id, name: r.name, url: r.url, key_env: r.key_env?.trim() ? r.key_env.trim() : null, models: parseModels(r.modelsText), auto_mode: r.auto_mode ?? false, context_tokens: parseContext(r.contextText), lean: r.lean ?? false, threads: r.threads ?? false });
+const endpointOf = (r: Row): Endpoint => ({ id: r.id, name: r.name, url: r.url, key_env: r.key_env?.trim() ? r.key_env.trim() : null, models: parseModels(r.modelsText), auto_mode: r.auto_mode ?? false, bypass_permissions: (r.auto_mode ?? false) && (r.bypass_permissions ?? false), context_tokens: parseContext(r.contextText), lean: r.lean ?? false, threads: r.threads ?? false });
 
 /**
  * Settings → Endpoints: where a chat can run besides Anthropic's. Claude Code is sent to the endpoint (a LiteLLM or OpenRouter
@@ -206,10 +206,15 @@ export function EndpointsSettings({ onSaved }: EndpointsSettingsProps) {
                 </label>
                 <span className="settings-row-sub wide">For a small context window: a chat starts with under 10,000 tokens loaded instead of 20,000 or more. It keeps the shell, file edits, permission cards, questions, the checklist, your hooks and the project's CLAUDE.md. Plugins whose hooks check what a chat does stay too. It goes without other plugins, other MCP servers, subagents, web search, Claude's own memory notes and starting threads. A chat that is already open picks up a change here when you reopen it.</span>
                 <label className="general-option wide">
-                  <input type="checkbox" checked={r.auto_mode ?? false} onChange={(e) => change(r.key, { auto_mode: e.target.checked })} />
+                  <input type="checkbox" checked={r.auto_mode ?? false} onChange={(e) => change(r.key, e.target.checked ? { auto_mode: true } : { auto_mode: false, bypass_permissions: false })} />
                   <span>Allow Auto mode</span>
                 </label>
                 <span className="settings-row-sub wide">Auto's safety check runs on this endpoint's model, so that model approves its own actions: each request it isn't sure of still comes to you as a card, and the chat shows what it allowed or denied and why. A chat that is already open picks up a change when you reopen it.</span>
+                <label className="general-option wide">
+                  <input type="checkbox" disabled={!(r.auto_mode ?? false)} checked={(r.auto_mode ?? false) && (r.bypass_permissions ?? false)} onChange={(e) => change(r.key, { bypass_permissions: e.target.checked })} />
+                  <span>Skip permission checks in Auto mode</span>
+                </label>
+                <span className="settings-row-sub wide">No permission checks or prompts run before file edits or commands in Auto mode (Ask still prompts as usual). Useful for trusted local servers when Auto's own check keeps prompting. Requires Allow Auto mode; an open chat picks up a change when restarted or reopened.</span>
                 <label className="general-option wide">
                   <input type="checkbox" checked={r.threads ?? false} onChange={(e) => change(r.key, { threads: e.target.checked })} />
                   <span>Other chats can start threads here</span>

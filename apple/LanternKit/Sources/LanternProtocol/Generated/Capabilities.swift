@@ -4,6 +4,8 @@ import Foundation
 /// What a provider can do, which the rest of the app asks instead of assuming it is Claude. Claude Code does all of it;
 /// a CLI that lacks one says so here, and what depends on it falls back (see args::worker_mode) or is hidden.
 public struct Capabilities: Codable, Sendable, Hashable {
+    /// In Auto mode, this chat skips permission checks instead of running a classifier or judge (only for explicitly opted-in gateway endpoints).
+    public var autoBypassesPermissions: Bool
     /// It can be the Lead of a team (start agents with Lantern's tools). For now only Claude Code can: a team is built on its Lead.
     public var canLeadTeam: Bool
     /// The model can be switched while the session runs; otherwise a change waits for the next start.
@@ -33,7 +35,8 @@ public struct Capabilities: Codable, Sendable, Hashable {
     /// It has Claude Code's skills and slash commands.
     public var supportsSkills: Bool
 
-    public init(canLeadTeam: Bool, modelSwitchable: Bool, phoneApprovals: Bool, publishesArtifacts: Bool = false, reportsCostUsd: Bool, supportsAdvisor: Bool, supportsAutoMode: Bool, supportsClear: Bool, supportsCompact: Bool, supportsEffort: Bool, supportsImages: Bool, supportsLanternTools: Bool, supportsRecap: Bool = false, supportsSkills: Bool) {
+    public init(autoBypassesPermissions: Bool = false, canLeadTeam: Bool, modelSwitchable: Bool, phoneApprovals: Bool, publishesArtifacts: Bool = false, reportsCostUsd: Bool, supportsAdvisor: Bool, supportsAutoMode: Bool, supportsClear: Bool, supportsCompact: Bool, supportsEffort: Bool, supportsImages: Bool, supportsLanternTools: Bool, supportsRecap: Bool = false, supportsSkills: Bool) {
+        self.autoBypassesPermissions = autoBypassesPermissions
         self.canLeadTeam = canLeadTeam
         self.modelSwitchable = modelSwitchable
         self.phoneApprovals = phoneApprovals
@@ -51,6 +54,7 @@ public struct Capabilities: Codable, Sendable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case autoBypassesPermissions = "auto_bypasses_permissions"
         case canLeadTeam = "can_lead_team"
         case modelSwitchable = "model_switchable"
         case phoneApprovals = "phone_approvals"
@@ -69,6 +73,7 @@ public struct Capabilities: Codable, Sendable, Hashable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        autoBypassesPermissions = try c.decodeIfPresent(Bool.self, forKey: .autoBypassesPermissions) ?? false
         canLeadTeam = try c.decode(Bool.self, forKey: .canLeadTeam)
         modelSwitchable = try c.decode(Bool.self, forKey: .modelSwitchable)
         phoneApprovals = try c.decode(Bool.self, forKey: .phoneApprovals)
@@ -87,6 +92,7 @@ public struct Capabilities: Codable, Sendable, Hashable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(autoBypassesPermissions, forKey: .autoBypassesPermissions)
         try c.encode(canLeadTeam, forKey: .canLeadTeam)
         try c.encode(modelSwitchable, forKey: .modelSwitchable)
         try c.encode(phoneApprovals, forKey: .phoneApprovals)

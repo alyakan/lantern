@@ -29,7 +29,7 @@ impl Provider for GeminiProvider {
     /// skills or slash commands, no thinking-effort level, and reports tokens but not dollars. Its model can be changed while
     /// the session runs. Pictures (ACP image blocks) and compacting aren't wired yet; Clear starts a fresh conversation.
     fn capabilities(&self) -> Capabilities {
-        Capabilities { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: false, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, supports_images: false, supports_compact: false, supports_clear: true, publishes_artifacts: false, supports_recap: false }
+        Capabilities { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: false, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, supports_images: false, supports_compact: false, supports_clear: true, publishes_artifacts: false, supports_recap: false, auto_bypasses_permissions: false }
     }
 
     fn models(&self) -> &'static [&'static str] {
@@ -64,7 +64,7 @@ impl Provider for AntigravityProvider {
     /// irreversible actions); its thinking level is Lantern's effort; it takes pictures; a phone answers its cards as it does
     /// Codex's. No advisor, Claude Code skills, compacting from Lantern or dollar cost (tokens only).
     fn capabilities(&self) -> Capabilities {
-        Capabilities { supports_auto_mode: true, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, supports_images: true, supports_compact: false, supports_clear: true, publishes_artifacts: false, supports_recap: false }
+        Capabilities { supports_auto_mode: true, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, supports_images: true, supports_compact: false, supports_clear: true, publishes_artifacts: false, supports_recap: false, auto_bypasses_permissions: false }
     }
 
     fn models(&self) -> &'static [&'static str] {
@@ -192,7 +192,7 @@ mod tests {
         // Lantern's server is given to it (see acp_lantern), so it can coordinate; a phone answers Gemini's cards as it does
         // Codex's (see GeminiSession::pending_permissions).
         assert!(c.supports_lantern_tools && c.can_lead_team && c.phone_approvals);
-        assert!(!c.supports_images && !c.supports_compact && c.supports_clear && !c.publishes_artifacts && !c.supports_recap);
+        assert!(!c.supports_images && !c.supports_compact && c.supports_clear && !c.publishes_artifacts && !c.supports_recap && !c.auto_bypasses_permissions);
     }
 
     #[test]
@@ -214,7 +214,7 @@ mod tests {
     fn antigravity_has_auto_effort_pictures_and_phone_cards_but_no_advisor_skills_or_dollar_cost() {
         let c = AntigravityProvider.capabilities();
         assert!(c.supports_auto_mode && c.supports_effort && c.supports_images && c.phone_approvals && c.model_switchable && c.supports_clear);
-        assert!(!c.supports_advisor && !c.supports_skills && !c.reports_cost_usd && !c.supports_compact);
+        assert!(!c.supports_advisor && !c.supports_skills && !c.reports_cost_usd && !c.supports_compact && !c.auto_bypasses_permissions);
         assert!(c.supports_lantern_tools && c.can_lead_team);
         assert!(AntigravityProvider.models().iter().all(|m| crate::args::valid_model(m)));
         assert_eq!(serde_json::to_string(&ProviderId::Antigravity).unwrap(), "\"antigravity\"");

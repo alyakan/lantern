@@ -32,7 +32,7 @@ import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initial
 import type { Account, Capabilities, Mode, ProjectPulls, ProviderInfo, ProviderListing, UiEvent } from "./types";
 import { choiceName, modelLabel, modelOptionsFor } from "./lib/models";
 import { providerRefusal } from "./lib/providerRefusal";
-import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerIdOf, providerName, wireProvider } from "./lib/provider";
+import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerIdOf, providerName, refreshedGatewayProvider, wireProvider } from "./lib/provider";
 import { batchPerFrame } from "./lib/frameBatch";
 import { useSteady } from "./lib/steady";
 import { attentionFor } from "./lib/attention";
@@ -4573,7 +4573,21 @@ export default function App() {
               setHooksBy(t.projects);
             },
           }}
-          endpoints={{ onSaved: () => void api.listProviders().then(setProviderList, () => {}) }}
+          endpoints={{
+            onSaved: () =>
+              void api.listProviders().then(
+                (list) => {
+                  setProviderList(list);
+                  const now = latestChats.current;
+                  for (const [slot, chat] of Object.entries(now.slots)) {
+                    const readOnly = !!(now.agents[slot]?.readOnly || now.agents[slot]?.isolation === "shared");
+                    const updated = refreshedGatewayProvider(chat.provider, list, readOnly);
+                    if (updated) to(slot)({ type: "provider_set", provider: updated });
+                  }
+                },
+                () => {},
+              ),
+          }}
           accounts={{
             claudePath: state.claudePath ?? null,
             onChanged: (list, removed) => {

@@ -152,13 +152,22 @@ interface PermissionsProps {
   compact?: boolean;
   /** The chat's provider has an auto mode; one that hasn't shows Auto off, with why. */
   auto?: boolean;
+  /** In Auto mode, this chat skips permission checks instead of running a classifier or judge. */
+  autoBypassesPermissions?: boolean;
   /** What the chat's agent is called, in that reason. */
   agent?: string;
 }
 
 /** Permissions: how much the agent may do without asking (Ask or Auto), the same in every workflow. */
-export function PermissionsMenu({ permissions, onChange, disabled, compact, auto = true, agent = "Claude" }: PermissionsProps) {
-  const rows = PERMISSION_ROWS.map((r) => ({ ...r, label: PERMISSIONS_LABEL[r.value], hint: r.value !== "auto" ? r.hint : agent === "Codex" ? "A separate reviewer handles sandbox approval requests" : agent === "Antigravity" ? "Antigravity's own Auto: edits and commands it judges safe go ahead; it asks before irreversible ones" : r.hint, off: !auto && r.value === "auto" ? `${agent} has no Auto mode: it asks before actions.` : undefined }));
+export function PermissionsMenu({ permissions, onChange, disabled, compact, auto = true, autoBypassesPermissions = false, agent = "Claude" }: PermissionsProps) {
+  const autoHint = autoBypassesPermissions
+    ? "No permission checks or prompts run before file edits or commands"
+    : agent === "Codex"
+      ? "A separate reviewer handles sandbox approval requests"
+      : agent === "Antigravity"
+        ? "Antigravity's own Auto: edits and commands it judges safe go ahead; it asks before irreversible ones"
+        : PERMISSION_ROWS[1].hint;
+  const rows = PERMISSION_ROWS.map((r) => ({ ...r, label: PERMISSIONS_LABEL[r.value], hint: r.value !== "auto" ? r.hint : autoHint, off: !auto && r.value === "auto" ? `${agent} has no Auto mode: it asks before actions.` : undefined }));
   return <SettingMenu name="Permissions" value={permissions} text={PERMISSIONS_LABEL[permissions]} rows={rows} onChange={onChange} disabled={disabled} compact={compact} guideKey={permissions} />;
 }
 

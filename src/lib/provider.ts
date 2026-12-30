@@ -22,6 +22,7 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
   supports_clear: true,
   publishes_artifacts: true,
   supports_recap: true,
+  auto_bypasses_permissions: false,
 };
 
 /** What a provider can do; Claude's all of it when unknown. A flag a (newer or older) backend leaves out counts as Claude's too. */
@@ -84,6 +85,22 @@ export const choicesOf = (list: ProviderListing[] | null): ProviderChoices => {
 
 /** What a team's agent can run on: the CLIs, not an endpoint the user set up (an agent on one comes with mixed teams). */
 export const providerChoicesForAgents = (list: ProviderListing[]): ProviderListing[] => list.filter((l) => !l.endpoint);
+
+/**
+ * Updated `ProviderInfo` for an already-open gateway chat after `list_providers` refreshes (e.g. saving Settings → Endpoints).
+ * Returns null for non-gateway chats. Read-only threads stay off Auto and permission-bypass; removed endpoints lose both.
+ */
+export function refreshedGatewayProvider(current: ProviderInfo | null | undefined, list: ProviderListing[], readOnly: boolean): ProviderInfo | null {
+  const id = current?.id;
+  if (!id || !isGateway(id)) return null;
+  const next = choicesOf(list).list.find((p) => p.id === id);
+  const capabilities = next
+    ? readOnly
+      ? { ...next.capabilities, supports_auto_mode: false, auto_bypasses_permissions: false }
+      : next.capabilities
+    : { ...capabilitiesOf(current), supports_auto_mode: false, auto_bypasses_permissions: false };
+  return { id, capabilities };
+}
 
 export const ProvidersContext = createContext<ProviderChoices>(ONLY_CLAUDE);
 
