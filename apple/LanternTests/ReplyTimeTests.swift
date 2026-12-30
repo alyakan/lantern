@@ -64,3 +64,13 @@ struct DrawnTimeTests {
         return try #require(renderer.uiImage?.pngData())
     }
 }
+
+@MainActor
+@Suite("A pull that shows the times")
+struct TimesPullTests {
+    @Test(arguments: [(-10.0, 0.0, true), (-10, 5, true), (-10, -5, true), (-10, 8, false), (-10, -8, false), (0, 10, false), (10, 0, false), (0, 0, false)])
+    func isToTheLeftMoreThanUpOrDown(x: Double, y: Double, pulls: Bool) {
+        let start = CGPoint(x: 200, y: 300)
+        #expect(TimesPull.isPull(from: start, to: CGPoint(x: start.x + x, y: start.y + y)) == pulls)
+    }
+}

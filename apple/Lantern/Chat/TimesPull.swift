@@ -11,6 +11,13 @@ import WebKit
 final class TimesPull {
     fileprivate(set) var x: CGFloat = 0
     fileprivate(set) var showing = false
+
+    /// Whether a finger that went from `start` to `now` pulls to the left, and isn't scrolling: up to about a third of a right angle
+    /// off the level.
+    static func isPull(from start: CGPoint, to now: CGPoint) -> Bool {
+        let left = start.x - now.x
+        return left > 0 && left > abs(now.y - start.y) * 1.5
+    }
 }
 
 extension EnvironmentValues {
@@ -133,13 +140,30 @@ private struct LeftwardPan: UIGestureRecognizerRepresentable {
     func makeCoordinator(converter _: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        /// Where the finger came down, in the recognizer's view.
+        private var began: CGPoint?
+
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
-            let moved = pan.translation(in: view)
-            guard moved.x < 0, abs(moved.x) > abs(moved.y) * 1.5 else { return false }
             let now = pan.location(in: view)
-            let touched = view.hitTest(CGPoint(x: now.x - moved.x, y: now.y - moved.y), with: nil)
+            // From where the finger came down: the pan's own translation has only the way it mostly went.
+            let start = began ?? now
+            guard TimesPull.isPull(from: start, to: now) else { return false }
+            let touched = view.hitTest(start, with: nil)
             return !sequence(first: touched, next: { $0?.superview }).contains { Self.takesIt($0) }
+        }
+
+        /// The chat's own scroll waits until this pull is ruled out, which the first points a finger moves settle: so the two never
+        /// race for it, the list holds still while it is pulled aside, and a scroll is only ever a scroll. Not while the list
+        /// glides: a finger then has it at once.
+        func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer else { return false }
+            return !scroll.isDecelerating && !Self.scrollsSideways(scroll)
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if recognizer.numberOfTouches == 0 { began = touch.location(in: recognizer.view) }
+            return true
         }
 
         /// The view under the finger has its own use for a pull to the left.
