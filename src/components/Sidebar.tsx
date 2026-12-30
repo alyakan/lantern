@@ -430,7 +430,7 @@ function ChatRow({ chip, project, onClick, target, closer, full, says, fold }: {
   return (
     <>
       <li className={full ? `sb-item${fold ? " sb-has-fold" : ""}` : undefined}>
-        <button className={`sb-row${chip.active ? " current" : ""}`} aria-label={describe(chip, project, full)} aria-current={chip.active ? "true" : undefined} title={full ? `${chip.title}\n${status}` : undefined} onClick={onClick} onContextMenu={(e) => {
+        <button className={`sb-row${chip.active ? " current" : ""}`} aria-label={describe(chip, project, full)} aria-current={chip.active ? "true" : undefined} title={full ? chip.title : undefined} onClick={onClick} onContextMenu={(e) => {
           e.preventDefault();
           closer.menu(target, { x: e.clientX, y: e.clientY });
         }}>
