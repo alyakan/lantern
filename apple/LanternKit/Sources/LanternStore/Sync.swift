@@ -1904,12 +1904,13 @@ public final class Sync {
     }
 
     /// Closes a chat on the Mac; a team's Lead or agent with `agreed` (what closeCheck said would be thrown away).
-    public func close(_ slot: String, agreed: [String: RemoteAgreed]? = nil) async throws {
-        _ = try await ask(.close(.init(agreed: agreed, slot: slot)))
+    /// `thread`: the lasting id of the thread that was shown; the Mac refuses when another one has the slot by now.
+    public func close(_ slot: String, thread: String? = nil, agreed: [String: RemoteAgreed]? = nil) async throws {
+        _ = try await ask(.close(.init(agreed: agreed, slot: slot, thread: thread)))
     }
 
-    public func closeCheck(_ slot: String) async throws -> RemoteCloseCheck {
-        try await ask(.closeCheck(.init(slot: slot)), as: RemoteCloseCheck.self)
+    public func closeCheck(_ slot: String, thread: String? = nil) async throws -> RemoteCloseCheck {
+        try await ask(.closeCheck(.init(slot: slot, thread: thread)), as: RemoteCloseCheck.self)
     }
 
     public func rename(_ slot: String, _ title: String) async throws {

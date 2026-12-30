@@ -24,6 +24,8 @@ struct ReadyToMergeSheet: View {
     @State private var problem: String?
     @State private var tidying = false
     @State private var tidied = false
+    /// The thread the sheet showed is gone from the Mac (another may have its slot): there is nothing left to tidy.
+    @State private var gone = false
     @State private var shown: ThreadStoryHeader.PictureRequest?
 
     var body: some View {
@@ -179,6 +181,8 @@ struct ReadyToMergeSheet: View {
                 Label("Merged into \(sheet.into).", systemImage: "checkmark.circle.fill").font(.lantern(.callout).weight(.semibold)).foregroundStyle(theme.done)
                 if tidied {
                     Text("Tidied up: the thread is closed and its worktree and branch are gone.").font(.lantern(.footnote)).foregroundStyle(theme.ink2)
+                } else if gone {
+                    Text("There is nothing to tidy up: the thread this was for is gone.").font(.lantern(.footnote)).foregroundStyle(theme.ink2)
                 } else {
                     if let tidy = sheet.tidy { Text(tidy).font(.lantern(.footnote)).foregroundStyle(theme.ink2) }
                     pair {
@@ -306,8 +310,10 @@ struct ReadyToMergeSheet: View {
         }
     }
 
-    /// Closes the merged thread, removing its worktree and branch, but only when nothing would be lost.
+    /// Closes the merged thread, removing its worktree and branch, but only when nothing would be lost, and only while it is still
+    /// the one the sheet shows: looked at again first, and the Mac checks it once more.
     private func tidyUp() {
+        guard let shown = story else { return }
         problem = nil
         tidying = true
         Task {
@@ -316,12 +322,16 @@ struct ReadyToMergeSheet: View {
                 if Fixture.requested != nil { return }
             #endif
             do {
-                let check = try await model.sync.closeCheck(slot)
+                guard try await tidiesSameThread(shown, loadStory(model, slot)) else {
+                    gone = true
+                    return
+                }
+                let check = try await model.sync.closeCheck(slot, thread: shown.thread)
                 if check.agents.contains(where: { $0.uncommitted > 0 || $0.unmergedCommits > 0 }) {
                     problem = "It still has work that isn't merged. Close it from your Mac to choose what to keep."
                     return
                 }
-                try await model.sync.close(slot, agreed: agreedOf(check))
+                try await model.sync.close(slot, thread: shown.thread, agreed: agreedOf(check))
                 tidied = true
             } catch {
                 problem = error.localizedDescription
