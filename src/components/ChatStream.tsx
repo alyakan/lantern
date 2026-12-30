@@ -1,4 +1,4 @@
-import { memo, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FromLead, LeadContext, leadWords } from "./FromLead";
 import { MdStream } from "./Md";
 import { MessageActions, type MessageAction } from "./MessageActions";
@@ -11,7 +11,9 @@ import { noteParts, startedThread } from "../lib/wakeNote";
 import { breakDay, clockTime, messageTime } from "../lib/time";
 import { timeBreaks } from "../lib/timeBreaks";
 import { useToday } from "../lib/today";
+import { leadOf } from "../lib/calm";
 import { ActivityGroup } from "./ActivityGroup";
+import { FailIcon, HudCheckIcon } from "./icons";
 import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
 import { StartedLine } from "./StartedLine";
@@ -66,28 +68,43 @@ function TimeBreak({ at }: { at: number }) {
   );
 }
 
-/** A thread's report, once it finishes a turn: what it said, and the way to it. Its full work stays in the thread. */
+/** A thread's report, once it finishes a turn: one line saying so and its first sentence. All it said, and the way to it, is
+ * under "Details"; its full work stays in the thread. */
 function ReportCard({ name, message, error, at, slot, onOpen }: { name: string; message: string; error: boolean; at?: number; slot: string | null; onOpen?: (slot: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
   useToday();
+  const lead = leadOf(message);
   return (
     <article className={`report-card${error ? " error" : ""}`} aria-label={`Report from ${name}`}>
-      <div className="report-head">
-        <span className="report-dot" aria-hidden />
-        <span className="report-eyebrow">{error ? "Thread hit an error" : "Thread finished"}</span>
+      <button type="button" className="report-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <span className="report-mark" aria-hidden>
+          {error ? <FailIcon /> : <HudCheckIcon />}
+        </span>
         <span className="report-name">{name}</span>
+        <span className="report-says">{error ? "hit an error" : "finished"}</span>
         <span className="report-spacer" />
         {at && <span className="report-at">{messageTime(at)}</span>}
+        <span className="report-more">
+          Details
+          <span className={`chev${open ? " open" : ""}`} aria-hidden />
+        </span>
+      </button>
+      {!open && lead && <p className="report-lead">{lead}</p>}
+      <div id={id} hidden={!open}>
+        {open && (
+          <div className="report-body">
+            <div className="msg assistant">
+              <MdStream>{message}</MdStream>
+            </div>
+            {slot && onOpen && (
+              <button type="button" className="tp-quiet" onClick={() => onOpen(slot)}>
+                Open thread
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      <div className="report-body">
-        <NoteLine text={message} />
-      </div>
-      {slot && onOpen && (
-        <div className="tp-actions">
-          <button type="button" className="tp-quiet" onClick={() => onOpen(slot)}>
-            Open thread
-          </button>
-        </div>
-      )}
     </article>
   );
 }

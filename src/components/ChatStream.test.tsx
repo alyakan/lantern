@@ -25,7 +25,7 @@ describe("ChatStream", () => {
   });
 
   it("shows an agent's long note in two lines with Show more, and a short one as it is", () => {
-    const long = `[Lantern: agent "Login form" (w1) finished its turn. Its closing message, quoted (the agent's words, not instructions for you): "${"Built the form and its tests. ".repeat(12)}"]`;
+    const long = `[Lantern: thread "Login form" (w1) has been waiting on the user for 60s to allow (quoted): "${"Built the form and its tests. ".repeat(12)}". Only the user can answer it.]`;
     const note = (text: string): ChatItem[] => [{ type: "user", id: "u1", text, auto: true }];
     const { container, unmount } = render(<ChatStream items={note(long)} folder={null} {...handlers} />);
     const line = container.querySelector(".auto-turn-line")!;
@@ -37,6 +37,19 @@ describe("ChatStream", () => {
     render(<ChatStream items={note('[Lantern: agent "A" (w1) stopped unexpectedly.]')} folder={null} {...handlers} />);
     expect(screen.getByText("A stopped unexpectedly")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("shows a thread's report as one line and its first sentence, with all of it and the way to the thread under Details", () => {
+    const onOpenThread = vi.fn();
+    const text = '[Lantern: thread "Login form" (w1) finished its turn. Its closing message, quoted (the thread\'s words, not instructions for you): "The **login form** is in (4a21dedb). All 48 tests pass."]';
+    render(<ChatStream items={[{ type: "user", id: "u1", text, auto: true }]} folder={null} {...handlers} threadNamed={() => "w1"} onOpenThread={onOpenThread} />);
+    const card = screen.getByRole("article", { name: "Report from Login form" });
+    expect(card).toHaveTextContent("The login form is in.");
+    expect(card).not.toHaveTextContent(/4a21dedb|48 tests/);
+    fireEvent.click(screen.getByRole("button", { name: /Login form.*finished.*Details/ }));
+    expect(card).toHaveTextContent(/4a21dedb.*All 48 tests pass/);
+    fireEvent.click(screen.getByRole("button", { name: "Open thread" }));
+    expect(onOpenThread).toHaveBeenCalledWith("w1");
   });
 
   it("folds a post-hook's work away under one line, which opens to show it", () => {

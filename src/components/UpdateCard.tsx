@@ -1,13 +1,18 @@
 import { useId, useState, type ReactNode } from "react";
+import { withoutCommits } from "../lib/calm";
 import { updateLines, type UpdateLine } from "../lib/update";
 import type { HighlightCard } from "../types";
 
 /** A coordinator's update: one sentence, what is done, and what needs you, each line opening the thread it is about. All it
- * wrote (`children`) is under "Read it all". The phone's is UpdateCard.swift. */
+ * wrote (`children`), the commits it names among it, is under "Details". The phone's is UpdateCard.swift. */
 export function UpdateCard({ card, find, onOpen, children }: { card: HighlightCard; find?: (name: string) => string | null; onOpen?: (slot: string) => void; children?: ReactNode }) {
   const [whole, setWhole] = useState(false);
   const id = useId();
-  const { done, needs } = updateLines(card, find);
+  // Commits are left out of the lines only where the whole text is there to read them in.
+  const calm = (lines: UpdateLine[]) => (children ? lines.map((l) => ({ ...l, text: withoutCommits(l.text) || l.text })) : lines);
+  const all = updateLines(card, find);
+  const done = calm(all.done);
+  const needs = calm(all.needs);
   const asks = needs.some((l) => l.kind !== "problem");
   return (
     <div className="update">
@@ -16,7 +21,7 @@ export function UpdateCard({ card, find, onOpen, children }: { card: HighlightCa
       {needs.length > 0 && <Group title={asks ? "Needs you" : "Still open"} look={asks ? "needs" : "open"} lines={needs} onOpen={onOpen} />}
       {children && (
         <button type="button" className="update-more" aria-expanded={whole} aria-controls={id} onClick={() => setWhole((v) => !v)}>
-          {whole ? "Show less" : card.more ? `Read it all, ${card.more} more inside` : "Read it all"}
+          {whole ? "Hide details" : card.more ? `Details, ${card.more} more inside` : "Details"}
           <span className="from-lead-chev" aria-hidden />
         </button>
       )}

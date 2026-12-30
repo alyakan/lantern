@@ -40,9 +40,9 @@ describe("a coordinator's update", () => {
     expect(needs.getAllByRole("listitem")).toHaveLength(2);
     expect(needs.getByRole("img", { name: "Still open" })).toBeInTheDocument();
     expect(screen.queryByText("full")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Read it all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     expect(screen.getByText("full")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide details" }));
     expect(screen.queryByText("full")).toBeNull();
   });
 
@@ -53,6 +53,14 @@ describe("a coordinator's update", () => {
     fireEvent.click(done.getByRole("button", { name: /API: docs/ }));
     expect(open.mock.calls).toEqual([["w1"], ["w2"]]);
     expect(done.getByText(/Somebody else: tidied up/).closest("button")).toBeNull();
+  });
+
+  it("commits are left to the details", () => {
+    draw(true, { headline: "In.", lines: [{ kind: "point", text: "Login form: merged as 4a21dedb, all 48 tests pass" }] });
+    expect(screen.getByRole("button", { name: /Login form/ })).toHaveTextContent("Login form merged, all 48 tests pass");
+    cleanup();
+    draw(true, { headline: "In.", lines: [{ kind: "point", text: "merged as 4a21dedb" }] }, "");
+    expect(screen.getByText(/4a21dedb/)).toBeInTheDocument();
   });
 
   it("with only problems left, says they are still open", () => {
@@ -70,7 +78,7 @@ describe("a coordinator's update", () => {
   it("a card whose words haven't come yet", () => {
     draw(true, card, "");
     expect(screen.getByText(card.headline)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Read it all" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
     cleanup();
     draw(false, card, "");
     expect(document.querySelector(".msg.assistant")).toBeNull();
