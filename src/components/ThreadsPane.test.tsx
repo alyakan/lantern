@@ -66,10 +66,104 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("a coordinator's Threads tab", () => {
-  it("says where things stand, then the threads by what they need, each with at most one plain line", () => {
+describe("looking for a thread", () => {
+  const names = () => screen.queryAllByRole("article").map((a) => a.getAttribute("aria-label"));
+  const box = () => screen.getByRole("searchbox", { name: "Search threads" });
+  const filter = (to: string) => {
+    fireEvent.click(screen.getByRole("button", { name: /^Filter threads/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: to }));
+  };
+
+  it("finds threads by their words, a resolved one too, and Escape gives the list back", () => {
     show();
-    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["2 need you, 1 working", "Finished", "Resolved1"]);
+    fireEvent.change(box(), { target: { value: "spike" } });
+    expect(names()).toEqual(["Old spike"]);
+    fireEvent.change(box(), { target: { value: "chart built" } });
+    expect(names()).toEqual(["Insights tab"]);
+    fireEvent.change(box(), { target: { value: "nothing like it" } });
+    expect(screen.getByRole("status")).toHaveTextContent("No threads match “nothing like it”.");
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(names()).toEqual(["Login form", "API docs", "Sync layer", "Insights tab"]);
+  });
+
+  it("shows one kind of thread, says which, and all of them again", () => {
+    show({ unread: { w3: 1 } });
+    filter("Resolved");
+    expect(names()).toEqual(["Old spike"]);
+    expect(screen.getByRole("button", { name: "Filter threads: Resolved" })).toBeInTheDocument();
+    filter("Unread");
+    expect(names()).toEqual(["Insights tab"]);
+    filter("Waiting on you");
+    expect(names()).toEqual(["Login form", "API docs"]);
+    filter("All threads");
+    expect(names()).toHaveLength(4);
+  });
+
+  it("folds any section, and keeps saying how many are in it", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Waiting on you · 2" }));
+    expect(names()).toEqual(["Sync layer", "Insights tab"]);
+    expect(screen.getByRole("button", { name: "Waiting on you · 2" })).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("the pictures of what was made", () => {
+  const page = (name: string, over = {}) => ({ name, path: `/p/.lantern/artifacts/${name}`, kind: "html" as const, modified: Date.now() - 9 * 3_600_000, size: 900, ...over });
+  const listing = (items: ReturnType<typeof page>[]) => vi.spyOn(api, "artifactsList").mockResolvedValue({ key: "k", scripts: true, items });
+  beforeEach(() => {
+    vi.spyOn(api, "artifactsTheme").mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it("are a strip of the newest two, which open, with View all after them", async () => {
+    listing([page("home.html"), page("maps/auth.html"), page("c.html"), page("d.html")]);
+    const onArtifact = vi.fn();
+    show({ folder: "/p", onArtifact });
+    fireEvent.click(await screen.findByRole("button", { name: "Open auth" }));
+    expect(onArtifact).toHaveBeenLastCalledWith("maps/auth.html");
+    expect(screen.queryByRole("button", { name: "Open d" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View all" }));
+    expect(onArtifact).toHaveBeenLastCalledWith(null);
+    // Only looked at: a page's scripts never run in its picture, whatever the Artifacts tab allows.
+    for (const f of document.querySelectorAll("iframe")) expect(f).toHaveAttribute("sandbox", "");
+    fireEvent.click(screen.getByRole("button", { name: "Artifacts" }));
+    expect(screen.queryByRole("button", { name: "View all" })).toBeNull();
+  });
+
+  it("aren't there without any artifacts, nor for a page too big to draw", async () => {
+    const list = listing([]);
+    show({ folder: "/p", onArtifact: vi.fn() });
+    await act(async () => {});
+    expect(screen.queryByRole("region", { name: "Artifacts" })).toBeNull();
+    cleanup();
+    list.mockResolvedValue({ key: "k", scripts: true, items: [page("huge.html", { size: 11_000_000 })] });
+    show({ folder: "/p", onArtifact: vi.fn() });
+    expect(await screen.findByText("No preview")).toBeInTheDocument();
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("sit under the row of the thread that made them, only while the file is there", async () => {
+    const list = listing([page("home.html")]);
+    const made = { ...insights, artifact: { folder: "/w/insights", name: "home.html" } };
+    show({ view: viewOf({ idle: [made], working: [sync] }) });
+    expect(await within(card("Insights tab")).findByRole("img", { name: "Preview of home" })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledWith("/w/insights");
+    expect(card("Sync layer").querySelector(".tp-thumb")).toBeNull();
+    cleanup();
+    list.mockResolvedValue({ key: "k", scripts: true, items: [] });
+    show({ view: viewOf({ idle: [made] }) });
+    await act(async () => {});
+    expect(card("Insights tab").querySelector(".tp-thumb")).toBeNull();
+  });
+});
+
+describe("a coordinator's Threads tab", () => {
+  it("has the threads in sections by what they need, each with its words and where it stands", () => {
+    show();
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Waiting on you · 2", "Working · 1", "Finished · 1", "Resolved · 1"]);
     expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["Login form", "API docs", "Sync layer", "Insights tab"]);
     expect(card("Login form")).toHaveTextContent("Remember the email?");
     expect(card("Sync layer")).toHaveTextContent("Editing store.ts");
@@ -336,10 +430,10 @@ describe("a coordinator's Threads tab", () => {
     expect(a.approveMerge).toHaveBeenCalledTimes(1);
   });
 
-  it("marks only a thread at work, with a ring that fills as its checklist does", () => {
+  it("marks every thread by how it stands, with a ring that fills as its checklist does", () => {
     const counted = row("w8", "Search", { status: "working", dot: "working", step: { text: "Adding tests", count: 9 }, progress: { done: 1, total: 4, current: "Adding tests" } });
     show({ view: viewOf({ waiting: [login], ready: [docs], working: [sync, counted], idle: [insights] }) });
-    for (const name of ["Login form", "API docs", "Insights tab"]) expect(card(name).querySelector(".tp-glyph")).toBeNull();
+    for (const [name, mark] of [["Login form", "needs"], ["API docs", "needs"], ["Sync layer", "work"], ["Insights tab", "done"]]) expect(card(name).querySelector(".tp-ring")).toHaveClass(mark);
     expect(card("Search")).toHaveTextContent("Adding tests · 2 of 4");
     expect(card("Search").querySelector(".tp-ring .part")).toHaveAttribute("stroke-dasharray", "0.375 1");
     expect(card("Search").querySelector(".tp-ring")).not.toHaveClass("turning");
@@ -352,7 +446,7 @@ describe("a coordinator's Threads tab", () => {
     const many = [7, 6, 5, 4, 3, 2, 1].map((n) => row(`f${n}`, `Done ${n}`, { since: at(n) }));
     const { update } = show({ view: viewOf({ idle: many }) });
     const names = () => screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"));
-    expect(screen.getByRole("heading", { name: "All quiet" })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Finished · 7"]);
     expect(names()).toEqual(["Done 1", "Done 2", "Done 3", "Done 4", "Done 5"]);
     fireEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
     expect(names()).toHaveLength(7);
@@ -393,7 +487,7 @@ describe("a coordinator's Threads tab", () => {
     expect(shown("API docs")).toEqual(["Merge into main"]);
   });
 
-  it("never folds a thread with a problem behind Show more: it is a card, over what is at work", () => {
+  it("never folds a thread with a problem behind Show more: it waits on you, over what is at work", () => {
     const old = Date.now() - 90 * 24 * 60 * 60_000;
     const quiet = [1, 2, 3, 4, 5, 6, 7].map((n) => row(`f${n}`, `Done ${n}`, { since: Date.now() }));
     const broke = row("w6", "Release notes", { status: "failed", since: old });
@@ -401,15 +495,16 @@ describe("a coordinator's Threads tab", () => {
     const lost = row("w8", "Imports", { since: old, space: { cleared: 0, offer: null, aside: "/w/.removing/1" } });
     show({ view: viewOf({ working: [sync], idle: [...quiet, broke, stuck, lost] }) });
     expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label")).slice(0, 4)).toEqual(["Release notes", "Webhooks", "Imports", "Sync layer"]);
-    expect(screen.getAllByRole("heading")[0]).toHaveTextContent(/^3 need you, 1 working$/);
+    expect(screen.getAllByRole("heading")[0]).toHaveTextContent(/^Waiting on you · 3$/);
   });
 
-  it("shows no age on a row with a button, so the button has the row's side to itself", () => {
+  it("says when, on a row with a button too, and a dot in its place on one not looked at yet", () => {
     const since = Date.now() - 6 * 60_000;
-    show({ view: viewOf({ waiting: [{ ...login, since }], ready: [{ ...docs, since }], idle: [{ ...insights, since }] }) });
-    expect(card("Login form").querySelector(".tp-age")).toBeNull();
-    expect(card("API docs").querySelector(".tp-age")).toBeNull();
-    expect(card("Insights tab").querySelector(".tp-age")).toHaveTextContent("6m");
+    show({ view: viewOf({ waiting: [{ ...login, since }], ready: [{ ...docs, since }], idle: [{ ...insights, since }] }), unread: { w3: since } });
+    expect(card("Login form").querySelector(".tp-age")).toHaveTextContent("6m");
+    expect(card("API docs").querySelector(".tp-age")).toHaveTextContent("6m");
+    expect(card("Insights tab").querySelector(".tp-age")).toBeNull();
+    expect(within(card("Insights tab")).getByRole("img", { name: "Unread" })).toBeInTheDocument();
   });
 
   it("never shows a command in a question, and says so of a failed or silent thread", () => {

@@ -86,6 +86,7 @@ export const NOT_FOLDER_KEYED = [
   "review.ratio",
   "review.scope",
   "review.tabs",
+  "threads.artifacts",
   "review.diffLayout",
   "review.commitsOpen",
   "files.markdownView",

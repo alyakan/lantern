@@ -98,7 +98,7 @@ describe("the chat and panes (Paper & Clay)", () => {
     expect(last(".review")).toMatch(/box-shadow: none; border-left: 1px solid var\(--line\)/);
   });
 
-  it("gives the pane's open tab a plain fill, and draws a docked approval as a white card like the message box", () => {
+  it("gives a sheet's open tab a plain fill, and draws a docked approval as a white card like the message box", () => {
     expect(last(".pane-tabs-track button.active, .pane-tabs-track button.active:hover")).toMatch(/background: var\(--bg-active\); color: var\(--text\)/);
     for (const card of [".permission.permission-dock", ".question-card.question-dock"]) expect(last(card), card).toMatch(/border: 1px solid var\(--line-strong\);.*background: var\(--field\); box-shadow: var\(--box-shadow-focus\)/);
     expect(last(".permission-eyebrow")).toMatch(/color: var\(--text\)/);
@@ -115,17 +115,22 @@ describe("threads in the chat and in their pane (Paper & Clay)", () => {
     }
   });
 
-  it("draws the pane as one list with no cards, and a clay rule only beside what waits for you", () => {
-    expect(last(".tp-row.card")).not.toMatch(/background|border/);
-    expect(css.split("\n").filter((l) => /^\.tp-row[^{]*::before/.test(l)).map((l) => l.split(" {")[0])).toEqual([".tp-row.card.waiting::before"]);
-    expect(last(".tp-row.card.waiting::before")).toMatch(/background: var\(--attn\)/);
+  it("draws the pane as one list with no cards, lines or rules, and clay only in the marks", () => {
+    expect(last(".tp-row")).not.toMatch(/background|border/);
+    expect(css.split("\n").filter((l) => /^\.tp-row[^{]*::before/.test(l))).toEqual([]);
+    expect(last(".tp-ring.needs .fill")).toMatch(/fill: var\(--attn\)/);
+  });
+
+  it("underlines the pane's open tab, with no fill", () => {
+    expect(last(".pane-tabs > .pane-tabs-track button.active, .pane-tabs > .pane-tabs-track button.active:hover, .pane-tabs > .pane-tabs-track button:hover:not(.active)")).toMatch(/background: none/);
+    expect(last(".pane-tabs > .pane-tabs-track button.active::after")).toMatch(/height: 2px;.*background: var\(--text\)/);
   });
 
   it("writes each action as words: clay for an answer, dark for a merge", () => {
     expect(last("button.ask-action")).toMatch(/background: none; color: var\(--accent-ink\)/);
     expect(last(".asks:is(.merge, .failed) button.ask-action")).toMatch(/color: var\(--text-2\)/);
-    expect(last(".tp-top > .tp-primary")).toMatch(/background: none; color: var\(--text-2\)/);
-    expect(last(".tp-row.waiting .tp-top > .tp-primary")).toMatch(/color: var\(--accent-ink\)/);
+    expect(last(".tp-title > .tp-primary")).toMatch(/background: none; color: var\(--text-2\)/);
+    expect(last(".tp-row.waiting .tp-title > .tp-primary")).toMatch(/color: var\(--accent-ink\)/);
   });
 });
 

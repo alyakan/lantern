@@ -4521,7 +4521,7 @@ export default function App() {
                 findings={reviewSteps && pageFindings?.slot === active ? pageFindings.findings : null}
                 coordinator={
                   threadsHere
-                    ? { lead: active, view: threads, popped: paneMotion === "pop", onSettled: () => setPaneMotion(null), suggestions: state.suggestions ?? [], onOpen: (slot) => openThread(slot, "row"), onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: (slot) => openThread(slot, "row"), openKey: threadsKey || undefined, thread: paneNode, lite: !coordinator }
+                    ? { lead: active, view: threads, unread, popped: paneMotion === "pop", onSettled: () => setPaneMotion(null), suggestions: state.suggestions ?? [], onOpen: (slot) => openThread(slot, "row"), onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: (slot) => openThread(slot, "row"), openKey: threadsKey || undefined, thread: paneNode, lite: !coordinator }
                     : undefined
                 }
                 wide={{ on: wide, toggle: () => setPaneWide((on) => !on) }}

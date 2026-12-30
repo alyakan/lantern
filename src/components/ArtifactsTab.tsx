@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { artifactUrl, BIG_TEXT, canAskAbout, plainParts, textParts, themeVars, type Artifact, type ArtifactListing, type TextPart } from "../lib/artifacts";
+import { artifactTitle, artifactUrl, BIG_TEXT, canAskAbout, plainParts, textParts, themeVars, type Artifact, type ArtifactListing, type TextPart } from "../lib/artifacts";
 import { usePrefersDark } from "../lib/theme";
 import { relativeTime } from "../lib/time";
 import { Md } from "./Md";
@@ -10,7 +10,7 @@ import { TabEmpty } from "./TabEmpty";
  * The folder's artifacts, read when the tab opens, when the window comes back to the front (a file may have been written
  * meanwhile) and when `refreshKey` changes (Claude edited a file).
  */
-function useArtifacts(folder: string, refreshKey: number) {
+export function useArtifacts(folder: string, refreshKey: number | string) {
   const [data, setData] = useState<(ArtifactListing & { folder: string }) | null>(null);
   const latest = useRef(0);
   const load = useCallback(() => {
@@ -35,7 +35,7 @@ function useArtifacts(folder: string, refreshKey: number) {
  * Sends the app's theme to the backend for `lantern.css`, now and whenever it changes, and counts the changes so the frame
  * loads again with the new one.
  */
-function useArtifactTheme(): number {
+export function useArtifactTheme(): number {
   const dark = usePrefersDark();
   const [stamp, setStamp] = useState(0);
   const sent = useRef("");
@@ -59,6 +59,8 @@ function useArtifactTheme(): number {
 
 /** Which artifact each folder was left on, kept while the tab is away. */
 const chosen = new Map<string, string>();
+/** The last request to bring one up: acted on once, however often the tab is opened again after it. */
+let brought = 0;
 
 /**
  * `open`: an artifact to bring up (Claude just wrote it); `key` changes for every request. `busy`: Claude is in a turn in
@@ -71,7 +73,8 @@ export function ArtifactsTab({ folder, refreshKey, open, busy = false, onRefresh
   // The artifact Claude was asked to refresh, until the turn that does it ends.
   const [refreshing, setRefreshing] = useState<string | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open || open.key === brought) return;
+    brought = open.key;
     chosen.set(folder, open.name);
     setPicked(open.name);
     reload();
@@ -100,12 +103,12 @@ export function ArtifactsTab({ folder, refreshKey, open, busy = false, onRefresh
             <select className="dash-pick" aria-label="Artifact" value={current.name} onChange={(e) => pick(e.target.value)}>
               {data.items.map((a) => (
                 <option key={a.name} value={a.name}>
-                  {title(a)}
+                  {artifactTitle(a.name)}
                 </option>
               ))}
             </select>
           ) : (
-            <span className="dash-head-title">{title(current)}</span>
+            <span className="dash-head-title">{artifactTitle(current.name)}</span>
           )}
           <span className="dash-bar-file">
             {current.name} · {relativeTime(current.modified)}
@@ -136,12 +139,6 @@ export function ArtifactsTab({ folder, refreshKey, open, busy = false, onRefresh
       <Viewer key={`${folder}\n${current.name}`} folder={folder} artifactKey={data.key} scripts={data.scripts} artifact={current} theme={theme} />
     </>
   );
-}
-
-/** An artifact's name as the picker shows it: its file name without the extension. */
-function title(a: Artifact): string {
-  const file = a.name.split("/").pop() ?? a.name;
-  return file.replace(/\.[^.]+$/, "") || file;
 }
 
 function Viewer({ folder, artifactKey, scripts, artifact, theme }: { folder: string; artifactKey: string; scripts: boolean; artifact: Artifact; theme: number }) {

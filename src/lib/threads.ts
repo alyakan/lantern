@@ -1,12 +1,14 @@
 import type { Chats } from "../sessions";
 import type { ChatItem, MergeProposal, State, ToolItem } from "../store";
 import { stepLabel } from "./activity";
+import { artifactAt, type ArtifactPlace } from "./artifacts";
 import { gist } from "./gist";
 import { outsideHooks } from "./hookItems";
 import { QUESTION_TOOL } from "./questions";
 import type { ThreadSpace } from "../types";
 import type { AccountLine } from "./threadAccounts";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
+import { VARIATIONS_TOOL } from "./shape";
 import { isPast } from "./tidySetting";
 import { isPlainLine, plainStep, plainStepText, toolVerb } from "./threadLine";
 
@@ -63,6 +65,10 @@ export interface ThreadRow {
   account?: AccountLine;
   /** It sleeps, and its build files were cleared or its worktree can go. */
   space?: ThreadSpace;
+  /** The artifact it wrote or changed last, for the preview under its row; absent when it made none. */
+  artifact?: ArtifactPlace;
+  /** Waiting on a pick between pictures (show_variations): the card's id, whose first picture is the preview under its row. */
+  picture?: string;
 }
 
 export interface ThreadGroup {
@@ -143,6 +149,8 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
     const progress = progressOf(s.todos);
     const parked = status === "idle" && s.threadParked && s.backgroundTasks.length > 0 && !ready;
     const dot: ThreadDot = status === "waiting" ? "needs" : parked ? "parked" : status === "working" || status === "starting" ? "working" : "done";
+    const made = artifactAt(latestArtifact(s.items) ?? s.asleepSaved?.last?.artifact);
+    const picture = status === "waiting" ? openAsk(s.items)?.toolName === VARIATIONS_TOOL && openAsk(s.items)!.id : null;
     rows.get(groupOf(status, ready, resolved))!.push({
       slot,
       name: meta.name,
@@ -163,6 +171,8 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       proposal,
       ...(accounts[slot] ? { account: accounts[slot] } : {}),
       ...(status === "idle" && isAsleep(s) && space[slot] ? { space: space[slot] } : {}),
+      ...(made ? { artifact: made } : {}),
+      ...(picture ? { picture } : {}),
     });
   }
   const groups = [...rows].filter(([, list]) => list.length > 0).map(([key, list]) => ({ key, title: TITLES[key], rows: list }));
@@ -187,12 +197,31 @@ const gists = new WeakMap<ChatItem, string>();
 export interface LastWords {
   said: string;
   at: number | null;
+  /** The path of the artifact it wrote or changed last; absent when it made none. */
+  artifact?: string;
 }
 
 export function lastWords(items: ChatItem[]): LastWords | null {
   const said = latestWords(items);
   const at = lastActive(items);
-  return said || at !== null ? { said, at } : null;
+  const artifact = latestArtifact(items);
+  return said || at !== null || artifact ? { said, at, ...(artifact ? { artifact } : {}) } : null;
+}
+
+/** Looked for once in each list of messages: every thread's is looked through each time any chat changes. */
+const artifacts = new WeakMap<ChatItem[], string | null>();
+
+/** The path of the newest artifact these messages wrote or changed (an edit of a file under some folder's `.lantern/artifacts/`). */
+function latestArtifact(items: ChatItem[]): string | null {
+  const known = artifacts.get(items);
+  if (known !== undefined) return known;
+  let found: string | null = null;
+  for (let i = items.length - 1; i >= 0 && !found; i--) {
+    const it = items[i];
+    if (it.type === "tool") found = it.edit && artifactAt(it.edit.path) ? it.edit.path : latestArtifact(it.children);
+  }
+  artifacts.set(items, found);
+  return found;
 }
 
 function latestWords(items: ChatItem[]): string {
@@ -245,9 +274,12 @@ function lastActive(items: ChatItem[]): number | null {
   return newest;
 }
 
+/** The card a waiting thread waits on. */
+const openAsk = (items: ChatItem[]) => items.find((it): it is PermissionItem => it.type === "permission" && it.decision === null);
+
 /** What a waiting thread asks: its question's words, or the tool it wants to use. */
 function asksOf(items: ChatItem[]): { text: string; kind: "question" | "approval" } | null {
-  const item = items.find((it): it is PermissionItem => it.type === "permission" && it.decision === null);
+  const item = openAsk(items);
   if (!item) return null;
   if (item.toolName === QUESTION_TOOL) {
     const q = (item.input as { questions?: { question?: unknown }[] } | null)?.questions?.[0]?.question;
@@ -274,7 +306,7 @@ function stepOf(items: ChatItem[], current: string | null): { text: string; coun
   return text ? { text, count: tools.length } : null;
 }
 
-/** What the Threads list draws large: threads that need a look or are at work. The rest are finished, one quiet line each. */
+/** Threads that need a look or are at work. The rest are finished. */
 export const isLive = (row: ThreadRow, group: ThreadGroupKey) =>
   group !== "resolved" && (group !== "idle" || row.dot === "parked" || hasProblem(row));
 
@@ -288,13 +320,18 @@ const countOf = (view: ThreadsView, is: (row: ThreadRow, group: ThreadGroupKey) 
 /** How many threads wait on the user: a question or a prompt, a merge, a problem. */
 export const needsCount = (view: ThreadsView) => countOf(view, (r, group) => group === "waiting" || group === "ready" || hasProblem(r));
 
-/** The list's headline: how many need the person, then how many are at work, quieter. */
-export function threadsHeadline(view: ThreadsView): { first: string; rest: string } {
-  const needs = needsCount(view);
-  const working = countOf(view, (r, group) => !hasProblem(r) && (group === "working" || (group === "idle" && r.dot === "parked")));
-  const work = working ? `${working} working` : "";
-  if (!needs) return { first: work || "All quiet", rest: "" };
-  return { first: `${needs} ${needs === 1 ? "needs" : "need"} you`, rest: work };
+/** The sections of a coordinator's Threads list, top to bottom. */
+export type ThreadSection = "waiting" | "working" | "finished" | "resolved";
+export const SECTION_TITLES: Record<ThreadSection, string> = { waiting: "Waiting on you", working: "Working", finished: "Finished", resolved: "Resolved" };
+
+/** Which section a thread is under: a question, a branch to merge and a thread with a problem all wait on the user. */
+export const sectionOf = (row: ThreadRow, group: ThreadGroupKey): ThreadSection =>
+  group === "resolved" ? "resolved" : group === "waiting" || group === "ready" || hasProblem(row) ? "waiting" : isLive(row, group) ? "working" : "finished";
+
+/** Whether a thread is one the user is searching for: every word is in its name, its latest words, what it asks or does, or its branch. */
+export function matchesThread(row: ThreadRow, query: string): boolean {
+  const text = [row.name, row.said, row.asks, row.step?.text, row.branch].filter(Boolean).join("\n").toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 
 /** "3 threads · 1 needs you · 1 ready to merge · 1 working": the line over a chat's message box. */

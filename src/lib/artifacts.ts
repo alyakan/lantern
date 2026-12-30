@@ -36,6 +36,27 @@ export function artifactName(path: string, folder: string | null): string | null
   return name.split("/").some((part) => part === "" || part === "." || part === "..") ? null : name;
 }
 
+/** Where an artifact is: its folder, and its name in that folder's artifacts. */
+export interface ArtifactPlace {
+  folder: string;
+  name: string;
+}
+
+/** The artifact a file is, whichever folder it is in (a thread's is often in its own worktree); null for any other file. */
+export function artifactAt(path: string | null | undefined): ArtifactPlace | null {
+  const at = path ? path.lastIndexOf(`/${ARTIFACTS_DIR}/`) : -1;
+  if (at <= 0) return null;
+  const folder = path!.slice(0, at);
+  const name = artifactName(path!, folder);
+  return name ? { folder, name } : null;
+}
+
+/** An artifact's name as it is shown: its file name without the extension. */
+export function artifactTitle(name: string): string {
+  const file = name.split("/").pop() ?? name;
+  return file.replace(/\.[^.]+$/, "") || file;
+}
+
 /**
  * Whether an artifact's name can go in a message to Claude: a folder's files may come from anyone (a cloned repository), and a
  * name with a line break or other control character, or a backtick, could pass for words of the user's own.

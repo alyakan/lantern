@@ -929,6 +929,8 @@ async function playOrchestraTurn(slot: string) {
 const QUIET = typeof location !== "undefined" && new URLSearchParams(location.search).has("quiet");
 const NO_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("noask");
 const THREAD_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("threadask");
+/** &panel&pick: a page among the folder's artifacts, and threads with something to look at (see panelScene.ts). */
+const PICK = typeof location !== "undefined" && new URLSearchParams(location.search).has("pick");
 const pendingInterrupt: Record<string, () => void> = {};
 /** The threads in the middle of a turn, which don't follow their coordinator to another account until it ends. */
 const mockBusy = new Set<string>(typeof location === "undefined" ? [] : new URLSearchParams(location.search).getAll("movebusy"));
@@ -2798,11 +2800,14 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             key: "mock",
             scripts: true,
             items: [
+              ...(PICK ? [{ name: "home.html", path: `${a.folder}/.lantern/artifacts/home.html`, kind: "html", modified: Date.now() - 40_000, size: 900 }] : []),
               { name: "auth-flow.mmd", path: `${a.folder}/.lantern/artifacts/auth-flow.mmd`, kind: "mermaid", modified: Date.now() - 60_000, size: 80 },
               { name: "report.md", path: `${a.folder}/.lantern/artifacts/report.md`, kind: "markdown", modified: Date.now() - 3_600_000, size: 60 },
+              ...(PICK ? [{ name: "docs-audit.md", path: `${a.folder}/.lantern/artifacts/docs-audit.md`, kind: "markdown", modified: Date.now() - 9 * 3_600_000, size: 400 }] : []),
             ],
           };
         case "artifacts_read":
+          if (a.name === "docs-audit.md") return "# API docs audit\n\nFour of eleven routes have no docs.\n\n| Route | Docs |\n| --- | --- |\n| /signup | missing |\n| /login | missing |\n| /sessions | missing |\n| /webhooks | missing |\n| /users | complete |\n\nThe webhooks page matters most: partners call it.";
           return a.name === "auth-flow.mmd" ? "flowchart LR\n  App --> Gateway --> Auth\n  Auth --> DB[(Users)]" : "# Weekly report\n\n- 12 pull requests merged\n- 2 releases";
         case "artifacts_theme":
           return null;
