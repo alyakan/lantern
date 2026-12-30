@@ -25,6 +25,7 @@
   --fill-hover: #1f1e1b1a;
   --track: #e4e0d5;        /* a ring's or a bar's empty part */
   --bg-subtle: #f4f1e9;
+  --panel: #f4f2ea;        /* a soft panel in the chat: one warm shade off the paper, no edge */
   --bg-hover: #1f1e1b0d;
   --bg-active: #1f1e1b17;
   --bg-user: #f0ede4;      /* a step darker: your message, inline code, chips */
@@ -166,6 +167,7 @@
     --fill-hover: #ffffff21;
     --track: #474640;
     --bg-subtle: #2e2d2b;
+    --panel: #32312e;
     --bg-hover: #ffffff0f;
     --bg-active: #ffffff1a;
     --bg-user: #393834;
@@ -226,6 +228,7 @@
   --fill-hover: #ffffff21;
   --track: #474640;
   --bg-subtle: #2e2d2b;
+  --panel: #32312e;
   --bg-hover: #ffffff0f;
   --bg-active: #ffffff1a;
   --bg-user: #393834;
@@ -284,6 +287,7 @@
     --seg-thumb: #3b3934;
     --track: #3b3934;
     --bg-subtle: #222120;
+    --panel: #262421;
     --bg-hover: #ffffff0f;
     --bg-active: #ffffff1a;
     --bg-user: #2c2a27;
@@ -309,6 +313,7 @@
   --seg-thumb: #3b3934;
   --track: #3b3934;
   --bg-subtle: #222120;
+  --panel: #262421;
   --bg-hover: #ffffff0f;
   --bg-active: #ffffff1a;
   --bg-user: #2c2a27;
@@ -801,13 +806,12 @@ button.threads-fold { width: 100%; border: none; background: none; cursor: point
 .threads-fold-mark.open { transform: rotate(90deg); }
 .threads-group.resolved .threads-row { opacity: 0.7; }
 /* What the chat suggested: a quiet card over the threads line, each with why, Start and Dismiss. */
-.threads-suggested { margin: 0 0 6px; padding: 6px; border: 1px dashed var(--line-strong); border-radius: var(--radius-card); background: var(--pane); }
+.threads-suggested { margin: 0 0 6px; }
 .threads-suggested ul { margin: 0; padding: 0; list-style: none; }
 /* In a low window the rows scroll, so the message box under them never leaves the window. */
 .threads-suggested > ul { max-height: max(120px, calc(100vh - 500px)); overflow-y: auto; }
 .threads-suggested-title { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 4px 8px 2px; font-size: calc(11px * var(--font-scale)); font-weight: 600; letter-spacing: 0.02em; color: var(--accent-ink); }
 .threads-suggestion { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius); }
-.threads-suggested li + li .threads-suggestion { border-top: 1px solid var(--line); }
 .threads-suggestion-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .threads-suggestion-name { font-weight: 550; font-size: calc(12.5px * var(--font-scale)); }
 .threads-suggestion-why { color: var(--muted-text); font-size: calc(12px * var(--font-scale)); }
@@ -4070,8 +4074,8 @@ button.permission-quiet { color: var(--text-2); }
 .shortcuts-key { min-width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--bg); font-size: calc(12px * var(--font-scale)); font-weight: 600; }
 
 /*
-  A coordinator's Threads pane: a headline, a card for each thread that needs you or is at work, then the finished ones as
-  one quiet line each. Size says what matters; only what needs you has a button.
+  A coordinator's Threads pane: a headline, then one flowing list with no cards and no lines between its rows. A thin clay
+  rule stands beside what waits for your answer, and nothing else; every action is plain words at the row's end.
 */
 .tab-count.attention { color: var(--attn-text); font-weight: 600; }
 /* A count on a tab weighs the same whether its tab is picked or not. */
@@ -4099,20 +4103,26 @@ button.permission-quiet { color: var(--text-2); }
 .tp-show:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 /* The button that opens a row lies behind its words, so the whole row is the target. */
 .tp-row { position: relative; display: flex; gap: 14px; }
-.tp-row.card { margin: 0 16px 8px; padding: 16px 18px; border-radius: var(--radius-card); background: var(--field); border: 1px solid var(--line); }
+.tp-row.card { flex-direction: row-reverse; align-items: center; gap: 12px; margin: 0 16px; padding: 10px 0; }
+.tp-row.card.waiting { margin-bottom: 10px; padding: 2px 0 2px 14px; }
+.tp-row.card.waiting::before { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 2px; border-radius: 2px; background: var(--attn); }
 .tp-row.line { padding: 0 16px; }
 .tp-row-open { position: absolute; inset: 0; padding: 0; border: none; border-radius: var(--radius-card); background: none; cursor: pointer; }
 .tp-row.line .tp-row-open { inset: 0 8px; border-radius: var(--radius-md); }
+.tp-row.card .tp-row-open { inset: 0 -10px 0 -8px; border-radius: var(--radius-md); }
+.tp-row.card.waiting .tp-row-open { left: 6px; }
 .tp-row:hover .tp-row-open, .tp-row.menu-open .tp-row-open { background: var(--bg-hover); }
 .tp-row .tp-row-open:active { background: var(--bg-active); }
 .tp-row-open:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .tp-glyph, .tp-main { position: relative; pointer-events: none; }
 .tp-main button, .tp-main .thread-account, .tp-main .tp-problem, .tp-main .tp-confirm { pointer-events: auto; }
-.tp-glyph { flex: none; display: flex; align-items: center; height: calc(41px * var(--font-scale)); }
+/* The ring stands at the row's end, where the others have their action, so every name starts on one edge. */
+.tp-glyph { flex: none; display: flex; align-items: center; }
 /* Green means a branch waits to be merged: a thread with nothing to do is as quiet as it is on the phone. */
 .thread-dot.idle { background: var(--faint); }
 .thread-dot.ready { background: var(--add); }
 /* A thread at work: the ring fills with its checklist, and turns when it has none. */
+.tp-ring { width: 18px; height: 18px; }
 .tp-ring circle { fill: none; stroke-width: 3; }
 .tp-ring .track { stroke: var(--track); }
 .tp-ring .part { stroke: var(--working); stroke-linecap: round; transition: stroke-dasharray var(--dur-3) var(--ease-out); }
@@ -4120,7 +4130,7 @@ button.permission-quiet { color: var(--text-2); }
 .tp-main { flex: 1; min-width: 0; }
 .tp-row.line .tp-main { padding: 5px 0; }
 .tp-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.tp-name { flex: 1; min-width: 0; font-size: calc(15px * var(--font-scale)); font-weight: 550; line-height: calc(21px * var(--font-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-name { flex: 1; min-width: 0; font-size: calc(14px * var(--font-scale)); font-weight: 550; line-height: calc(21px * var(--font-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tp-row.line .tp-name { font-size: calc(13.5px * var(--font-scale)); font-weight: 400; }
 /* The age, and in its place the row's "…" while the pointer or the keyboard is on the row. */
 .tp-trail { flex: none; display: grid; align-items: center; justify-items: end; }
@@ -4135,11 +4145,9 @@ button.permission-quiet { color: var(--text-2); }
 .tp-top { display: flex; align-items: center; gap: 12px; }
 .tp-text { flex: 1; min-width: 0; }
 .tp-line { display: block; min-width: 0; font-size: calc(13px * var(--font-scale)); line-height: 1.45; color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* What a thread asks is the largest thing on its card: the question, then Answer under it. */
-.tp-row.waiting .tp-name { font-size: calc(13px * var(--font-scale)); font-weight: 500; color: var(--attn-text); }
-.tp-row.waiting .tp-line { margin-top: 2px; font-size: calc(18px * var(--font-scale)); font-weight: 500; line-height: 1.35; color: var(--text); white-space: normal; overflow-wrap: anywhere; font-family: var(--serif); }
-.tp-row.waiting .tp-top { flex-direction: column; align-items: stretch; }
-.tp-row.waiting .tp-top > .tp-primary { align-self: flex-start; height: calc(30px * var(--font-scale)); padding: 0 18px; font-size: calc(13px * var(--font-scale)); }
+/* What a thread asks is the largest thing in the list, with Answer at its end. */
+.tp-row.waiting .tp-name { font-size: calc(12.5px * var(--font-scale)); font-weight: 500; color: var(--attn-text); }
+.tp-row.waiting .tp-line { margin-top: 1px; font-size: calc(16px * var(--font-scale)); font-weight: 500; line-height: 1.35; color: var(--text); white-space: normal; overflow-wrap: anywhere; font-family: var(--serif); }
 /* A finished thread is one line: its name, its result in a column of its own, and when. In a narrow panel, the name alone. */
 .tp-row.line .tp-text { position: relative; }
 .tp-row.line .tp-line { display: none; }
@@ -4153,7 +4161,7 @@ button.permission-quiet { color: var(--text-2); }
 .tp-line.why { white-space: normal; overflow-wrap: anywhere; }
 .tp-row.suggested .tp-name { white-space: normal; overflow-wrap: anywhere; }
 /* A suggestion's button holds its width from Start to Started, and answers at full strength. */
-.tp-row.suggested .tp-primary { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: calc(84px * var(--font-scale)); }
+.tp-row.suggested .tp-primary { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; min-width: calc(84px * var(--font-scale)); }
 .tp-row.suggested .tp-primary[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 .tp-row.suggested .tp-primary.taken[aria-disabled="true"], .tp-row.suggested .tp-primary.done[aria-disabled="true"] { opacity: 1; }
 .tp-row.suggested .tp-primary.done { border-color: transparent; background: none; color: var(--add); filter: none; }
@@ -4168,10 +4176,14 @@ button.permission-quiet { color: var(--text-2); }
 .tp-actions { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
 .tp-primary, .tp-quiet { height: 30px; padding: 0 14px; border-radius: var(--radius-btn); font-size: calc(13px * var(--font-scale)); white-space: nowrap; cursor: pointer; }
 .tp-row .tp-primary, .tp-row .tp-quiet { flex: none; height: calc(24px * var(--font-scale)); padding: 0 12px; font-size: calc(12px * var(--font-scale)); }
-.tp-top > .tp-primary { height: calc(26px * var(--font-scale)); }
 /* A button mustn't make its row looser than the others: it reaches past the line it sits on. */
 .tp-primary { border: 0.5px solid var(--accent-edge); background: var(--accent); color: var(--accent-text); font-weight: 600; }
 .tp-primary:hover:not(:disabled) { filter: brightness(1.06); }
+/* A row's own action is words that end on the list's edge: clay for an answer it waits for, dark for the rest. */
+.tp-top > .tp-primary { height: calc(28px * var(--font-scale)); margin-right: -10px; padding: 0 10px; border: none; background: none; color: var(--text-2); font-size: calc(13px * var(--font-scale)); font-weight: 550; }
+.tp-row.waiting .tp-top > .tp-primary { color: var(--accent-ink); font-weight: 600; }
+.tp-top > .tp-primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--bg-hover); color: var(--text); filter: none; }
+.tp-row.waiting .tp-top > .tp-primary:hover:not(:disabled) { color: var(--accent-ink); }
 .tp-quiet { border: none; background: var(--fill-tertiary); color: var(--text); }
 .tp-quiet:hover:not(:disabled) { background: var(--fill-hover); }
 .tp-primary:disabled, .tp-quiet:disabled { opacity: 0.55; cursor: default; }
@@ -4224,7 +4236,7 @@ button.thread-line:focus-visible { outline: 2px solid var(--accent-ink); outline
 @keyframes thread-line-dot { 0%, 60%, 100% { opacity: 0.25; } 30% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .thread-line-dots i { animation: none; opacity: 0.6; } }
 /* A thread that finished a turn: one calm line saying so, its first sentence, and the rest behind "details". */
-.report-card { margin: 2px 0; border: 1px solid var(--line); border-radius: var(--radius-float); background: var(--field); }
+.report-card { margin: 4px 2px; border-radius: var(--radius-float); background: var(--panel); }
 button.report-head { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 13px 16px; border: none; border-radius: var(--radius-float); background: none; color: var(--text); font-size: calc(14px * var(--font-scale)); text-align: left; }
 button.report-head:hover:not(:disabled) { background: none; }
 button.report-head:hover .report-more { color: var(--text); }
@@ -4245,7 +4257,7 @@ button.report-head:hover .report-more { color: var(--text); }
 .update { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .msg.assistant .update-headline { margin: 0 0 2px; font-size: calc(18px * var(--font-scale)); font-weight: 500; line-height: 1.35; color: var(--text); text-wrap: pretty; }
 .update-group { padding: 4px 0 0; }
-.update-group.is-needs { padding: 12px 8px 8px; border: 1px solid var(--line); border-radius: var(--radius-float); background: var(--field); }
+.update-group.is-needs { padding: 12px 8px 8px; border-radius: var(--radius-float); background: var(--panel); }
 .msg.assistant .update-group h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 2px; font: 550 calc(13px * var(--font-scale)) var(--ui); color: var(--add); }
 .msg.assistant .update-group.is-needs h4 { margin: 0 8px 4px; }
 .msg.assistant .update-group.is-needs h4 { color: var(--attn-text); }
@@ -4297,25 +4309,23 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .tp-foot .canvas-team-list .team-line { -webkit-line-clamp: unset; }
 .tp-foot .canvas-team > .team-line { padding: 0 8px 4px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 
-/* The Suggested card in the chat: white with a hairline, its reasons in grey, quiet Start buttons. */
-.threads-suggested { padding: 14px 16px 6px; border: 1px solid var(--line); border-radius: var(--radius-float); background: var(--field); }
+/* The Suggested panel in the chat: a soft shade with no edge, its reasons in grey, Start as plain words. */
+.threads-suggested { padding: 14px 10px 6px 16px; border-radius: var(--radius-float); background: var(--panel); }
 .threads-suggested-title { display: flex; align-items: baseline; gap: 10px; padding: 0 0 4px; letter-spacing: 0; }
 .threads-suggested-eyebrow { font-size: calc(13px * var(--font-scale)); font-weight: 550; color: var(--text); }
 .threads-suggested-lede { font-size: calc(12.5px * var(--font-scale)); font-weight: 400; color: var(--muted-text); }
 .threads-suggestion { padding: 10px 0; border-radius: 0; gap: 12px; }
 .threads-suggestion-name { font-size: calc(14px * var(--font-scale)); }
 .threads-suggestion-why { font-size: calc(12.5px * var(--font-scale)); }
-.threads-suggestion-start { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: none; background: var(--fill-tertiary); color: var(--text); font-weight: 500; font-size: calc(13px * var(--font-scale)); }
-.threads-suggestion-start:hover:not([aria-disabled="true"]) { background: var(--fill-hover); }
+.threads-suggestion-start { display: inline-flex; align-items: center; gap: 6px; height: calc(28px * var(--font-scale)); padding: 0 10px; border: none; background: none; color: var(--text-2); font-weight: 550; font-size: calc(13px * var(--font-scale)); }
+.threads-suggestion-start:hover:not([aria-disabled="true"]) { background: var(--bg-hover); color: var(--text); }
 /* The pressed button answers at full strength: Starting…, then a quiet tick. Its width holds, so the reason beside it
    never rewraps. */
 .threads-suggestion-start { justify-content: center; min-width: calc(92px * var(--font-scale)); }
 .threads-suggestion-start.taken[aria-disabled="true"], .threads-suggestion-start.done[aria-disabled="true"] { opacity: 1; }
-.threads-suggestion-start.done[aria-disabled="true"] { background: none; color: var(--add); }
+.threads-suggestion-start.done[aria-disabled="true"] { color: var(--add); }
 .threads-suggestion-dismiss.away { visibility: hidden; }
-.threads-suggestion { transition: opacity var(--dur-1) var(--ease-out), border-color var(--dur-3); }
-/* A first row on its way out takes the line under it along, rather than leaving it to blink off at the end. */
-.threads-suggested li.leaving:first-child + li .threads-suggestion { border-top-color: transparent; }
+.threads-suggestion { transition: opacity var(--dur-1) var(--ease-out); }
 .threads-suggestion.pressed { opacity: 0.45; }
 /* A suggestion comes in and folds away by its height, so what is over and under it moves with it (useSuggestionShelf).
    The room either side keeps a focus ring from being cut. */
@@ -4343,13 +4353,11 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
   @keyframes sugg-fade { from { opacity: 0; } }
 }
 .threads-suggestion-dismiss { height: 30px; border: none; background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); }
-/* The cards over the box for what needs the user: one at a time, a hint of the next behind it. */
-.asks { position: relative; margin: 0 0 8px; }
-.ask { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-float); background: var(--field); color: var(--text); box-shadow: var(--box-shadow); }
-.asks.failed .ask { border-color: var(--line); }
+/* The panels over the box for what needs the user: one at a time, "1 of 2" and arrows when there are more. */
+.asks { margin: 0 0 6px; }
+.ask { display: flex; align-items: center; gap: 12px; padding: 13px 10px 13px 16px; border-radius: var(--radius-float); background: var(--panel); color: var(--text); animation: ask-rise 0.38s var(--ease-spring) both; }
 .asks.failed .ask::before { background: var(--del); }
 /* A card arrives from below and settles; going through the stack, the next one slides in from the right, the previous from the left. */
-.ask { animation: ask-rise 0.38s var(--ease-spring) both; }
 .ask::before { content: ""; flex: none; align-self: flex-start; width: 7px; height: 7px; margin-top: calc(6px * var(--font-scale)); border-radius: 50%; background: var(--attn); }
 .ask-text.next { animation: ask-next 0.34s var(--ease-spring) both; }
 .ask-text.prev { animation: ask-prev 0.34s var(--ease-spring) both; }
@@ -4357,9 +4365,6 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 @keyframes ask-next { from { opacity: 0; transform: translateX(18px) scale(0.98); } }
 @keyframes ask-prev { from { opacity: 0; transform: translateX(-18px) scale(0.98); } }
 @media (prefers-reduced-motion: reduce) { .ask, .ask-text.next, .ask-text.prev { animation: ask-fade 0.2s ease-out both; } @keyframes ask-fade { from { opacity: 0; } } }
-.asks.stacked::before, .asks.stacked::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -5px; height: 18px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-float) var(--radius-float); background: var(--pane); }
-.asks.stacked::after { left: 16px; right: 16px; bottom: -9px; opacity: 0.6; }
-.asks.stacked { margin-bottom: 12px; }
 .ask-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ask-kicker { font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ask-words { font-size: calc(14px * var(--font-scale)); line-height: 1.35; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -4370,8 +4375,10 @@ button.ask-arrow:hover:not(:disabled) { background: var(--bg-hover); color: var(
 button.ask-arrow:disabled { opacity: 0.35; cursor: default; }
 .ask-chev { width: 6px; height: 6px; border-left: 1.75px solid currentColor; border-bottom: 1.75px solid currentColor; border-radius: 1px; transform: translateX(1.5px) rotate(-135deg); }
 .ask-chev.back { transform: translateX(-1.5px) rotate(45deg); }
-button.ask-action { flex: none; height: 30px; padding: 0 14px; border: 0.5px solid var(--accent-edge); border-radius: var(--radius-btn); background: var(--accent); color: var(--accent-text); font-size: calc(12.5px * var(--font-scale)); font-weight: 600; cursor: pointer; }
-button.ask-action:hover { filter: brightness(0.97); }
+/* Plain words: clay for what waits on an answer, dark for a merge or a thread that stopped. */
+button.ask-action { flex: none; height: calc(28px * var(--font-scale)); padding: 0 10px; border: none; border-radius: var(--radius-btn); background: none; color: var(--accent-ink); font-size: calc(13px * var(--font-scale)); font-weight: 600; cursor: pointer; }
+.asks:is(.merge, .failed) button.ask-action { color: var(--text-2); font-weight: 550; }
+button.ask-action:hover { background: var(--bg-hover); }
 button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 /* The ring that leads the quiet line: still when nothing works, turning while a thread does. */
 .threads-spin { flex: none; width: 11px; height: 11px; box-sizing: border-box; border: 1.5px solid var(--line-strong); border-radius: 50%; }

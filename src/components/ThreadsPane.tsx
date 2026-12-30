@@ -37,7 +37,7 @@ interface RowProps {
 }
 
 /**
- * A coordinator's Threads tab. A headline says where things stand; under it, a card for each thread that needs the person or
+ * A coordinator's Threads tab. A headline says where things stand; under it, a row for each thread that needs the person or
  * is at work (a question large, with Answer; a branch with Merge; a ring that fills with the checklist), then the finished
  * ones as one quiet line each, newest first, and the resolved ones folded. The chat's two thread settings sit at the foot.
  */
@@ -349,7 +349,7 @@ function Folding({ fold, children }: { fold: boolean; children: ReactNode }) {
 }
 
 /**
- * One row of the list, as a card (the name, its line and at most one button) or as a single quiet line (the name, its result
+ * One row of the list, at two lines (the name, its line and at most one button) or as a single quiet line (the name, its result
  * beside it, the age). The whole row opens it (`onOpen`); the rest of what can be done is in its menu, from the "…" that shows on hover or focus, or a
  * right click.
  */

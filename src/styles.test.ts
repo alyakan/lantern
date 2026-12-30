@@ -105,6 +105,30 @@ describe("the chat and panes (Paper & Clay)", () => {
   });
 });
 
+describe("threads in the chat and in their pane (Paper & Clay)", () => {
+  const last = (sel: string) => css.split("\n").filter((l) => l.startsWith(`${sel} {`)).pop() ?? "";
+
+  it("draws the chat's cards as soft panels, with no edge and no white", () => {
+    for (const card of [".report-card", ".ask", ".threads-suggested", ".update-group.is-needs"]) {
+      expect(last(card), card).toMatch(/background: var\(--panel\)/);
+      expect(last(card), card).not.toMatch(/border: |box-shadow|--field/);
+    }
+  });
+
+  it("draws the pane as one list with no cards, and a clay rule only beside what waits for you", () => {
+    expect(last(".tp-row.card")).not.toMatch(/background|border/);
+    expect(css.split("\n").filter((l) => /^\.tp-row[^{]*::before/.test(l)).map((l) => l.split(" {")[0])).toEqual([".tp-row.card.waiting::before"]);
+    expect(last(".tp-row.card.waiting::before")).toMatch(/background: var\(--attn\)/);
+  });
+
+  it("writes each action as words: clay for an answer, dark for a merge", () => {
+    expect(last("button.ask-action")).toMatch(/background: none; color: var\(--accent-ink\)/);
+    expect(last(".asks:is(.merge, .failed) button.ask-action")).toMatch(/color: var\(--text-2\)/);
+    expect(last(".tp-top > .tp-primary")).toMatch(/background: none; color: var\(--text-2\)/);
+    expect(last(".tp-row.waiting .tp-top > .tp-primary")).toMatch(/color: var\(--accent-ink\)/);
+  });
+});
+
 describe("Settings and the sheets (Paper & Clay)", () => {
   const last = (sel: string) => css.split("\n").filter((l) => l.startsWith(`${sel} {`)).pop() ?? "";
 
@@ -381,7 +405,7 @@ describe("themes", () => {
       return mix(resolve(id, over), raw.slice(0, 7), parseInt(raw.slice(7, 9) || "ff", 16) / 255);
     };
     const percent = (id: string, name: string) => parseFloat(resolve(id, name)) / 100;
-    const surfaces = ["pane", "sidebar", "bg-subtle", "bg-user", "code-bg", "info-bg", "error-bg", "auth-bg"];
+    const surfaces = ["pane", "sidebar", "panel", "bg-subtle", "bg-user", "code-bg", "info-bg", "error-bg", "auth-bg"];
     const at = (id: string, label: string, fg: string, bg: string, min: number) => expect(contrast(fg, bg), `${id}: ${label}`).toBeGreaterThanOrEqual(min);
     const each = (fn: (id: string, t: (name: string) => string) => void) => {
       for (const { id } of own) fn(id, (name) => hexOf(id, name));
@@ -426,8 +450,15 @@ describe("themes", () => {
     it("reads every status colour as text on the surfaces it sits on, and its dot or ring at 3:1", () => {
       each((id, t) => {
         for (const n of ["add", "del", "warn", "attn-text", "sev-should-text"]) {
-          for (const s of ["pane", "sidebar", "bg-subtle", "info-bg", "error-bg", "auth-bg"]) at(id, `${n} on ${s}`, t(n), t(s), 4.5);
+          for (const s of ["pane", "sidebar", "panel", "bg-subtle", "info-bg", "error-bg", "auth-bg"]) at(id, `${n} on ${s}`, t(n), t(s), 4.5);
         }
+        // Answer and Look are clay words, on the pane or on a panel in the chat, at rest and under the pointer.
+        for (const s of ["pane", "panel"]) {
+          at(id, `accent-ink on ${s}`, t("accent-ink"), t(s), 4.5);
+          for (const n of ["accent-ink", "text", "muted-text"]) at(id, `${n} on hover over ${s}`, t(n), wash(id, "bg-hover", s), 4.5);
+          at(id, `attn (the dot, the rule) on ${s}`, t("attn"), t(s), 3);
+        }
+        at(id, "faint on panel (a report's time)", t("faint"), t("panel"), 3);
         // Working is a ring or a dot; its words are working-text.
         for (const s of ["pane", "sidebar"]) at(id, `working on ${s}`, t("working"), t(s), 3);
         for (const n of ["working-text", "unread", "sev-blocker"]) for (const s of ["pane", "sidebar"]) at(id, `${n} on ${s}`, t(n), t(s), 4.5);

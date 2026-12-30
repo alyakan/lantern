@@ -27,8 +27,8 @@ export function shownWay(before: number, at: number, count: number): "next" | "p
 
 /**
  * The cards over the box for what needs the user: one at a time, its words and the button that does the thing (Answer opens the
- * question, Merge… the Ready to merge sheet, Look the thread's chat). With several they stack, a hint of the next behind the
- * first, "1 of 2" and small arrows to go through them. Nothing else ever gets a card, so there is no "+N".
+ * question, Merge… the Ready to merge sheet, Look the thread's chat). With several, "1 of 2" and small arrows go through
+ * them. Nothing else ever gets a card, so there is no "+N".
  */
 export function ThreadAsks({ cards, proposals = [], onAnswer, onOpen }: { cards: AskCard[]; proposals?: MergeProposal[]; onAnswer: (slot: string) => void; onOpen: (slot: string) => void }) {
   // The card on show is remembered by its key, not its place: when an earlier one is answered or a new one arrives, this one stays.
