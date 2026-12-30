@@ -35,6 +35,8 @@
             // `-at codemsg`: messages of yours with code in them (words and a block, a block alone, a long line); `-at codelong`:
             // a long block (cut, with Show all) under a long stretch of words. `-at listmsg`: messages of yours with lists.
             if requested == .chat, at == "codemsg" || at == "codelong" || at == "listmsg" || at == "listdraft" { return "a" }
+            // `-at pauses`: short messages with rests between them, the time over each that follows one.
+            if requested == .chat, at == "pauses" { return "a" }
             // `-at quiet`: a quiet chat with nothing in its box (the microphone shows).
             if requested == .chat, at == "quiet" || at == "dropping" { return "a" }
             // `-at addcode` (`addcode-file`): the same quiet chat, with its Add code sheet open on Paste (From a file).
@@ -749,7 +751,7 @@
                 fill(m)
                 m.drafts.save("a", "What's wrong with this screen?")
                 m.drafts.setPhotos("a", [Self.samplePhoto(.systemOrange), Self.samplePhoto(.systemTeal)].compactMap { $0 })
-            case .chat where Fixture.at == "codemsg" || Fixture.at == "codelong" || Fixture.at == "listmsg":
+            case .chat where Fixture.at == "pauses" || Fixture.at == "codemsg" || Fixture.at == "codelong" || Fixture.at == "listmsg":
                 m.pretend(.connected(welcome: welcome, host: "192.168.1.20"))
                 fill(m)
                 m.sync.flush()
@@ -1164,6 +1166,26 @@
             return v
         }
         // `-at listmsg`: your own messages with lists, among words and nested, with a marker of two digits.
+        if Fixture.requested == .chat, Fixture.at == "pauses" {
+            func answered(_ id: String, _ text: String, at: Int) -> Item { .assistant(AssistantItem(id: id, text: text, streaming: false, at: at)) }
+            let yesterday = now - 26 * 60 * min, morning = now - 2 * 60 * min
+            v.items = [
+                you("u1", "Add retries with backoff to fetchJson", at: yesterday),
+                step("s1", "Read", "retry.ts"),
+                answered("a1", "Done. `fetchJson` retries 429 and 5xx errors up to 3 times, and the tests pass.", at: yesterday + 4 * min),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 240_000, at: yesterday + 4 * min)),
+                you("u2", "Should the backoff have jitter?", at: morning),
+                answered("a2", "Yes. I added full jitter: each wait is a random time up to the backoff, so a burst of clients spreads out.", at: morning + min),
+                .turn(TurnItem(id: "t2", isError: false, result: "ok", durationMs: 60_000, at: morning + min)),
+                you("u3", "Nice, cap it at 5 seconds", at: morning + 2 * min),
+                answered("a3", "Capped. The longest wait is now 5 seconds, with a test for it.", at: morning + 3 * min),
+                .turn(TurnItem(id: "t3", isError: false, result: "ok", durationMs: 60_000, at: morning + 3 * min)),
+                you("u4", "Is it safe for POST too?", at: now - 3 * min),
+                answered("a4", "Not yet: a POST that reached the server could run twice. A POST can opt in with an idempotency key.", at: now - 2 * min),
+                .turn(TurnItem(id: "t4", isError: false, result: "ok", durationMs: 60_000, at: now - 2 * min)),
+            ]
+            return v
+        }
         if Fixture.requested == .chat, Fixture.at == "listmsg" {
             v.items = [
                 you("u1", "Before the release, please:\n- run the Release build with the newer Xcode, not only the default one\n- check the chat on an iPad\n  - with the side panel\n  - and without it\n\nThen tell me what is left.", at: now - 6 * min),

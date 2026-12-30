@@ -449,6 +449,17 @@ public func dayLabel(_ at: Int, now: Int, calendar: Calendar = .current) -> Stri
     return f.string(from: date(at))
 }
 
+/// How long a chat rests before the next message says the time over it. A quarter of an hour: most messages follow the last words
+/// within a few minutes (they are one burst, whose time is known), so about one in seven gets a time. The Mac's too (timeBreaks.ts).
+public let restMs = 15 * 60_000
+
+/// Whether a message has the time over it: the chat's first, one that comes after a rest, and the first of a new day. The rest is
+/// counted from the last thing said, yours or the agent's, so a long turn is no rest.
+func rested(from last: Int?, to at: Int, calendar: Calendar) -> Bool {
+    guard let last else { return true }
+    return at - last >= restMs || (at > last && dayKey(at, calendar) != dayKey(last, calendar))
+}
+
 /// How long a turn took, as a row of steps ends with it: "42 s", "1 min 12 s".
 public func tookOf(_ durationMs: Int?) -> String? {
     guard let ms = durationMs, ms > 0 else { return nil }
@@ -474,8 +485,6 @@ private func filesByItem(_ items: [Item]) -> [[String]] {
 }
 
 public struct PageRow: Equatable, Sendable {
-    /// When the turn's last reply finished, when this is the row that says it.
-    public var ended: Int? = nil
     public var item: AssistantItem
     public var page: Page
     /// The page that can still be answered.
@@ -485,8 +494,6 @@ public struct PageRow: Equatable, Sendable {
 
 /// A Cards deck in the chat: the deck, and what the chat says of it since (its marks once sent, questions about its cards).
 public struct DeckRow: Equatable, Sendable, Identifiable {
-    /// When the turn's last reply finished, when this is the row that says it.
-    public var ended: Int? = nil
     public var item: AssistantItem
     public var state: DeckState
     public var files: [String]
@@ -495,8 +502,6 @@ public struct DeckRow: Equatable, Sendable, Identifiable {
 }
 
 public struct SummaryRow: Equatable, Sendable {
-    /// When the turn's last reply finished, when this is the row that says it.
-    public var ended: Int? = nil
     public var item: AssistantItem
     public var chips: [StepChip]
     public var durationMs: Int?
@@ -506,7 +511,7 @@ public struct SummaryRow: Equatable, Sendable {
 }
 
 public struct StepsRow: Equatable, Sendable {
-    /// When the turn's last reply finished, when this is the row that says it.
+    /// When the turn ended, when these steps were the last of it: no reply after them has a time.
     public var ended: Int? = nil
     public var key: String
     public var chips: [StepChip]
@@ -547,7 +552,7 @@ public enum RowKind: String, Sendable {
 public enum TimelineRow: Equatable, Sendable, Identifiable {
     case user(UserItem)
     /// The files its turn edited: a path in the words that names one opens its diff.
-    case assistant(AssistantItem, files: [String], ended: Int? = nil)
+    case assistant(AssistantItem, files: [String])
     /// A coordinator's update: Claude's own card for it, over the words.
     case update(UpdateRow)
     case page(PageRow)
@@ -556,12 +561,12 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
     case steps(StepsRow)
     case prompt(PromptItem)
     case desktop(DesktopItem)
-    case turn(TurnItem, ended: Int? = nil)
+    case turn(TurnItem)
     case shell(ShellItem)
     /// Where the conversation was compacted (or is being, while it runs).
     case compact(CompactItem)
-    /// Where a new day starts: "Today", "Yesterday", "Mon 26 Oct".
-    case day(key: String, label: String)
+    /// The time over a message that comes after a rest: its day ("Today", "Yesterday", "Mon 26 Oct"), and when.
+    case day(key: String, label: String, at: Int)
     /// What the user's post-hook made Claude say and do, folded.
     case hook(HookRow)
     /// A thread finished its turn: its report, as a card.
@@ -574,7 +579,7 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
     public var id: String {
         switch self {
         case let .user(u): "u-\(u.id)"
-        case let .assistant(a, _, _): "a-\(a.id)"
+        case let .assistant(a, _): "a-\(a.id)"
         case let .update(u): "a-\(u.item.id)"
         case let .page(p): "a-\(p.item.id)"
         case let .deck(d): "a-\(d.item.id)"
@@ -582,10 +587,10 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         case let .steps(s): s.key
         case let .prompt(p): "p-\(p.id)"
         case let .desktop(d): "d-\(d.id)"
-        case let .turn(t, _): "t-\(t.id)"
+        case let .turn(t): "t-\(t.id)"
         case let .shell(s): "sh-\(s.id)"
         case let .compact(c): "c-\(c.id)"
-        case let .day(key, _): key
+        case let .day(key, _, _): key
         case let .hook(h): h.key
         case let .report(r): r.key
         case let .started(s): s.key
@@ -593,27 +598,20 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         }
     }
 
-    /// This row saying when its turn's last reply finished (a row that can't say it is left as it is).
-    fileprivate func ended(_ at: Int) -> TimelineRow {
+    /// When it was said, sent or done, for a row that has a time of its own: what a pull to the left shows.
+    public var at: Int? {
         switch self {
-        case let .assistant(a, files, _): return .assistant(a, files: files, ended: at)
-        case let .turn(t, _): return .turn(t, ended: at)
-        case var .summary(s):
-            s.ended = at
-            return .summary(s)
-        case var .steps(s):
-            s.ended = at
-            return .steps(s)
-        case var .update(u):
-            u.ended = at
-            return .update(u)
-        case var .page(p):
-            p.ended = at
-            return .page(p)
-        case var .deck(d):
-            d.ended = at
-            return .deck(d)
-        default: return self
+        case let .user(u): u.at
+        case let .assistant(a, _): a.at
+        case let .update(u): u.item.at
+        case let .page(p): p.item.at
+        case let .deck(d): d.item.at
+        case let .summary(s): s.item.at
+        case let .report(r): r.at
+        case let .steps(s): s.ended
+        // One that ended well has no line of its own.
+        case let .turn(t): t.isError || t.stopped ? t.at : nil
+        default: nil
         }
     }
 
@@ -650,47 +648,9 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
     var notes: [String] = []
     var entries: [ActivityEntry] = []
     var noteFiles: [String] = []
-    // Where the current turn's rows start (after its user row), the last day said and the last message's time.
+    // Where the current turn's rows start (after its user row), and when the last thing was said, yours or the agent's.
     var turnStart = 0
-    var lastDay: String?
-    // The turn being read, for when it finished: where its rows start, its last whole reply, what came after that (work, or a
-    // post-hook's), and whether a later reply never finished.
-    var segment = 0
-    var lastSaid: AssistantItem?
-    var workedOn = false
-    var hooked = false
-    var cut = false
-    let lastEnd = items.lastIndex { $0.kind == .turn } ?? -1
-
-    // A turn that is over says when its last reply finished, once: where it says how long it took, else by the reply. A line
-    // that sums the turn up says it only when nothing came after those words, or it would read as when the turn ended. When
-    // something did, that line says when the turn itself ended, if `ended` tells.
-    func dateTurn(ended: Int? = nil) {
-        defer { (segment, lastSaid, workedOn, hooked, cut) = (rows.count, nil, false, false, false) }
-        let own = segment ..< rows.count
-        func last(_ match: (TimelineRow) -> Bool) -> Int? { own.last { match(rows[$0]) } }
-        func line() -> Int? {
-            last { $0.kind == .turn }
-                ?? last { $0.kind == .summary || $0.kind == .update }
-                ?? last { if case let .steps(s) = $0 { s.took != nil } else { false } }
-        }
-        if workedOn || cut, !hooked, let ended, let holder = line() {
-            rows[holder] = rows[holder].ended(ended)
-            return
-        }
-        guard !cut, let said = lastSaid, let at = said.at else { return }
-        let words = last { $0.id == "a-\(said.id)" }
-        let holder: Int? = if workedOn {
-            // The words' own row, unless that is the card that says how long the turn took.
-            words.flatMap { rows[$0].kind == .summary ? nil : $0 }
-        } else if hooked {
-            words
-        } else {
-            line() ?? words
-        }
-        if let holder { rows[holder] = rows[holder].ended(at) }
-    }
-
+    var lastAt: Int?
     func endRun() {
         // Notes with no steps yet (a prompt came between) wait for the steps after them.
         guard let first = run.first else { return }
@@ -709,11 +669,7 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
 
     for (i, item) in items.enumerated() {
         hookAt(i)
-        if hooks[i] != nil, lastSaid != nil { hooked = true }
-        if case let .assistant(a) = item {
-            if a.streaming { cut = true } else { (lastSaid, workedOn, hooked, cut) = (a, false, false, false) }
-        }
-        if case .step = item { workedOn = true }
+        if case let .assistant(a) = item, let at = a.at { lastAt = max(lastAt ?? at, at) }
         // A thread it started is a card of its own, once the start has worked.
         if case let .step(s) = item, s.name == startThreadTool, s.done, !s.isError, !s.summary.isEmpty {
             endRun()
@@ -735,14 +691,11 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
         endRun()
         switch item {
         case let .user(u):
-            // The turn before is over, unless this was sent into one that still works.
-            if working, workedOn, i > lastEnd { (segment, lastSaid, workedOn, hooked, cut) = (rows.count, nil, false, false, false) } else { dateTurn() }
             if let at = u.at {
-                let day = dayKey(at, calendar)
-                if day != lastDay, lastDay != nil || day != dayKey(now, calendar) {
-                    rows.append(.day(key: "day-\(day)", label: dayLabel(at, now: now, calendar: calendar)))
+                if rested(from: lastAt, to: at, calendar: calendar) {
+                    rows.append(.day(key: "day-\(u.id)", label: dayLabel(at, now: now, calendar: calendar), at: at))
                 }
-                lastDay = day
+                lastAt = max(lastAt ?? at, at)
             }
             // Lantern's notes about threads: a report card for each one that finished, a line for the rest, then what the user wrote.
             if let split = threadNotes(u.text) {
@@ -788,12 +741,12 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
                     lined = false
                 } else if let last = own.last(where: { rows[$0].kind == .steps }), case var .steps(s) = rows[last] {
                     s.took = tookOf(t.durationMs)
+                    if last == own.last { s.ended = t.at }
                     rows[last] = .steps(s)
                     lined = false
                 }
             }
             if lined { rows.append(.turn(t)) }
-            dateTurn(ended: t.at)
         case let .shell(s):
             rows.append(.shell(s))
         case let .compact(c):
@@ -804,8 +757,6 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
     }
     endRun()
     hookAt(items.count)
-    if hooks[items.count] != nil, lastSaid != nil { hooked = true }
-    if !working { dateTurn() }
     return rows
 }
 

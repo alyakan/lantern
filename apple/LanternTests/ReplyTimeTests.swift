@@ -4,69 +4,63 @@ import SwiftUI
 import Testing
 @testable import Lantern
 
-/// The rows that end a turn draw when it finished. (Which row says it is decided in LanternKit, see FinishedTests.)
+/// A message's own time takes no room in the chat, and is there for VoiceOver. (Which row has one is decided in LanternKit, see
+/// RowTimeTests.)
 @MainActor
-@Suite("A reply's time is drawn")
-struct DrawnReplyTimeTests {
-    private let reply = AssistantItem(id: "a", text: "All of it is in.", streaming: false)
+@Suite("A message's time stays out of the way", .serialized)
+struct DrawnTimeTests {
+    private static let at = 1_700_000_000_000
 
-    private func height(_ row: TimelineRow) -> CGFloat {
-        // At the usual text size, whatever the simulator was left on: what fits on a line is what is measured.
-        let view = TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0).environment(\.dynamicTypeSize, .large)
-        let host = UIHostingController(rootView: view)
-        return host.sizeThatFits(in: CGSize(width: 370, height: 2000)).height
+    private func reply(at: Int?) -> TimelineRow { .assistant(AssistantItem(id: "a", text: "All of it is in.", streaming: false, at: at), files: []) }
+    private func mine(at: Int?) -> TimelineRow { .user(UserItem(id: "u", text: "Is all of it in?", at: at, sentBy: nil)) }
+    private func turn(at: Int?) -> TimelineRow { .turn(TurnItem(id: "t", isError: false, stopped: true, result: nil, durationMs: 1000, at: at)) }
+
+    @Test func takesNoRoom() {
+        for row in [reply, mine, turn] { #expect(size(row(Self.at)) == size(row(nil))) }
     }
 
-    @Test func underAReplyWhoseTurnHasNoEndOfItsOwn() {
-        #expect(height(.assistant(reply, files: [], ended: 1_700_000_000_000)) > height(.assistant(reply, files: [])))
+    @Test func isNotDrawnUntilTheChatIsPulled() throws {
+        for row in [reply, mine, turn] { #expect(try picture(row(Self.at)) == picture(row(nil))) }
     }
 
-    @Test func onTheLineAGoodTurnEndsWith() {
-        let turn = TurnItem(id: "t", isError: false, result: "ok", durationMs: 1000)
-        #expect(height(.turn(turn, ended: 1_700_000_000_000)) > height(.turn(turn)))
+    // The end of a turn that went well has no line, and its time must not make one.
+    @Test func makesNoRowOfATurnThatEndedWell() {
+        let end = TimelineRow.turn(TurnItem(id: "t", isError: false, result: "ok", durationMs: 1000, at: Self.at))
+        func height(_ rows: [TimelineRow]) -> CGFloat {
+            let view = VStack(spacing: 14) { ForEach(rows) { TimelineRowView(row: $0, actions: ChatActions(slot: "time"), now: 0) } }
+            return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 370, height: 2000)).height
+        }
+        #expect(height([mine(at: nil), end, reply(at: nil)]) == height([mine(at: nil), reply(at: nil)]))
     }
 
-    // The time shares the line, so the row is no taller: it is the picture of it that differs.
-    @Test func onTheStepsLineOfATurnThatOnlyReadAndRan() throws {
-        #expect(try picture(stepsLine(at: 1_700_000_000_000)) != picture(stepsLine(at: nil)))
-    }
-
-    // Words too long to stand beside the time keep the line to themselves, and the time has the next one.
-    @Test func underAStepsLineTooLongToShareIt() throws {
-        let names = ["Read", "Read", "Grep", "Bash", "Bash", "Skill", "Agent"]
-        #expect(try height(stepsLine(names, at: 1_700_000_000_000)) > height(stepsLine(names, at: nil)))
-        #expect(try height(stepsLine(at: 1_700_000_000_000)) == height(stepsLine(at: nil)))
-    }
-
-    // The line is one button with a label of its own, so the time beside the words has to be in it to be heard.
-    @Test func isSaidWithTheStepsLine() async throws {
+    @Test func isSaidByVoiceOver() async throws {
         try AccessibilityForTests.on()
         defer { AccessibilityForTests.restore() }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        window.traitOverrides.preferredContentSizeCategory = .large
-        let row = try stepsLine(at: 1_700_000_000_000)
-        window.rootViewController = UIHostingController(rootView: TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0))
+        let rows = VStack { ForEach([mine(at: Self.at), reply(at: Self.at)]) { TimelineRowView(row: $0, actions: ChatActions(slot: "time"), now: 0) } }
+        window.rootViewController = UIHostingController(rootView: rows)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         try await Task.sleep(for: .milliseconds(900))
-        let said = buttons(in: window).compactMap(\.accessibilityLabel)
-        #expect(said.contains { $0.contains("finished at \(clockTime(1_700_000_000_000))") }, "\(said)")
+        let said = labels(in: window)
+        #expect(said.contains("Sent at \(clockTime(Self.at))"), "\(said)")
+        #expect(said.contains("Finished at \(clockTime(Self.at))"), "\(said)")
     }
 
-    /// The steps line of a turn that ran the tools named and said so, its reply finishing at `at`.
-    private func stepsLine(_ names: [String] = ["Read"], at: Int?) throws -> TimelineRow {
-        let steps: [Item] = names.enumerated().map { .step(StepItem(id: "s\($0.offset)", name: $0.element, summary: "notes-\($0.offset).md")) }
-        let items = steps + [
-            .assistant(AssistantItem(id: "a", text: "It is there.", streaming: false, at: at)),
-            .turn(TurnItem(id: "t", isError: false, result: "ok", durationMs: 42_000)),
-        ]
-        return try #require(timeline(items).first { $0.kind == .steps })
+    private func labels(in root: NSObject) -> [String] {
+        let own = root.isAccessibilityElement ? [root.accessibilityLabel].compactMap { $0 } : []
+        let inside = (root.accessibilityElements ?? []).compactMap { $0 as? NSObject } + ((root as? UIView)?.subviews ?? [])
+        return own + inside.flatMap(labels)
+    }
+
+    private func size(_ row: TimelineRow) -> CGSize {
+        let view = TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0)
+        return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 370, height: 2000))
     }
 
     private func picture(_ row: TimelineRow) throws -> Data {
-        let view = TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0).environment(\.dynamicTypeSize, .large)
-        let renderer = ImageRenderer(content: view.frame(width: 370))
+        let renderer = ImageRenderer(content: TimelineRowView(row: row, actions: ChatActions(slot: "time"), now: 0).frame(width: 370))
         return try #require(renderer.uiImage?.pngData())
     }
 }

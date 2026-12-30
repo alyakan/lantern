@@ -273,7 +273,6 @@ struct HighlightCard: View {
                 } foot: {
                     if hasMore { CardButton(title: "Read it all", icon: "text.alignleft", action: turn) }
                     Spacer(minLength: 8)
-                    CardTime(at: page.at)
                 }
             } back: {
                 CardFrame(height: room.size.height) {
@@ -281,6 +280,7 @@ struct HighlightCard: View {
                 } foot: {
                     CardButton(title: "Highlights", icon: "arrow.uturn.backward", action: turn)
                     Spacer(minLength: 8)
+                    // Only here: the front is for what the reply says.
                     CardTime(at: page.at)
                 }
             }
@@ -348,10 +348,7 @@ private struct UnderwayCard: View {
                         .accessibilityElement(children: .combine)
                     }
                 }
-            } foot: {
-                Spacer(minLength: 8)
-                CardTime(at: going.at)
-            }
+            } foot: {}
             .modifier(FlipFace())
         }
     }

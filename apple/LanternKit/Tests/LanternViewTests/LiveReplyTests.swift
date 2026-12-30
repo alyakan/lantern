@@ -43,7 +43,7 @@ private func outsideHooks(_ items: [Item]) -> (steps: Int, said: [String]) {
     for row in timeline(items, working: true) {
         switch row {
         case let .steps(s): steps += s.entries.count
-        case let .assistant(a, _, _): said.append(a.text)
+        case let .assistant(a, _): said.append(a.text)
         default: break
         }
     }
