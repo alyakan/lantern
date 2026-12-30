@@ -4410,8 +4410,9 @@ export default function App() {
                       <RestoreCard chats={offeredTop} folder={state.folder} onRestoreAll={restoreAll} onRestore={restoreOne} onDismiss={() => setOffer([])} />
                     )}
                     {chatExtras}
-                    {state.folder && <StartScreen picked={stepsMode ? state.flavourPick : null} explain={explain} onExplain={(on) => state.flavourPick && pickFlavour(state.flavourPick, on)} onFlavour={pickFlavour} onReview={() => setPrPicker(true)} />}
+                    {state.folder && <h1 className="hero-title">What are we working on?</h1>}
                     {composer}
+                    {state.folder && <StartScreen picked={stepsMode ? state.flavourPick : null} explain={explain} onExplain={(on) => state.flavourPick && pickFlavour(state.flavourPick, on)} onFlavour={pickFlavour} onReview={() => setPrPicker(true)} />}
                   </div>
                 </div>
               ) : (

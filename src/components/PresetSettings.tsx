@@ -46,7 +46,7 @@ export function PresetSettings({ saved, onSave, folder, folderDefault, onFolderD
           <h2 className="mode-guide-title">Models</h2>
           <p className="mode-guide-summary">
             Which model does what. The main model works through the task, the advisor is a stronger model Claude consults before committing to a plan, when an error keeps coming back, and before
-            calling it done, and subagents take delegated searches and lookups. Pick a preset from the chip under the chat box.
+            calling it done, and subagents take delegated searches and lookups. Pick a preset from the model button in the message box.
           </p>
         </div>
         <button className="primary" onClick={add}>

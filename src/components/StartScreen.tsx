@@ -20,7 +20,7 @@ const CARDS: Card[] = [
 ];
 
 /**
- * Above the box of an empty chat, in every Workflow: say what you're after in the box, or start one of these. Build,
+ * Under the box of an empty chat, in every Workflow: say what you're after in the box, or start one of these. Build,
  * Debug and Design are Step by step in that flavour (picked here, so Claude starts in it without asking), Review a PR
  * opens a list of the open pull requests. It goes away with the first message. Build and Debug, once picked, offer
  * Explain as you go.
@@ -30,22 +30,12 @@ export function StartScreen({ picked, explain = false, onFlavour, onExplain, onR
   const isPicked = (key: string) => key !== "review" && picked === key;
   return (
     <section className="steps-intro start-screen" aria-label="Start">
-      <p className="steps-intro-line">
-        Say what you're after in the box, or start with one of these.
-        {guide && (
-          <>
-            {" "}
-            <button className="link-button steps-intro-more" onClick={() => guide(picked ?? "steps")}>
-              How they work
-            </button>
-          </>
-        )}
-      </p>
       <div className="steps-intro-flavours" role="group" aria-label="Ways to start">
         {CARDS.map((c) => (
           <button
             key={c.key}
             className={`steps-intro-flavour${isPicked(c.key) ? " picked" : ""}`}
+            title={c.example}
             aria-pressed={c.key === "review" ? undefined : isPicked(c.key)}
             onClick={() => (c.key === "review" ? onReview() : onFlavour(picked === c.key ? null : (c.key as Flavour)))}
           >
@@ -65,6 +55,11 @@ export function StartScreen({ picked, explain = false, onFlavour, onExplain, onR
             <span className="mode-hint"> · every page also explains the why</span>
           </span>
         </label>
+      )}
+      {guide && (
+        <button className="link-button steps-intro-more" onClick={() => guide(picked ?? "steps")}>
+          How they work
+        </button>
       )}
     </section>
   );

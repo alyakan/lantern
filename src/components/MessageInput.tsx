@@ -932,6 +932,12 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
               </span>
             )
           )}
+          {permissions && (
+            <div className="composer-meta">
+              {onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} autoBypassesPermissions={!!caps.auto_bypasses_permissions} agent={agent} />}
+              {workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} />}
+            </div>
+          )}
           <div className="spacer" />
           {sideChatReady && (
             <button type="button" className="ghost side-chat-button" aria-label="Ask a side question" aria-expanded={asideOpen} title="Side chat: a quick question that isn't added to this chat (⌘B)" onClick={() => (asideOpen ? closeAside() : setAsideOpen(true))}>
@@ -966,10 +972,8 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
           )}
         </div>
       </div>
-      {(permissions || branch || update) && (
-        <div className="composer-meta">
-          {permissions && onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} autoBypassesPermissions={!!caps.auto_bypasses_permissions} agent={agent} />}
-          {workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} />}
+      {(branch || update) && (
+        <div className="composer-under">
           <div className="spacer" />
           {update && <UpdateButton {...update} />}
           {branch && (
