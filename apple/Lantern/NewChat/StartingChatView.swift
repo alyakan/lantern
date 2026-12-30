@@ -28,6 +28,8 @@ struct StartingChatView: View {
     private func page(_ start: ChatStart) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                // As the chat itself will have it, so the message stays where it is when the chat takes over.
+                DayRow(label: dayLabel(start.at, now: Int(Date().timeIntervalSince1970 * 1000)), at: start.at)
                 UserBubble(item: first(start), now: 0) { _ in model.sync.retryStart(id) }
                 ForEach(Array(start.queued.enumerated()), id: \.offset) { i, text in
                     UserBubble(item: queued(start, i, text), now: 0) { _ in }

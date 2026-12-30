@@ -61,29 +61,24 @@ struct TimelineRowView: View {
     var flying = false
     @Environment(\.theme) private var theme
 
-    /// When the turn's last reply finished, when this reply is what says it.
-    private var ended: Int? {
-        switch row {
-        case let .assistant(_, _, at): at
-        case let .summary(summary): summary.ended
-        default: nil
-        }
-    }
-
     /// The reply this row is, when it is one: and, on a turn that did real work, what the turn did.
     private var reply: (item: AssistantItem, summary: SummaryRow?)? {
         switch row {
-        case let .assistant(item, _, _): (item, nil)
+        case let .assistant(item, _): (item, nil)
         case let .summary(summary): (summary.item, summary)
         default: nil
         }
     }
 
     var body: some View {
+        content.modifier(TimeBeside(at: row.at, mine: row.kind == .user))
+    }
+
+    @ViewBuilder private var content: some View {
         // A reply that finishes becomes (same id) a summary. It is the one view before and after, so its widgets stay as they are.
         if let reply {
             // What it was and what it is must not cross-fade while the row's size changes (the words would show twice, a step apart).
-            ReplyRow(slot: actions.slot, item: reply.item, summary: reply.summary, ended: ended, files: actions.files)
+            ReplyRow(slot: actions.slot, item: reply.item, summary: reply.summary, files: actions.files)
                 .transition(.identity)
         } else {
             other
@@ -102,11 +97,9 @@ struct TimelineRowView: View {
                 .transition(.identity)
         case let .page(page):
             PageCard(row: page, chat: actions)
-                .modifier(FinishedUnder(at: page.ended))
                 .transition(.identity)
         case let .deck(deck):
             DeckCardRow(row: deck) { actions.deck(deck) }
-                .modifier(FinishedUnder(at: deck.ended))
                 .transition(.identity)
         case let .steps(steps):
             StepsLine(row: steps) { actions.activity(steps) }
@@ -114,14 +107,14 @@ struct TimelineRowView: View {
             PromptCard(item: item, answer: actions.answer, open: { actions.decide(item.id) })
         case let .desktop(item):
             DesktopCard(item: item)
-        case let .turn(item, ended):
-            TurnRowView(item: item, ended: ended, retry: actions.retryTurn)
+        case let .turn(item):
+            TurnRowView(item: item, retry: actions.retryTurn)
         case let .shell(item):
             ShellCard(item: item, actions: actions.shell)
         case let .compact(item):
             CompactRow(item: item)
-        case let .day(_, label):
-            DayRow(label: label)
+        case let .day(_, label, at):
+            DayRow(label: label, at: at)
         case let .hook(hook):
             HookLine(row: hook)
         case let .report(report):
@@ -151,7 +144,6 @@ struct UserBubble: View {
     @State private var viewing: SentPhotosRequest?
     @Environment(\.theme) private var theme
     @Environment(\.sendFlights) private var flights
-    @Environment(\.dynamicTypeSize) private var textSize
     /// A long message being read in full, once its bubble is tapped.
     @State private var reading: PastedRead?
 
@@ -178,8 +170,7 @@ struct UserBubble: View {
                 .accessibilityElement(children: room.contains { if case .picture = $0 { true } else { false } } ? .contain : .ignore)
                 .accessibilityLabel(spoken(room))
                 .sheet(item: $viewing) { SentPhotosSheet(request: $0).themed() }
-                // The time goes beside the words; beside the photos when there are none.
-                .modifier(Stamped(time: item.text.isEmpty ? beside : nil, flying: flying))
+                .modifier(AtTheRight())
             }
             if !item.text.isEmpty {
                 let sent = sentMessages(item.text)
@@ -188,10 +179,6 @@ struct UserBubble: View {
                 } else {
                     withCode(sent.pieces)
                 }
-            }
-            // At the large text sizes there is no room beside a message: its time goes under it.
-            if textSize.isAccessibilitySize, let at = item.at {
-                MessageTime(at: at, flying: flying)
             }
             if let failed = item.failed {
                 HStack(spacing: 6) {
@@ -234,9 +221,6 @@ struct UserBubble: View {
         return photosLabel(room.count) + (missing > 0 ? ", \(missing) missing" : "")
     }
 
-    /// The time that goes beside the message.
-    private var beside: Int? { textSize.isAccessibilitySize ? nil : item.at }
-
     /// Faint while the message is being taken; fully there once it was.
     private var faint: Bool { item.sending || item.held }
 
@@ -253,7 +237,7 @@ struct UserBubble: View {
                     .flightTarget(flights, row: "u-\(item.id)", flying: flying, dim: faint ? 0.6 : 1)
             }
         }
-        .modifier(Stamped(time: beside, flying: flying))
+        .modifier(AtTheRight())
     }
 
     /// A message with code in it: the words in bubbles as ever, each block of code in a card of its own, all on the right.
@@ -276,7 +260,7 @@ struct UserBubble: View {
             }
         }
         .animation(.calm(.smooth(duration: 0.3)), value: faint)
-        .modifier(Stamped(time: beside, flying: flying))
+        .modifier(AtTheRight())
     }
 
     /// A block of code you sent, drawn as a reply's is, as wide as its code. A long one shows its start and opens whole.
@@ -326,86 +310,17 @@ struct UserBubble: View {
     }
 }
 
-/// When a message was sent, by the clock as this device writes it.
-private struct MessageTime: View {
-    let at: Int
-    let flying: Bool
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        let time = clockTime(at)
-        Text(time)
-            .font(.lantern(.caption))
-            .monospacedDigit()
-            .foregroundStyle(theme.muted)
-            .accessibilityLabel("Sent \(time)")
-            // What goes with the bubble (its time, its caption) comes in as the flight ends, not before.
-            .opacity(flying ? 0 : 1)
-            .animation(.calm(.smooth(duration: 0.25)), value: flying)
-    }
-}
-
 /// A time by the clock, as this device writes it (12 or 24 hours).
 func clockTime(_ at: Int) -> String {
     Date(timeIntervalSince1970: Double(at) / 1000).formatted(date: .omitted, time: .shortened)
 }
 
-/// When a turn's last reply finished: after what the turn did where a line says that, else on its own under the reply.
-struct FinishedTime: View {
-    let at: Int
-    /// How long the turn took, said ahead of the time.
-    var took: String?
-    @Environment(\.theme) private var theme
-
-    /// The same said aloud, where "·" and a bare time would say too little.
-    static func spoken(_ at: Int, took: String?) -> String {
-        let time = clockTime(at)
-        return took.map { "Took \($0), finished at \(time)" } ?? "Finished at \(time)"
-    }
-
-    var body: some View {
-        let time = clockTime(at)
-        Text(took.map { "\($0) · \(time)" } ?? time)
-            .font(.lantern(.caption).monospacedDigit())
-            .foregroundStyle(theme.muted)
-            .accessibilityLabel(Self.spoken(at, took: took))
-    }
-}
-
-/// A message at the right, with its time in the room it leaves on the left, so it takes no line of its own. The room is as
-/// wide as it was without one.
-private struct Stamped: ViewModifier {
-    let time: Int?
-    let flying: Bool
-
+/// A message at the right, with room left beside it.
+private struct AtTheRight: ViewModifier {
     func body(content: Content) -> some View {
-        HStack(alignment: .bottom, spacing: 0) {
-            Spacer(minLength: time == nil ? 48 : 0)
-            if let time {
-                MessageTime(at: time, flying: flying)
-                    .fixedSize()
-                    .frame(minWidth: 42, alignment: .trailing)
-                    .padding(.trailing, 6)
-                    // By the last line of the words, inside the bubble's own padding.
-                    .padding(.bottom, 6)
-                    // Heard after the message it is about.
-                    .accessibilitySortPriority(-1)
-            }
-            // The message has the width first, as when it stood alone: the time only takes of what is left of its left side.
+        HStack(spacing: 0) {
+            Spacer(minLength: 48)
             content.layoutPriority(1)
-        }
-        .accessibilityElement(children: .contain)
-    }
-}
-
-/// A card that ends a turn, with when it finished under it.
-private struct FinishedUnder: ViewModifier {
-    let at: Int?
-
-    func body(content: Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            content
-            if let at { FinishedTime(at: at) }
         }
     }
 }
@@ -587,22 +502,6 @@ private struct StepsLine: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        if let ended = row.ended {
-            // The finish time shares the line when the words fit beside it whole, and has the next one when they would be cut.
-            ViewThatFits(in: .horizontal) {
-                button(beside: ended)
-                VStack(alignment: .leading, spacing: 0) {
-                    button(beside: nil)
-                    // Under the words: past the icon and the space beside it.
-                    FinishedTime(at: ended, took: row.took).padding(.leading, 24)
-                }
-            }
-        } else {
-            button(beside: nil)
-        }
-    }
-
-    private func button(beside ended: Int?) -> some View {
         let line = activityLine(row.chips)
         return Button(action: open) {
             HStack(spacing: 8) {
@@ -633,9 +532,7 @@ private struct StepsLine: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if let ended {
-                    FinishedTime(at: ended, took: row.took).fixedSize()
-                } else if row.ended == nil, let took = row.took {
+                if let took = row.took {
                     Text(took)
                         .font(.lantern(.caption).monospacedDigit())
                         .foregroundStyle(theme.faint)
@@ -648,7 +545,7 @@ private struct StepsLine: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(ended.map { "\(line.text). \(FinishedTime.spoken($0, took: row.took))" } ?? line.text)
+        .accessibilityLabel(line.text)
         .accessibilityHint("Lists what it did")
     }
 }
@@ -658,17 +555,13 @@ private struct ReplyRow: View {
     let slot: String
     let item: AssistantItem
     let summary: SummaryRow?
-    let ended: Int?
     let files: ([String]) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ReplyView(slot: slot, item: item)
             if let summary {
-                ResultPills(result: summary.result, took: tookOf(summary.durationMs), ended: ended) { files(summary.result.files.map(\.path)) }
-            } else if let ended {
-                // A turn with no line of its own (a chat read back from its transcript): the time goes under the reply.
-                FinishedTime(at: ended)
+                ResultPills(result: summary.result, took: tookOf(summary.durationMs)) { files(summary.result.files.map(\.path)) }
             }
         }
     }
@@ -678,7 +571,6 @@ private struct ReplyRow: View {
 struct ResultPills: View {
     let result: TurnResult
     let took: String?
-    var ended: Int?
     var openFiles: (() -> Void)?
     @Environment(\.theme) private var theme
 
@@ -724,17 +616,13 @@ struct ResultPills: View {
                     Text(tests.failed > 0 ? "\(tests.failed) failed" : "\(tests.passed) passed")
                 }
             }
-            Group {
-                if let ended {
-                    FinishedTime(at: ended, took: took)
-                } else if let took {
-                    Text(took)
-                        .font(.lantern(.caption).monospacedDigit())
-                        .foregroundStyle(theme.faint)
-                }
+            if let took {
+                Text(took)
+                    .font(.lantern(.caption).monospacedDigit())
+                    .foregroundStyle(theme.faint)
+                    // As tall as a pill, so the two line up.
+                    .padding(.vertical, 5)
             }
-            // As tall as a pill, so the two line up.
-            .padding(.vertical, 5)
         }
     }
 
@@ -991,7 +879,6 @@ private struct DesktopCard: View {
 /// A turn's end, only when it is worth a line: a stop, or a failure with a way to try again.
 private struct TurnRowView: View {
     let item: TurnItem
-    let ended: Int?
     let retry: (() -> Void)?
     @Environment(\.theme) private var theme
 
@@ -1000,7 +887,7 @@ private struct TurnRowView: View {
         if line.bad || item.stopped {
             HStack(spacing: 10) {
                 Image(systemName: line.bad ? "exclamationmark.octagon" : "stop.circle")
-                Text(ended.map { "\(line.text) · \(clockTime($0))" } ?? line.text)
+                Text(line.text)
                     .lineLimit(3)
                 if line.bad, let retry {
                     Button("Try again", action: retry)
@@ -1010,9 +897,6 @@ private struct TurnRowView: View {
             }
             .font(.lantern(.footnote))
             .foregroundStyle(line.bad ? theme.del : theme.muted)
-        } else if let ended {
-            FinishedTime(at: ended)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
@@ -1042,16 +926,46 @@ private struct CompactRow: View {
     }
 }
 
-private struct DayRow: View {
+/// The time over a message that comes after a rest: in the middle of the chat, a thin wavy line each side of it.
+struct DayRow: View {
     let label: String
+    let at: Int
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(label)
-            .font(.lantern(.caption).weight(.semibold))
-            .foregroundStyle(theme.faint)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 14)
+        HStack(spacing: 12) {
+            wave
+            Text("\(label) \(clockTime(at))")
+                .font(.lantern(.caption).monospacedDigit())
+                .foregroundStyle(theme.muted)
+                .multilineTextAlignment(.center)
+                .layoutPriority(1)
+            // The other way round, so the two sides mirror each other.
+            wave.scaleEffect(x: -1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 14)
+    }
+
+    private var wave: some View {
+        Wave().stroke(theme.line, lineWidth: 1).frame(minWidth: 12).frame(height: 4).accessibilityHidden(true)
+    }
+}
+
+/// A shallow wavy line along the middle of its box.
+private nonisolated struct Wave: Shape {
+    /// From one crest to the next.
+    private static let length: CGFloat = 16
+    /// How far a crest is from the middle.
+    private static let height: CGFloat = 1.1
+
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            for x in stride(from: rect.minX, through: rect.maxX, by: 1) {
+                path.addLine(to: CGPoint(x: x, y: rect.midY - sin((x - rect.minX) / Self.length * 2 * .pi) * Self.height))
+            }
+        }
     }
 }
 
@@ -1133,11 +1047,6 @@ struct ReportCard: View {
                     .font(.lantern(.caption).weight(.semibold))
                     .kerning(0.6)
                     .foregroundStyle(row.error ? theme.del : theme.done)
-                if let at = row.at {
-                    Text(Date(timeIntervalSince1970: Double(at) / 1000), format: .dateTime.hour().minute())
-                        .font(.lantern(.caption))
-                        .foregroundStyle(theme.faint)
-                }
             }
             Text(row.name).font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink)
             if !row.message.isEmpty {

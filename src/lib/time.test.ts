@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { messageTime, relativeTime } from "./time";
+import { breakDay, messageTime, relativeTime } from "./time";
 import { initials } from "./userName";
 
 const now = new Date("2026-09-29T12:00:00").getTime();
@@ -29,6 +29,17 @@ describe("messageTime", () => {
     expect(messageTime(new Date("2026-09-28T23:59:00").getTime(), now)).toBe(`Yesterday ${clock("2026-09-28T23:59:00")}`);
     expect(messageTime(new Date("2026-09-20T08:00:00").getTime(), now)).toMatch(/20.*, /);
     expect(messageTime(new Date("2025-12-31T08:00:00").getTime(), now)).toMatch(/2025/);
+  });
+});
+
+describe("breakDay", () => {
+  it("names today and yesterday by the calendar, then the date, with another year's year", () => {
+    const day = (iso: string) => breakDay(new Date(iso).getTime(), now);
+    expect(day("2026-09-29T00:01:00")).toBe("Today");
+    expect(day("2026-09-28T23:59:00")).toBe("Yesterday");
+    expect(day("2026-09-20T08:00:00")).toMatch(/20/);
+    expect(day("2026-09-20T08:00:00")).not.toMatch(/2026/);
+    expect(day("2025-12-31T08:00:00")).toMatch(/2025/);
   });
 });
 

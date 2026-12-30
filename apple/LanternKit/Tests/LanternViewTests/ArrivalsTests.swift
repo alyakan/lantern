@@ -103,7 +103,7 @@ struct ArrivalsTests {
         #expect(you("a").arrival == .own)
         #expect(said("b").arrival == .reply)
         #expect(prompt("p", .open).arrival == .card)
-        #expect(TimelineRow.day(key: "d", label: "Today").arrival == .quiet)
+        #expect(TimelineRow.day(key: "d", label: "Today", at: 0).arrival == .quiet)
     }
 
     /// The chat is pulled to its foot only when it was at the foot, or the arrival is the reader's own message.
@@ -373,7 +373,7 @@ struct FootStateTests {
     @Test func onlyMessagesCountAsNew() {
         var arrivals = Arrivals()
         _ = arrivals.plan([you("a")])
-        let plan = arrivals.plan([you("a"), .day(key: "d", label: "Today"), prompt("p1", .open), said("b")])
+        let plan = arrivals.plan([you("a"), .day(key: "d", label: "Today", at: 0), prompt("p1", .open), said("b")])
         #expect(plan.added.count == 3)
         #expect(plan.news == 1)
 

@@ -318,7 +318,7 @@ struct DayTests {
     func labels(_ items: [Item]) -> [String] {
         timeline(items, now: now).map { row in
             switch row {
-            case let .day(_, label): "day:\(label)"
+            case let .day(_, label, _): "day:\(label)"
             // Whether the row has a time to show.
             case let .user(u): "user:\(u.at != nil)"
             default: row.kind.rawValue
@@ -326,27 +326,34 @@ struct DayTests {
         }
     }
 
-    @Test func saysNothingAboveTodaysFirstMessageAndNamesANewDay() {
-        #expect(labels([you("a", "a", at: now - 60000)]) == ["user:true"])
+    @Test func saysTheTimeOverTheFirstMessageAndANewDays() {
+        #expect(labels([you("a", "a", at: now - 60000)]) == ["day:Today", "user:true"])
         #expect(labels([you("a", "a", at: now - 86_400_000), you("b", "b", at: now - 60000)]) == ["day:Yesterday", "user:true", "day:Today", "user:true"])
+        // However soon after midnight it comes.
+        let midnight = now - 9 * 3_600_000
+        #expect(labels([you("a", "a", at: midnight - 60000), you("b", "b", at: midnight + 60000)]) == ["day:Yesterday", "user:true", "day:Today", "user:true"])
     }
 
-    @Test func showsEveryMessagesTime() {
-        #expect(labels([you("a", "a", at: now - 6 * 60000), you("b", "b", at: now - 5 * 60000)]) == ["user:true", "user:true"])
+    @Test func saysItAgainOnlyAfterARest() {
+        let first = now - 3_600_000
+        #expect(labels([you("a", "a", at: first), you("b", "b", at: first + restMs - 1)]) == ["day:Today", "user:true", "user:true"])
+        #expect(labels([you("a", "a", at: first), you("b", "b", at: first + restMs)]) == ["day:Today", "user:true", "day:Today", "user:true"])
         // One with no time known shows none.
         #expect(labels([you("a", "x")]) == ["user:false"])
     }
 
-    @Test func keepsAMessagesTimeWhenOlderOnesLoadAboveIt() {
-        let b = you("b", "b", at: now - 5 * 60000)
-        #expect(labels([b]) == ["user:true"])
-        #expect(labels([you("a", "a", at: now - 6 * 60000), b]) == ["user:true", "user:true"])
+    @Test func countsTheRestFromTheAgentsLastWords() {
+        let first = now - 3 * 3_600_000
+        let long = [you("a", "a", at: first), replied("r", "Done.", at: first + 50 * 60000)]
+        #expect(labels(long + [you("b", "b", at: first + 52 * 60000)]) == ["day:Today", "user:true", "assistant", "user:true"])
+        #expect(labels(long + [you("b", "b", at: first + 65 * 60000)]) == ["day:Today", "user:true", "assistant", "day:Today", "user:true"])
+        // One sent before the words it is listed under.
+        #expect(labels(long + [you("b", "b", at: first + 60000)]) == ["day:Today", "user:true", "assistant", "user:true"])
     }
 
-    @Test func keepsAMessagesTimeAfterLanternsNoteAboutAThread() {
+    @Test func putsTheTimeOverLanternsNoteAboutAThreadAndNotTheMessageAfterIt() {
         let note = #"[Lantern: thread "Sync" (w2) stopped unexpectedly.]"#
-        let shown = labels([you("a", "a", at: now - 30 * 60000), you("n", note, at: now - 6 * 60000), you("b", "b", at: now - 5 * 60000)])
-        #expect(shown.filter { $0.hasPrefix("user:") } == ["user:true", "user:true"])
+        #expect(labels([you("a", "a", at: now - 30 * 60000), you("n", note, at: now - 6 * 60000), you("b", "b", at: now - 5 * 60000)]) == ["day:Today", "user:true", "day:Today", "note", "user:true"])
     }
 
     @Test func saysAsMuchOfATimeAsItsAgeNeeds() {
@@ -371,100 +378,34 @@ private func replied(_ id: String, _ text: String, at: Int?, streaming: Bool = f
     .assistant(AssistantItem(id: id, text: text, streaming: streaming, at: at))
 }
 
-@Suite("When a turn's last reply finished")
-struct FinishedTests {
+@Suite("The time each row has, shown on a pull")
+struct RowTimeTests {
     let long = "Done. Here is what changed:\n\n- one\n- two\n- three"
 
-    /// Each row that says a time, as "kind:time".
-    func said(_ items: [Item], working: Bool = false) -> [String] {
-        timeline(items, working: working).compactMap { row in ended(row).map { "\(row.kind.rawValue):\($0)" } }
+    /// Each row that has a time, as "kind:time".
+    func times(_ items: [Item], working: Bool = false) -> [String] {
+        timeline(items, working: working).compactMap { row in row.at.map { "\(row.kind.rawValue):\($0)" } }
     }
 
-    private func ended(_ row: TimelineRow) -> Int? {
-        switch row {
-        case let .assistant(_, _, at): return at
-        case let .turn(_, at): return at
-        case let .summary(s): return s.ended
-        case let .steps(s): return s.ended
-        case let .update(u): return u.ended
-        case let .page(p): return p.ended
-        case let .deck(d): return d.ended
-        default: return nil
-        }
+    @Test func isWhenEachMessageWasSentOrFinished() {
+        #expect(times([you("u", "go", at: 5), replied("a", "Looking.", at: 10), step("1", "Read"), replied("b", "Found it.", at: 20), turn(at: 21)]) == ["user:5", "assistant:10", "assistant:20"])
+        #expect(times([you("u", "go"), step("1", "Edit", edits: [edit("/p/a.ts", added: 1, removed: 0)]), replied("a", long, at: 10), turn(at: 11)]) == ["summary:10"])
     }
 
-    @Test func isSaidOnceATurnByItsLastReply() {
-        #expect(said([you("u", "go"), replied("a", "Looking.", at: 10), step("1", "Read"), replied("b", "Found it.", at: 20)]) == ["assistant:20"])
+    @Test func isNotGuessed() {
+        #expect(times([you("u", "go"), replied("a", "Hi.", at: nil), turn()]) == [])
+        #expect(times([you("u", "go"), replied("a", "Half", at: nil, streaming: true)], working: true) == [])
     }
 
-    @Test func goesWithTheDurationWhereThereIsOne() {
-        #expect(said([you("u", "go"), replied("a", "Hi.", at: 10), turn()]) == ["turn:10"])
-        #expect(said([you("u", "go"), step("1", "Read"), replied("a", "It is fine.", at: 10), turn()]) == ["steps:10"])
-        #expect(said([you("u", "go"), step("1", "Edit", edits: [edit("/p/a.ts", added: 1, removed: 0)]), replied("a", long, at: 10), turn()]) == ["summary:10"])
+    @Test func isTheTurnsEndOnALineThatSaysItStopped() {
+        #expect(times([you("u", "go"), replied("a", "Half of it.", at: 10), turn(stopped: true, at: 50)]) == ["assistant:10", "turn:50"])
+        #expect(times([you("u", "go"), turn(isError: true, at: 50)]) == ["turn:50"])
     }
 
-    @Test func staysWithATurnReadBackWithNoEndOfItsOwn() {
-        #expect(said([you("u1", "go"), replied("a", "One.", at: 10), you("u2", "and?"), replied("b", "Two.", at: 20)]) == ["assistant:10", "assistant:20"])
-    }
-
-    @Test func isNotSaidOfATurnStillGoing() {
-        let items = [you("u1", "go"), replied("a", "One.", at: 10), you("u2", "and?"), replied("b", "On it.", at: 20), step("1", "Read", done: false)]
-        #expect(said(items, working: true) == ["assistant:10"])
-        #expect(said([you("u1", "go"), replied("a", "Half", at: nil, streaming: true)], working: true) == [])
-    }
-
-    @Test func isNotGuessedForAReplyWithNoTime() {
-        #expect(said([you("u", "go", at: 5), replied("a", "Hi.", at: nil), turn()]) == [])
-    }
-
-    @Test func staysOnAStoppedTurnsLine() {
-        #expect(said([you("u", "go"), replied("a", "Half of it.", at: 10), turn(stopped: true)]) == ["turn:10"])
-    }
-
-    // Work after the last words: the turn ended later than they were said, so only the words themselves keep their time.
-    @Test func staysWithTheWordsWhenWorkFollowedThem() {
-        let asked = [you("u", "go"), replied("a", "Running the tests.", at: 10), step("1", "Bash")]
-        #expect(said(asked + [turn()]) == ["assistant:10"])
-        #expect(said(asked + [turn(stopped: true)]) == ["assistant:10"])
-        #expect(said(asked + [turn(isError: true)]) == ["assistant:10"])
-        // The session died, or the chat was read back: no end of its own.
-        #expect(said(asked) == ["assistant:10"])
-        #expect(said(asked + [you("u2", "and?"), replied("b", "Two.", at: 20)]) == ["assistant:10", "assistant:20"])
-    }
-
-    // A summary card says how long the turn took: a time from before its last work doesn't go beside that.
-    @Test func isNotPairedWithTheDurationOnASummaryCardThatWorkFollowed() {
-        #expect(said([you("u", "go"), replied("a", long, at: 10), step("1", "Edit", edits: [edit("/p/a.ts", added: 1, removed: 0)]), turn()]) == [])
-    }
-
-    // A later reply still streaming when the turn or the session ended: the one before it is not the last, and its time is not the end.
-    @Test func isNotTakenFromAnEarlierReplyWhenTheLastNeverFinished() {
-        let cut = [you("u", "go"), replied("a", "Running the tests.", at: 10), step("1", "Bash"), replied("b", "They pa", at: nil, streaming: true)]
-        #expect(said(cut) == [])
-        #expect(said(cut + [turn(stopped: true)]) == [])
-        #expect(said([you("u", "go"), replied("a", "One.", at: 10), replied("b", "Tw", at: nil, streaming: true)]) == [])
-        #expect(said(cut + [you("u2", "and?"), replied("c", "Two.", at: 20)]) == ["assistant:20"])
-    }
-
-    // Where the Mac said when the turn ended, the line that sums it up says that, not the earlier words' time.
-    @Test func isTheTurnsOwnEndWhenWorkFollowedTheWordsAndItIsKnown() {
-        let asked = [you("u", "go"), replied("a", "Running the tests.", at: 10), step("1", "Bash")]
-        #expect(said(asked + [turn(at: 50)]) == ["steps:50"])
-        #expect(said(asked + [turn(stopped: true, at: 50)]) == ["turn:50"])
-        #expect(said(asked + [replied("b", "They pa", at: nil, streaming: true), turn(stopped: true, at: 50)]) == ["turn:50"])
-        #expect(said([you("u", "go"), replied("a", long, at: 10), step("1", "Edit", edits: [edit("/p/a.ts", added: 1, removed: 0)]), turn(at: 50)]) == ["summary:50"])
-        // Words last: their own time, which a chat read back agrees with.
-        #expect(said([you("u", "go"), replied("a", "Hi.", at: 10), turn(at: 11)]) == ["turn:10"])
-        // A post-hook's turn ends after the answer by as long as the hook took.
-        let hook = Item.hook(HookItem(id: "hook-u", text: "Update the notes"))
-        #expect(said([you("u", "go"), replied("a", "Hi.", at: 10), hook, step("h", "Bash"), turn(at: 50)]) == ["assistant:10"])
-    }
-
-    // What the post-hook did came after the answer: the answer keeps its time, and no line under the hook claims it.
-    @Test func staysWithTheAnswerThatAPostHookFollowed() {
-        let hook = Item.hook(HookItem(id: "hook-u", text: "Update the notes"))
-        let after = [hook, step("h", "Bash"), replied("h2", "Updated.", at: 30), turn()]
-        #expect(said([you("u", "go"), replied("a", "Hi.", at: 10)] + after) == ["assistant:10"])
+    // With no words after them, the steps are what says when the turn was over.
+    @Test func isTheTurnsEndOnStepsNoReplyFollowed() {
+        #expect(times([you("u", "go"), replied("a", "Running the tests.", at: 10), step("1", "Bash"), turn(at: 50)]) == ["assistant:10", "steps:50"])
+        #expect(times([you("u", "go"), step("1", "Bash"), replied("a", "They pass.", at: 40), turn(at: 50)]) == ["assistant:40"])
     }
 }
 
@@ -515,7 +456,7 @@ struct HookTests {
 struct TurnFilesTests {
     @Test func areGivenToEachMessageOfTheTurnOnly() {
         let rows = timeline([you("u1", "go"), said("a0", "Looking."), step("1", "Edit", edits: [edit("/p/src/a.ts", added: 1, removed: 0)]), said("a1", "Changed `a.ts`."), you("u2", "next"), said("a2", "Ok.")])
-        let files = rows.compactMap { if case let .assistant(_, files, _) = $0 { files } else { nil } }
+        let files = rows.compactMap { if case let .assistant(_, files) = $0 { files } else { nil } }
         #expect(files == [["/p/src/a.ts"], ["/p/src/a.ts"], []])
     }
 }

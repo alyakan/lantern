@@ -1,6 +1,7 @@
 // Dev-only fake backend so the UI can be designed in a plain browser: `npm run dev`, then open /?mock.
 // It answers the app's Tauri commands and plays a scripted Claude turn. Never imported in production builds.
 // Address flags: &say=<words> (the message the demo sends, e.g. &say=show+variations), ?mock (no folder), ?mock=ready (a folder, empty chat), ?mock=demo (a scripted turn), &more, &rich (a long reply with code blocks, a table and quotes), &longprompt (a long message of yours), &bgend, &allow, and
+// &pauses: the saved chat is short messages with rests between them (the times over them).
 // &providers: a second, fake agent CLI ("Codex", without Auto mode, advisor, skills or dollar cost) beside Claude Code.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
@@ -1418,8 +1419,24 @@ const failedOnce = new Set<string>();
 // Long enough that a turn needs scrolling, so the pinned prompt header can be seen.
 const LONG_REPLY = Array.from({ length: 8 }, (_, i) => `**Step ${i + 1}.** Retrying only idempotent requests keeps side effects safe; the delay doubles each attempt and is capped so a slow upstream can't stall the UI for long. Tests cover 429, 502, 503 and 504, and assert that 4xx errors other than 429 fail immediately.`).join("\n\n");
 
+// With &pauses: a few short exchanges yesterday, this morning and just now, with real rests between them.
+const HOURS = 3_600_000;
+const pausesAt = (hoursAgo: number, minutes = 0) => Date.now() - hoursAgo * HOURS + minutes * 60_000;
+const PAUSES: UiEvent[] = [
+  { kind: "user_text", text: "Add retries with backoff to fetchJson for transient errors", at: pausesAt(26) },
+  { kind: "tool_started", parent: null, tool_use_id: "p1", name: "Read", summary: FILE },
+  { kind: "tool_finished", parent: null, tool_use_id: "p1", is_error: false, output: "ok" },
+  { kind: "assistant_text", parent: null, block_id: "p2", text: "Done. `fetchJson` now retries 429 and 5xx gateway errors up to 3 times, and the retry tests pass.", at: pausesAt(26, 4) },
+  { kind: "user_text", text: "Should the backoff have jitter so clients don't retry in lockstep?", at: pausesAt(2) },
+  { kind: "assistant_text", parent: null, block_id: "p3", text: "Yes. I added full jitter: each wait is a random time up to the backoff, so a burst of clients spreads out.", at: pausesAt(2, 1) },
+  { kind: "user_text", text: "Nice, cap it at 5 seconds", at: pausesAt(2, 2) },
+  { kind: "assistant_text", parent: null, block_id: "p4", text: "Capped. The longest wait is now 5 seconds, with a test for it.", at: pausesAt(2, 3) },
+  { kind: "user_text", text: "Is it safe for POST requests too?", at: pausesAt(0, -3) },
+  { kind: "assistant_text", parent: null, block_id: "p5", text: "Not yet: a POST that reached the server could run twice. I left retries to GET and HEAD, and a POST can opt in with an idempotency key.", at: pausesAt(0, -2) },
+];
+
 // A past session's replayed events, as the backend's open_session would return them.
-const REPLAY: UiEvent[] = [
+const REPLAY: UiEvent[] = new URLSearchParams(typeof location === "undefined" ? "" : location.search).has("pauses") ? PAUSES : [
   { kind: "user_text", text: "Add retries with backoff to fetchJson for transient errors", at: Date.now() - 26 * 3_600_000 },
   { kind: "assistant_text", parent: null, block_id: "r1", text: "I'll add retries limited to 429 and 5xx gateway errors." },
   { kind: "tool_started", parent: null, tool_use_id: "r2", name: "Read", summary: FILE },

@@ -510,7 +510,7 @@ struct ChatScreen: View {
         let plan = drawn.plan(rows)
         let acts = actions(rows)
         // While a reply streams (its cursor shows Claude is there) the "Working" line steps aside, as a typing dot gives way to the words.
-        let replying = rows.last.map { if case let .assistant(a, _, _) = $0 { a.streaming } else { false } } ?? false
+        let replying = rows.last.map { if case let .assistant(a, _) = $0 { a.streaming } else { false } } ?? false
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let story = storyContext(chat) {
@@ -562,6 +562,7 @@ struct ChatScreen: View {
                 }
             }
             .withinTheWidth()
+            .modifier(PulledAside())
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 16)
@@ -573,6 +574,7 @@ struct ChatScreen: View {
             .animation(plan.animate ? Motion.arrival(reduce: reduce) : nil, value: plan.token)
             .animation(Motion.arrival(reduce: reduce), value: working)
         }
+        .pullsForTimes()
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
@@ -766,7 +768,7 @@ struct ChatScreen: View {
         // Read and sent by the person, never for them: the output is whatever the command printed, secrets included.
         a.shell.tell = { text in draft = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : draft + "\n\n" + text }
         // Only the last turn's failure can be tried again: it sends that turn's message once more.
-        if case let .turn(t, _) = rows.last, t.isError, !t.stopped,
+        if case let .turn(t) = rows.last, t.isError, !t.stopped,
            case let .user(u)? = rows.last(where: { $0.kind == .user }) {
             a.retryTurn = { Task { await model.sync.send(slot, u.text) } }
         }
