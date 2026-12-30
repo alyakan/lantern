@@ -460,16 +460,13 @@ button.code-block-copy:hover:not(:disabled) { background: var(--bg-hover); color
 /* Under a message: Copy and the rest, there on hover or keyboard focus only. */
 .msg-actions { display: flex; gap: 2px; margin: 2px 0 8px; opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .msg-actions.end { justify-content: flex-end; }
-.msg:hover + .msg-actions, .msg-actions:hover, .msg-actions:focus-within { opacity: 1; }
-/* With a time, the row always shows and only its buttons wait for the pointer. */
-.msg-actions.timed { opacity: 1; align-items: center; }
-.msg-actions.timed > .msg-action { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
-.msg:hover + .msg-actions > .msg-action:not(:disabled), .msg-actions:hover > .msg-action:not(:disabled), .msg-actions:focus-within > .msg-action:not(:disabled) { opacity: 1; }
-/* One that can't be used now stays faint when the row is revealed. */
-.msg:hover + .msg-actions > .msg-action:disabled, .msg-actions:hover > .msg-action:disabled, .msg-actions:focus-within > .msg-action:disabled { opacity: 0.5; }
+:is(.msg, .chat-deck):hover + .msg-actions, .msg-actions:hover, .msg-actions:focus-within { opacity: 1; }
 .msg-time { padding: 0 8px; line-height: 20px; color: var(--muted-text); font-size: calc(11px * var(--font-scale)); font-variant-numeric: tabular-nums; cursor: default; }
-/* Flush with the reply's words. */
-.msg-actions.start > .msg-time { padding-left: 0; }
+/* The time over a message that comes after a rest, in the middle of the chat. */
+.time-break { align-self: stretch; display: flex; align-items: center; gap: 12px; margin: 14px 0 -6px; color: var(--muted-text); font-size: calc(11px * var(--font-scale)); line-height: 16px; font-variant-numeric: tabular-nums; }
+/* A shallow wavy line each side of it, calmer than the "Chat compacted" one; the right one is turned round to mirror the left. */
+.time-break::before, .time-break::after { content: ""; flex: 1; min-width: 12px; height: 4px; background: var(--line); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='4' viewBox='0 0 16 4'%3E%3Cpath d='M0 2 Q4 -0.2 8 2 T16 2' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E") repeat-x left center / 16px 4px; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='4' viewBox='0 0 16 4'%3E%3Cpath d='M0 2 Q4 -0.2 8 2 T16 2' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E") repeat-x left center / 16px 4px; }
+.time-break::after { transform: scaleX(-1); }
 button.msg-action { height: 20px; padding: 0 8px; border: none; border-radius: var(--radius-chip); background: none; color: var(--muted-text); font-size: calc(11px * var(--font-scale)); }
 button.msg-action:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 button.msg-action:disabled { opacity: 0.5; cursor: default; }
@@ -3786,7 +3783,7 @@ input[type="radio"] { accent-color: var(--accent); }
 /* What can be opened lifts a hair, and the ones safe to press answer the pointer; a tile lifts under the keyboard's focus too. */
 @media (prefers-reduced-motion: reduce) {
   .chat-pane, .tab-body, .chat-wrap, .editable-editor, .menu, .mb-card, .usage-pop, .canvas-modal, .confirm-dialog, .chat .enter, .aside, .queue-item { animation: none; }
-  .chev, .msg-actions, button.code-block-copy, .composer-box { transition: none; }
+  .chev, .msg-actions, .msg-time, .report-at, button.code-block-copy, .composer-box { transition: none; }
   .msg.assistant.streaming > :is(p, h1, h2, h3, h4):last-child::after { animation: none; }
   button, .sb-chip, .sb-chip::before { transition: none; }
 }
@@ -3806,8 +3803,9 @@ input[type="radio"] { accent-color: var(--accent); }
 .activity > .activity-line .failed { color: var(--muted-text); }
 .activity > .activity-line.test-chip.failed svg { color: var(--muted-text); }
 /* The last reply keeps its Copy in sight, as the Claude app does; the rest show theirs under the pointer. */
-.chat > .turn-section:last-child > .msg-actions.start:last-child, .chat > .turn-section:last-child > .msg-actions.start:last-child > .msg-action:not(:disabled) { opacity: 1; }
-.chat > .turn-section:last-child > .msg-actions.start:last-child > .msg-action:disabled { opacity: 0.5; }
+.chat > .turn-section:last-child > .msg-actions.start:last-child { opacity: 1; }
+.chat > .turn-section:last-child > .msg-actions.start:last-child > .msg-time { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+.chat > .turn-section:last-child > .msg:hover + .msg-actions.start:last-child > .msg-time, .chat > .turn-section:last-child > .msg-actions.start:last-child:is(:hover, :focus-within) > .msg-time { opacity: 1; }
 .activity > .activity-line.test-chip.failed { color: var(--muted-text); }
 /* Your message and its Copy / Edit stack at the trailing edge: the bubble, then its actions underneath it. */
 .turn-head { flex-direction: column; align-items: flex-end; }
@@ -4176,7 +4174,8 @@ button.thread-line:focus-visible { outline: 2px solid var(--accent-ink); outline
 .report-card.error .report-eyebrow { color: var(--del); }
 .report-name { min-width: 0; font-size: calc(13px * var(--font-scale)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .report-spacer { flex: 1; }
-.report-at { flex: none; font-size: calc(12px * var(--font-scale)); color: var(--faint); }
+.report-at { flex: none; font-size: calc(12px * var(--font-scale)); color: var(--faint); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+.report-card:is(:hover, :focus-within) .report-at { opacity: 1; }
 .report-body { font-size: calc(14px * var(--font-scale)); line-height: 1.55; color: var(--text); }
 .report-body .auto-turn-line { line-height: 1.55; white-space: pre-wrap; }
 .report-body .auto-turn-line.clamped { -webkit-line-clamp: 4; }

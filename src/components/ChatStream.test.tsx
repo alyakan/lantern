@@ -314,7 +314,7 @@ describe("times in the chat", () => {
   const at = Date.now() - 60_000;
   const times = (el: Element) => [...el.querySelectorAll("time.msg-time")].map((t) => t.lastChild?.textContent);
 
-  it("shows every message's, and a turn's on its last reply only, with the full date on hover", () => {
+  it("has every reply's in the row that shows on hover, with the full date in its tooltip, and none on the person's own messages", () => {
     const { container } = render(<ChatStream folder={null} {...handlers} items={[
       { type: "user", id: "u1", text: "One", at },
       { type: "assistant", id: "a1", text: "Looking.", at },
@@ -327,8 +327,16 @@ describe("times in the chat", () => {
     expect(shown[1].closest(".msg-actions")?.previousElementSibling?.textContent).toBe("Found it.");
   });
 
-  it("shows none for another agent's words to a thread, whose time the window does not know", () => {
-    const { container } = render(<ChatStream folder={null} {...handlers} items={[{ type: "user", id: "u1", text: "Do it", at, from: "lead" }]} />);
-    expect(times(container)).toEqual([]);
+  it("says it over a message that comes after a rest, in the chat itself and nowhere else", () => {
+    const items: ChatItem[] = [
+      { type: "user", id: "u1", text: "One", at: at - 3_600_000 },
+      { type: "assistant", id: "a1", text: "Done.", at: at - 3_500_000 },
+      { type: "user", id: "u2", text: "Two", at: at - 3_400_000 },
+      { type: "user", id: "u3", text: "Three", at },
+    ];
+    const { container, rerender } = render(<ChatStream folder={null} sections {...handlers} items={items} />);
+    expect([...container.querySelectorAll(".time-break")].map((t) => t.parentElement?.getAttribute("data-turn"))).toEqual(["u1", "u3"]);
+    rerender(<ChatStream folder={null} {...handlers} items={items} />);
+    expect(container.querySelector(".time-break")).toBeNull();
   });
 });

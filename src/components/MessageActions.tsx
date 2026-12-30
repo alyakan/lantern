@@ -12,8 +12,8 @@ export interface MessageAction {
 
 /**
  * The row under a message: Copy (its markdown as written), then whatever else the message offers. Hidden until the
- * message is hovered or one of the buttons has keyboard focus, so a chat reads clean. `at`, when the message was sent or
- * the reply finished, is the part that always shows.
+ * message is hovered or one of the buttons has keyboard focus, so a chat reads clean. `at`, when a reply
+ * finished, comes with them; the person's own messages don't show theirs.
  */
 export function MessageActions({ text, align, actions = [], at }: { text: string; align: "start" | "end"; actions?: MessageAction[]; at?: number }) {
   const [copied, setCopied] = useState(false);
@@ -31,14 +31,12 @@ export function MessageActions({ text, align, actions = [], at }: { text: string
     );
   const time = at !== undefined && (
     <time className="msg-time" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}>
-      <span className="sr-only">{align === "end" ? "Sent " : "Finished "}</span>
+      <span className="sr-only">Finished </span>
       {messageTime(at)}
     </time>
   );
   return (
-    <div className={`msg-actions ${align}${time ? " timed" : ""}`} role="group" aria-label="Message actions">
-      {/* At the outer edge: the buttons come and go beside it, and it doesn't move. */}
-      {align === "start" && time}
+    <div className={`msg-actions ${align}`} role="group" aria-label="Message actions">
       {/* A message of pictures alone has no words to copy. */}
       {text && (
         <button className="msg-action" title="Copy the message as markdown" onClick={copy}>
@@ -50,7 +48,8 @@ export function MessageActions({ text, align, actions = [], at }: { text: string
           {a.label}
         </button>
       ))}
-      {align === "end" && time}
+      {/* Last: the newest reply's buttons stay in sight without it, and nothing moves when it comes. */}
+      {time}
     </div>
   );
 }

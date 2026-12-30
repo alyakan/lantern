@@ -26,11 +26,11 @@ describe("times on rows that stay drawn past midnight", () => {
 
   it("say the day once it has changed", () => {
     const el = chat();
-    expect(shown(el)).toEqual([clock, clock, clock]);
+    expect(shown(el)).toEqual([clock, clock]);
     act(() => {
       vi.advanceTimersByTime(40_000);
     });
-    expect(shown(el)).toEqual([`Yesterday ${clock}`, `Yesterday ${clock}`, `Yesterday ${clock}`]);
+    expect(shown(el)).toEqual([`Yesterday ${clock}`, `Yesterday ${clock}`]);
   });
 
   it("do so when the window comes back, after a sleep that held the timer back", () => {
@@ -39,7 +39,7 @@ describe("times on rows that stay drawn past midnight", () => {
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    expect(shown(el)).toEqual([`Yesterday ${clock}`, `Yesterday ${clock}`, `Yesterday ${clock}`]);
+    expect(shown(el)).toEqual([`Yesterday ${clock}`, `Yesterday ${clock}`]);
   });
 
   it("wait for it on one timer, however many there are, and drop it with the chat", () => {

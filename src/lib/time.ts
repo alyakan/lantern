@@ -21,16 +21,33 @@ export function shortAgo(ms: number, now = Date.now()): string {
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** A time by the clock, as this Mac writes it (12 or 24 hours). */
+export const clockTime = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+/** How many midnights ago that was, by the calendar. */
+function daysAgo(at: Date, now: number): number {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return Math.round((day(new Date(now)) - day(at)) / DAY);
+}
+
 /** When a message was sent: "14:02" today, "Yesterday 14:02", then "Sep 28, 14:02". */
 export function messageTime(ms: number, now = Date.now()): string {
   const at = new Date(ms);
-  const clock = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((day(new Date(now)) - day(at)) / DAY);
+  const clock = clockTime(ms);
+  const days = daysAgo(at, now);
   if (days === 0) return clock;
   if (days === 1) return `Yesterday ${clock}`;
   const date = at.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(at.getFullYear() !== new Date(now).getFullYear() && { year: "numeric" }) });
   return `${date}, ${clock}`;
+}
+
+/** The day a time break names: "Today", "Yesterday", then "Mon, Sep 28" (and the year, for another year's). */
+export function breakDay(ms: number, now = Date.now()): string {
+  const at = new Date(ms);
+  const days = daysAgo(at, now);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return at.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", ...(at.getFullYear() !== new Date(now).getFullYear() && { year: "numeric" }) });
 }
 
 /** Compact "how long ago" for session lists: just now, 5m ago, 3h ago, yesterday, 4d ago, then a short date. */
