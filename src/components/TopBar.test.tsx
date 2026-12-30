@@ -14,14 +14,13 @@ describe("TopBar", () => {
     expect(onToggleReview).toHaveBeenCalled();
   });
 
-  it("shows the folder, branch and status like Xcode's activity viewer, with a progress bar while working", () => {
+  it("shows the folder, branch and status in plain words, with nothing moving in the bar while Claude works", () => {
     const { rerender } = render(<TopBar {...base} folder="/work/acme-api" branch="main" reviewCollapsed={false} onToggleReview={() => {}} activity={{ text: "Working", detail: null, working: true }} />);
     expect(screen.getByRole("button", { name: /acme-api/ })).toHaveTextContent("acme-apimain");
     expect(screen.getByRole("status")).toHaveTextContent("Working");
-    expect(document.querySelector(".viewer-progress")).not.toBeNull();
+    expect(document.querySelector(".viewer")!.querySelector(".spinner, [class*=progress]")).toBeNull();
     rerender(<TopBar {...base} folder="/work/acme-api" branch="main" reviewCollapsed={false} onToggleReview={() => {}} activity={{ text: "Done", detail: "Today at 7:22 PM", working: false }} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Done | Today at 7:22 PM");
-    expect(document.querySelector(".viewer-progress")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Done · Today at 7:22 PM");
   });
 
   it("puts a warning dot on the Settings gear while an MCP server is down, and says which", () => {

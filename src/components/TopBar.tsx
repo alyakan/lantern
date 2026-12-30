@@ -87,8 +87,8 @@ function taskKind(type: string): string {
 }
 
 // No native title bar: the traffic lights sit in the left gutter and the bar drags the window. In the centre, like
-// Xcode's activity viewer: the folder and branch on the left (it opens the folder menu, like Xcode's scheme), what
-// Claude is doing on the right, and a progress bar along its bottom edge while it works. The projects, new chats and
+// Xcode's activity viewer: the folder and branch (it opens the folder menu, like Xcode's scheme), then what Claude is
+// doing, as plain words on the paper. The projects, new chats and
 // teams, and past chats are in the sidebar.
 export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFolder, onToggleReview, onOpenSettings, storage, insights, mcpIssues = [], branch = null, activity, issues, background = [], onStopTask, onShowFailure, onClearFailures, onBringOld, usage, sidebar, inbox, run, phones, back, inset = 0, lead }: Props) {
   // A working chat keeps running in the background when you switch away, so only a starting one blocks switching.
@@ -246,10 +246,9 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
           {activity && (lead?.threads ? activity.working : true) && (
             <span className="viewer-status" role="status">
               {activity.text}
-              {activity.detail && <span className="viewer-detail">{` | ${activity.detail}`}</span>}
+              {activity.detail && <span className="viewer-detail">{` · ${activity.detail}`}</span>}
             </span>
           )}
-          {activity?.working && <span className="viewer-progress" aria-hidden />}
         </div>
         {run && (
           <div className="toolbar-group">

@@ -416,7 +416,7 @@ const CoordFold = createContext<{ open: Record<string, boolean>; set: (folder: s
 
 /**
  * A chat's row. In the collapsed bar it is a pill with the chat's initials and a mark on its corner for how it is; open, the
- * pill is a small dot in the colour of that state (a cyan ring while it works, saffron when it needs you, green when it
+ * pill is a small dot in the colour of that state (a clay ring while it works, a clay dot when it needs you, green when it
  * finished unread, none when it is quiet), and beside it the title (a team's after its icon; the provider when it isn't
  * Claude) and a line saying how it is and since when. Any row can be closed: with a × at its end (hover or focus) in the
  * open pane, with a small × on the pill's corner in the bar, and with "Close chat" in the menu a right click opens.
@@ -430,7 +430,7 @@ function ChatRow({ chip, project, onClick, target, closer, full, says, fold }: {
   return (
     <>
       <li className={full ? `sb-item${fold ? " sb-has-fold" : ""}` : undefined}>
-        <button className={`sb-row${chip.active ? " current" : ""}`} aria-label={describe(chip, project, full)} aria-current={chip.active ? "true" : undefined} title={full ? chip.title : undefined} onClick={onClick} onContextMenu={(e) => {
+        <button className={`sb-row${chip.active ? " current" : ""}`} aria-label={describe(chip, project, full)} aria-current={chip.active ? "true" : undefined} title={full ? `${chip.title}\n${status}` : undefined} onClick={onClick} onContextMenu={(e) => {
           e.preventDefault();
           closer.menu(target, { x: e.clientX, y: e.clientY });
         }}>
@@ -887,8 +887,8 @@ const lostIn = (checks: CloseCheck[]) => lostText({ worktree: true, branch: null
 
 /**
  * The left sidebar. Collapsed, it is a slim column with a square for each open chat and team (not for projects), the
- * chat's initials on it and a mark for how it is: a cyan ring while it works, a saffron dot when it needs you, a green dot
- * when it finished unread. Colour here is a chat's state only (Saffron & Ink): projects have none, and the chat on screen
+ * chat's initials on it and a mark for how it is: a clay ring while it works, a clay dot when it needs you, a green dot
+ * when it finished unread. Colour here is a chat's state only: projects have none, and the chat on screen
  * is lit. A team is one square, for its Lead, with the team's combined state.
  *
  * Open (pinned beside the chat, or over it), the same pane lists the open chats and teams under a header for each project
@@ -1324,13 +1324,13 @@ export function Sidebar(props: Props) {
               <button className={`icon sb-button sb-toggle${mode === "pinned" ? " on" : ""}`} aria-label={pin} title={pin} onClick={toggleBar}>
                 <SidebarIcon />
               </button>
-              <NewMenu {...newMenu} closing={phase === "closing"} />
               <span className="sb-head-space" aria-hidden />
               <button className="icon sb-button" data-history-toggle aria-label="History" title="History" onClick={h.onHistory}>
                 <ClockIcon />
               </button>
               <SingleButton single={single} choices={choices} closing={phase === "closing"} onPick={setSingle} />
             </div>
+            <NewMenu {...newMenu} closing={phase === "closing"} />
             {timeline && (
               <div className="sb-views" role="group" aria-label="Show">
                 <button aria-pressed={view === "chats"} onClick={() => setView("chats")}>
