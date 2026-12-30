@@ -1,5 +1,5 @@
 /**
- * The themes Settings offers: Saffron & Ink's Light and Dark (token sets in styles.css, picked by data-theme on <html>), or
+ * The themes Settings offers: Paper & Clay's Light and Dark (token sets in styles.css, picked by data-theme on <html>), or
  * whichever of the two macOS is in.
  */
 
@@ -31,9 +31,9 @@ export interface ThemeInfo {
 
 const pick = (bg: string, panel: string, text: string, text2: string, accent: string, line: string): Picks => ({ bg, panel, text, text2, accent, line });
 
-export const LIGHT_PICKS = pick("#ffffff", "#f7f6f2", "#1a1712", "#3f3b34", "#f2b705", "#e3e0d8");
-export const DARK_PICKS = pick("#1c1c1e", "#262628", "#e8e6e1", "#c1bfba", "#f2b705", "#3c3c3f");
-export const DEEP_PICKS = pick("#0f1115", "#1e222a", "#e3e5ea", "#bbbfc8", "#f2b705", "#31363f");
+export const LIGHT_PICKS = pick("#faf9f5", "#ffffff", "#1f1e1b", "#3f3c36", "#bb5a38", "#e8e4da");
+export const DARK_PICKS = pick("#262624", "#30302e", "#eeebe4", "#cbc7bd", "#bb5a38", "#3d3c38");
+export const DEEP_PICKS = pick("#1b1a18", "#242320", "#ece9e3", "#c4c0b6", "#bb5a38", "#302e2a");
 
 /** Every theme Settings offers, in the order it shows them. styles.test.ts keeps each one's picks equal to its tokens. */
 export const THEMES: ThemeInfo[] = [

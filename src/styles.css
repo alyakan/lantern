@@ -1,65 +1,67 @@
 /*
-  Saffron & Ink: the design system the phone shares. Pages and the chat sit on the ground (white, or a near-black in Dark),
-  cards and fields on the surface a step off it, and glass only on chrome that floats (the toolbar's capsules, menus,
-  popovers, the toast). Colour means one thing each:
-    saffron: yours (the primary button, what you picked, what waits for you);
-    cyan: Claude is working;
-    green: passed, done, added, a switch that is on, a chat that finished while you were away;
-    coral: critical only (a failure, a removed line, a limit, a delete that loses work);
-    violet: a heads-up, in words, never a button.
-  What you picked is lit: a saffron-soft fill, a saffron edge and bold ink.
+  Paper & Clay: Lantern in the Claude app's language. The conversation is the page: one centred column on warm paper, Claude's
+  words in a serif, everything around them in a quiet sans. The sidebar is a shade darker than the page, cards are white with
+  a hairline, and chrome has no box of its own until the pointer is on it. There is one accent, clay, and few things wear it:
+    clay: the one action, a switch that is on, what waits for you (a filled dot) and Claude at work (a turning ring);
+    green: passed, done, added;
+    red: a failure, a removed line, a delete that loses work;
+    ochre: a heads-up, in words, never a button.
+  What you picked is a plain fill a step off its ground, in the same ink: never clay, never outlined.
 */
 :root {
-  --bg: #ffffff;           /* the ground: window, toolbar and the editor area */
+  --bg: #faf9f5;           /* the paper: the window, the chat and the editor area */
   --pc-tint: 13%;          /* how much of a project's colour tints its compact squares, and colours their letters */
   --pc-ink: 78%;
-  --pane: #ffffff;         /* the review pane (also the diff editor background) */
-  --sidebar: #ffffff;      /* the chat and the sidebar: the ground too */
-  --field: #f7f6f2;        /* the surface: fields, the message box, cards */
-  --glass: #ffffffa6;      /* chrome that floats: toolbar capsules, menus, popovers */
-  --glass-line: #1a171214;
-  --glass-shadow: inset 0 1px 0 #ffffffcc, 0 8px 24px #1a17121f;
-  --seg-track: #7676801f;  /* segmented control */
+  --pane: #faf9f5;         /* the review pane (also the diff editor background) */
+  --sidebar: #faf9f5;      /* the chat: the paper too */
+  --side: #f3f1ea;         /* the sidebar, a hair darker than the paper */
+  --field: #ffffff;        /* a card: white on the paper, with a hairline */
+  --glass: #fffffff2;      /* what floats: menus, popovers, the toast */
+  --glass-line: #1f1e1b1f;
+  --glass-shadow: 0 6px 24px #1f1e1b14, 0 1px 3px #1f1e1b0a;
+  --seg-track: #1f1e1b0f;  /* segmented control */
   --seg-thumb: #ffffff;
-  --fill-tertiary: #7676801f;   /* a quiet button, an off switch */
-  --fill-hover: #7676802e;
-  --track: #e3e0d8;        /* a ring's or a bar's empty part */
-  --bg-subtle: #f7f6f2;
-  --bg-hover: #1a17120d;
-  --bg-active: #1a171214;
-  --bg-user: #efede7;      /* the raised step: your message bubble, chips */
-  --line: #e3e0d8;
-  --line-strong: #d2cec4;
-  --text: #1a1712;         /* ink */
-  --text-2: #3f3b34;
-  --muted: #5e5a52;        /* icons, rings and the focus outline: 6.6:1 on the ground, so a word set in it reads too */
-  --faint: #8c877d;
-  --muted-text: #5e5a52;   /* small secondary text */
-  --accent: #f2b705;       /* saffron: the primary button's fill and what you picked */
-  --accent-soft: #fff4cc;  /* a lit choice's fill */
-  --accent-text: #1a1712;  /* text on saffron */
-  --accent-ink: #6b4e00;   /* saffron as text, rings and outlines: saffron itself is too light to read on white */
-  --accent-edge: #1a171214; /* the saffron button's hairline */
-  --lit-ink: #1a1712;      /* a lit choice's words */
-  --working: #0b6e8f;      /* cyan, only while Claude works */
-  --working-text: #0b6e8f;
-  --unread: #17703a;       /* green: a chat finished in the background, not opened yet */
-  --unread-text: #17703a;
-  --attn: #b38600;         /* waiting for you: rings, tethers, dots; a deeper saffron, so a dot shows at 3:1 on white */
-  --attn-text: #6b4e00;    /* the same, as small text */
-  --notice: #5b3fa8;       /* violet: a heads-up, never a button */
-  --notice-soft: #efe9fb;
-  --add: #17703a;
-  --add-soft: #e3f5e8;
-  --del: #b83a1f;          /* coral: critical only */
-  --del-soft: #fde8e2;
+  --fill-tertiary: #1f1e1b0f;   /* a quiet button, an off switch */
+  --fill-hover: #1f1e1b1a;
+  --track: #e4e0d5;        /* a ring's or a bar's empty part */
+  --bg-subtle: #f4f1e9;
+  --bg-hover: #1f1e1b0d;
+  --bg-active: #1f1e1b17;
+  --bg-user: #f0ede4;      /* a step darker: your message, inline code, chips */
+  --line: #e8e4da;
+  --line-strong: #cdc8bb;
+  --text: #1f1e1b;         /* ink */
+  --text-2: #3f3c36;
+  --muted: #625e55;        /* icons, rings and the focus outline: 6.6:1 on the ground, so a word set in it reads too */
+  --faint: #8b867b;
+  --muted-text: #625e55;   /* small secondary text */
+  --accent: #bb5a38;       /* clay: the primary button's fill (white reads on it at 4.5:1) */
+  --accent-soft: #f7e9e1;  /* clay as a wash: a field's focus halo, a note */
+  --accent-text: #ffffff;  /* text on clay */
+  --accent-ink: #a2492a;   /* clay as text, rings and outlines */
+  --accent-edge: #1f1e1b00; /* the clay button's edge: none */
+  --lit-ink: #1f1e1b;      /* a picked choice's words */
+  --working: #c96442;      /* Claude at work: a ring that turns, never a word */
+  --working-text: #625e55;
+  --unread: #2c6e49;       /* green: a chat finished in the background, not opened yet */
+  --unread-text: #2c6e49;
+  --attn: #bb5a38;         /* waiting for you: a filled dot, an edge */
+  --attn-text: #984325;    /* the same, as small text */
+  --notice: #7a5208;       /* ochre: a heads-up, never a button */
+  --notice-soft: #f8efdc;
+  --add: #2c6e49;
+  --add-soft: #e6f1e9;
+  --del: #b3261e;          /* red: critical only */
+  --del-soft: #fbe9e6;
   --warn: var(--notice);
-  --info-bg: #f7f6f2;
-  --error-bg: #fde8e2;
-  --auth-bg: #fff4cc;
-  --code-bg: #efede7;
-  --shadow: 0 10px 30px rgba(26, 23, 18, 0.12), 0 1px 3px rgba(26, 23, 18, 0.06);
-  --card-shadow: 0 0 0 0.5px rgba(26, 23, 18, 0.08), 0 2px 10px rgba(26, 23, 18, 0.05);
+  --info-bg: #f4f1e9;
+  --error-bg: #fbe9e6;
+  --auth-bg: #f9ede6;
+  --code-bg: #f1eee6;
+  --shadow: 0 10px 30px rgba(31, 30, 27, 0.12), 0 1px 3px rgba(31, 30, 27, 0.06);
+  --card-shadow: 0 0 0 0.5px rgba(31, 30, 27, 0.08), 0 1px 2px rgba(31, 30, 27, 0.04);
+  --box-shadow: 0 2px 10px #1f1e1b0a, 0 1px 2px #1f1e1b08;   /* the message box and what docks in its place */
+  --box-shadow-focus: 0 4px 18px #1f1e1b12, 0 1px 2px #1f1e1b0a;
   --thumb-lift: 0 0.5px 1.5px rgba(0, 0, 0, 0.18);   /* a raised segment, tab or toggle */
   --thumb-shadow: var(--thumb-lift), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
   --badge-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.12);
@@ -67,10 +69,10 @@
   --hud-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
   --panel-shadow: 0 0 0 0.5px var(--line-strong), 8px 0 28px rgba(0, 0, 0, 0.14);   /* the collapsed sidebar opened over the chat, and the peek */
   --panel-shadow-gone: 0 0 0 0.5px transparent, 8px 0 28px transparent;   /* the same with nothing showing: what a closing pane's edge fades to */
-  --overlay: rgba(26, 23, 18, 0.2);   /* behind a dialog */
-  --overlay-strong: rgba(26, 23, 18, 0.3);
+  --overlay: rgba(31, 30, 27, 0.2);   /* behind a dialog */
+  --overlay-strong: rgba(31, 30, 27, 0.3);
   --on-color: #ffffff;     /* text on a project's own colour, or a severity's */
-  --on-attn: #1a1712;      /* text on saffron */
+  --on-attn: #ffffff;      /* text on saffron */
   --on-status: #ffffff;    /* text on the add, warn or del colours (a check mark, an issue badge) */
   --sev-blocker: var(--del);
   --sev-should: var(--notice);
@@ -78,7 +80,8 @@
   /* The Storage panel's seven kinds (worktrees, stale projects, build output, simulators, caches, downloads, Trash), each at 3:1 or more on the pane and the card and well apart from each other; styles.test.ts checks both themes. */
   --storage-1: #1d6fd6; --storage-2: #c4570c; --storage-3: #1f8a4c; --storage-4: #8a4fc7; --storage-5: #0f8a8f; --storage-6: #c2307a; --storage-7: #8a7a10;
   --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-  --rounded: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, sans-serif;   /* numbers that count something */
+  --serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;   /* what Claude says, and a page's own title */
+  --rounded: var(--ui);    /* numbers that count something */
   --mono: "SF Mono", ui-monospace, Menlo, monospace;
   --col: 720px;
   --gutter: 6px;           /* gap between the chat card and the editor (the resize handle) */
@@ -87,10 +90,11 @@
   --radius-inner: 6px;
   --radius-chip: 5px;
   --radius-float: 16px;    /* cards, popovers and dialogs that float over the page or the canvas */
-  --radius-bubble: 20px;   /* your message bubble: the calm chat's soft shapes */
-  --radius-box: 22px;      /* the message box */
-  --radius-dock: 24px;     /* a request docked where the message box was */
-  --reply-font: var(--ui);  /* Claude's words: the system sans, at 15 (Saffron & Ink) */
+  --radius-bubble: 18px;   /* your message bubble: the calm chat's soft shapes */
+  --radius-box: 20px;      /* the message box */
+  --radius-dock: 20px;     /* a request docked where the message box was */
+  --reply-font: var(--serif);  /* Claude's words: a page to read, at 16.5 */
+  --radius-btn: 9px;       /* buttons, and the fields beside them */
   --radius-md: 10px;       /* inputs, rows and tiles between a chip and a card */
   --radius-card: 14px;     /* cards */
   --radius-hud: 16px;      /* the toast that floats over the toolbar */
@@ -147,168 +151,178 @@
 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]), :root[data-theme="system"] {
-    --bg: #1c1c1e;
+    --bg: #262624;
     --pc-tint: 24%;
     --pc-ink: 45%;
-    --pane: #1c1c1e;
-    --sidebar: #1c1c1e;
-    --field: #262628;
-    --glass: #3232348c;
-    --glass-line: #ffffff29;
-    --glass-shadow: inset 0 1px 0 #ffffff38, 0 8px 28px #00000080;
-    --seg-track: #7676803d;
-    --seg-thumb: #636366;
-    --fill-tertiary: #7676803d;
-    --fill-hover: #7676805c;
-    --track: #444447;
-    --bg-subtle: #262628;
+    --pane: #262624;
+    --sidebar: #262624;
+    --side: #1f1e1d;
+    --field: #30302e;
+    --glass: #343431f2;
+    --glass-line: #ffffff1f;
+    --glass-shadow: 0 6px 24px #00000052, 0 1px 3px #0000003d;
+    --seg-track: #ffffff12;
+    --seg-thumb: #45443f;
+    --fill-tertiary: #ffffff14;
+    --fill-hover: #ffffff21;
+    --track: #474640;
+    --bg-subtle: #2e2d2b;
     --bg-hover: #ffffff0f;
     --bg-active: #ffffff1a;
-    --bg-user: #323234;
-    --line: #3c3c3f;
-    --line-strong: #515154;
-    --text: #e8e6e1;
-    --text-2: #c1bfba;
-    --muted: #a4a29d;
-    --faint: #83817c;
-    --muted-text: #a4a29d;
-    --accent: #f2b705;
-    --accent-soft: #3a2e05;
-    --accent-text: #1a1712;
-    --accent-ink: #f2b705;
-    --accent-edge: #ffffff59;
-    --lit-ink: #f3e6c0;
-    --working: #5ad8ff;
-    --working-text: #5ad8ff;
-    --unread: #30d158;
-    --unread-text: #30d158;
-    --attn: #f2b705;
-    --attn-text: #f2b705;
-    --notice: #c4a6ff;
-    --notice-soft: #2a1f45;
-    --add: #30d158;
-    --add-soft: #0f3a1a;
-    --del: #ff6a4d;
-    --del-soft: #3d1810;
-    --on-status: #141416;
+    --bg-user: #393834;
+    --line: #3d3c38;
+    --line-strong: #53514b;
+    --text: #eeebe4;
+    --text-2: #cbc7bd;
+    --muted: #aca79c;
+    --faint: #87827a;
+    --muted-text: #aca79c;
+    --accent: #bb5a38;
+    --accent-soft: #452f26;
+    --accent-text: #ffffff;
+    --accent-ink: #e39a7b;
+    --accent-edge: #ffffff00;
+    --lit-ink: #eeebe4;
+    --working: #d97757;
+    --working-text: #aca79c;
+    --unread: #86c79a;
+    --unread-text: #86c79a;
+    --attn: #e08a68;
+    --attn-text: #e9a78c;
+    --notice: #dfb36a;
+    --notice-soft: #3b301d;
+    --add: #86c79a;
+    --add-soft: #24382b;
+    --del: #f28b80;
+    --del-soft: #432622;
+    --on-status: #1f1e1b;
+    --on-attn: #1f1e1b;
     --storage-1: #5aa2ff; --storage-2: #f0914a; --storage-3: #5fd08a; --storage-4: #b48bf0; --storage-5: #4ccfd0; --storage-6: #f074b0; --storage-7: #e3c341;
-    --info-bg: #262628;
-    --error-bg: #3d1810;
-    --auth-bg: #3a2e05;
-    --code-bg: #121214;
+    --info-bg: #2e2d2b;
+    --error-bg: #432622;
+    --auth-bg: #3b2c25;
+    --code-bg: #1d1c1a;
     --shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.4);
-    --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.4);
+    --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.24);
+    --box-shadow: 0 2px 10px #0000002e;
+    --box-shadow-focus: 0 4px 18px #00000042;
     --overlay: rgba(0, 0, 0, 0.4);
     --overlay-strong: rgba(0, 0, 0, 0.5);
   }
 }
 :root[data-theme="dark"] {
-  --bg: #1c1c1e;
+  --bg: #262624;
   --pc-tint: 24%;
   --pc-ink: 45%;
-  --pane: #1c1c1e;
-  --sidebar: #1c1c1e;
-  --field: #262628;
-  --glass: #3232348c;
-  --glass-line: #ffffff29;
-  --glass-shadow: inset 0 1px 0 #ffffff38, 0 8px 28px #00000080;
-  --seg-track: #7676803d;
-  --seg-thumb: #636366;
-  --fill-tertiary: #7676803d;
-  --fill-hover: #7676805c;
-  --track: #444447;
-  --bg-subtle: #262628;
+  --pane: #262624;
+  --sidebar: #262624;
+  --side: #1f1e1d;
+  --field: #30302e;
+  --glass: #343431f2;
+  --glass-line: #ffffff1f;
+  --glass-shadow: 0 6px 24px #00000052, 0 1px 3px #0000003d;
+  --seg-track: #ffffff12;
+  --seg-thumb: #45443f;
+  --fill-tertiary: #ffffff14;
+  --fill-hover: #ffffff21;
+  --track: #474640;
+  --bg-subtle: #2e2d2b;
   --bg-hover: #ffffff0f;
   --bg-active: #ffffff1a;
-  --bg-user: #323234;
-  --line: #3c3c3f;
-  --line-strong: #515154;
-  --text: #e8e6e1;
-  --text-2: #c1bfba;
-  --muted: #a4a29d;
-  --faint: #83817c;
-  --muted-text: #a4a29d;
-  --accent: #f2b705;
-  --accent-soft: #3a2e05;
-  --accent-text: #1a1712;
-  --accent-ink: #f2b705;
-  --accent-edge: #ffffff59;
-  --lit-ink: #f3e6c0;
-  --working: #5ad8ff;
-  --working-text: #5ad8ff;
-  --unread: #30d158;
-  --unread-text: #30d158;
-  --attn: #f2b705;
-  --attn-text: #f2b705;
-  --notice: #c4a6ff;
-  --notice-soft: #2a1f45;
-  --add: #30d158;
-  --add-soft: #0f3a1a;
-  --del: #ff6a4d;
-  --del-soft: #3d1810;
-  --on-status: #141416;
+  --bg-user: #393834;
+  --line: #3d3c38;
+  --line-strong: #53514b;
+  --text: #eeebe4;
+  --text-2: #cbc7bd;
+  --muted: #aca79c;
+  --faint: #87827a;
+  --muted-text: #aca79c;
+  --accent: #bb5a38;
+  --accent-soft: #452f26;
+  --accent-text: #ffffff;
+  --accent-ink: #e39a7b;
+  --accent-edge: #ffffff00;
+  --lit-ink: #eeebe4;
+  --working: #d97757;
+  --working-text: #aca79c;
+  --unread: #86c79a;
+  --unread-text: #86c79a;
+  --attn: #e08a68;
+  --attn-text: #e9a78c;
+  --notice: #dfb36a;
+  --notice-soft: #3b301d;
+  --add: #86c79a;
+  --add-soft: #24382b;
+  --del: #f28b80;
+  --del-soft: #432622;
+  --on-status: #1f1e1b;
+  --on-attn: #1f1e1b;
   --storage-1: #5aa2ff; --storage-2: #f0914a; --storage-3: #5fd08a; --storage-4: #b48bf0; --storage-5: #4ccfd0; --storage-6: #f074b0; --storage-7: #e3c341;
-  --info-bg: #262628;
-  --error-bg: #3d1810;
-  --auth-bg: #3a2e05;
-  --code-bg: #121214;
+  --info-bg: #2e2d2b;
+  --error-bg: #432622;
+  --auth-bg: #3b2c25;
+  --code-bg: #1d1c1a;
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.4);
-  --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.4);
+  --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --box-shadow: 0 2px 10px #0000002e;
+  --box-shadow-focus: 0 4px 18px #00000042;
   --overlay: rgba(0, 0, 0, 0.4);
   --overlay-strong: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
 /*
   Deep ink: Dark's other shade (Settings > Appearance, data-dark on <html>; warm charcoal above is the usual one). It is only
-  the neutrals, cooler and deeper: saffron and what every other colour means stay as they are.
+  the neutrals, deeper: clay and what every other colour means stay as they are.
 */
 @media (prefers-color-scheme: dark) {
   :root[data-dark="deep"]:not([data-theme]), :root[data-dark="deep"][data-theme="system"] {
-    --bg: #0f1115;
-    --pane: #0f1115;
-    --sidebar: #0f1115;
-    --field: #1e222a;
-    --glass: #2a2f388c;
-    --seg-thumb: #5a606c;
-    --track: #383e48;
-    --bg-subtle: #1e222a;
+    --bg: #1b1a18;
+    --pane: #1b1a18;
+    --sidebar: #1b1a18;
+    --side: #151412;
+    --field: #242320;
+    --glass: #2a2926f2;
+    --seg-thumb: #3b3934;
+    --track: #3b3934;
+    --bg-subtle: #222120;
     --bg-hover: #ffffff0f;
     --bg-active: #ffffff1a;
-    --bg-user: #2a2f38;
-    --line: #31363f;
-    --line-strong: #464c57;
-    --text: #e3e5ea;
-    --text-2: #bbbfc8;
-    --muted: #989ca5;
-    --faint: #757a84;
-    --muted-text: #989ca5;
-    --lit-ink: #f3e6c0;
-    --info-bg: #1e222a;
-    --code-bg: #171b21;
+    --bg-user: #2c2a27;
+    --line: #302e2a;
+    --line-strong: #46433d;
+    --text: #ece9e3;
+    --text-2: #c4c0b6;
+    --muted: #a19d94;
+    --faint: #7d7970;
+    --muted-text: #a19d94;
+    --lit-ink: #ece9e3;
+    --info-bg: #222120;
+    --code-bg: #232220;
   }
 }
 :root[data-dark="deep"][data-theme="dark"] {
-  --bg: #0f1115;
-  --pane: #0f1115;
-  --sidebar: #0f1115;
-  --field: #1e222a;
-  --glass: #2a2f388c;
-  --seg-thumb: #5a606c;
-  --track: #383e48;
-  --bg-subtle: #1e222a;
+  --bg: #1b1a18;
+  --pane: #1b1a18;
+  --sidebar: #1b1a18;
+  --side: #151412;
+  --field: #242320;
+  --glass: #2a2926f2;
+  --seg-thumb: #3b3934;
+  --track: #3b3934;
+  --bg-subtle: #222120;
   --bg-hover: #ffffff0f;
   --bg-active: #ffffff1a;
-  --bg-user: #2a2f38;
-  --line: #31363f;
-  --line-strong: #464c57;
-  --text: #e3e5ea;
-  --text-2: #bbbfc8;
-  --muted: #989ca5;
-  --faint: #757a84;
-  --muted-text: #989ca5;
-  --lit-ink: #f3e6c0;
-  --info-bg: #1e222a;
-  --code-bg: #171b21;
+  --bg-user: #2c2a27;
+  --line: #302e2a;
+  --line-strong: #46433d;
+  --text: #ece9e3;
+  --text-2: #c4c0b6;
+  --muted: #a19d94;
+  --faint: #7d7970;
+  --muted-text: #a19d94;
+  --lit-ink: #ece9e3;
+  --info-bg: #222120;
+  --code-bg: #232220;
 }
 :root[data-theme="light"] {
   color-scheme: light;
