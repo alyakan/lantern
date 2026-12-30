@@ -20,10 +20,10 @@ const FOLDER = `/Users/you/projects/${new URLSearchParams(typeof location === "u
 // mode, no advisor, no skills, no dollar cost. It is for seeing the provider pickers and everything a provider hides.
 // Without it the app has Claude Code alone, as the real one does until another CLI is installed.
 let SECOND_PROVIDER = new URLSearchParams(typeof location === "undefined" ? "" : location.search).has("providers");
-const CLAUDE_INFO = { id: "claude", capabilities: { supports_auto_mode: true, supports_advisor: true, reports_cost_usd: true, supports_skills: true, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true } };
-const CODEX_INFO = { id: "codex", capabilities: { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: false } };
+const CLAUDE_INFO = { id: "claude", capabilities: { supports_auto_mode: true, supports_advisor: true, reports_cost_usd: true, supports_skills: true, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, auto_bypasses_permissions: false } };
+const CODEX_INFO = { id: "codex", capabilities: { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: false, auto_bypasses_permissions: false } };
 /** An endpoint the user set up: Claude Code sent elsewhere, with its skills and tools but not Anthropic's auto mode, advisor, effort or price. */
-const GATEWAY_INFO = { id: "gateway", capabilities: { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: true, supports_effort: false, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true } };
+const GATEWAY_INFO = { id: "gateway", capabilities: { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: true, supports_effort: false, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, auto_bypasses_permissions: false } };
 const CODEX_MODELS = ["gpt-5-codex", "gpt-5", "o3"];
 const providerInfo = (id: unknown) => (id === "codex" ? CODEX_INFO : id === "gateway" ? GATEWAY_INFO : CLAUDE_INFO);
 /** Which provider each chat runs on (absent: Claude). */
@@ -31,7 +31,7 @@ const slotProvider: Record<string, string> = {};
 /** The model and effort each chat was last put on from its settings. */
 const slotPrefs: Record<string, { model: string | null; effort: string | null }> = {};
 /** The endpoints saved (with `endpoints`: one to begin with, as Settings → Endpoints lists them). */
-type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; context_tokens?: number | null; lean?: boolean; threads?: boolean };
+type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; bypass_permissions?: boolean; context_tokens?: number | null; lean?: boolean; threads?: boolean };
 const mockAccounts: { id: string; name: string }[] = typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1" ? [{ id: "work", name: "Work" }] : [];
 let mockEndpoints: MockEndpoint[] = [];
 const MOCK_DEEPSEEK = { url: "https://api.deepseek.com/anthropic", models: ["deepseek-v4-pro", "deepseek-flash"] };
@@ -2172,7 +2172,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return [
             ...(new URLSearchParams(location.search).get("claude") === "missing" ? [] : [{ ...CLAUDE_INFO, models: ["opus", "sonnet", "haiku"], binary: null }]),
             ...(SECOND_PROVIDER ? [{ ...CODEX_INFO, models: CODEX_MODELS, binary: "/Users/you/.local/bin/codex" }] : []),
-            ...mockEndpoints.map((e) => ({ ...GATEWAY_INFO, models: e.models, binary: null, endpoint: { id: e.id, name: e.name, context_tokens: e.context_tokens ?? null } })),
+            ...mockEndpoints.map((e) => ({ id: GATEWAY_INFO.id, capabilities: { ...GATEWAY_INFO.capabilities, supports_auto_mode: !!e.auto_mode, auto_bypasses_permissions: !!(e.auto_mode && e.bypass_permissions) }, models: e.models, binary: null, endpoint: { id: e.id, name: e.name, context_tokens: e.context_tokens ?? null } })),
           ];
         case "list_endpoints":
           return mockEndpoints.map((e) => ({ ...e, key_set: e.key_env ? e.key_env === "OLLAMA_API_KEY" : null, saved_key: mockAuth.endpoint_keys.includes(e.id) }));
@@ -2215,7 +2215,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           const wanted = a.endpoints as MockEndpoint[];
           const names = wanted.map((e) => e.name.trim().toLowerCase());
           if (new Set(names).size !== names.length) return Promise.reject("Two endpoints are called the same.");
-          mockEndpoints = wanted.map((e) => ({ ...e, id: e.id && mockEndpoints.some((x) => x.id === e.id) ? e.id : e.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "endpoint" }));
+          mockEndpoints = wanted.map((e) => ({ ...e, auto_mode: !!e.auto_mode, bypass_permissions: !!(e.auto_mode && e.bypass_permissions), id: e.id && mockEndpoints.some((x) => x.id === e.id) ? e.id : e.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "endpoint" }));
           return mockEndpoints;
         }
         case "fetch_endpoint_models":

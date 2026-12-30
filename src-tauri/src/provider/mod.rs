@@ -141,6 +141,9 @@ pub struct Capabilities {
     /// It can say what happened in a chat and what's next when the user comes back to it: Claude Code's /recap.
     #[serde(default)]
     pub supports_recap: bool,
+    /// In Auto mode, this chat skips permission checks instead of running a classifier or judge (only for explicitly opted-in gateway endpoints).
+    #[serde(default)]
+    pub auto_bypasses_permissions: bool,
 }
 
 /// A provider and what it can do, as the window is told.
@@ -190,7 +193,7 @@ impl Provider for FakeProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: false, can_lead_team: false, phone_approvals: false, supports_images: false, supports_compact: false, supports_clear: true, publishes_artifacts: false, supports_recap: false }
+        Capabilities { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: false, can_lead_team: false, phone_approvals: false, supports_images: false, supports_compact: false, supports_clear: true, publishes_artifacts: false, supports_recap: false, auto_bypasses_permissions: false }
     }
 
     fn models(&self) -> &'static [&'static str] {

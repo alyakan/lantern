@@ -1166,7 +1166,7 @@ mod regression_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::load(Some(dir.path().into()));
         store.attach("w1", chat("aaaa"));
-        let launch = |id: &str| Some(GatewayLaunch { id: id.into(), url: "https://pc.test".into(), key: None, auto_mode: false, context_tokens: None, lean: false });
+        let launch = |id: &str| Some(GatewayLaunch { id: id.into(), url: "https://pc.test".into(), key: None, auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false });
         let on = |id: &str| crate::session::SessionConfig { provider: ProviderId::Gateway, endpoint: launch(id), model: Some("qwen4".into()), ..crate::tests::thread_config() };
         // Started there by its coordinator: not the user's choice.
         store.configure("w1", &on("pc"));
@@ -1196,7 +1196,7 @@ mod regression_tests {
         let store = Store::load(Some(dir.path().into()));
         let on = |id: &str| crate::session::SessionConfig {
             provider: ProviderId::Gateway,
-            endpoint: Some(crate::endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.private.test"), key: Some(crate::endpoints::Secret::new(format!("made-up-{id}-key"))), auto_mode: false, context_tokens: None, lean: false }),
+            endpoint: Some(crate::endpoints::GatewayLaunch { id: id.into(), url: format!("https://{id}.private.test"), key: Some(crate::endpoints::Secret::new(format!("made-up-{id}-key"))), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false }),
             ..crate::tests::thread_config()
         };
         let moved = |store: &Store, provider, endpoint: Option<&str>| {
@@ -1274,7 +1274,7 @@ mod regression_tests {
         let dir = tempfile::tempdir().unwrap();
         let on = |id: &str| crate::session::SessionConfig {
             provider: ProviderId::Gateway,
-            endpoint: Some(GatewayLaunch { id: id.into(), url: "https://pc.test".into(), key: None, auto_mode: false, context_tokens: None, lean: false }),
+            endpoint: Some(GatewayLaunch { id: id.into(), url: "https://pc.test".into(), key: None, auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false }),
             ..crate::tests::thread_config()
         };
         let runs_on = |key: &str| {
@@ -1366,7 +1366,7 @@ mod regression_tests {
     /// What goes to the next provider names the endpoint, not where it is or its key, also where the middle is cut out.
     #[test]
     fn a_handoff_has_neither_the_address_nor_the_key_of_an_endpoint_the_chat_ran_on() {
-        let words = crate::endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: Some(crate::endpoints::Secret::new("made-up-key-123".into())), auto_mode: false, context_tokens: None, lean: false }.private_words("My PC");
+        let words = crate::endpoints::GatewayLaunch { id: "pc".into(), url: "http://192.168.1.20:8080".into(), key: Some(crate::endpoints::Secret::new("made-up-key-123".into())), auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false }.private_words("My PC");
         let mut c = chat("aaaa");
         c.events = vec![json!({"kind":"user_text","text":"Ask http://192.168.1.20:8080 with made-up-key-123","images":0}), json!({"kind":"assistant_text","text":"192.168.1.20 took made-up-key-123","parent":null})];
         assert_eq!(c.handoff(1000, &words), "User: Ask My PC with (its key)\n\nAssistant: My PC took (its key)");

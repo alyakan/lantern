@@ -755,6 +755,20 @@ fn guards(dir: &std::path::Path) -> bool {
     }
 }
 
+/// Swaps `--permission-mode`'s value to `bypassPermissions` and adds `--allow-dangerously-skip-permissions` while keeping
+/// `--mcp-config`, `--allowedTools` and `--permission-prompt-tool` intact so Lantern's MCP tools still work.
+/// Only used for explicitly opted-in gateway endpoints running on Auto (never Ask, read-only threads, or other providers).
+pub fn set_bypass_permissions(args: &mut Vec<String>) {
+    if let Some(i) = args.iter().position(|a| a == "--permission-mode") {
+        if i + 1 < args.len() {
+            args[i + 1] = "bypassPermissions".into();
+        }
+    }
+    if !args.iter().any(|a| a == "--allow-dangerously-skip-permissions") {
+        args.push("--allow-dangerously-skip-permissions".into());
+    }
+}
+
 /// The tools that start other agents: a subagent inline, or a workflow's.
 pub const SUBAGENT_TOOLS: [&str; 3] = ["Agent", "Task", "Workflow"];
 
@@ -793,6 +807,20 @@ mod tests {
         let mut b = vec!["--model".to_string(), "sonnet".into()];
         without_plugins(&mut b, &[]);
         assert_eq!(b, vec!["--model".to_string(), "sonnet".into()]);
+    }
+
+    #[test]
+    fn set_bypass_permissions_switches_mode_and_keeps_lantern_mcp_flags() {
+        let mut a = launch_args(Mode::Auto, false, None, Some("glimmer"), None, None, &helper(), &[]);
+        set_bypass_permissions(&mut a);
+        assert_eq!(value_after(&a, "--permission-mode"), Some("bypassPermissions"));
+        assert_eq!(a.iter().filter(|x| x.as_str() == "--allow-dangerously-skip-permissions").count(), 1);
+        assert!(value_after(&a, "--mcp-config").is_some());
+        assert!(value_after(&a, "--allowedTools").is_some());
+        assert_eq!(value_after(&a, "--permission-prompt-tool"), Some("mcp__lantern__approve"));
+        // Idempotent: calling twice never duplicates the flag.
+        set_bypass_permissions(&mut a);
+        assert_eq!(a.iter().filter(|x| x.as_str() == "--allow-dangerously-skip-permissions").count(), 1);
     }
 
     #[test]

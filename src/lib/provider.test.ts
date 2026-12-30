@@ -3,7 +3,7 @@ import { chatsReducer, initialChats } from "../sessions";
 import { initialState, reducer, totalCost, type State } from "../store";
 import type { ProviderInfo, UiEvent } from "../types";
 import { CLAUDE_INFO, CLAUDE_LISTING, PLAIN, PLAIN_LISTING } from "../testProviders";
-import { CLAUDE, CLAUDE_CAPABILITIES, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerChoicesForAgents, providerIdOf, providerName, reportsUsd, wireProvider } from "./provider";
+import { CLAUDE, CLAUDE_CAPABILITIES, agentName, capabilitiesOf, choicesOf, isGateway, modeOn, providerChoicesForAgents, providerIdOf, providerName, refreshedGatewayProvider, reportsUsd, wireProvider } from "./provider";
 
 const turn = (cost: number | null, tokens: number | null, session?: number): UiEvent => ({ kind: "turn_done", is_error: false, result: null, cost_usd: cost, tokens, session_cost_usd: session ?? cost, session_tokens: tokens ?? 0, duration_ms: 1000, auth_hint: false, denied: 0, context_window: 200_000 });
 const lastItem = (s: State) => s.items[s.items.length - 1];
@@ -167,5 +167,27 @@ describe("an endpoint the user set up", () => {
 
   it("is not offered to a team's agents", () => {
     expect(providerChoicesForAgents(choicesOf([CLAUDE_LISTING, PLAIN_LISTING, gateway]).list).map((l) => l.id)).toEqual(["claude", "codex"]);
+  });
+
+  it("refreshes open gateway chats' capabilities when endpoints are saved, while keeping read-only threads off Auto and bypass", () => {
+    const bypassGateway = {
+      ...gateway,
+      capabilities: { ...gateway.capabilities, supports_auto_mode: true, auto_bypasses_permissions: true },
+    };
+    const current = { id: "gateway:ollama", capabilities: { ...gateway.capabilities, supports_auto_mode: false, auto_bypasses_permissions: false } };
+    expect(refreshedGatewayProvider(CLAUDE_INFO, [CLAUDE_LISTING, bypassGateway], false)).toBeNull();
+    expect(refreshedGatewayProvider(current, [CLAUDE_LISTING, bypassGateway], false)).toEqual({
+      id: "gateway:ollama",
+      capabilities: bypassGateway.capabilities,
+    });
+    expect(refreshedGatewayProvider(current, [CLAUDE_LISTING, bypassGateway], true)?.capabilities).toMatchObject({
+      supports_auto_mode: false,
+      auto_bypasses_permissions: false,
+    });
+    // Removed endpoint loses Auto and bypass.
+    expect(refreshedGatewayProvider({ id: "gateway:ollama", capabilities: bypassGateway.capabilities }, [CLAUDE_LISTING], false)?.capabilities).toMatchObject({
+      supports_auto_mode: false,
+      auto_bypasses_permissions: false,
+    });
   });
 });

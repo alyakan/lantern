@@ -124,9 +124,9 @@ impl Host for FakeHost {
         // As the app does it: what the main agent allows, then what the worker's provider can run.
         let lead = *self.main_provider.lock().unwrap();
         let own_auto = self.endpoints.lock().unwrap().iter().any(|e| e.own && e.auto_mode);
-        let lead = if lead == ProviderId::Gateway { crate::endpoint_capabilities(own_auto) } else { lead.provider().capabilities() };
+        let lead = if lead == ProviderId::Gateway { crate::endpoint_capabilities(own_auto, false) } else { lead.provider().capabilities() };
         let ceiling = crate::args::worker_mode(self.main_mode.lock().unwrap().unwrap_or(crate::args::Mode::Auto), false, &lead);
-        let caps = endpoint.map_or_else(|| provider.provider().capabilities(), |e| crate::endpoint_capabilities(e.auto_mode));
+        let caps = endpoint.map_or_else(|| provider.provider().capabilities(), |e| crate::endpoint_capabilities(e.auto_mode, false));
         crate::args::capped_mode(ceiling, false, ceiling, &caps).0
     }
     fn worktree_root(&self) -> PathBuf {
@@ -238,7 +238,7 @@ struct RealHiding {
 /// is returned, to lock and unlock.
 fn real_hiding(host: &FakeHost, o: &Arc<Orchestra>, dir: &Path) -> (RealHiding, Arc<crate::provider_keys::Memory>) {
     let path = dir.join("endpoints.json");
-    let saved = crate::endpoints::Endpoint { id: String::new(), name: "First".into(), url: "https://first.test".into(), key_env: None, models: vec!["m".into()], auto_mode: false, context_tokens: None, lean: false, threads: false };
+    let saved = crate::endpoints::Endpoint { id: String::new(), name: "First".into(), url: "https://first.test".into(), key_env: None, models: vec!["m".into()], auto_mode: false, bypass_permissions: false, context_tokens: None, lean: false, threads: false };
     let a = crate::endpoints::EndpointStore::load(Some(path.clone())).replace(vec![saved]).unwrap()[0].id.clone();
     let vault = Arc::new(crate::provider_keys::Memory::default());
     let auth = Some(dir.join("auth.json"));
@@ -3555,6 +3555,7 @@ async fn live_coordinator_on_another_provider_starts_a_thread_through_lanterns_t
         url: std::env::var("LANTERN_LIVE_GATEWAY_URL").expect("LANTERN_LIVE_GATEWAY_URL"),
         key: std::env::var("LANTERN_LIVE_GATEWAY_KEY").ok().map(crate::endpoints::Secret::new),
         auto_mode: false,
+        bypass_permissions: false,
         context_tokens: None,
         lean: false,
     });

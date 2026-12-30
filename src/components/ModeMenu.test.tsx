@@ -32,6 +32,12 @@ describe("PermissionsMenu", () => {
     fireEvent.click(screen.getByRole("button", { name: /Permissions: Ask/ }));
     expect(screen.getByRole("menuitemradio", { name: /Auto/ })).toHaveTextContent("it asks before irreversible ones");
   });
+
+  it("says when Auto skips permission checks on an opted-in endpoint", () => {
+    render(<PermissionsMenu permissions="ask" onChange={() => {}} auto autoBypassesPermissions agent="Local" />);
+    fireEvent.click(screen.getByRole("button", { name: /Permissions: Ask/ }));
+    expect(screen.getByRole("menuitemradio", { name: /Auto/ })).toHaveTextContent("No permission checks or prompts run before file edits or commands");
+  });
 });
 
 describe("WorkflowMenu", () => {

@@ -57,6 +57,8 @@ export interface Capabilities {
   publishes_artifacts?: boolean;
   /** It can say what happened in a chat and what's next when the user comes back to it (Claude Code's /recap). */
   supports_recap?: boolean;
+  /** In Auto mode, this chat skips permission checks instead of running a classifier or judge (opted-in gateway endpoints). */
+  auto_bypasses_permissions?: boolean;
 }
 
 export interface ProviderInfo {
@@ -91,6 +93,8 @@ export interface Endpoint {
   models: string[];
   /** Its chats may run on Auto, where the endpoint's own model approves their actions. Missing (an older backend) is off. */
   auto_mode?: boolean;
+  /** In Auto mode, skip permission checks instead of judging each tool call (requires `auto_mode: true`). Missing is off. */
+  bypass_permissions?: boolean;
   /** How many tokens its server holds in one conversation; null or missing leaves it to Claude Code (which takes it for a million). */
   context_tokens?: number | null;
   /** Its chats start with only what they need loaded, for a model with a small window. */

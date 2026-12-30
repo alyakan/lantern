@@ -51,4 +51,8 @@ publishes_artifacts: boolean,
 /**
  * It can say what happened in a chat and what's next when the user comes back to it: Claude Code's /recap.
  */
-supports_recap: boolean, };
+supports_recap: boolean, 
+/**
+ * In Auto mode, this chat skips permission checks instead of running a classifier or judge (only for explicitly opted-in gateway endpoints).
+ */
+auto_bypasses_permissions: boolean, };

@@ -26,7 +26,7 @@ impl Provider for GatewayProvider {
     /// `endpoint_capabilities`).
     /// It can coordinate threads as Claude Code does (the same tools and prompt): they start on its endpoint and model.
     fn capabilities(&self) -> Capabilities {
-        Capabilities { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: true, supports_effort: false, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, supports_images: true, supports_compact: true, supports_clear: true, publishes_artifacts: false, supports_recap: false }
+        Capabilities { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: true, supports_effort: false, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, supports_images: true, supports_compact: true, supports_clear: true, publishes_artifacts: false, supports_recap: false, auto_bypasses_permissions: false }
     }
 
     /// An endpoint's models are the user's, on the endpoint (see endpoints.rs), not this provider's.
@@ -145,9 +145,23 @@ impl Failure {
     }
 }
 
-/// A gateway chat whose Auto is the provider's own: on Auto, on an endpoint that allows it.
+/// A gateway chat on Auto whose endpoint explicitly opted into skipping permission checks:
+/// only when on Gateway, on Auto (including Cards with `auto_approve`), not a read-only thread,
+/// and the endpoint has both `auto_mode` and `bypass_permissions` enabled.
+pub fn bypasses_permissions(cfg: &SessionConfig) -> bool {
+    cfg.provider == ProviderId::Gateway
+        && !cfg.helper.role.reads_only()
+        && crate::args::is_auto(cfg.mode, cfg.auto_approve)
+        && cfg.endpoint.as_ref().is_some_and(|e| e.auto_mode && e.bypass_permissions)
+}
+
+/// A gateway chat whose Auto is the provider's own judge (`EndpointJudge`):
+/// on Auto, on an endpoint that allows Auto, not read-only, and not bypassing permission checks.
 pub fn judged_here(cfg: &SessionConfig) -> bool {
-    cfg.endpoint.as_ref().is_some_and(|e| e.auto_mode) && crate::args::is_auto(cfg.mode, cfg.auto_approve)
+    cfg.provider == ProviderId::Gateway
+        && !cfg.helper.role.reads_only()
+        && crate::args::is_auto(cfg.mode, cfg.auto_approve)
+        && cfg.endpoint.as_ref().is_some_and(|e| e.auto_mode && !e.bypass_permissions)
 }
 
 #[cfg(test)]
@@ -204,9 +218,50 @@ mod tests {
     fn a_gateway_keeps_skills_and_lanterns_tools_and_loses_what_is_anthropics() {
         let c = GatewayProvider.capabilities();
         assert!(c.supports_skills && c.supports_lantern_tools && c.model_switchable && c.phone_approvals);
-        assert!(!c.supports_auto_mode && !c.supports_advisor && !c.reports_cost_usd && !c.supports_effort && !c.publishes_artifacts && !c.supports_recap);
+        assert!(!c.supports_auto_mode && !c.supports_advisor && !c.reports_cost_usd && !c.supports_effort && !c.publishes_artifacts && !c.supports_recap && !c.auto_bypasses_permissions);
         // Threads are Claude Code's own tools and prompt, which it runs as Claude does.
         assert!(c.can_lead_team);
         assert!(GatewayProvider.models().is_empty());
+    }
+
+    #[test]
+    fn gateway_bypass_and_judge_follow_auto_opt_in_and_read_only_rules() {
+        use crate::args::{HelperConfig, Mode, Role};
+        use crate::endpoints::GatewayLaunch;
+        let base = |provider: ProviderId, mode: Mode, auto_approve: bool, auto_mode: bool, bypass_permissions: bool, role: Role| SessionConfig {
+            provider,
+            binary: "/bin/claude".into(),
+            folder: "/tmp".into(),
+            mode,
+            auto_approve,
+            resume: None,
+            model: Some("glimmer".into()),
+            effort: None,
+            advisor: None,
+            subagent_model: None,
+            plugins_off: false,
+            helper: HelperConfig { exe: "/usr/bin/true".into(), socket: "/tmp/none.sock".into(), role, endpoints: vec![], providers: vec![], project_notes: None, publish_artifacts: false, coordinator: false, review_threads: false, answer_approvals: false, lean: false, simulator_mark: None },
+            path_env: None,
+            endpoint: (provider == ProviderId::Gateway).then(|| GatewayLaunch { id: "local".into(), url: "http://127.0.0.1:8080".into(), key: None, auto_mode, bypass_permissions, context_tokens: None, lean: false }),
+            config_dir: None,
+        };
+        // Opted-in bypass on Auto (and Cards + auto_approve): bypasses permissions, no EndpointJudge.
+        for (mode, auto_approve) in [(Mode::Auto, false), (Mode::Steps, true)] {
+            let cfg = base(ProviderId::Gateway, mode, auto_approve, true, true, Role::Normal);
+            assert!(bypasses_permissions(&cfg) && !judged_here(&cfg) && GatewayProvider.auto_judge(&cfg).is_none());
+        }
+        // Auto without bypass: EndpointJudge runs, no bypass.
+        let judged = base(ProviderId::Gateway, Mode::Auto, false, true, false, Role::Normal);
+        assert!(!bypasses_permissions(&judged) && judged_here(&judged) && GatewayProvider.auto_judge(&judged).is_some());
+        // Ask, Cards without auto_approve, auto_mode off, read-only thread, or non-gateway: neither bypass nor judge.
+        for cfg in [
+            base(ProviderId::Gateway, Mode::Ask, false, true, true, Role::Normal),
+            base(ProviderId::Gateway, Mode::Steps, false, true, true, Role::Normal),
+            base(ProviderId::Gateway, Mode::Auto, false, false, true, Role::Normal),
+            base(ProviderId::Gateway, Mode::Auto, false, true, true, Role::Worker { name: "r".into(), read_only: true }),
+            base(ProviderId::Claude, Mode::Auto, false, true, true, Role::Normal),
+        ] {
+            assert!(!bypasses_permissions(&cfg) && !judged_here(&cfg) && GatewayProvider.auto_judge(&cfg).is_none());
+        }
     }
 }

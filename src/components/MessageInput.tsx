@@ -968,7 +968,7 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
       </div>
       {(permissions || branch || update) && (
         <div className="composer-meta">
-          {permissions && onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} agent={agent} />}
+          {permissions && onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} autoBypassesPermissions={!!caps.auto_bypasses_permissions} agent={agent} />}
           {workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} />}
           <div className="spacer" />
           {update && <UpdateButton {...update} />}

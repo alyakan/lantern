@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { EndpointsSettings } from "./EndpointsSettings";
 
-type Saved = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; context_tokens?: number | null; lean?: boolean; threads?: boolean };
+type Saved = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; bypass_permissions?: boolean; context_tokens?: number | null; lean?: boolean; threads?: boolean };
 let calls: [string, Record<string, unknown>][] = [];
 let listed: (Saved & { key_set: boolean | null; saved_key?: boolean })[] = [];
 let answers: Record<string, unknown> = {};
@@ -136,7 +136,7 @@ describe("Settings → Endpoints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     // The id is the backend's to make; the key is a variable's NAME, and nothing else about a key goes.
-    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "OpenRouter", url: "https://openrouter.ai/api", key_env: "OPENROUTER_API_KEY", models: ["openai/gpt-5", "anthropic/claude-sonnet-4-5"], auto_mode: false, context_tokens: null, lean: false, threads: false }] }]);
+    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "OpenRouter", url: "https://openrouter.ai/api", key_env: "OPENROUTER_API_KEY", models: ["openai/gpt-5", "anthropic/claude-sonnet-4-5"], auto_mode: false, bypass_permissions: false, context_tokens: null, lean: false, threads: false }] }]);
   });
 
   it("has Auto off for an endpoint until it is allowed, says its model approves its own actions, and saves the choice", async () => {
@@ -150,7 +150,39 @@ describe("Settings → Endpoints", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: "OLLAMA_API_KEY", models: ["qwen3:8b"], auto_mode: true, context_tokens: null, lean: false, threads: false }] }]);
+    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: "OLLAMA_API_KEY", models: ["qwen3:8b"], auto_mode: true, bypass_permissions: false, context_tokens: null, lean: false, threads: false }] }]);
+  });
+
+  it("keeps Skip permission checks in Auto mode off and disabled until Allow Auto mode is on, clears it when Auto is turned off, and saves it when opted in", async () => {
+    backend();
+    const onSaved = vi.fn();
+    render(<EndpointsSettings onSaved={onSaved} />);
+    const allow = await screen.findByRole("checkbox", { name: "Allow Auto mode" });
+    const skip = screen.getByRole("checkbox", { name: "Skip permission checks in Auto mode" });
+    expect(skip).not.toBeChecked();
+    expect(skip).toBeDisabled();
+    expect(screen.getByText(/No permission checks or prompts run before file edits or commands in Auto mode \(Ask still prompts as usual\)/)).toBeInTheDocument();
+
+    fireEvent.click(allow);
+    expect(skip).toBeEnabled();
+    expect(skip).not.toBeChecked();
+    fireEvent.click(skip);
+    expect(skip).toBeChecked();
+
+    // Turning Allow Auto mode off immediately clears and disables the bypass checkbox.
+    fireEvent.click(allow);
+    expect(skip).not.toBeChecked();
+    expect(skip).toBeDisabled();
+
+    // Turning Allow Auto mode back on leaves bypass unchecked until explicitly ticked again, then Save sends both.
+    fireEvent.click(allow);
+    expect(skip).toBeEnabled();
+    expect(skip).not.toBeChecked();
+    fireEvent.click(skip);
+    expect(skip).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: "OLLAMA_API_KEY", models: ["qwen3:8b"], auto_mode: true, bypass_permissions: true, context_tokens: null, lean: false, threads: false }] }]);
   });
 
   it("shows why saving was refused, in the backend's words, and doesn't tell the window", async () => {
@@ -204,7 +236,7 @@ describe("Settings → Endpoints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fetch models" }));
     expect(await screen.findByDisplayValue("98304")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "llama.cpp", url: "http://192.168.1.20:8080", key_env: null, models: ["qwen4"], auto_mode: false, context_tokens: 98304, lean: true, threads: false }] }]));
+    await waitFor(() => expect(sent("save_endpoints")).toEqual([{ endpoints: [{ id: "", name: "llama.cpp", url: "http://192.168.1.20:8080", key_env: null, models: ["qwen4"], auto_mode: false, bypass_permissions: false, context_tokens: 98304, lean: true, threads: false }] }]));
   });
 
   it("lets other chats start threads on an endpoint only once it is switched on, and says what that sends where", async () => {
