@@ -316,6 +316,8 @@ export interface RemoteClose {
   slot: string;
   /** For a team's Lead or agent: what the person agreed each agent loses (the backend checked it against what closing it throws away). */
   agreed?: Record<string, CloseAgreed>;
+  /** The lasting id of each agent's thread, which its close is given: a slot may be another thread's by then. */
+  threads?: Record<string, string>;
 }
 
 /** What the backend asks of the window when a phone picks the One project, or shows every project (null; see remote::SingleRequest). */

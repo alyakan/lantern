@@ -203,8 +203,9 @@ pub trait Host: Send + Sync + 'static {
         None
     }
     /// Asks the window to close a team's Lead or agent as its sidebar does, losing no more than `agreed` (the gateway has checked it
-    /// against close_check; the window and the orchestra check again).
-    fn close_team(&self, _slot: &str, _agreed: std::collections::BTreeMap<String, crate::orchestra::Agreed>) -> Result<(), String> {
+    /// against close_check; the window and the orchestra check again). `threads`: the lasting id of each thread it closes, by its
+    /// slot, which the orchestra closes nothing without: a slot can be another thread's by the time the window gets to it.
+    fn close_team(&self, _slot: &str, _threads: std::collections::BTreeMap<String, String>, _agreed: std::collections::BTreeMap<String, crate::orchestra::Agreed>) -> Result<(), String> {
         Err("Close a team's chats on your Mac.".into())
     }
     /// Asks the window to name a chat for a phone, as the History menu's Rename does (the gateway has checked the chat has a
@@ -2208,7 +2209,7 @@ impl<'a> Session<'a> {
             Request::Close { slot, thread, agreed } => {
                 use super::hub::ChatStatus as S;
                 let chat = self.gw.hub.chat(&slot).ok_or("That chat isn't open on your Mac.")?;
-                same_thread(host.thread_id(&slot), thread)?;
+                same_thread(host.thread_id(&slot), thread.clone())?;
                 // A team's chat closes the Mac's way, with what the person agreed to lose, whether it works or not (it is stopped).
                 if chat.team.is_some() || chat.workflow.as_deref() == Some("team") {
                     let agreed = agreed.unwrap_or_default();
@@ -2216,8 +2217,11 @@ impl<'a> Session<'a> {
                     if let Some(why) = more_than_agreed(&checks, &agreed) {
                         return Err(why);
                     }
+                    // Read again, once, after that wait: what is checked against the phone's is what goes with the close.
+                    let threads: std::collections::BTreeMap<_, _> = checks.iter().filter_map(|(a, _)| Some((a.clone(), host.thread_id(a)?))).collect();
+                    same_thread(threads.get(&slot).cloned(), thread)?;
                     let agreed = checks.iter().map(|(a, _)| (a.clone(), agreed.get(a).map_or(crate::orchestra::Agreed { uncommitted: 0, unmerged_commits: 0 }, |g| crate::orchestra::Agreed { uncommitted: g.uncommitted as usize, unmerged_commits: g.unmerged_commits }))).collect();
-                    return host.close_team(&slot, agreed).map(|()| serde_json::Value::Null);
+                    return host.close_team(&slot, threads, agreed).map(|()| serde_json::Value::Null);
                 }
                 // A chat that is doing something is stopped first: closing it would drop the work and the question it asked.
                 if matches!(chat.status, S::Working | S::NeedsYou) {
@@ -2765,6 +2769,9 @@ pub(crate) mod tests {
         /// What closing each team's chat would throw away (slot: its agents and theirs), and the team closes it was asked for.
         pub threads: Mutex<HashMap<String, String>>,
         pub team_losses: Mutex<HashMap<String, Vec<(String, crate::orchestra::CloseCheck)>>>,
+        pub team_threads: Mutex<Vec<std::collections::BTreeMap<String, String>>>,
+        /// Set: the thread that gets a slot while what closing it would lose is being measured.
+        pub replaced_by: Mutex<Option<String>>,
         pub team_closed: Mutex<Vec<(String, std::collections::BTreeMap<String, crate::orchestra::Agreed>)>>,
         /// What it was asked about releases: "card", "start folder action which token" and "stop".
         pub ship_asked: Mutex<Vec<String>>,
@@ -2853,13 +2860,17 @@ pub(crate) mod tests {
         }
         fn close_check(&self, slot: String) -> BoxFut<Result<Vec<(String, crate::orchestra::CloseCheck)>, String>> {
             let checks = self.team_losses.lock().unwrap().get(&slot).cloned().unwrap_or_default();
+            if let Some(other) = self.replaced_by.lock().unwrap().take() {
+                self.threads.lock().unwrap().insert(slot, other);
+            }
             Box::pin(async move { Ok(checks) })
         }
         fn thread_id(&self, slot: &str) -> Option<String> {
             self.threads.lock().unwrap().get(slot).cloned()
         }
 
-        fn close_team(&self, slot: &str, agreed: std::collections::BTreeMap<String, crate::orchestra::Agreed>) -> Result<(), String> {
+        fn close_team(&self, slot: &str, threads: std::collections::BTreeMap<String, String>, agreed: std::collections::BTreeMap<String, crate::orchestra::Agreed>) -> Result<(), String> {
+            self.team_threads.lock().unwrap().push(threads);
             self.team_closed.lock().unwrap().push((slot.into(), agreed));
             Ok(())
         }
@@ -4642,9 +4653,15 @@ pub(crate) mod tests {
         assert!(check.is_none() && err.is_some_and(|e| e.contains("closed already")));
         let (_, err, _) = p.ask(Request::Close { slot: "w2".into(), thread: Some("before".into()), agreed: None }).await;
         assert!(err.is_some_and(|e| e.contains("Nothing was closed")));
+        // Another gets its place while the Mac measures what would be lost.
+        *r.host.replaced_by.lock().unwrap() = Some("later".into());
+        let (_, err, _) = p.ask(Request::Close { slot: "w2".into(), thread: Some("now".into()), agreed: None }).await;
+        assert!(err.is_some_and(|e| e.contains("Nothing was closed")));
         assert!(r.host.team_closed.lock().unwrap().is_empty());
-        assert!(p.ask(Request::Close { slot: "w2".into(), thread: Some("now".into()), agreed: None }).await.1.is_none());
+        // Still the one it shows: closed, by the id that was checked.
+        assert!(p.ask(Request::Close { slot: "w2".into(), thread: Some("later".into()), agreed: None }).await.1.is_none());
         assert_eq!(r.host.team_closed.lock().unwrap().len(), 1);
+        assert_eq!(r.host.team_threads.lock().unwrap()[0].get("w2").map(String::as_str), Some("later"));
     }
 
     #[tokio::test]

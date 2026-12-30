@@ -208,7 +208,7 @@ export const api = {
   /** Removes a merged thread's worktree and keeps its branch; rejects with why it couldn't. `named`: the files the user was told go with it. */
   removeThreadWorktree: (worker: string, named: string[], chats: Record<string, string[]>) => invoke<void>("remove_thread_worktree", { worker, named, chats }),
   closeWorkerCheck: (worker: string) => invoke<CloseCheck>("orchestra_close_check", { worker }),
-  /** Stops a worker and removes its worktree and branch (and tells its main agent). Work that would be thrown away needs `agreed`: the numbers the user confirmed, which a worker that has gone on since is refused over. */
+  /** Stops a worker and removes its worktree and branch (and tells its main agent). Work that would be thrown away needs `agreed`: the numbers the user confirmed, which a worker that has gone on since is refused over. `thread`: its lasting id, and nothing is closed if `worker` is another's by now. */
   /** How many workers may run at once across all of Lantern (Settings → General). */
   setAgentLimit: (limit: number) => invoke<void>("set_agent_limit", { limit }),
   /** What the user saved for a project (its setup lines, its Run command): the backend runs them from here, never from a file in the project. */
@@ -225,7 +225,7 @@ export const api = {
   tidyCheck: (thread: string, branch: string) => invoke<(CloseCheck & { worker: string }) | null>("orchestra_tidy_check", { thread, branch }),
   /** Closes that thread, as closeWorker does: the slot it had, or null (nothing was touched) when it is gone. */
   tidy: (thread: string, branch: string, agreed?: CloseAgreed) => invoke<string | null>("orchestra_tidy", { thread, branch, agreed: agreed ?? null }),
-  closeWorker: (worker: string, agreed?: CloseAgreed) => invoke<void>("orchestra_close_worker", { worker, agreed: agreed ?? null }),
+  closeWorker: (worker: string, agreed?: CloseAgreed, thread?: string) => invoke<void>("orchestra_close_worker", { worker, agreed: agreed ?? null, thread: thread ?? null }),
   /** Starts a worker for the main agent `main`, as the user's own doing (the main agent is told). Resolves to the worker's id. */
   /** Moves the open chat `slot` under the Lead `main` as a thread (starting a coordinator moves its project's chats). */
   /** A thread goes to the account its coordinator is on now: "moved" (its claude was started again), "following" (nothing to do: it starts there), or "busy" (it is in the middle of something; ask again once it rests). */

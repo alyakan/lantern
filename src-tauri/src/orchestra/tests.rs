@@ -61,6 +61,8 @@ struct FakeHost {
     allow_fails: Mutex<Option<String>>,
     /// Set: a message to a chat is held in its send until this is notified (a turn that takes a moment to start).
     send_waits: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Set: run at the so-many-th of the host's calls a close makes on its way (its git's settings, and the stop).
+    midway: Mutex<Option<(usize, Box<dyn FnOnce() + Send>)>>,
 }
 
 impl Host for FakeHost {
@@ -136,6 +138,7 @@ impl Host for FakeHost {
         self.limit.lock().unwrap().unwrap_or(MAX_WORKERS)
     }
     fn path_env(&self) -> Fut<'_, Option<String>> {
+        self.step();
         Box::pin(async { None })
     }
     fn spawn_worker(&self, req: SpawnRequest) -> Fut<'_, Result<(), String>> {
@@ -160,6 +163,7 @@ impl Host for FakeHost {
     fn stop<'a>(&'a self, slot: &'a str) -> Fut<'a, ()> {
         Box::pin(async move {
             self.stopped.lock().unwrap().push(slot.to_string());
+            self.step();
             let waits = self.stop_waits.lock().unwrap().take();
             if let Some(up) = waits {
                 up.notified().await;
@@ -260,6 +264,18 @@ fn real_hiding(host: &FakeHost, o: &Arc<Orchestra>, dir: &Path) -> (RealHiding, 
 const SAID_ON_FIRST: &str = "https://first.test answers to made-up-key-of-first";
 
 impl FakeHost {
+    fn step(&self) {
+        let mut midway = self.midway.lock().unwrap();
+        let due = midway.as_mut().is_some_and(|(left, _)| {
+            *left -= 1;
+            *left == 0
+        });
+        let run = if due { midway.take() } else { None };
+        drop(midway);
+        if let Some((_, run)) = run {
+            run();
+        }
+    }
     fn wakes(&self) -> Vec<String> {
         self.events.lock().unwrap().iter().filter_map(|(_, e)| if let UiEvent::AgentWake { text } = e { Some(text.clone()) } else { None }).collect()
     }
@@ -2415,6 +2431,52 @@ async fn tidying_up_an_old_merge_never_touches_the_thread_that_got_its_short_id(
     let all = Some(Agreed { uncommitted: 99, unmerged_commits: 99 });
     assert_eq!(o.tidy(&thread, &branch, all).await.unwrap(), None);
     assert!(o.is_worker("w1") && wt.folder.join("loose.txt").is_file() && wt.folder.join("new.txt").is_file());
+}
+
+/// The short id goes to another thread after the card's thread was found by it: at each point where the close waits for something.
+/// The other thread has nothing to lose, so no question about lost work would have stopped it.
+#[tokio::test]
+async fn a_short_id_that_changes_hands_while_tidying_up_closes_nothing() {
+    for point in 1..=4 {
+        let (host, o, _r, _w) = setup();
+        proposed_worker(&o).await;
+        o.approve_merge("w1").await.unwrap();
+        let (thread, branch) = merge_card(&host);
+        spawn_idle(&o, "other").await;
+        let roots = ["w1", "w2"].map(|w| o.worktree_of(w).unwrap().2.root);
+        host.stopped.lock().unwrap().clear();
+        let this = o.clone();
+        *host.midway.lock().unwrap() = Some((point, Box::new(move || {
+            let mut inner = this.inner.lock().unwrap();
+            let (a, b) = (inner.workers.remove("w1").unwrap(), inner.workers.remove("w2").unwrap());
+            inner.workers.insert("w1".into(), b);
+            inner.workers.insert("w2".into(), a);
+        })));
+
+        let err = o.tidy(&thread, &branch, None).await.unwrap_err();
+        assert!(err.contains("Nothing was closed"), "{point}: {err}");
+        assert!(host.midway.lock().unwrap().is_none(), "{point}: it did change hands");
+        assert_eq!(o.thread_id("w2").as_deref(), Some(thread.as_str()));
+        assert!(o.is_worker("w1") && roots.iter().all(|r| r.exists()), "{point}");
+        assert!(!host.events_for("s1").iter().any(|e| matches!(e, UiEvent::ThreadClosed { .. })), "{point}");
+        // Only when it changes hands during the stop itself was anything stopped, and that was the card's own.
+        assert_eq!(host.stopped.lock().unwrap().len(), usize::from(point == 4), "{point}");
+        // Tapped again, it finds its thread where it is now.
+        assert_eq!(o.tidy(&thread, &branch, None).await.unwrap().as_deref(), Some("w2"));
+        assert!(!roots[0].exists() && roots[1].exists() && o.is_worker("w1"), "{point}");
+    }
+}
+
+#[tokio::test]
+async fn a_close_for_a_thread_that_is_gone_or_replaced_is_refused() {
+    let (_h, o, _r, _w) = setup();
+    spawn_idle(&o, "login").await;
+    assert!(o.close_thread("w1", Some("another"), None).await.unwrap_err().contains("Nothing was closed"));
+    assert!(o.close_thread("w9", Some("another"), None).await.unwrap_err().contains("Nothing was closed"));
+    assert!(o.is_worker("w1") && o.worktree_of("w1").unwrap().2.root.exists());
+    let own = o.thread_id("w1").unwrap();
+    o.close_thread("w1", Some(&own), None).await.unwrap();
+    assert!(!o.is_worker("w1"));
 }
 
 #[tokio::test]

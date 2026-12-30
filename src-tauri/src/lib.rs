@@ -1341,7 +1341,7 @@ impl remote::gateway::Host for RemoteHost {
     }
 
     fn close(&self, slot: &str) -> Result<(), String> {
-        self.app.emit("remote-close-chat", remote::CloseRequest { slot: slot.to_string(), agreed: None }).map_err(|e| e.to_string())
+        self.app.emit("remote-close-chat", remote::CloseRequest { slot: slot.to_string(), agreed: None, threads: Default::default() }).map_err(|e| e.to_string())
     }
 
     fn close_check(&self, slot: String) -> remote::gateway::BoxFut<Result<Vec<(String, orchestra::CloseCheck)>, String>> {
@@ -1363,8 +1363,8 @@ impl remote::gateway::Host for RemoteHost {
         self.app.state::<AppState>().orchestra.thread_id(slot)
     }
 
-    fn close_team(&self, slot: &str, agreed: std::collections::BTreeMap<String, orchestra::Agreed>) -> Result<(), String> {
-        self.app.emit("remote-close-chat", remote::CloseRequest { slot: slot.to_string(), agreed: Some(agreed) }).map_err(|e| e.to_string())
+    fn close_team(&self, slot: &str, threads: std::collections::BTreeMap<String, String>, agreed: std::collections::BTreeMap<String, orchestra::Agreed>) -> Result<(), String> {
+        self.app.emit("remote-close-chat", remote::CloseRequest { slot: slot.to_string(), agreed: Some(agreed), threads }).map_err(|e| e.to_string())
     }
 
     fn shell_run(&self, slot: String, id: String, command: String) -> remote::gateway::BoxFut<Result<(), String>> {
@@ -5025,10 +5025,11 @@ async fn orchestra_close_check(state: State<'_, AppState>, worker: String) -> Re
 }
 
 /// Closes a worker from its card: stops it, removes its worktree and branch, and tells its main agent. Work that would be
-/// thrown away needs `agreed`: what the user was asked about, which the worker must not have outgrown since.
+/// thrown away needs `agreed`: what the user was asked about, which the worker must not have outgrown since. With `thread`, its
+/// lasting id, nothing is closed when `worker` is another's by now.
 #[tauri::command]
-async fn orchestra_close_worker(state: State<'_, AppState>, worker: String, agreed: Option<orchestra::Agreed>) -> Result<(), String> {
-    state.orchestra.close_worker(&worker, agreed).await
+async fn orchestra_close_worker(state: State<'_, AppState>, worker: String, agreed: Option<orchestra::Agreed>, thread: Option<String>) -> Result<(), String> {
+    state.orchestra.close_thread(&worker, thread.as_deref(), agreed).await
 }
 
 /// What "Tidy up" on a merge card would close and throw away. The card names its thread by the lasting id and the branch, never by

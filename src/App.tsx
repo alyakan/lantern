@@ -1613,22 +1613,22 @@ export default function App() {
   // nothing is asked of the user, so one with background tasks is left open. A team's Lead or agent closes as the sidebar's Close
   // agent and Close team do, with what the person agreed on the phone to lose: an agent stopped, its worktree and branch removed
   // and its Lead told; a Lead after each of its agents, one at a time. The orchestra measures each again against what was agreed.
-  const remoteCloseRef = useRef<(slot: string, agreed?: Record<string, CloseAgreed>) => void>(() => {});
-  remoteCloseRef.current = (slot, agreed) => {
+  const remoteCloseRef = useRef<(slot: string, agreed?: Record<string, CloseAgreed>, threads?: Record<string, string>) => void>(() => {});
+  remoteCloseRef.current = (slot, agreed, threads) => {
     const s = chats.slots[slot];
     const team = !!s && (hasThreads(chats, slot) || !!chats.agents[slot]);
     const why = checkRemoteClose({ known: !!s, team, agreed: !!agreed, busy: !!s && isBusy(s), background: s?.backgroundTasks.length ?? 0 });
     if (why) return;
     if (!team) return closeChats([slot]);
     const none: CloseAgreed = { uncommitted: 0, unmerged_commits: 0 };
-    if (chats.agents[slot]) return void doing.closeWorker(slot, agreed?.[slot] ?? none).catch(() => {});
+    if (chats.agents[slot]) return void doing.closeWorker(slot, agreed?.[slot] ?? none, threads?.[slot]).catch(() => {});
     const agents = Object.entries(chats.agents).filter(([, a]) => a.parent === slot).map(([a]) => a);
     agents
-      .reduce((p, a) => p.then(() => doing.closeWorker(a, agreed?.[a] ?? none)), Promise.resolve())
+      .reduce((p, a) => p.then(() => doing.closeWorker(a, agreed?.[a] ?? none, threads?.[a])), Promise.resolve())
       .then(() => closeChats([slot]), () => {});
   };
   useEffect(() => {
-    const off = api.onRemoteClose((r) => remoteCloseRef.current(r.slot, r.agreed)).catch(() => null);
+    const off = api.onRemoteClose((r) => remoteCloseRef.current(r.slot, r.agreed, r.threads)).catch(() => null);
     return () => {
       off.then((f) => f?.());
     };
@@ -2967,7 +2967,7 @@ export default function App() {
       return !!slot;
     },
     // The backend has stopped it and told the main agent by the time this resolves; the chat goes from the app now.
-    closeWorker: (worker: string, agreed?: CloseAgreed) => api.closeWorker(worker, agreed).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
+    closeWorker: (worker: string, agreed?: CloseAgreed, thread?: string) => api.closeWorker(worker, agreed, thread).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
     // A thread the user starts from New Thread; its row comes from the backend's agent_spawned, like any thread's.
     spawn: (main: string, worker: NewWorker) => api.spawnWorker(main, worker).then(() => setNewThreadFor(null), (e) => Promise.reject(errText(e))),
     setPermissions: (slot: string, permissions: Permissions) => changePermissions(permissions, slot),
