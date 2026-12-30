@@ -103,6 +103,8 @@ const NEW_THREAD_HOW: &str = "An area is a feature, a ticket or an investigation
 
 /// What a call finds when its worker was closed after the call began (a chat can close at any moment).
 const GONE: &str = "That agent is no longer part of the Team.";
+/// Another thread has the short id of the one that was to be closed (see `Orchestra::close_thread`).
+const NOT_THAT_ONE: &str = "That thread is closed already, and another one may have its place now. Nothing was closed.";
 
 /// What starting a worker takes.
 #[derive(Debug, Clone)]
@@ -145,6 +147,18 @@ pub struct CloseCheck {
     /// Commits on its branch that aren't in the branch it started from, or was proposed into.
     pub unmerged_commits: u32,
 }
+
+/// What tidying up after a merge would close (see `Orchestra::tidy_check`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TidyCheck {
+    /// The thread's short id now.
+    pub worker: String,
+    #[serde(flatten)]
+    pub check: CloseCheck,
+}
+
+/// Before the id a replayed merge's thread is given when it isn't held (see `Orchestra::rebind`; the window knows it too).
+const PAST: &str = "past:";
 
 impl CloseCheck {
     fn lost(&self) -> bool {
@@ -336,6 +350,8 @@ impl Merge {
 }
 
 struct Worker {
+    /// Its lasting id (see `git::thread_id`): the short one it is held under is given to another thread after a restart.
+    thread: String,
     parent: String,
     name: String,
     folder: PathBuf,
@@ -698,10 +714,11 @@ impl Orchestra {
             // its "worktree" would be the user's checkout, which a merge or a clean-up must never touch.
             let main_root = git::repo_root(&main_folder, env.as_deref());
             let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok().is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a));
-            (!main_root.as_deref().is_some_and(|r| same(&wt.root, r))).then_some(wt)
+            (!main_root.as_deref().is_some_and(|r| same(&wt.root, r))).then(|| (git::thread_id(&main_folder, &wt.root, env.as_deref()), wt))
         })
         .await
         .map_err(|e| e.to_string())?;
+        let (thread, worktree) = worktree.map_or_else(|| (crate::pictures::new_id(), None), |(id, wt)| (id, Some(wt)));
         let mut inner = self.inner.lock().unwrap();
         // The main agent may have been closed while this waited.
         if !inner.mains.contains_key(parent) {
@@ -719,6 +736,7 @@ impl Orchestra {
         inner.workers.insert(
             slot.to_string(),
             Worker {
+                thread,
                 parent: parent.to_string(),
                 name: untrusted(name, 60),
                 folder: folder.to_path_buf(),
@@ -1215,6 +1233,7 @@ impl Orchestra {
             inner.workers.insert(
                 id.clone(),
                 Worker {
+                    thread: crate::pictures::new_id(),
                     parent: main.to_string(),
                     name: name.clone(),
                     folder: folder.clone(),
@@ -1257,9 +1276,14 @@ impl Orchestra {
         let mut note = String::new();
         let worktree = if isolation == "worktree" {
             let (f, root, n, i, env) = (folder.clone(), self.host.worktree_root(), name.clone(), id.clone(), path_env.clone());
-            let made = tokio::task::spawn_blocking(move || git::add_worktree(&f, &root, &n, &i, env.as_deref())).await;
+            let made = tokio::task::spawn_blocking(move || git::add_worktree(&f, &root, &n, &i, env.as_deref()).map(|wt| (git::thread_id(&f, &wt.root, env.as_deref()), wt))).await;
             match made {
-                Ok(Ok(wt)) => Some(wt),
+                Ok(Ok((thread, wt))) => {
+                    if let Some(w) = self.inner.lock().unwrap().workers.get_mut(&id) {
+                        w.thread = thread;
+                    }
+                    Some(wt)
+                }
                 Ok(Err(e)) => {
                     release(self, &id);
                     return Err(format!("Could not give the agent a worktree: {e} If it only reads, spawn it with isolation \"shared\"."));
@@ -1882,6 +1906,12 @@ impl Orchestra {
 
     async fn stop(self: &Arc<Self>, main: &str, args: &Value) -> Result<String, String> {
         let id = self.owned(main, args)?;
+        self.stop_held(id, None).await
+    }
+
+    /// Stops thread `id`, and only while it is the one whose lasting id is `thread` (None: whichever has that short id).
+    async fn stop_held(self: &Arc<Self>, id: String, thread: Option<&str>) -> Result<String, String> {
+        self.still(&id, thread)?;
         let setting_up = self.inner.lock().unwrap().workers.get(&id).is_some_and(|w| w.pending.is_some());
         if setting_up {
             // Not started yet: only its setup can be stopped, and the user says what happens to it then.
@@ -1889,13 +1919,14 @@ impl Orchestra {
             return Ok(format!("Stopped the setup of {id}; it hasn't started. The user decides whether to start it anyway, run setup again or close it."));
         }
         // Counted before its claude is stopped, which can take a while: a move that ends meanwhile knows to stop what it started.
-        if let Some(w) = self.inner.lock().unwrap().workers.get_mut(&id) {
-            w.stops += 1;
-        }
+        self.count_stop(&id, thread)?;
         self.host.stop(&id).await;
         let worktree = {
             let mut inner = self.inner.lock().unwrap();
             let w = inner.workers.get_mut(&id).ok_or(GONE)?;
+            if thread.is_some_and(|t| t != w.thread) {
+                return Err(NOT_THAT_ONE.into());
+            }
             w.status = Status::Stopped;
             w.wait_seq += 1;
             w.worktree.as_ref().map(|wt| wt.branch.clone())
@@ -1977,10 +2008,10 @@ impl Orchestra {
             }
             Some(v) => Some(v.to_string()),
         };
-        let (wt, name, status) = {
+        let (wt, name, status, thread) = {
             let inner = self.inner.lock().unwrap();
             let w = inner.workers.get(&id).ok_or(GONE)?;
-            (w.worktree.clone(), w.name.clone(), w.status)
+            (w.worktree.clone(), w.name.clone(), w.status, w.thread.clone())
         };
         let wt = wt.ok_or("That agent shares your folder, so there is no branch to merge.")?;
         if wt.detached() {
@@ -2033,7 +2064,7 @@ impl Orchestra {
         let auto = if self.auto_tests.load(Ordering::SeqCst) { self.begin_tests(&id, None).ok() } else { None };
         self.host.emit(
             main,
-            UiEvent::MergeProposed { worker: id.clone(), name, branch: wt.branch.clone(), into: into.clone(), summary, commits: stats.commits, files: stats.files, uncommitted: loose.len(), loose, verdict },
+            UiEvent::MergeProposed { thread: Some(thread), worker: id.clone(), name, branch: wt.branch.clone(), into: into.clone(), summary, commits: stats.commits, files: stats.files, uncommitted: loose.len(), loose, verdict },
         );
         if let Some(begun) = auto {
             let (this, id) = (self.clone(), id.clone());
@@ -2191,8 +2222,25 @@ impl Orchestra {
     /// Removes a worker's worktree (and its branch once merged), stopping the worker. Loose work needs `force`, and an
     /// unmerged branch is kept either way unless forced. Nothing is stopped if the removal would be refused.
     pub async fn discard(self: &Arc<Self>, worker: &str, force: bool) -> Result<(), String> {
-        let (main, _, wt) = self.worktree_of(worker)?;
-        let (merged, merging) = self.inner.lock().unwrap().workers.get(worker).map_or((false, false), |w| (w.merge == Merge::Merged, w.merge == Merge::Merging));
+        self.discard_held(worker, None, force).await
+    }
+
+    /// As `discard`, and only of the thread whose lasting id is `thread` (None: whichever has the short id `worker` now).
+    ///
+    /// Stopping a claude and running git take a while, so the lock can't be held over all of it. What is deleted is settled in
+    /// one hold instead: the id is checked and the worktree to remove is read together, so it is always that thread's own.
+    /// Everything after works on that worktree, and the short id is checked again right before it is used to stop something and
+    /// before the removal.
+    async fn discard_held(self: &Arc<Self>, worker: &str, thread: Option<&str>, force: bool) -> Result<(), String> {
+        let (main, wt, thread, merged, merging) = {
+            let inner = self.inner.lock().unwrap();
+            let w = inner.workers.get(worker).ok_or("That agent is no longer part of the team.")?;
+            if thread.is_some_and(|t| t != w.thread) {
+                return Err(NOT_THAT_ONE.into());
+            }
+            let wt = w.worktree.clone().ok_or("That agent shares the main folder, so it has no branch.")?;
+            (w.parent.clone(), wt, w.thread.clone(), w.merge == Merge::Merged, w.merge == Merge::Merging)
+        };
         if merging {
             return Err("That agent's branch is being merged right now.".into());
         }
@@ -2206,12 +2254,12 @@ impl Orchestra {
                 return Err(format!("Its worktree has {} uncommitted change{}, which removing it would throw away.", loose.len(), if loose.len() == 1 { "" } else { "s" }));
             }
         }
+        self.still(worker, Some(&thread))?;
         self.cancel_merge_tests(worker);
         self.end_setup(worker).await;
-        if let Some(w) = self.inner.lock().unwrap().workers.get_mut(worker) {
-            w.stops += 1;
-        }
+        self.count_stop(worker, Some(&thread))?;
         self.host.stop(worker).await;
+        self.still(worker, Some(&thread))?;
         // A branch Lantern didn't make (an older save names what the worktree had checked out) stays, whatever happens.
         let (branch, e) = (wt.branch.clone(), env);
         let delete = (merged || force) && git::is_workers_branch(&branch);
@@ -2219,7 +2267,7 @@ impl Orchestra {
         // Gone from disk: not a worker that could still be told things, merged or counted against the limit.
         {
             let mut inner = self.inner.lock().unwrap();
-            if let Some(w) = inner.workers.get_mut(worker) {
+            if let Some(w) = inner.workers.get_mut(worker).filter(|w| w.thread == thread) {
                 w.status = Status::Stopped;
                 w.worktree = None;
                 // It can't start in a worktree that is gone.
@@ -2282,19 +2330,102 @@ impl Orchestra {
         Ok(CloseCheck { worktree: true, gone, branch: branch_kept.then_some(wt.branch), uncommitted, unmerged_commits })
     }
 
+    /// Refuses when the short id `slot` is another thread's than the one whose lasting id is `thread`. One nobody holds is fine:
+    /// its chat was closed meanwhile, and nothing else can be hit by it.
+    fn still(&self, slot: &str, thread: Option<&str>) -> Result<(), String> {
+        match (self.thread_id(slot), thread) {
+            (Some(now), Some(t)) if now != t => Err(NOT_THAT_ONE.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Counts a stop of `slot` (see `Worker::stops`), refusing as `still` does in the same hold.
+    fn count_stop(&self, slot: &str, thread: Option<&str>) -> Result<(), String> {
+        if let Some(w) = self.inner.lock().unwrap().workers.get_mut(slot) {
+            if thread.is_some_and(|t| t != w.thread) {
+                return Err(NOT_THAT_ONE.into());
+            }
+            w.stops += 1;
+        }
+        Ok(())
+    }
+
+    /// The lasting id of the thread held as `slot` now.
+    pub fn thread_id(&self, slot: &str) -> Option<String> {
+        self.inner.lock().unwrap().workers.get(slot).map(|w| w.thread.clone())
+    }
+
+    /// The short id of the thread a merge card was made for: the one whose lasting id is `thread`, while it still has the merged
+    /// `branch` and that branch exists. None once it is gone, whoever goes by its old short id now.
+    async fn merged_thread(self: &Arc<Self>, thread: &str, branch: &str) -> Option<String> {
+        let (slot, main) = {
+            let inner = self.inner.lock().unwrap();
+            let (slot, w) = inner.workers.iter().find(|(_, w)| w.thread == thread && w.worktree.as_ref().is_some_and(|wt| !wt.detached() && wt.branch == branch))?;
+            (slot.clone(), w.parent.clone())
+        };
+        let repo = self.host.main_folder(&main).ok()?;
+        let (branch, env) = (branch.to_string(), self.host.path_env().await);
+        tokio::task::spawn_blocking(move || git::tip_of(&repo, &branch, env.as_deref()).is_ok()).await.ok()?.then_some(slot)
+    }
+
+    /// What "Tidy up" on the merge card of `thread`'s `branch` would close, and what that would throw away. None: that thread or
+    /// its branch is gone, so there is nothing to tidy.
+    pub async fn tidy_check(self: &Arc<Self>, thread: &str, branch: &str) -> Result<Option<TidyCheck>, String> {
+        let Some(worker) = self.merged_thread(thread, branch).await else { return Ok(None) };
+        let check = self.close_check(&worker).await?;
+        Ok(Some(TidyCheck { worker, check }))
+    }
+
+    /// "Tidy up" on that card: closes the thread as `close_worker` does, looked for again here. The short id it had, or None
+    /// (nothing was touched) when it is gone.
+    pub async fn tidy(self: &Arc<Self>, thread: &str, branch: &str, agreed: Option<Agreed>) -> Result<Option<String>, String> {
+        let Some(worker) = self.merged_thread(thread, branch).await else { return Ok(None) };
+        self.close_thread(&worker, Some(thread), agreed).await?;
+        Ok(Some(worker))
+    }
+
+    /// The merges in a saved conversation that is shown again, given the short ids their threads go by now. A thread that isn't
+    /// held (closed, or not opened again yet) gets one no thread ever has: its old one may be another thread's.
+    pub fn rebind(&self, events: &mut [UiEvent]) {
+        let held: HashMap<String, String> = self.inner.lock().unwrap().workers.iter().map(|(slot, w)| (w.thread.clone(), slot.clone())).collect();
+        let mut now: HashMap<String, String> = HashMap::new();
+        for event in events {
+            match event {
+                UiEvent::MergeProposed { worker, thread, .. } => {
+                    let to = thread.as_ref().map_or_else(|| format!("{PAST}{worker}"), |t| held.get(t).cloned().unwrap_or_else(|| format!("{PAST}{t}")));
+                    now.insert(std::mem::replace(worker, to.clone()), to);
+                }
+                UiEvent::MergeResolved { worker, .. } => *worker = now.get(worker).cloned().unwrap_or_else(|| format!("{PAST}{worker}")),
+                _ => {}
+            }
+        }
+    }
+
     /// The user closed a worker from its card: it is stopped, its worktree and branch removed, and it leaves the team. What
     /// would be thrown away needs the user's say-so (`agreed`: what they were asked about, see `close_check`). It is measured
     /// again here, because the worker kept going while they read the question: more than they agreed to lose is refused,
     /// and the next question has the new numbers. The main agent is told what happened.
     pub async fn close_worker(self: &Arc<Self>, worker: &str, agreed: Option<Agreed>) -> Result<(), String> {
-        let (main, name, wt, folder) = {
+        self.close_thread(worker, None, agreed).await
+    }
+
+    /// As `close_worker`, for one that was chosen by its lasting id `expect`: closes nothing when the short id `worker` is another
+    /// thread's by now, or nobody's. That is looked at again at each step, down to the removal (see `discard_held`).
+    pub async fn close_thread(self: &Arc<Self>, worker: &str, expect: Option<&str>, agreed: Option<Agreed>) -> Result<(), String> {
+        let (main, name, wt, folder, thread) = {
             let inner = self.inner.lock().unwrap();
             // An agent the team doesn't hold has nothing here to stop, remove or report: the window closes its chat, which
             // stops its claude. Refusing would leave a Team that can't be closed (see `close_check`).
-            let Some(w) = inner.workers.get(worker) else { return Ok(()) };
-            (w.parent.clone(), w.name.clone(), w.worktree.clone(), w.folder.clone())
+            let Some(w) = inner.workers.get(worker) else { return if expect.is_some() { Err(NOT_THAT_ONE.into()) } else { Ok(()) } };
+            if expect.is_some_and(|t| t != w.thread) {
+                return Err(NOT_THAT_ONE.into());
+            }
+            (w.parent.clone(), w.name.clone(), w.worktree.clone(), w.folder.clone(), w.thread.clone())
         };
         let outcome = if wt.is_some() {
+            // The order matters: what would be lost is measured last thing before the removal. This is also the backstop for the
+            // short id going to another thread between the card's check and here: `discard_held` refuses that by the lasting id,
+            // and were it ever to miss one, work nobody agreed to lose still stops it here.
             let check = self.close_check(worker).await?;
             if check.lost() {
                 match agreed {
@@ -2306,7 +2437,7 @@ impl Orchestra {
                 }
             }
             // Forced even when nothing is lost: the branch goes too (an unforced removal keeps one that was never proposed).
-            self.discard(worker, true).await?;
+            self.discard_held(worker, Some(&thread), true).await?;
             let raw = check.branch.as_deref().unwrap_or_default();
             let branch = untrusted(raw, 120);
             let cleaned = if check.gone {
@@ -2327,7 +2458,7 @@ impl Orchestra {
                 format!("{cleaned}; nothing was lost")
             }
         } else {
-            self.stop(&main, &serde_json::json!({ "id": worker })).await?;
+            self.stop_held(worker.to_string(), Some(&thread)).await?;
             // No worktree is either a worker in the shared folder, or one whose worktree was removed already (after its merge).
             if self.host.main_folder(&main).is_ok_and(|m| m == folder) {
                 "stopped it; it shared your folder, so nothing was removed".to_string()
@@ -2335,20 +2466,28 @@ impl Orchestra {
                 "stopped it; its worktree was already removed".to_string()
             }
         };
-        self.leave(&main, &name, worker, &outcome);
+        self.leave(&main, &name, worker, Some(&thread), &outcome);
         Ok(())
     }
 
-    /// The user closed a worker, and `outcome` is what became of it: the main agent is told, and it leaves the list.
-    fn leave(self: &Arc<Self>, main: &str, name: &str, worker: &str, outcome: &str) {
+    /// The user closed a worker, and `outcome` is what became of it: the main agent is told, and it leaves the list. `closed`: its
+    /// lasting id, so that another thread that has its short id by now stays (None: whichever has it).
+    fn leave(self: &Arc<Self>, main: &str, name: &str, worker: &str, closed: Option<&str>, outcome: &str) {
         // A merge it had proposed can't be answered now.
-        let withdrawn = self.inner.lock().unwrap().workers.get_mut(worker).is_some_and(|w| std::mem::replace(&mut w.merge, Merge::Declined) == Merge::Proposed);
+        let held = self.inner.lock().unwrap().workers.get_mut(worker).filter(|w| closed.is_none_or(|t| t == w.thread)).map(|w| (std::mem::replace(&mut w.merge, Merge::Declined) == Merge::Proposed, w.thread.clone()));
+        let withdrawn = held.as_ref().is_some_and(|(proposed, _)| *proposed);
+        let thread = held.map(|(_, t)| t).or_else(|| closed.map(String::from));
         if withdrawn {
             self.host.emit(main, UiEvent::MergeResolved { worker: worker.into(), outcome: "declined".into(), detail: String::new() });
         }
+        if let Some(thread) = thread {
+            self.host.emit(main, UiEvent::ThreadClosed { thread });
+        }
         self.queue(main, format!("[Lantern: the user closed thread \"{name}\" ({worker}) and {outcome}.]"));
         // Gone for good: nothing it does from here is reported, and it no longer counts against the limit.
-        self.forget(worker);
+        if self.still(worker, closed).is_ok() {
+            self.forget(worker);
+        }
     }
 
     /// The user started a worker from the canvas: started exactly as the main agent's `start_thread` would (the limit, the

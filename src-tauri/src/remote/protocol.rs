@@ -505,6 +505,7 @@ pub fn to_remote(event: &UiEvent) -> Option<RemoteEvent> {
         | U::AgentStopped { .. }
         | U::AgentMode { .. }
         | U::MergeResolved { .. }
+        | U::ThreadClosed { .. }
         | U::ThreadSuggestions { .. }
         | U::ReviewTarget { .. }
         | U::Todos { parent: Some(_), .. }
@@ -738,6 +739,11 @@ pub struct RemoteThreadProgress {
 #[ts(export, export_to = "../../shared/protocol/generated/")]
 pub struct RemoteThreadStory {
     pub slot: String,
+    /// The thread's lasting id: `slot` is given to another thread once this one is closed and Lantern restarted. Sent back with
+    /// CloseCheck and Close, so what is closed is the thread that was shown. None from an older Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub thread: Option<String>,
     pub name: String,
     /// The first line of its brief.
     pub goal: String,
@@ -1892,15 +1898,26 @@ pub enum Request {
     /// person was shown and accepted (none: nothing may be lost). An agent is stopped, its worktree and branch removed and its Lead
     /// told; a Lead closes with every agent, the agents first. Measured again on the Mac: more than was agreed is refused. A team's
     /// chat may be closed while it works (it is stopped). Only with "teamclose" in `features`.
+    ///
+    /// `thread`: the lasting id of the thread that was shown (RemoteThreadStory). Refused when `slot` is another one by now.
     Close {
         slot: String,
+        #[serde(default)]
+        #[ts(optional)]
+        thread: Option<String>,
         #[serde(default)]
         #[ts(optional)]
         agreed: Option<std::collections::BTreeMap<String, RemoteAgreed>>,
     },
     /// What closing a team's Lead or agent would throw away: for an agent, its own work; for a Lead, each of its agents'. Answered
     /// with a RemoteCloseCheck (no agents for a chat that isn't a team's). Only sent to a Mac whose Welcome lists "teamclose".
-    CloseCheck { slot: String },
+    /// `thread`: as for Close.
+    CloseCheck {
+        slot: String,
+        #[serde(default)]
+        #[ts(optional)]
+        thread: Option<String>,
+    },
     /// Names a chat, as the History menu's Rename does on the Mac (the name beats every other title, and the window's chat takes it
     /// too). Refused for a chat that has no conversation yet, and for a name with nothing in it.
     /// Only sent to a Mac whose Welcome lists "rename" in `features`: an older Mac ends the connection at a request it doesn't know.
@@ -2712,7 +2729,7 @@ mod tests {
 
     #[test]
     fn what_only_the_desktop_can_answer_is_said_so_and_lanterns_bookkeeping_stays_home() {
-        let merge = UiEvent::MergeProposed { worker: "w".into(), name: "Builder".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None };
+        let merge = UiEvent::MergeProposed { thread: None, worker: "w".into(), name: "Builder".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None };
         assert_eq!(to_remote(&merge), Some(RemoteEvent::NeedsDesktop { what: "Builder wants to merge its branch.".into() }));
         assert_eq!(to_remote_for(&UiEvent::ContextUsed { tokens: 5 }, false), None, "to a phone that can't read it");
         assert_eq!(to_remote(&UiEvent::ShellOutput { id: "s".into(), text: "secret".into() }), None);

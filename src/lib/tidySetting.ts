@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { State } from "../store";
+import type { MergeProposal, State } from "../store";
 import { nodeStatus } from "./orchestraView";
 
 /**
@@ -50,22 +50,26 @@ export function useTidyMode(): TidyMode {
   return mode;
 }
 
+/** A merge a reopened chat shows again, whose thread isn't held under any slot the window knows (see `Orchestra::rebind`). */
+export const isPast = (p: MergeProposal): boolean => p.worker.startsWith("past:");
+
 /** Whether an agent is busy (at work, waiting for the user, starting): closing it would cut that off. */
 export const isOccupied = (state: State | undefined): boolean => !!state && ["working", "waiting", "starting"].includes(nodeStatus(state));
 
 /**
- * The merges that went through since `seen` was taken: the workers whose proposal is merged now and wasn't counted. The first look
- * (`seen` null) counts what is already merged without reporting it, so a restored chat isn't tidied. Returns the new `seen`.
+ * The merges that went through since `seen` was taken: the proposals merged now that weren't counted. The first look
+ * (`seen` null) counts what is already merged without reporting it, and one a reopened chat shows again is never reported, so a
+ * restored chat isn't tidied. Returns the new `seen`.
  */
-export function newlyMerged(seen: Set<string> | null, slots: Record<string, State>): { fresh: string[]; seen: Set<string> } {
+export function newlyMerged(seen: Set<string> | null, slots: Record<string, State>): { fresh: MergeProposal[]; seen: Set<string> } {
   const now = new Set<string>();
-  const fresh: string[] = [];
+  const fresh: MergeProposal[] = [];
   for (const state of Object.values(slots)) {
     for (const p of state.proposals) {
       if (p.status !== "merged" || p.tidied) continue;
       const key = `${p.worker}:${p.branch}`;
       now.add(key);
-      if (seen && !seen.has(key)) fresh.push(p.worker);
+      if (seen && !seen.has(key) && !isPast(p)) fresh.push(p);
     }
   }
   return { fresh, seen: now };

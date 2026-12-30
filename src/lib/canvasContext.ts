@@ -1,6 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import type { State } from "../store";
-import type { CloseAgreed, CloseCheck, NewWorker } from "../types";
+import type { MergeProposal, State } from "../store";
+import type { CloseAgreed, CloseCheck, NewWorker, TidyFound } from "../types";
 import type { Permissions, Workflow } from "./workflow";
 import type { ReviewSetting } from "./reviewChain";
 
@@ -81,6 +81,10 @@ export interface NodeActions {
   removeMergedWorktree(worker: string, named: string[]): Promise<void>;
   /** What closing a worker would throw away; rejects with why it can't be closed (its branch is being merged, say). */
   closeCheck(worker: string): Promise<CloseCheck>;
+  /** What tidying up after a merge would close; null when the thread it was for is gone, whoever has its slot now. */
+  tidyCheck(proposal: MergeProposal): Promise<TidyFound | null>;
+  /** Closes that thread and removes its worktree and branch; false (nothing touched) when it is gone. */
+  tidy(proposal: MergeProposal, agreed?: CloseAgreed): Promise<boolean>;
   /** The user's answer on an agent whose setup stopped ("start" it anyway, run the setup "again"), or "stop" a setup that is running. */
   answerSetup(worker: string, answer: "start" | "again" | "stop"): Promise<void>;
   /** The project's Run command, started in the agent's folder (a run that is going is replaced); stopped; and its panel closed (which stops it). */

@@ -226,7 +226,7 @@ export type UiEvent =
   | { kind: "agent_setup"; phase: "running" | "failed" | "done"; index: number; total: number; command: string; line: string; reason: string; tail: string }
   | { kind: "agent_mode"; mode: Mode }
   /** On the main agent's chat: it asks the user to merge a worker's branch. */
-  | { kind: "merge_proposed"; worker: string; name: string; branch: string; into: string; summary: string; commits: number; files: { path: string; added: number; removed: number }[]; uncommitted: number; loose: string[]; verdict?: string | null }
+  | { kind: "merge_proposed"; /** The thread's lasting id: `worker` is another thread's after a restart (none: an older save). */ thread?: string | null; worker: string; name: string; branch: string; into: string; summary: string; commits: number; files: { path: string; added: number; removed: number }[]; uncommitted: number; loose: string[]; verdict?: string | null }
   /** How that ended: "merged" (detail: the branch merged into), "conflicts" (the files), "declined", "failed" (why), or
    * "changed" (what changed since it was proposed: nothing was merged and the proposal is gone). */
   /** The subscription's five-hour window (the account's, whichever chat says): `used` 0–1, `resets_at` unix seconds. */
@@ -239,6 +239,8 @@ export type UiEvent =
   /** On the main agent's chat: the threads it suggested that wait for the user to start or dismiss them, all of them each time. */
   | { kind: "thread_suggestions"; suggestions: ThreadSuggestion[] }
   | { kind: "merge_resolved"; worker: string; outcome: "merged" | "conflicts" | "declined" | "failed" | "changed"; detail: string }
+  /** The thread with this lasting id was closed for good: nothing of it is left to tidy up. */
+  | { kind: "thread_closed"; thread: string }
   | { kind: "unknown"; raw: unknown }
   | { kind: "parse_error"; line: string };
 
@@ -350,6 +352,9 @@ export interface CloseCheck {
   /** Commits on its branch that aren't in the branch it started from, or was proposed into. */
   unmerged_commits: number;
 }
+
+/** The thread a merge card's "Tidy up" would close: its slot now, what would be thrown away, and whether it is at work. */
+export type TidyFound = CloseCheck & { worker: string; working: boolean };
 
 /** What the user agreed to lose by closing a worker: the numbers in the question they confirmed. */
 export type CloseAgreed = Pick<CloseCheck, "uncommitted" | "unmerged_commits">;

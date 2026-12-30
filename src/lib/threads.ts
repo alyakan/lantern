@@ -7,6 +7,7 @@ import { QUESTION_TOOL } from "./questions";
 import type { ThreadSpace } from "../types";
 import type { AccountLine } from "./threadAccounts";
 import { nodeStatus, statusLabel, summaryLine, type NodeStatus } from "./orchestraView";
+import { isPast } from "./tidySetting";
 import { isPlainLine, plainStep, plainStepText, toolVerb } from "./threadLine";
 
 /**
@@ -392,7 +393,8 @@ export function parentOf(chats: Chats, slot: string, title: (slot: string) => st
 /**
  * The merges to show over a chat's box: open ones, and the latest answered one for each thread as a quiet line (a merged one
  * with its clear-the-worktree button, one the user said "not yet" to until the lead proposes again). A proposal that was
- * dropped because the branch changed leaves nothing. A chat shows every one of its threads'; a thread shows its own.
+ * dropped because the branch changed leaves nothing, nor does an old merge in a reopened chat that has nothing left to tidy.
+ * A chat shows every one of its threads'; a thread shows its own.
  */
 export function visibleProposals(all: MergeProposal[], worker: string | null): MergeProposal[] {
   const mine = worker ? all.filter((p) => p.worker === worker) : all;
@@ -404,6 +406,7 @@ export function visibleProposals(all: MergeProposal[], worker: string | null): M
       if (seen.has(p.worker)) return false;
       seen.add(p.worker);
       if (p.status === "declined" && p.problem) return false;
+      if (p.status === "merged" && isPast(p) && (p.tidied || !p.thread)) return false;
       return !mine.some((q) => q.worker === p.worker && q.status === "open");
     })
     .reverse();

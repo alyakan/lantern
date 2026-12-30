@@ -285,14 +285,18 @@ pub enum UiEvent {
     /// On a worker's slot: it now runs on this mode ("ask"), because its main agent's mode was lowered.
     AgentMode { mode: String },
     /// On the main agent's slot: it asks the user to merge a worker's branch into `into`. `loose`: the names of the files
-    /// in its worktree that aren't committed, which approving commits first (`uncommitted` is how many).
-    MergeProposed { worker: String, name: String, branch: String, into: String, summary: String, commits: u32, files: Vec<crate::git::FileStat>, uncommitted: usize, loose: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] verdict: Option<String> },
+    /// in its worktree that aren't committed, which approving commits first (`uncommitted` is how many). `worker` is the
+    /// thread's short id, given out again once Lantern has restarted; `thread` is its lasting one (None: saved before there was one).
+    MergeProposed { #[serde(default, skip_serializing_if = "Option::is_none")] thread: Option<String>, worker: String, name: String, branch: String, into: String, summary: String, commits: u32, files: Vec<crate::git::FileStat>, uncommitted: usize, loose: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] verdict: Option<String> },
     /// On the main agent's slot: the threads it suggested that the user hasn't started or dismissed yet, all of them each time.
     ThreadSuggestions { suggestions: Vec<crate::orchestra::Suggested> },
     /// On the main agent's slot: how the proposal ended: "merged", "conflicts", "declined", "failed" or "changed" (the
     /// branch or its loose files are no longer what the user was shown, so the proposal is gone), with the detail (the
     /// branch merged into, the conflicting files, or why it failed or what changed).
     MergeResolved { worker: String, outcome: String, detail: String },
+    /// On the main agent's slot: the thread with this lasting id (see `MergeProposed`) was closed for good, so there is nothing of
+    /// it left to tidy up. Kept with the conversation, so its merge card says so after a restart too.
+    ThreadClosed { thread: String },
     /// The chat's review_target call: the Changes pane now compares this pull request (`pr`), or the checked-out branch
     /// with `base` (None: Lantern finds what it is stacked on).
     ReviewTarget { pr: Option<u64>, base: Option<String> },

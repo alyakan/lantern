@@ -1,16 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { RemoteThreadStory } from "../../shared/protocol/generated/RemoteThreadStory";
-import { useChatState, useNodeActions } from "../lib/canvasContext";
-import { lostText } from "../lib/orchestraView";
+import { useNodeActions } from "../lib/canvasContext";
 import { mergeSheet } from "../lib/story";
 import type { MergeProposal } from "../store";
-import type { CloseAgreed } from "../types";
-import { isOccupied } from "../lib/tidySetting";
+import { useTidy } from "../lib/useTidy";
 import { AgentText } from "./AgentText";
 import { MERGE_ASK, useMergeApproval } from "./MergeCard";
 import { Thumbnails } from "./ThreadStory";
-
-const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.");
 
 /**
  * What the user needs to decide on a thread's branch, in one place: what changed against main, the tests it reported, the pictures
@@ -22,10 +18,9 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
   const title = useId();
   const m = useMergeApproval(proposal);
   const actions = useNodeActions();
-  const worker = useChatState(proposal.worker);
   const [sendingBack, setSendingBack] = useState(false);
   const [note, setNote] = useState("");
-  const [tidy, setTidy] = useState<{ step: "idle" | "checking" | "closing" | "done" } | { step: "asking"; working: boolean; lost: string | null; agreed: CloseAgreed } | { step: "failed"; why: string }>({ step: "idle" });
+  const { tidy, tidyUp, close, keep, busy: tidyBusy, tidied, gone } = useTidy(proposal);
   const sheet = story ? mergeSheet(story) : null;
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -42,21 +37,6 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
   const testsFailed = sheet?.testsFailed ?? false;
   const FILES_SHOWN = 6;
 
-  const close = (agreed?: CloseAgreed) => {
-    setTidy({ step: "closing" });
-    actions.closeWorker(proposal.worker, agreed).then(
-      () => setTidy({ step: "done" }),
-      (e) => setTidy({ step: "failed", why: errText(e) }),
-    );
-  };
-  const tidyUp = () => {
-    setTidy({ step: "checking" });
-    actions.closeCheck(proposal.worker).then(
-      // Nothing to lose closes at once; work that is still there (or a thread still at it) is asked about first.
-      (check) => (lostText(check) || isOccupied(worker) ? setTidy({ step: "asking", working: isOccupied(worker), lost: lostText(check), agreed: { uncommitted: check.uncommitted, unmerged_commits: check.unmerged_commits } }) : close()),
-      (e) => setTidy({ step: "failed", why: errText(e) }),
-    );
-  };
   const sendBack = () => {
     const text = note.trim();
     if (!text) return;
@@ -204,15 +184,17 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
               </span>{" "}
               Merged into {proposal.into}.
             </div>
-            {proposal.tidied || tidy.step === "done" ? (
+            {tidied ? (
               <p>Tidied up: {proposal.name} is closed and its worktree and branch are gone.</p>
+            ) : gone ? (
+              <p>There is nothing to tidy up: the thread this was for is gone.</p>
             ) : tidy.step === "asking" ? (
               <div className="tp-confirm" role="alertdialog" aria-label={`Tidy up ${proposal.name}?`}>
                 <span className="tp-problem">
                   {[tidy.working ? `${proposal.name} is still at work.` : null, tidy.lost ? `It has ${tidy.lost}.` : null].filter(Boolean).join(" ")} Tidying up stops it and deletes its worktree and branch{tidy.lost ? ", so that work is gone for good" : ""}.
                 </span>
                 <div className="tp-actions">
-                  <button type="button" className="tp-quiet" autoFocus onClick={() => setTidy({ step: "idle" })}>
+                  <button type="button" className="tp-quiet" autoFocus onClick={keep}>
                     Keep it
                   </button>
                   <button type="button" className="tp-primary" onClick={() => close(tidy.agreed)}>
@@ -224,8 +206,8 @@ export function ReadyToMerge({ proposal, story, onClose }: { proposal: MergeProp
               <>
                 {sheet?.tidy && <p>{sheet.tidy}</p>}
                 <div className="tp-actions">
-                  <button type="button" className="tp-primary" disabled={tidy.step === "checking" || tidy.step === "closing"} onClick={tidyUp}>
-                    {tidy.step === "checking" || tidy.step === "closing" ? "Tidying up…" : "Tidy up"}
+                  <button type="button" className="tp-primary" disabled={tidyBusy} onClick={tidyUp}>
+                    {tidyBusy ? "Tidying up…" : "Tidy up"}
                   </button>
                   <button type="button" className="tp-quiet" onClick={onClose}>
                     Keep it

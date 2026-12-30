@@ -193,6 +193,9 @@ pub struct CloseRequest {
     pub slot: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agreed: Option<std::collections::BTreeMap<String, crate::orchestra::Agreed>>,
+    /// The lasting id of each agent's thread, as checked: the window hands it back with the close, which is refused for another.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub threads: std::collections::BTreeMap<String, String>,
 }
 
 /// What the window is asked when a phone names a chat. The gateway has checked the chat has a conversation and the name is one;

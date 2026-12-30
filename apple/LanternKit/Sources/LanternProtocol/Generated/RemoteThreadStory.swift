@@ -26,10 +26,13 @@ public struct RemoteThreadStory: Codable, Sendable, Hashable {
     public var steps: [RemoteTodo]
     /// The latest run of each test framework it reported, oldest framework first.
     public var tests: [RemoteThreadTests]
+    /// The thread's lasting id: `slot` is given to another thread once this one is closed and Lantern restarted. Sent back with
+    /// CloseCheck and Close, so what is closed is the thread that was shown. None from an older Mac.
+    public var thread: String?
     /// Once its branch is merged: how many bytes removing its worktree (with its build folders) and branch frees.
     public var tidyBytes: Int?
 
-    public init(added: Int? = nil, base: String? = nil, branch: String? = nil, filesChanged: Int? = nil, goal: String, images: [RemoteThreadImage], merge: RemoteThreadMerge? = nil, model: String? = nil, name: String, removed: Int? = nil, slot: String, startedMs: Int? = nil, steps: [RemoteTodo], tests: [RemoteThreadTests], tidyBytes: Int? = nil) {
+    public init(added: Int? = nil, base: String? = nil, branch: String? = nil, filesChanged: Int? = nil, goal: String, images: [RemoteThreadImage], merge: RemoteThreadMerge? = nil, model: String? = nil, name: String, removed: Int? = nil, slot: String, startedMs: Int? = nil, steps: [RemoteTodo], tests: [RemoteThreadTests], thread: String? = nil, tidyBytes: Int? = nil) {
         self.added = added
         self.base = base
         self.branch = branch
@@ -44,6 +47,7 @@ public struct RemoteThreadStory: Codable, Sendable, Hashable {
         self.startedMs = startedMs
         self.steps = steps
         self.tests = tests
+        self.thread = thread
         self.tidyBytes = tidyBytes
     }
 
@@ -62,6 +66,7 @@ public struct RemoteThreadStory: Codable, Sendable, Hashable {
         case startedMs = "started_ms"
         case steps
         case tests
+        case thread
         case tidyBytes = "tidy_bytes"
     }
 
@@ -81,6 +86,7 @@ public struct RemoteThreadStory: Codable, Sendable, Hashable {
         startedMs = try c.decodeIfPresent(Int.self, forKey: .startedMs)
         steps = try c.decode([RemoteTodo].self, forKey: .steps)
         tests = try c.decode([RemoteThreadTests].self, forKey: .tests)
+        thread = try c.decodeIfPresent(String.self, forKey: .thread)
         tidyBytes = try c.decodeIfPresent(Int.self, forKey: .tidyBytes)
     }
 
@@ -100,6 +106,7 @@ public struct RemoteThreadStory: Codable, Sendable, Hashable {
         try c.encodeIfPresent(startedMs, forKey: .startedMs)
         try c.encode(steps, forKey: .steps)
         try c.encode(tests, forKey: .tests)
+        try c.encodeIfPresent(thread, forKey: .thread)
         try c.encodeIfPresent(tidyBytes, forKey: .tidyBytes)
     }
 }

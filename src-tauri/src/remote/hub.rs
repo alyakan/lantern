@@ -1112,7 +1112,7 @@ mod tests {
         let hub = hub();
         hub.opened("lead", "/p");
         hub.opened("w1", "/p-wt/w1");
-        let proposed = |worker: &str| UiEvent::MergeProposed { worker: worker.into(), name: "Login".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None };
+        let proposed = |worker: &str| UiEvent::MergeProposed { thread: None, worker: worker.into(), name: "Login".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None };
         feed(&hub, "lead", vec![proposed("w1")]);
         assert!(hub.chat("w1").unwrap().ready_to_merge);
         assert!(!hub.chat("lead").unwrap().ready_to_merge, "the Lead itself waits on nothing");

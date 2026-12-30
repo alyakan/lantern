@@ -8,6 +8,7 @@ import { visibleProposals } from "../lib/threads";
 
 const proposal: MergeProposal = {
   worker: "w1",
+  thread: "uuid-login",
   name: "Login form",
   branch: "lantern/login-form",
   into: "main",
@@ -27,7 +28,7 @@ const proposal: MergeProposal = {
 
 const actions = (over: Partial<NodeActions> = {}): NodeActions => ({
   send: vi.fn(), clear: vi.fn(), stop: vi.fn(), queue: vi.fn(), decide: vi.fn(), openFile: vi.fn(), openTestRun: vi.fn(), stopShell: vi.fn(), answerSetup: vi.fn(() => Promise.resolve()), run: vi.fn(), stopRun: vi.fn(), closeRun: vi.fn(), shellInput: vi.fn(), restart: vi.fn(),
-  approveMerge: vi.fn(), declineMerge: vi.fn(() => Promise.resolve()), reviewMerge: vi.fn(), removeWorktree: vi.fn(() => Promise.resolve()), removeMergedWorktree: vi.fn(() => Promise.resolve()), spawn: vi.fn(() => Promise.resolve()), closeCheck: vi.fn(() => Promise.resolve({ worktree: true, branch: null, uncommitted: 0, unmerged_commits: 0 })), closeWorker: vi.fn(() => Promise.resolve()), setPermissions: vi.fn(), setWorkflow: vi.fn(), setReview: vi.fn(), draft: vi.fn(() => ""), setDraft: vi.fn(),
+  approveMerge: vi.fn(), declineMerge: vi.fn(() => Promise.resolve()), reviewMerge: vi.fn(), removeWorktree: vi.fn(() => Promise.resolve()), removeMergedWorktree: vi.fn(() => Promise.resolve()), spawn: vi.fn(() => Promise.resolve()), closeCheck: vi.fn(() => Promise.resolve({ worktree: true, branch: null, uncommitted: 0, unmerged_commits: 0 })), closeWorker: vi.fn(() => Promise.resolve()), tidyCheck: vi.fn(() => Promise.resolve({ worker: "w1", worktree: true, branch: null, uncommitted: 0, unmerged_commits: 0, working: false })), tidy: vi.fn(() => Promise.resolve(true)), setPermissions: vi.fn(), setWorkflow: vi.fn(), setReview: vi.fn(), draft: vi.fn(() => ""), setDraft: vi.fn(),
   ...over,
 });
 
@@ -154,7 +155,7 @@ describe("the merge card", () => {
 
   describe("once merged", () => {
     const merged: MergeProposal = { ...proposal, status: "merged" };
-    const lost = (uncommitted: number, unmerged_commits: number) => ({ worktree: true, branch: "lantern/login-form", uncommitted, unmerged_commits });
+    const lost = (uncommitted: number, unmerged_commits: number) => ({ worker: "w1", worktree: true, branch: "lantern/login-form", uncommitted, unmerged_commits, working: false });
     afterEach(() => localStorage.clear());
 
     it("shows one button, Tidy up, that closes the agent with nothing asked when nothing is left to lose", async () => {
@@ -164,8 +165,11 @@ describe("the merge card", () => {
       expect(screen.queryByText(/Tidy up Login form\?/)).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
       await waitFor(() => expect(screen.getByText(/Tidied up: Login form is closed/)).toBeTruthy());
-      expect(a.closeCheck).toHaveBeenCalledWith("w1");
-      expect(a.closeWorker).toHaveBeenCalledWith("w1", undefined);
+      expect(a.tidyCheck).toHaveBeenCalledWith(merged);
+      expect(a.tidy).toHaveBeenCalledWith(merged, undefined);
+      // Never by the short id, which another thread may have by now.
+      expect(a.closeCheck).not.toHaveBeenCalled();
+      expect(a.closeWorker).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: "Tidy up" })).toBeNull();
     });
 
@@ -176,26 +180,53 @@ describe("the merge card", () => {
     });
 
     it("asks first, naming what would be lost, when the check finds something; closing agrees to exactly that", async () => {
-      const { a } = show(merged, actions({ closeCheck: vi.fn(() => Promise.resolve(lost(2, 1))) }));
+      const { a } = show(merged, actions({ tidyCheck: vi.fn(() => Promise.resolve(lost(2, 1))) }));
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
       const ask = await screen.findByRole("alertdialog", { name: "Tidy up Login form?" });
       expect(ask.textContent).toContain("It has 2 uncommitted files and 1 commit that isn't merged.");
-      expect(a.closeWorker).not.toHaveBeenCalled();
+      expect(a.tidy).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
       expect(screen.queryByRole("alertdialog")).toBeNull();
-      expect(a.closeWorker).not.toHaveBeenCalled();
+      expect(a.tidy).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
       fireEvent.click(await screen.findByRole("button", { name: "Tidy up anyway" }));
-      await waitFor(() => expect(a.closeWorker).toHaveBeenCalledWith("w1", { uncommitted: 2, unmerged_commits: 1 }));
+      await waitFor(() => expect(a.tidy).toHaveBeenCalledWith(merged, { uncommitted: 2, unmerged_commits: 1 }));
     });
 
     it("shows why it couldn't be tidied, and the button is there to try again", async () => {
-      const closeWorker = vi.fn().mockRejectedValueOnce("Its branch is being merged.").mockResolvedValueOnce(undefined);
-      show(merged, actions({ closeWorker }));
+      const tidy = vi.fn().mockRejectedValueOnce("Its branch is being merged.").mockResolvedValueOnce(true);
+      show(merged, actions({ tidy }));
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
       await waitFor(() => expect(screen.getByText("Its branch is being merged.")).toBeTruthy());
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
       await waitFor(() => expect(screen.getByText(/Tidied up: Login form is closed/)).toBeTruthy());
+    });
+
+    it("tidies nothing when its thread or branch is gone, though another thread has its short id", async () => {
+      const { a } = show(merged, actions({ tidyCheck: vi.fn(() => Promise.resolve(null)) }));
+      fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+      await waitFor(() => expect(screen.getByText("Nothing was tidied up: the thread this was for is gone.")).toBeTruthy());
+      expect(screen.queryByRole("button")).toBeNull();
+      for (const f of [a.tidy, a.closeCheck, a.closeWorker]) expect(f).not.toHaveBeenCalled();
+    });
+
+    it("tidies nothing when it goes while the question is read", async () => {
+      show(merged, actions({ tidyCheck: vi.fn(() => Promise.resolve(lost(2, 1))), tidy: vi.fn(() => Promise.resolve(false)) }));
+      fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Tidy up anyway" }));
+      await waitFor(() => expect(screen.getByText("Nothing was tidied up: the thread this was for is gone.")).toBeTruthy());
+    });
+
+    it("offers nothing for a merge that can't say which thread it was", () => {
+      show({ ...merged, thread: null });
+      expect(screen.getByRole("status").textContent).toContain("Merged lantern/login-form into main.");
+      expect(screen.queryByRole("button")).toBeNull();
+    });
+
+    it("asks before closing a thread that is still at work", async () => {
+      show(merged, actions({ tidyCheck: vi.fn(() => Promise.resolve({ ...lost(0, 0), working: true })) }));
+      fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
+      expect((await screen.findByRole("alertdialog")).textContent).toContain("Login form is still at work.");
     });
 
     it("with Ask me, puts the question on the card; with Off it stays a quiet button", () => {
@@ -218,6 +249,11 @@ describe("which merges an agent shows", () => {
   it("shows open ones, and the latest merged one per worker", () => {
     const all = [p({ worker: "w1", status: "merged", branch: "a" }), p({ worker: "w1", status: "merged", branch: "b" }), p({ worker: "w2", status: "open", branch: "c" })];
     expect(visibleProposals(all, null).map((x) => x.branch)).toEqual(["b", "c"]);
+  });
+
+  it("leaves out an old merge in a reopened chat once nothing of it is left to tidy, or it can't say whose it was", () => {
+    const all = [p({ worker: "past:w1", thread: null, status: "merged", branch: "a" }), p({ worker: "past:b", thread: "b", status: "merged", branch: "b", tidied: true }), p({ worker: "past:c", thread: "c", status: "merged", branch: "c" })];
+    expect(visibleProposals(all, null).map((x) => x.branch)).toEqual(["c"]);
   });
 
   it("keeps the user's not-yet until the lead proposes again, and drops a proposal that changed under them", () => {

@@ -1,8 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { useChatState, useNodeActions } from "../lib/canvasContext";
-import { lostText } from "../lib/orchestraView";
-import { isOccupied, useTidyMode } from "../lib/tidySetting";
-import type { CloseAgreed, CloseCheck } from "../types";
+import { useNodeActions } from "../lib/canvasContext";
+import { useTidyMode } from "../lib/tidySetting";
+import { useTidy } from "../lib/useTidy";
 import { testsHeadline } from "../lib/mergeTests";
 import { SlotContext } from "../lib/slot";
 import { useMergeTests } from "../lib/useMergeTests";
@@ -15,8 +14,6 @@ const FullDiff = lazy(() => import("./FullDiff"));
 const FILES_SHOWN = 6;
 /** A card drawn within this long of arriving is a new one: it rings, and is scrolled to. */
 const NEW_MS = 2000;
-
-const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.");
 
 type Confirming = "failed" | "running" | "unread" | null;
 
@@ -112,10 +109,8 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
   const [opened, setOpened] = useState<string[]>([]);
   const open = proposal.status === "open";
   const tests = useMergeTests(proposal.worker, open, [proposal.commits, proposal.files.length, proposal.uncommitted, proposal.attempts, proposal.problem]);
-  // "Tidy up" on a merged branch: closes its agent, worktree and branch. Asked about first only when the check finds something to lose.
   const tidyMode = useTidyMode();
-  const worker = useChatState(proposal.worker);
-  const [tidy, setTidy] = useState<{ step: "idle" | "checking" | "closing" | "done" } | { step: "asking"; check: CloseCheck; working: boolean } | { step: "failed"; why: string }>({ step: "idle" });
+  const { tidy, tidyUp, close, keep, busy: tidyBusy, tidied, gone } = useTidy(proposal);
   // Asked once more before merging over tests that failed (or are still going).
   const { busy, checking, confirming, setConfirming, approve, onApprove } = useApproval(proposal, tests, actions);
 
@@ -128,23 +123,6 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
     );
   }
   if (proposal.status === "merged") {
-    const close = (agreed?: CloseAgreed) => {
-      setTidy({ step: "closing" });
-      actions.closeWorker(proposal.worker, agreed).then(
-        () => setTidy({ step: "done" }),
-        (e) => setTidy({ step: "failed", why: errText(e) }),
-      );
-    };
-    const tidyUp = () => {
-      setTidy({ step: "checking" });
-      actions.closeCheck(proposal.worker).then(
-        // Nothing to lose closes at once; work that is still there (or an agent still at it) is asked about first.
-        (check) => (lostText(check) || isOccupied(worker) ? setTidy({ step: "asking", check, working: isOccupied(worker) }) : close()),
-        (e) => setTidy({ step: "failed", why: errText(e) }),
-      );
-    };
-    const tidied = proposal.tidied || tidy.step === "done";
-    const busy = tidy.step === "checking" || tidy.step === "closing";
     return (
       <div className="merge-card quiet" role="status">
         <span>
@@ -155,24 +133,26 @@ export function MergeCard({ proposal }: { proposal: MergeProposal }) {
         </span>
         {tidied ? (
           <span>Tidied up: {proposal.name} is closed and its worktree and branch are gone.</span>
+        ) : gone ? (
+          tidy.step === "gone" && <span>Nothing was tidied up: the thread this was for is gone.</span>
         ) : tidy.step === "asking" ? (
           <span className="merge-confirm" role="alertdialog" aria-label={`Tidy up ${proposal.name}?`}>
             <span className="merge-problem">
-              {[tidy.working ? `${proposal.name} is still at work.` : null, lostText(tidy.check) ? `It has ${lostText(tidy.check)}.` : null].filter(Boolean).join(" ")} Tidying up stops it and deletes its worktree and branch
-              {lostText(tidy.check) ? ", so that work is gone for good" : ""}.
+              {[tidy.working ? `${proposal.name} is still at work.` : null, tidy.lost ? `It has ${tidy.lost}.` : null].filter(Boolean).join(" ")} Tidying up stops it and deletes its worktree and branch
+              {tidy.lost ? ", so that work is gone for good" : ""}.
             </span>
             <span className="merge-actions">
-              <button autoFocus onClick={() => setTidy({ step: "idle" })}>
+              <button autoFocus onClick={keep}>
                 Keep it
               </button>
-              <button onClick={() => close({ uncommitted: tidy.check.uncommitted, unmerged_commits: tidy.check.unmerged_commits })}>Tidy up anyway</button>
+              <button onClick={() => close(tidy.agreed)}>Tidy up anyway</button>
             </span>
           </span>
         ) : (
           <>
-            {tidyMode === "ask" && !busy && <span className="merge-ask">Tidy up {proposal.name}? It closes the agent and removes its worktree and branch.</span>}
-            <button className={tidyMode === "ask" ? "merge-approve" : undefined} disabled={busy} onClick={tidyUp} title="Closes this agent and removes its worktree and branch, now that its work is merged">
-              {busy ? "Tidying up…" : "Tidy up"}
+            {tidyMode === "ask" && !tidyBusy && <span className="merge-ask">Tidy up {proposal.name}? It closes the agent and removes its worktree and branch.</span>}
+            <button className={tidyMode === "ask" ? "merge-approve" : undefined} disabled={tidyBusy} onClick={tidyUp} title="Closes this agent and removes its worktree and branch, now that its work is merged">
+              {tidyBusy ? "Tidying up…" : "Tidy up"}
             </button>
           </>
         )}

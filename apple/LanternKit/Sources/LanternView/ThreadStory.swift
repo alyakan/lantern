@@ -196,3 +196,10 @@ public func mergeSheetOf(_ s: RemoteThreadStory) -> MergeSheet? {
         tidy: state == .merged ? s.tidyBytes.map { "Removing its worktree, branch and build folders frees about \(bytesText($0))." } : nil
     )
 }
+
+/// Whether `now`, the story just read for the same slot, is still of the merged thread the sheet showed (`shown`), so tidying up
+/// closes that one. A slot is given to another thread once Lantern restarted on the Mac, and so is a branch's name; an older Mac
+/// names no thread, and then the branch has to do.
+public func tidiesSameThread(_ shown: RemoteThreadStory, _ now: RemoteThreadStory) -> Bool {
+    now.slot == shown.slot && now.thread == shown.thread && now.branch != nil && now.branch == shown.branch && now.merge?.state == "merged"
+}

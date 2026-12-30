@@ -71,6 +71,25 @@ struct ThreadStoryTests {
         #expect(mergeSheetOf(story()) == nil)
     }
 
+    @Test func tidyingUpIsForTheThreadTheSheetShowedAndNoOther() {
+        func merged(_ thread: String?, _ branch: String? = "lantern/gateway", _ state: String = "merged") -> RemoteThreadStory {
+            var s = story(merge: RemoteThreadMerge(commits: 1, files: [], into: "main", state: state, summary: "x", token: "00", uncommitted: 0))
+            s.thread = thread
+            s.branch = branch
+            return s
+        }
+        #expect(tidiesSameThread(merged("a"), merged("a")))
+        // Its short id is another thread's now, on another branch or on one that took the same name.
+        #expect(!tidiesSameThread(merged("a"), merged("b", "lantern/timestamps")))
+        #expect(!tidiesSameThread(merged("a"), merged("b")))
+        // Its branch is gone, or it has work proposed again.
+        #expect(!tidiesSameThread(merged("a"), merged("a", nil)))
+        #expect(!tidiesSameThread(merged("a"), merged("a", "lantern/gateway", "open")))
+        // An older Mac names no thread: the branch tells them apart.
+        #expect(tidiesSameThread(merged(nil), merged(nil)))
+        #expect(!tidiesSameThread(merged(nil), merged(nil, "lantern/timestamps")))
+    }
+
     private func sheet(_ tests: RemoteMergeTests?) -> MergeSheet {
         mergeSheetOf(story(merge: RemoteThreadMerge(commits: 1, files: [], into: "main", state: "open", summary: "x", tests: tests, token: "t1", uncommitted: 0)))!
     }

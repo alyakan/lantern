@@ -10,7 +10,12 @@ import type { RemoteTodo } from "./RemoteTodo";
  * base, the newest pictures it made, and, once its branch is proposed for merging, the proposal. Everything a thread wrote
  * (the goal, the steps, a verdict) is cut to a line or two and has no control characters.
  */
-export type RemoteThreadStory = { slot: string, name: string, 
+export type RemoteThreadStory = { slot: string, 
+/**
+ * The thread's lasting id: `slot` is given to another thread once this one is closed and Lantern restarted. Sent back with
+ * CloseCheck and Close, so what is closed is the thread that was shown. None from an older Mac.
+ */
+thread?: string, name: string, 
 /**
  * The first line of its brief.
  */

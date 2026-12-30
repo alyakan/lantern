@@ -3,6 +3,7 @@ import { EFFORT_LEVELS } from "./lib/effort";
 import { setWeekUsage } from "./lib/weekUsage";
 import { pushAgentLimit } from "./lib/agentLimit";
 import { pushAutoMergeTests } from "./lib/mergeTests";
+import { isOccupied } from "./lib/tidySetting";
 import { useAutoTidy } from "./lib/useAutoTidy";
 import { pushRestorePoints } from "./lib/restorePointsSetting";
 import { agentsAtRest, canSleep, membersToSleep, sleepNote, sweep, teamSlots, teamsAtRest, useSleepMinutes } from "./lib/idleSleep";
@@ -26,7 +27,7 @@ import { StartScreen } from "./components/StartScreen";
 import { ReviewPrDialog } from "./components/ReviewPrDialog";
 import { usageRows } from "./lib/usage";
 import { windowFocused } from "./lib/windowFocus";
-import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type State, type Status } from "./store";
+import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type MergeProposal, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
 import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type AgentMeta, type Chats } from "./sessions";
 import type { Account, Capabilities, Mode, ProjectPulls, ProviderInfo, ProviderListing, UiEvent } from "./types";
@@ -1614,22 +1615,22 @@ export default function App() {
   // nothing is asked of the user, so one with background tasks is left open. A team's Lead or agent closes as the sidebar's Close
   // agent and Close team do, with what the person agreed on the phone to lose: an agent stopped, its worktree and branch removed
   // and its Lead told; a Lead after each of its agents, one at a time. The orchestra measures each again against what was agreed.
-  const remoteCloseRef = useRef<(slot: string, agreed?: Record<string, CloseAgreed>) => void>(() => {});
-  remoteCloseRef.current = (slot, agreed) => {
+  const remoteCloseRef = useRef<(slot: string, agreed?: Record<string, CloseAgreed>, threads?: Record<string, string>) => void>(() => {});
+  remoteCloseRef.current = (slot, agreed, threads) => {
     const s = chats.slots[slot];
     const team = !!s && (hasThreads(chats, slot) || !!chats.agents[slot]);
     const why = checkRemoteClose({ known: !!s, team, agreed: !!agreed, busy: !!s && isBusy(s), background: s?.backgroundTasks.length ?? 0 });
     if (why) return;
     if (!team) return closeChats([slot]);
     const none: CloseAgreed = { uncommitted: 0, unmerged_commits: 0 };
-    if (chats.agents[slot]) return void doing.closeWorker(slot, agreed?.[slot] ?? none).catch(() => {});
+    if (chats.agents[slot]) return void doing.closeWorker(slot, agreed?.[slot] ?? none, threads?.[slot]).catch(() => {});
     const agents = Object.entries(chats.agents).filter(([, a]) => a.parent === slot).map(([a]) => a);
     agents
-      .reduce((p, a) => p.then(() => doing.closeWorker(a, agreed?.[a] ?? none)), Promise.resolve())
+      .reduce((p, a) => p.then(() => doing.closeWorker(a, agreed?.[a] ?? none, threads?.[a])), Promise.resolve())
       .then(() => closeChats([slot]), () => {});
   };
   useEffect(() => {
-    const off = api.onRemoteClose((r) => remoteCloseRef.current(r.slot, r.agreed)).catch(() => null);
+    const off = api.onRemoteClose((r) => remoteCloseRef.current(r.slot, r.agreed, r.threads)).catch(() => null);
     return () => {
       off.then((f) => f?.());
     };
@@ -2958,8 +2959,17 @@ export default function App() {
     // As closing one: the backend has told the main agent, and the chat goes from the app now.
     removeMergedWorktree: (worker: string, named: string[]) => api.removeThreadWorktree(worker, named, openFolders(chats, worktreeBySession)).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
     closeCheck: (worker: string) => api.closeWorkerCheck(worker).catch((e) => Promise.reject(errText(e))),
+    tidyCheck: async (p: MergeProposal) => {
+      const found = p.thread ? await api.tidyCheck(p.thread, p.branch).catch((e) => Promise.reject(errText(e))) : null;
+      return found && { ...found, working: isOccupied(chats.slots[found.worker]) };
+    },
+    tidy: async (p: MergeProposal, agreed?: CloseAgreed) => {
+      const slot = p.thread ? await api.tidy(p.thread, p.branch, agreed).catch((e) => Promise.reject(errText(e))) : null;
+      if (slot) forget(slot, true);
+      return !!slot;
+    },
     // The backend has stopped it and told the main agent by the time this resolves; the chat goes from the app now.
-    closeWorker: (worker: string, agreed?: CloseAgreed) => api.closeWorker(worker, agreed).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
+    closeWorker: (worker: string, agreed?: CloseAgreed, thread?: string) => api.closeWorker(worker, agreed, thread).then(() => forget(worker, true), (e) => Promise.reject(errText(e))),
     // A thread the user starts from New Thread; its row comes from the backend's agent_spawned, like any thread's.
     spawn: (main: string, worker: NewWorker) => api.spawnWorker(main, worker).then(() => setNewThreadFor(null), (e) => Promise.reject(errText(e))),
     setPermissions: (slot: string, permissions: Permissions) => changePermissions(permissions, slot),
@@ -2976,7 +2986,7 @@ export default function App() {
   const doingRef = useRef(doing);
   doingRef.current = doing;
   // "Tidy up an agent after its merge: Automatically" closes a merged agent that has nothing left to lose.
-  useAutoTidy(chats.slots, { closeCheck: doing.closeCheck, closeWorker: doing.closeWorker });
+  useAutoTidy(chats.slots, { tidyCheck: doing.tidyCheck, tidy: doing.tidy });
   // What a thread open beside the chat asks for: the same as the chat on screen does, each for the chat it names.
   const paneActions = useSteady<PaneActions>({
     decide: (slot, id, allow, note, answered, remember) => decideIn(slot, id, allow, note, answered, remember),
@@ -3034,6 +3044,8 @@ export default function App() {
       removeMergedWorktree: (worker, named) => doingRef.current.removeMergedWorktree(worker, named),
       closeCheck: (worker) => doingRef.current.closeCheck(worker),
       closeWorker: (worker, agreed) => doingRef.current.closeWorker(worker, agreed),
+      tidyCheck: (p) => doingRef.current.tidyCheck(p),
+      tidy: (p, agreed) => doingRef.current.tidy(p, agreed),
       setPermissions: (slot, permissions) => doingRef.current.setPermissions(slot, permissions),
       setWorkflow: (slot, workflow) => doingRef.current.setWorkflow(slot, workflow),
       setReview: (main, review) => doingRef.current.setReview(main, review),

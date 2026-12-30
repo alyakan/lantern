@@ -513,7 +513,18 @@ describe("closing chats from the sidebar", () => {
     expect(ask).toHaveTextContent("2 uncommitted files and 1 commit that isn't merged would be lost.");
     expect(calledWith(calls, "orchestra_close_worker")).toEqual([]);
     fireEvent.click(within(ask).getByRole("button", { name: "Close chat and threads" }));
-    await waitFor(() => expect(calledWith(calls, "orchestra_close_worker")).toEqual([{ worker: expect.any(String), agreed: { uncommitted: 2, unmerged_commits: 1 } }]));
+    await waitFor(() => expect(calledWith(calls, "orchestra_close_worker")).toEqual([{ worker: expect.any(String), agreed: { uncommitted: 2, unmerged_commits: 1 }, thread: null }]));
     await waitFor(() => expect(screen.queryByRole("region", { name: "acme-api" })).toBeNull());
+  });
+
+  it("closes a thread for a phone by the lasting id the backend checked, not by its short id alone", async () => {
+    localStorage.setItem("session.openChats", JSON.stringify(team));
+    const calls = await launch();
+    fireEvent.click(await screen.findByRole("button", { name: /^Restore( all)?$/ }));
+    await waitFor(() => expect(calledWith(calls, "orchestra_adopt_asleep")).toHaveLength(1));
+    const slot = String(calledWith(calls, "orchestra_adopt_asleep")[0]?.slot);
+    const agreed = { [slot]: { uncommitted: 0, unmerged_commits: 0 } };
+    await (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("remote-close-chat", { slot, agreed, threads: { [slot]: "uuid" } });
+    await waitFor(() => expect(calledWith(calls, "orchestra_close_worker")).toEqual([{ worker: slot, agreed: agreed[slot], thread: "uuid" }]));
   });
 });

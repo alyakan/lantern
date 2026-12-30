@@ -465,7 +465,7 @@ impl Orchestra {
             let env = Env::for_threads(r.home.clone(), path_env, (r.running)());
             let hold = |run: &mut dyn FnMut()| o.while_asleep(&found.place.root, &mut || !r.runs_in(&root), run);
             // Before anything can wake it: it has nowhere to wake in.
-            let leave = || o.leave(&main, &name, &slot, &format!("removed its worktree; its branch {} is merged, and was kept", untrusted(&wt.branch, 120)));
+            let leave = || o.leave(&main, &name, &slot, None, &format!("removed its worktree; its branch {} is merged, and was kept", untrusted(&wt.branch, 120)));
             let gone = thread_removal::remove(&env, &found.place, &found.branch, &named, &Rest { made_in: &made_in, lsof: &*r.lsof, hold: &hold }, &leave);
             // Whichever it was, what was said of it before is no longer so.
             r.looked.lock().unwrap().remove(&root);

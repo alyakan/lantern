@@ -47,9 +47,12 @@ public enum Request: Codable, Sendable, Hashable {
     /// person was shown and accepted (none: nothing may be lost). An agent is stopped, its worktree and branch removed and its Lead
     /// told; a Lead closes with every agent, the agents first. Measured again on the Mac: more than was agreed is refused. A team's
     /// chat may be closed while it works (it is stopped). Only with "teamclose" in `features`.
+    ///
+    /// `thread`: the lasting id of the thread that was shown (RemoteThreadStory). Refused when `slot` is another one by now.
     case close(Close)
     /// What closing a team's Lead or agent would throw away: for an agent, its own work; for a Lead, each of its agents'. Answered
     /// with a RemoteCloseCheck (no agents for a chat that isn't a team's). Only sent to a Mac whose Welcome lists "teamclose".
+    /// `thread`: as for Close.
     case closeCheck(CloseCheck)
     /// Names a chat, as the History menu's Rename does on the Mac (the name beats every other title, and the window's chat takes it
     /// too). Refused for a chat that has no conversation yet, and for a name with nothing in it.
@@ -638,49 +641,59 @@ public enum Request: Codable, Sendable, Hashable {
     public struct Close: Codable, Sendable, Hashable {
         public var agreed: [String: RemoteAgreed]?
         public var slot: String
+        public var thread: String?
 
-        public init(agreed: [String: RemoteAgreed]? = nil, slot: String) {
+        public init(agreed: [String: RemoteAgreed]? = nil, slot: String, thread: String? = nil) {
             self.agreed = agreed
             self.slot = slot
+            self.thread = thread
         }
 
         enum CodingKeys: String, CodingKey {
             case agreed
             case slot
+            case thread
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             agreed = try c.decodeIfPresent([String: RemoteAgreed].self, forKey: .agreed)
             slot = try c.decode(String.self, forKey: .slot)
+            thread = try c.decodeIfPresent(String.self, forKey: .thread)
         }
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encodeIfPresent(agreed, forKey: .agreed)
             try c.encode(slot, forKey: .slot)
+            try c.encodeIfPresent(thread, forKey: .thread)
         }
     }
 
     public struct CloseCheck: Codable, Sendable, Hashable {
         public var slot: String
+        public var thread: String?
 
-        public init(slot: String) {
+        public init(slot: String, thread: String? = nil) {
             self.slot = slot
+            self.thread = thread
         }
 
         enum CodingKeys: String, CodingKey {
             case slot
+            case thread
         }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             slot = try c.decode(String.self, forKey: .slot)
+            thread = try c.decodeIfPresent(String.self, forKey: .thread)
         }
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(slot, forKey: .slot)
+            try c.encodeIfPresent(thread, forKey: .thread)
         }
     }
 
