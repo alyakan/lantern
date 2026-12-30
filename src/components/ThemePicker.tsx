@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { DARK_PICKS, DARK_SHADES, LIGHT_PICKS, THEMES, type DarkShade, type Picks, type ThemeId } from "../lib/themes";
 
-/** A theme's colours as a small swatch: the ground with the surface, ink and saffron on it. "Follow macOS" is half light, half dark. */
+/** A theme's colours as a small swatch: the ground with the surface, ink and clay on it. "Follow macOS" is half light, half dark. */
 function Swatch({ picks }: { picks: Picks | null }) {
   const style: CSSProperties = picks
     ? { background: picks.bg, borderColor: picks.line }

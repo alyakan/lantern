@@ -41,21 +41,25 @@ describe("the sidebar's closing", () => {
   });
 });
 
-describe("the sidebar (Saffron & Ink)", () => {
+describe("the sidebar (Paper & Clay)", () => {
   const rules = css.split("\n").filter((l) => /^[^{]*\.sb-[\w-]/.test(l.split("{")[0]));
 
   it("gives a project no colour of its own: colour is a chat's state only", () => {
     expect(rules.filter((l) => l.includes("var(--pc"))).toEqual([]);
   });
 
-  it("lights the open chat and the view showing, and makes New the saffron action", () => {
+  it("gives the open chat and the view showing a plain fill, and New the one clay disc", () => {
     const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
-    expect(rule(".sb-chip.current")).toMatch(/background: var\(--accent-soft\); color: var\(--lit-ink\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
-    expect(rule(".sb-open .sb-row.current, .sb-open .sb-row.current:hover")).toMatch(/background: var\(--accent-soft\); box-shadow: inset 0 0 0 1\.5px var\(--accent\)/);
-    expect(rule('.sb-views button[aria-pressed="true"]')).toMatch(/var\(--accent-soft\)/);
-    expect(rule(".sb-new-button")).toMatch(/background: var\(--accent\)/);
+    expect(rule(".sb-chip.current")).toMatch(/background: var\(--bg-active\); color: var\(--text\);/);
+    expect(rule(".sb-open .sb-row.current, .sb-open .sb-row.current:hover")).toMatch(/\{ background: var\(--bg-active\); \}/);
+    expect(rule('.sb-views button[aria-pressed="true"]')).toMatch(/background: var\(--bg-active\); color: var\(--text\)/);
+    expect(rule(".sb-new-button")).toMatch(/background: none/);
+    expect(rule(".sb-new-button svg")).toMatch(/background: var\(--accent\)/);
+    // Pinned, its ground runs up behind the window's buttons without taking their clicks or the bar's drag.
+    expect(rule(".sb-open")).toMatch(/background: var\(--side\)/);
+    expect(rule(".sidebar.pinned::before")).toMatch(/background: var\(--side\);.*pointer-events: none/);
     expect(rule(".sb-head button.sb-button.sb-new-icon")).toMatch(/background: var\(--accent\)/);
-    // In the rail: working is a cyan ring on the pill's corner, needs you a saffron dot, finished unread a green dot.
+    // In the rail: working is a clay ring on the pill's corner, needs you a clay dot, finished unread a green dot.
     expect(rule(".sb-mark.waiting")).toMatch(/var\(--attn\)/);
     expect(rule(".sb-mark.unread")).toMatch(/var\(--unread\)/);
     expect(rule(".sb-mark.running")).toMatch(/var\(--working\)/);
@@ -77,14 +81,16 @@ describe("the sidebar (Saffron & Ink)", () => {
   });
 });
 
-describe("the chat and panes (Saffron & Ink)", () => {
+describe("the chat and panes (Paper & Clay)", () => {
   // The last rule for a selector wins, as in the browser.
   const last = (sel: string) => css.split("\n").filter((l) => l.startsWith(`${sel} {`)).pop() ?? "";
 
-  it("sets Claude's words in the system sans, at 15", () => {
-    expect(css).toMatch(/--reply-font: var\(--ui\);/);
-    expect(css).not.toMatch(/New York/);
-    expect(last(".msg.assistant")).toMatch(/font-size: calc\(15px \* var\(--font-scale\)\)/);
+  it("sets Claude's words in the serif, at 16.5 with room between the lines, and yours in the sans at 15", () => {
+    expect(css).toMatch(/--serif: ui-serif, "New York"/);
+    expect(css).toMatch(/--reply-font: var\(--serif\);/);
+    expect(last(".msg.assistant")).toMatch(/font-family: var\(--reply-font\);.*line-height: 1\.62/);
+    expect(last(".turn-head .msg.user")).toMatch(/font-size: calc\(15px/);
+    expect(last(".msg.assistant")).toMatch(/font-size: calc\(16\.5px \* var\(--font-scale\)\)/);
   });
 
   it("puts the chat and the pane on the ground, split by a hairline, not as cards", () => {
@@ -92,20 +98,20 @@ describe("the chat and panes (Saffron & Ink)", () => {
     expect(last(".review")).toMatch(/box-shadow: none; border-left: 1px solid var\(--line\)/);
   });
 
-  it("lights the pane's open tab, and rings a docked approval in saffron", () => {
-    expect(last(".pane-tabs-track button.active, .pane-tabs-track button.active:hover")).toMatch(/background: var\(--accent-soft\); color: var\(--lit-ink\)/);
-    expect(last(".permission.permission-dock")).toMatch(/box-shadow: 0 0 0 1px var\(--accent\), 0 0 0 5px var\(--accent-soft\)/);
-    expect(last(".permission-eyebrow")).toMatch(/color: var\(--accent-ink\)/);
+  it("gives the pane's open tab a plain fill, and draws a docked approval as a white card like the message box", () => {
+    expect(last(".pane-tabs-track button.active, .pane-tabs-track button.active:hover")).toMatch(/background: var\(--bg-active\); color: var\(--text\)/);
+    for (const card of [".permission.permission-dock", ".question-card.question-dock"]) expect(last(card), card).toMatch(/border: 1px solid var\(--line-strong\);.*background: var\(--field\); box-shadow: var\(--box-shadow-focus\)/);
+    expect(last(".permission-eyebrow")).toMatch(/color: var\(--text\)/);
   });
 });
 
-describe("Settings and the sheets (Saffron & Ink)", () => {
+describe("Settings and the sheets (Paper & Clay)", () => {
   const last = (sel: string) => css.split("\n").filter((l) => l.startsWith(`${sel} {`)).pop() ?? "";
 
-  it("lights the page you're on, and draws every checkbox on a Settings page as a switch", () => {
-    expect(last(".mode-guide.settings .mode-guide-tab.active, .mode-guide.settings .mode-guide-tab.active:hover:not(:disabled)")).toMatch(/border-color: var\(--accent\); background: var\(--accent-soft\); color: var\(--lit-ink\)/);
+  it("gives the page you're on a plain fill, and draws every checkbox on a Settings page as a switch", () => {
+    expect(last(".mode-guide.settings .mode-guide-tab.active, .mode-guide.settings .mode-guide-tab.active:hover:not(:disabled)")).toMatch(/background: var\(--bg-active\); color: var\(--text\)/);
     expect(css).toContain('.settings-page input[type="checkbox"]:not(.dash-switch):checked {');
-    expect(css).toMatch(/\.settings-page input\[type="checkbox"\]:not\(\.dash-switch\):checked \{ background: var\(--add\); \}/);
+    expect(css).toMatch(/\.settings-page input\[type="checkbox"\]:not\(\.dash-switch\):checked \{ background: var\(--accent\); \}/);
   });
 
   it("puts a section's rows on one surface card, split by hairlines", () => {
@@ -208,7 +214,7 @@ describe("colours", () => {
   it("forces light by leaving the light tokens alone, and keeps macOS's dark tokens off a forced light", () => {
     expect(css).toMatch(/@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme\]\), :root\[data-theme="system"\] \{/);
     expect(css).toMatch(/:root\[data-theme="light"\] \{\s*color-scheme: light;?\s*\}/);
-    expect(tokenIn(light, "bg")).toBe("#ffffff");
+    expect(tokenIn(light, "bg")).toBe("#faf9f5");
   });
 
   it("keeps every colour in a token: rules use var(--…), not a hex or rgb value", () => {
@@ -258,7 +264,7 @@ describe("themes", () => {
   const block = (id: string) => (id === "deep" ? deepBlock + themeBlock("dark") : themeBlock(id));
   const token = (b: string, name: string) => b.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? "";
   const names = (b: string) => [...b.matchAll(/--([\w-]+):/g)].map((m) => m[1]);
-  // Saffron & Ink's two themes. Light's tokens are `:root` (its own block only sets the colour scheme); Dark's block gives
+  // Paper & Clay's two themes. Light's tokens are `:root` (its own block only sets the colour scheme); Dark's block gives
   // its own colours and takes the rest (motion, radii, markdown) from `:root`.
   const own: { id: string; picks: Picks | null }[] = [...THEMES.filter((t) => t.picks), { id: "deep", picks: DEEP_PICKS }];
   const rootBlock = css.match(/:root \{([^}]*)\}/)![1];
@@ -270,7 +276,7 @@ describe("themes", () => {
     expect([...new Set(ids)].sort()).toEqual(["dark", "light", "system"]);
   });
 
-  it("has deep ink change only the neutrals: saffron and the colours that mean something stay Dark's", () => {
+  it("has deep ink change only the neutrals: clay and the colours that mean something stay Dark's", () => {
     const meaning = ["accent", "accent-soft", "accent-text", "accent-ink", "working", "unread", "attn", "notice", "add", "del", "del-soft", "error-bg", "auth-bg"];
     expect(names(deepBlock).filter((n) => meaning.includes(n))).toEqual([]);
     expect(names(deepBlock).filter((n) => !names(themeBlock("dark")).includes(n))).toEqual([]);
@@ -278,7 +284,7 @@ describe("themes", () => {
 
   it("gives Dark its own value for every colour Light has", () => {
     const hexes = names(rootBlock).filter((n) => /^#[0-9a-f]{6,8}$/i.test(token(rootBlock, n)));
-    // Text on a project's colour and on saffron is the same in both.
+    // Text on a project's colour and on clay is the same in both.
     const shared = ["on-color", "on-attn", "accent-text", "accent"];
     expect(hexes.filter((n) => !shared.includes(n) && !names(block("dark")).includes(n))).toEqual([]);
   });
@@ -291,30 +297,32 @@ describe("themes", () => {
     for (const t of own) expect(t.picks, t.id).toEqual(fromCss(t.id));
   });
 
-  it("keeps saffron for what is yours, and gives working, done and critical their own colours", () => {
+  it("has one accent, clay, for the action, the work and what waits for you; done, a heads-up and critical have their own", () => {
     for (const { id } of own) {
       const t = (n: string) => resolve(id, n);
-      expect(t("accent"), id).toBe("#f2b705");
-      expect(hueOf(t("working")), `${id}: working is cyan`).toBeGreaterThan(180);
-      expect(hueOf(t("working")), `${id}: working is cyan`).toBeLessThan(210);
+      expect(t("accent"), id).toBe("#bb5a38");
+      for (const n of ["accent", "accent-ink", "working", "attn", "attn-text"]) {
+        expect(hueOf(t(n)), `${id}: ${n} is clay`).toBeGreaterThan(10);
+        expect(hueOf(t(n)), `${id}: ${n} is clay`).toBeLessThan(25);
+      }
       expect(t("unread"), `${id}: a finished chat is green, like an addition`).toBe(t("add"));
-      expect(t("warn"), `${id}: a heads-up is violet`).toBe(t("notice"));
-      expect(hueOf(t("notice")), `${id}: notice is violet`).toBeGreaterThan(250);
-      expect(hueOf(t("notice")), `${id}: notice is violet`).toBeLessThan(290);
-      expect(t("sev-blocker"), `${id}: a blocker is critical, coral`).toBe(t("del"));
+      expect(t("warn"), `${id}: a heads-up is ochre`).toBe(t("notice"));
+      expect(hueOf(t("notice")), `${id}: notice is ochre`).toBeGreaterThan(30);
+      expect(hueOf(t("notice")), `${id}: notice is ochre`).toBeLessThan(50);
+      expect(t("sev-blocker"), `${id}: a blocker is critical, red`).toBe(t("del"));
     }
   });
 
-  it("styles the shared controls the Saffron & Ink way", () => {
+  it("styles the shared controls the Paper & Clay way", () => {
     const rule = (sel: string) => css.split("\n").filter((l) => l.startsWith(`${sel} {`)).join("\n");
-    // A plain button is a quiet pill; the primary one saffron with dark ink.
-    expect(rule("button")).toMatch(/background: var\(--fill-tertiary\)[^}]*border-radius: var\(--radius-pill\)/);
+    // A plain button is a quiet fill with a soft corner; the primary one clay with white words.
+    expect(rule("button")).toMatch(/background: var\(--fill-tertiary\)[^}]*border-radius: var\(--radius-btn\)/);
     expect(rule("button.primary")).toMatch(/background: var\(--accent\); border-color: var\(--accent-edge\); color: var\(--accent-text\)/);
-    // A delete that loses work is coral words on a coral wash, never a filled red button.
+    // A delete that loses work is red words on a red wash, never a filled red button.
     expect(rule(".confirm-actions button.danger")).toMatch(/border: 1\.5px solid var\(--del\); background: var\(--del-soft\); color: var\(--del\)/);
-    // A switch is green when on; a picked choice is lit.
-    expect(css).toMatch(/input\[type="checkbox"\]\[role="switch"\][^{]*:checked \{ background: var\(--add\); \}/);
-    expect(rule(".general-choice:has(input:checked)")).toMatch(/border-color: var\(--accent\); background: var\(--accent-soft\); color: var\(--lit-ink\); font-weight: 700/);
+    // A switch is clay when on; a picked choice has a plain fill.
+    expect(css).toMatch(/input\[type="checkbox"\]\[role="switch"\][^{]*:checked \{ background: var\(--accent\); \}/);
+    expect(rule(".general-choice:has(input:checked)")).toMatch(/background: var\(--bg-active\); color: var\(--text\); font-weight: 550/);
     // Menus float, so they are glass.
     expect(rule(".menu, .hud, .aside")).toMatch(/background: var\(--glass\)[^}]*backdrop-filter: blur/);
   });
@@ -395,6 +403,9 @@ describe("themes", () => {
             at(id, `muted-text on ${w} over ${s}`, t("muted-text"), wash(id, w, s), 4.5);
           }
         }
+        // The sidebar's own ground, a step darker than the paper, and its fills.
+        for (const n of ["text", "text-2", "muted-text", "attn-text", "add"]) at(id, `${n} on side`, t(n), t("side"), 4.5);
+        for (const w of ["bg-hover", "bg-active"]) for (const n of ["text", "muted-text", "attn-text"]) at(id, `${n} on ${w} over side`, t(n), wash(id, w, "side"), 4.5);
         // The muted grey (icons, placeholders, the focus ring) is text-grade too; faint is for hints and marks, 3:1.
         for (const s of ["bg", "pane", "sidebar", "field"]) {
           at(id, `muted on ${s}`, t("muted"), t(s), 4.5);
@@ -417,7 +428,9 @@ describe("themes", () => {
         for (const n of ["add", "del", "warn", "attn-text", "sev-should-text"]) {
           for (const s of ["pane", "sidebar", "bg-subtle", "info-bg", "error-bg", "auth-bg"]) at(id, `${n} on ${s}`, t(n), t(s), 4.5);
         }
-        for (const n of ["working", "unread", "sev-blocker"]) for (const s of ["pane", "sidebar"]) at(id, `${n} on ${s}`, t(n), t(s), 4.5);
+        // Working is a ring or a dot; its words are working-text.
+        for (const s of ["pane", "sidebar"]) at(id, `working on ${s}`, t("working"), t(s), 3);
+        for (const n of ["working-text", "unread", "sev-blocker"]) for (const s of ["pane", "sidebar"]) at(id, `${n} on ${s}`, t(n), t(s), 4.5);
         for (const n of ["attn", "sev-should", "accent-ink"]) for (const s of ["pane", "sidebar"]) at(id, `${n} on ${s}`, t(n), t(s), 3);
       });
     });
@@ -445,7 +458,7 @@ describe("themes", () => {
         at(id, "accent-text on accent", t("accent-text"), t("accent"), 4.5);
         for (const n of ["add", "del", "warn"]) at(id, `on-status on ${n}`, t("on-status"), t(n), 4.5);
         at(id, "on-attn on attn", t("on-attn"), t("attn"), 4.5);
-        at(id, "a delete's coral words on its wash", t("del"), t("del-soft"), 4.5);
+        at(id, "a delete's red words on its wash", t("del"), t("del-soft"), 4.5);
         at(id, "lit-ink on a lit choice", t("lit-ink"), t("accent-soft"), 4.5);
         at(id, "a heads-up's words on its wash", t("notice"), t("notice-soft"), 4.5);
         at(id, "del on field", t("del"), t("field"), 4.5);
@@ -546,7 +559,7 @@ describe("themes", () => {
       expect(token(rootBlock, "md-link-line")).toBe("var(--faint)");
       expect(token(rootBlock, "md-quote-bar")).toBe("var(--line-strong)");
       expect(token(rootBlock, "md-quote-text")).toBe("var(--text-2)");
-      expect(token(rootBlock, "md-th-bg")).toBe("var(--bg-subtle)");
+      expect(token(rootBlock, "md-th-bg")).toBe("transparent");
       expect(token(rootBlock, "md-pre-head-text")).toBe("var(--muted)");
     });
 
