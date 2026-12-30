@@ -1,5 +1,5 @@
 /*
-  Saffron & Ink: the design system the phone shares. Pages and the chat sit on the ground (white, or black in Dark),
+  Saffron & Ink: the design system the phone shares. Pages and the chat sit on the ground (white, or a near-black in Dark),
   cards and fields on the surface a step off it, and glass only on chrome that floats (the toolbar's capsules, menus,
   popovers, the toast). Colour means one thing each:
     saffron: yours (the primary button, what you picked, what waits for you);
@@ -142,41 +142,42 @@
 }
 /*
   Dark: macOS's own unless Settings picks Light or Dark (data-theme on <html>). The dark tokens are written out twice, for
-  "system" and for a forced "dark"; styles.test.ts keeps the two blocks identical.
+  "system" and for a forced "dark"; styles.test.ts keeps the two blocks identical. Never pure white on pure black: that
+  much contrast glares, so words are an off-white and the ground a near-black.
 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]), :root[data-theme="system"] {
-    --bg: #000000;
+    --bg: #1c1c1e;
     --pc-tint: 24%;
     --pc-ink: 45%;
-    --pane: #000000;
-    --sidebar: #000000;
-    --field: #1c1c1e;
-    --glass: #2c2c2e8c;
+    --pane: #1c1c1e;
+    --sidebar: #1c1c1e;
+    --field: #262628;
+    --glass: #3232348c;
     --glass-line: #ffffff29;
     --glass-shadow: inset 0 1px 0 #ffffff38, 0 8px 28px #00000080;
     --seg-track: #7676803d;
     --seg-thumb: #636366;
     --fill-tertiary: #7676803d;
     --fill-hover: #7676805c;
-    --track: #39393d;
-    --bg-subtle: #1c1c1e;
-    --bg-hover: #ffffff14;
-    --bg-active: #ffffff24;
-    --bg-user: #2c2c2e;
-    --line: #38383a;
-    --line-strong: #48484a;
-    --text: #ffffff;
-    --text-2: #c7c7cc;
-    --muted: #9a9aa1;
-    --faint: #6e6e73;
-    --muted-text: #9a9aa1;
+    --track: #444447;
+    --bg-subtle: #262628;
+    --bg-hover: #ffffff0f;
+    --bg-active: #ffffff1a;
+    --bg-user: #323234;
+    --line: #3c3c3f;
+    --line-strong: #515154;
+    --text: #e8e6e1;
+    --text-2: #c1bfba;
+    --muted: #a4a29d;
+    --faint: #83817c;
+    --muted-text: #a4a29d;
     --accent: #f2b705;
     --accent-soft: #3a2e05;
     --accent-text: #1a1712;
     --accent-ink: #f2b705;
     --accent-edge: #ffffff59;
-    --lit-ink: #fff3cf;
+    --lit-ink: #f3e6c0;
     --working: #5ad8ff;
     --working-text: #5ad8ff;
     --unread: #30d158;
@@ -189,12 +190,12 @@
     --add-soft: #0f3a1a;
     --del: #ff6a4d;
     --del-soft: #3d1810;
-    --on-status: #000000;
+    --on-status: #141416;
     --storage-1: #5aa2ff; --storage-2: #f0914a; --storage-3: #5fd08a; --storage-4: #b48bf0; --storage-5: #4ccfd0; --storage-6: #f074b0; --storage-7: #e3c341;
-    --info-bg: #1c1c1e;
+    --info-bg: #262628;
     --error-bg: #3d1810;
     --auth-bg: #3a2e05;
-    --code-bg: #0f0f11;
+    --code-bg: #121214;
     --shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.4);
     --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.4);
     --overlay: rgba(0, 0, 0, 0.4);
@@ -202,37 +203,37 @@
   }
 }
 :root[data-theme="dark"] {
-  --bg: #000000;
+  --bg: #1c1c1e;
   --pc-tint: 24%;
   --pc-ink: 45%;
-  --pane: #000000;
-  --sidebar: #000000;
-  --field: #1c1c1e;
-  --glass: #2c2c2e8c;
+  --pane: #1c1c1e;
+  --sidebar: #1c1c1e;
+  --field: #262628;
+  --glass: #3232348c;
   --glass-line: #ffffff29;
   --glass-shadow: inset 0 1px 0 #ffffff38, 0 8px 28px #00000080;
   --seg-track: #7676803d;
   --seg-thumb: #636366;
   --fill-tertiary: #7676803d;
   --fill-hover: #7676805c;
-  --track: #39393d;
-  --bg-subtle: #1c1c1e;
-  --bg-hover: #ffffff14;
-  --bg-active: #ffffff24;
-  --bg-user: #2c2c2e;
-  --line: #38383a;
-  --line-strong: #48484a;
-  --text: #ffffff;
-  --text-2: #c7c7cc;
-  --muted: #9a9aa1;
-  --faint: #6e6e73;
-  --muted-text: #9a9aa1;
+  --track: #444447;
+  --bg-subtle: #262628;
+  --bg-hover: #ffffff0f;
+  --bg-active: #ffffff1a;
+  --bg-user: #323234;
+  --line: #3c3c3f;
+  --line-strong: #515154;
+  --text: #e8e6e1;
+  --text-2: #c1bfba;
+  --muted: #a4a29d;
+  --faint: #83817c;
+  --muted-text: #a4a29d;
   --accent: #f2b705;
   --accent-soft: #3a2e05;
   --accent-text: #1a1712;
   --accent-ink: #f2b705;
   --accent-edge: #ffffff59;
-  --lit-ink: #fff3cf;
+  --lit-ink: #f3e6c0;
   --working: #5ad8ff;
   --working-text: #5ad8ff;
   --unread: #30d158;
@@ -245,17 +246,69 @@
   --add-soft: #0f3a1a;
   --del: #ff6a4d;
   --del-soft: #3d1810;
-  --on-status: #000000;
+  --on-status: #141416;
   --storage-1: #5aa2ff; --storage-2: #f0914a; --storage-3: #5fd08a; --storage-4: #b48bf0; --storage-5: #4ccfd0; --storage-6: #f074b0; --storage-7: #e3c341;
-  --info-bg: #1c1c1e;
+  --info-bg: #262628;
   --error-bg: #3d1810;
   --auth-bg: #3a2e05;
-  --code-bg: #0f0f11;
+  --code-bg: #121214;
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.4);
   --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 4px 16px rgba(0, 0, 0, 0.4);
   --overlay: rgba(0, 0, 0, 0.4);
   --overlay-strong: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
+}
+/*
+  Deep ink: Dark's other shade (Settings > Appearance, data-dark on <html>; warm charcoal above is the usual one). It is only
+  the neutrals, cooler and deeper: saffron and what every other colour means stay as they are.
+*/
+@media (prefers-color-scheme: dark) {
+  :root[data-dark="deep"]:not([data-theme]), :root[data-dark="deep"][data-theme="system"] {
+    --bg: #0f1115;
+    --pane: #0f1115;
+    --sidebar: #0f1115;
+    --field: #1e222a;
+    --glass: #2a2f388c;
+    --seg-thumb: #5a606c;
+    --track: #383e48;
+    --bg-subtle: #1e222a;
+    --bg-hover: #ffffff0f;
+    --bg-active: #ffffff1a;
+    --bg-user: #2a2f38;
+    --line: #31363f;
+    --line-strong: #464c57;
+    --text: #e3e5ea;
+    --text-2: #bbbfc8;
+    --muted: #989ca5;
+    --faint: #757a84;
+    --muted-text: #989ca5;
+    --lit-ink: #f3e6c0;
+    --info-bg: #1e222a;
+    --code-bg: #171b21;
+  }
+}
+:root[data-dark="deep"][data-theme="dark"] {
+  --bg: #0f1115;
+  --pane: #0f1115;
+  --sidebar: #0f1115;
+  --field: #1e222a;
+  --glass: #2a2f388c;
+  --seg-thumb: #5a606c;
+  --track: #383e48;
+  --bg-subtle: #1e222a;
+  --bg-hover: #ffffff0f;
+  --bg-active: #ffffff1a;
+  --bg-user: #2a2f38;
+  --line: #31363f;
+  --line-strong: #464c57;
+  --text: #e3e5ea;
+  --text-2: #bbbfc8;
+  --muted: #989ca5;
+  --faint: #757a84;
+  --muted-text: #989ca5;
+  --lit-ink: #f3e6c0;
+  --info-bg: #1e222a;
+  --code-bg: #171b21;
 }
 :root[data-theme="light"] {
   color-scheme: light;

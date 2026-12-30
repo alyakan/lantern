@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { toHex } from "./color";
-import { THEMES, isThemeId, type ThemeId } from "./themes";
+import { THEMES, isDarkShade, isThemeId, type DarkShade, type ThemeId } from "./themes";
 import { readStored } from "./layout";
 
 export type TextSize = "small" | "default" | "large";
@@ -68,10 +68,11 @@ export function useThemeVersion(): number {
   return useSyncExternalStore(onThemeChange, () => version);
 }
 
-/** Puts the theme and text size on the page: data-theme for the colours (styles.css), --font-scale for the text. */
-export function applyTheme(theme: ThemeId, size: TextSize): void {
+/** Puts the theme and text size on the page: data-theme and data-dark for the colours (styles.css), --font-scale for the text. */
+export function applyTheme(theme: ThemeId, size: TextSize, shade: DarkShade = "warm"): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
+  root.dataset.dark = shade;
   root.style.setProperty("--font-scale", String(TEXT_SCALE[size]));
   changed();
 }
@@ -82,9 +83,15 @@ export function readTheme(): ThemeId {
   return isThemeId(saved) ? saved : "system";
 }
 
+/** The saved shade of dark (settings.darkShade): warm charcoal until deep ink is chosen. */
+export function readDarkShade(): DarkShade {
+  const saved = readStored<unknown>("settings.darkShade", "warm");
+  return isDarkShade(saved) ? saved : "warm";
+}
+
 /** Applies what's saved; main.tsx calls it before the first paint, so a chosen theme doesn't flash the default. */
 export function applySaved(): void {
-  applyTheme(readTheme(), readStored<TextSize>("settings.textSize", "default"));
+  applyTheme(readTheme(), readStored<TextSize>("settings.textSize", "default"), readDarkShade());
 }
 
 let probe: HTMLElement | null = null;

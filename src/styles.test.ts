@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { contrast, isDark, mix, parseHex } from "./lib/color";
 import { syntaxFor } from "./lib/monacoTheme";
 import { PROJECT_COLORS } from "./lib/projectColors";
-import { THEMES } from "./lib/themes";
+import { DEEP_PICKS, THEMES, type Picks } from "./lib/themes";
 // @ts-expect-error type error without @types/node package
 import { readFileSync } from "node:fs";
 
@@ -142,6 +142,9 @@ describe("colours", () => {
   // The dark theme's two blocks: macOS's, when Settings follows it, and the one Settings forces.
   const system = css.match(/@media \(prefers-color-scheme: dark\) \{\s*:root:not\(\[data-theme\]\), :root\[data-theme="system"\] \{([^}]*)\}/)?.[1] ?? "";
   const forced = css.match(/:root\[data-theme="dark"\] \{([^}]*)\}/)?.[1] ?? "";
+  // Deep ink's two, which change only the neutrals of the two above.
+  const deepSystem = css.match(/:root\[data-dark="deep"\]\[data-theme="system"\] \{([^}]*)\}/)?.[1] ?? "";
+  const deepForced = css.match(/:root\[data-dark="deep"\]\[data-theme="dark"\] \{([^}]*)\}/)?.[1] ?? "";
   const light = css.match(/:root \{([^}]*)\}/)?.[1] ?? "";
   const tokenIn = (block: string, name: string) => block.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, "i"))?.[1] ?? "";
   const luminance = (hex: string) => {
@@ -181,13 +184,25 @@ describe("colours", () => {
   it("has the forced dark theme use the same colours as macOS's dark theme, so they can't drift apart", () => {
     expect(system).not.toBe("");
     expect(declarations(forced).filter((d) => !d.startsWith("color-scheme"))).toEqual(declarations(system));
+    expect(deepSystem).not.toBe("");
+    expect(declarations(deepForced)).toEqual(declarations(deepSystem));
   });
 
   it("keeps macOS's dark colours to \"system\", so no theme picks them up by accident", () => {
     const SYSTEM = ':root:not([data-theme]), :root[data-theme="system"]';
     const guarded = [...css.matchAll(/prefers-color-scheme: dark\) \{\s*([^{]*)\{/g)].map((m) => m[1].trim());
     expect(guarded.length).toBeGreaterThan(0);
-    for (const selector of guarded) expect(selector).toBe(SYSTEM);
+    // Deep ink, Dark's other shade, is guarded the same way.
+    const DEEP = ':root[data-dark="deep"]:not([data-theme]), :root[data-dark="deep"][data-theme="system"]';
+    expect(guarded.sort()).toEqual([SYSTEM, DEEP].sort());
+  });
+
+  it("never sets Dark's words in pure white or its surfaces in pure black, which glares", () => {
+    for (const block of [system, forced, deepSystem, deepForced]) {
+      for (const name of ["text", "text-2", "lit-ink"]) expect(tokenIn(block, name), name).not.toMatch(/^(#ffffff)?$/i);
+      for (const name of ["bg", "pane", "sidebar", "field", "code-bg"]) expect(tokenIn(block, name), name).not.toMatch(/^(#000000)?$/);
+      expect(contrast(tokenIn(block, "text"), tokenIn(block, "bg"))).toBeLessThan(16);
+    }
   });
 
   it("forces light by leaving the light tokens alone, and keeps macOS's dark tokens off a forced light", () => {
@@ -237,18 +252,28 @@ describe("colours", () => {
 });
 
 describe("themes", () => {
-  const block = (id: string) => css.match(new RegExp(`:root\\[data-theme="${id}"\\] \\{([^}]*)\\}`))?.[1] ?? "";
+  const themeBlock = (id: string) => css.match(new RegExp(`:root\\[data-theme="${id}"\\] \\{([^}]*)\\}`))?.[1] ?? "";
+  const deepBlock = css.match(/:root\[data-dark="deep"\]\[data-theme="dark"\] \{([^}]*)\}/)?.[1] ?? "";
+  // Deep ink is Dark with its own neutrals over it, so its block reads first.
+  const block = (id: string) => (id === "deep" ? deepBlock + themeBlock("dark") : themeBlock(id));
   const token = (b: string, name: string) => b.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? "";
   const names = (b: string) => [...b.matchAll(/--([\w-]+):/g)].map((m) => m[1]);
   // Saffron & Ink's two themes. Light's tokens are `:root` (its own block only sets the colour scheme); Dark's block gives
   // its own colours and takes the rest (motion, radii, markdown) from `:root`.
-  const own = THEMES.filter((t) => t.picks);
+  const own: { id: string; picks: Picks | null }[] = [...THEMES.filter((t) => t.picks), { id: "deep", picks: DEEP_PICKS }];
   const rootBlock = css.match(/:root \{([^}]*)\}/)![1];
 
   it("is Light and Dark only: no other theme has a block", () => {
-    expect(own.map((t) => t.id)).toEqual(["light", "dark"]);
+    expect(THEMES.filter((t) => t.picks).map((t) => t.id)).toEqual(["light", "dark"]);
+    expect([...new Set([...css.matchAll(/data-dark="([\w-]+)"/g)].map((m) => m[1]))]).toEqual(["deep"]);
     const ids = [...css.matchAll(/data-theme="([\w-]+)"/g)].map((m) => m[1]);
     expect([...new Set(ids)].sort()).toEqual(["dark", "light", "system"]);
+  });
+
+  it("has deep ink change only the neutrals: saffron and the colours that mean something stay Dark's", () => {
+    const meaning = ["accent", "accent-soft", "accent-text", "accent-ink", "working", "unread", "attn", "notice", "add", "del", "del-soft", "error-bg", "auth-bg"];
+    expect(names(deepBlock).filter((n) => meaning.includes(n))).toEqual([]);
+    expect(names(deepBlock).filter((n) => !names(themeBlock("dark")).includes(n))).toEqual([]);
   });
 
   it("gives Dark its own value for every colour Light has", () => {

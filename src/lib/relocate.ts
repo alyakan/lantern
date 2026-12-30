@@ -78,6 +78,7 @@ export const NOT_FOLDER_KEYED = [
   // The pre- and post-hook for every project (Settings → Hooks).
   "settings.chatHooks",
   "settings.theme",
+  "settings.darkShade",
   "settings.textSize",
   // Whether the sidebar orders a project's chats by recent activity.
   "settings.sortChatsByActivity",

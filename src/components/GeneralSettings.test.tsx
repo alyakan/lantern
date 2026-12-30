@@ -24,6 +24,8 @@ describe("Settings' General page", () => {
       onNotify: vi.fn(),
       theme: "system",
       onTheme: vi.fn(),
+      darkShade: "warm",
+      onDarkShade: vi.fn(),
       textSize: "default",
       onTextSize: vi.fn(),
     };
@@ -132,6 +134,15 @@ describe("Settings' General page", () => {
     expect(general.onTheme).toHaveBeenCalledWith("dark");
     fireEvent.click(screen.getByLabelText("Large"));
     expect(general.onTextSize).toHaveBeenCalledWith("large");
+  });
+
+  it("offers the two darks, with the one in use picked", () => {
+    view("appearance");
+    const group = within(screen.getByRole("group", { name: "Dark theme" }));
+    expect(group.getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["Warm charcoal", "Deep ink"]);
+    expect(group.getByLabelText("Warm charcoal")).toBeChecked();
+    fireEvent.click(group.getByLabelText("Deep ink"));
+    expect(general.onDarkShade).toHaveBeenCalledWith("deep");
   });
 
   it("offers Follow macOS, Light and Dark, and no Customize…", () => {
