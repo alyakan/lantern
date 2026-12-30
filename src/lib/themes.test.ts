@@ -31,10 +31,10 @@ describe("the themes", () => {
     expect(schemeOf("dark", false)).toBe("dark");
   });
 
-  it("gives each swatch hex colours, saffron for both", () => {
+  it("gives each swatch hex colours, clay for both", () => {
     for (const picks of [LIGHT_PICKS, DARK_PICKS, DEEP_PICKS]) {
       for (const [name, value] of Object.entries(picks)) expect(isHex(value), name).toBe(true);
-      expect(picks.accent).toBe("#f2b705");
+      expect(picks.accent).toBe("#bb5a38");
     }
   });
 });

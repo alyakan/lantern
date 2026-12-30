@@ -712,7 +712,7 @@ async function playApprovalTurn(slot: string) {
 /** Three versions of Lantern's own chat list, drawn as pictures (what show_variations would be sent from the simulator). */
 const VARIATION_LABELS = ["Grouped by project", "Newest first", "Compact rows"];
 const VARIATION_NOTES = [
-  "Chats sit under their project, with a saffron dot on the ones waiting for you. Easiest to scan when several projects are busy at once.",
+  "Chats sit under their project, with a clay dot on the ones waiting for you. Easiest to scan when several projects are busy at once.",
   "One list, newest on top, with the project as a small tag on each row.",
   "",
 ];
