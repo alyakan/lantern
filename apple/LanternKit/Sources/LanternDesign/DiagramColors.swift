@@ -2,7 +2,7 @@
 /// ink for words, the secondary ink for arrows, and a sequence diagram's notes in saffron's soft fill (as the Mac's themed
 /// looks do, see src/lib/mermaid.ts's diagramVariables). The card itself is the code block's colour.
 public func mermaidThemeVariables(_ p: Palette) -> [String: String] {
-    let dark = p == .dark
+    let dark = p.isDark
     let card = p.codeBackground.hex
     let node = (dark ? p.raised : p.ground).hex
     return [

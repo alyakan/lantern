@@ -11,7 +11,7 @@ public extension RGBA {
 /// The phone's colours as the variables `lantern.css` gives a page on the Mac, so an artifact written for one looks right on the
 /// other: `:root{--text:…;--bg:…}`.
 public func pageVariables(_ p: Palette, overApp: Bool = false) -> String {
-    let dark = p == .dark
+    let dark = p.isDark
     // A page on a sheet in the dark is the sheet's colour, a step up from the ground (the app's Theme.page(overApp:)), and what
     // stands on it another step up.
     let lifted = overApp && dark
@@ -50,7 +50,7 @@ public func pageVariables(_ p: Palette, overApp: Bool = false) -> String {
 }
 
 /// The colours of an artifact's page on a sheet, light and dark in one: the web view takes those of the appearance it is drawn
-/// in, so a page written to a file once changes with the phone.
-public func sheetPageVariables() -> String {
-    pageVariables(.light, overApp: true) + "@media (prefers-color-scheme:dark){" + pageVariables(.dark, overApp: true) + "}"
+/// in, so a page written to a file once changes with the phone. `dark`: the dark picked in Settings.
+public func sheetPageVariables(dark: Palette = .dark) -> String {
+    pageVariables(.light, overApp: true) + "@media (prefers-color-scheme:dark){" + pageVariables(dark, overApp: true) + "}"
 }

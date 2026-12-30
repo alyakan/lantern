@@ -87,7 +87,8 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
     private var calling: [ObjectIdentifier: @MainActor (Result<Raw, Error>) -> Void] = [:]
 
     static func key(_ kind: DiagramKind, _ source: String, _ palette: Palette) -> String {
-        diagramKey(kind, source: source, dark: palette == .dark)
+        // The two darks draw in their own colours, so each keeps its own picture.
+        diagramKey(kind, source: source, dark: palette.isDark) + (palette == .deep ? "-deep" : "")
     }
 
     func cached(_ key: String) -> Outcome? {
@@ -147,7 +148,7 @@ final class DiagramRenderer: NSObject, WKNavigationDelegate {
                                 "kind": kind.rawValue,
                                 "source": source,
                                 "vars": mermaidThemeVariables(palette),
-                                "dark": palette == .dark,
+                                "dark": palette.isDark,
                                 // The widest a chat column gets (an iPad's), at the screen's scale, and at most 4 million pixels.
                                 "maxPoints": 900,
                                 "scale": Double(max(scale, 1)),

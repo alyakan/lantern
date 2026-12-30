@@ -1,19 +1,30 @@
+import LanternDesign
 import LanternLink
 import LanternStore
 import LanternView
 import SwiftUI
 
-/// The phone's settings: which Mac, notifications, and unpairing.
+/// The phone's settings: its dark theme, which Mac, notifications, and unpairing.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var unpairing = false
+    @AppStorage(DarkShade.key) private var shade = DarkShade.warm
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    // First, so the app shows behind the half sheet while a dark is tried.
+                    SettingsGroup(label: "Appearance", footer: "The look Lantern has when your \(thisDevice) is in Dark Mode.") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Dark theme").font(.lantern(.body)).foregroundStyle(theme.ink)
+                            Segmented(title: "Dark theme", options: DarkShade.allCases.map { ($0, $0.label) }, selection: $shade)
+                        }
+                        .padding(.vertical, 6)
+                        .settingsRow()
+                    }
                     SettingsGroup(label: "Mac") {
                         ValueRow("Name", value: macName)
                         ValueRow("Status", value: status)
@@ -48,6 +59,7 @@ struct SettingsView: View {
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
+            .onChange(of: shade) { _, now in Theme.softenBarTitles(now) }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -37,12 +37,15 @@ import Testing
             #expect(dark.contains("\(name):\(Palette.dark.raised.hex);"))
         }
         #expect(dark.contains("--color-scheme:dark;"))
+        // The dark picked in Settings.
+        #expect(sheetPageVariables(dark: .deep).contains("--bg:\(Palette.deep.surface.hex);"))
+        #expect(pageVariables(.deep).contains("--color-scheme:dark"))
         // A page that is not on a sheet (a card's picture) is as it was.
         #expect(pageVariables(.dark).contains("--pane:\(Palette.dark.ground.hex);"))
     }
 
     @Test func aDiagramIsColouredFromThePalette() {
-        for palette in [Palette.light, .dark] {
+        for palette in [Palette.light, .dark, .deep] {
             let vars = mermaidThemeVariables(palette)
             #expect(vars["background"] == palette.codeBackground.hex)
             #expect(vars["primaryTextColor"] == palette.ink.hex)

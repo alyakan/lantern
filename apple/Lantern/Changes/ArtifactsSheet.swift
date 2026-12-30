@@ -176,7 +176,7 @@ struct ArtifactView: View {
     private var isPage: Bool { artifact.kind == .html || artifact.kind == .svg }
     private var shows: Bool { isPage ? download.file != nil : words != nil }
     /// What a page has before the artifact in its file: its policy, and the sheet's colours in light and dark.
-    private var head: String? { isPage ? artifactPageHead(css: sheetPageVariables(), pictures: true) : nil }
+    private var head: String? { isPage ? artifactPageHead(css: sheetPageVariables(dark: DarkShade.saved.palette), pictures: true) : nil }
     /// Where the page's pictures come from. Only a Mac that lists "artifactpictures" links any.
     private var pictures: PagePictureSource {
         #if DEBUG

@@ -3,7 +3,7 @@
 ///
 /// A widget sits in a card Lantern draws, on the card's surface colour, so the page itself has no background.
 public func widgetStyle(_ p: Palette, textSize: Double) -> String {
-    let dark = p == .dark
+    let dark = p.isDark
     // A box inside the widget's card: a step off the card, lighter in the light and raised in the dark.
     let box = (dark ? p.raised : p.ground).hex
     let size = min(max(textSize, 11), 64)

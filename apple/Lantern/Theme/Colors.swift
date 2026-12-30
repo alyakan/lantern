@@ -12,7 +12,7 @@ extension Color {
 extension Theme {
     /// The quiet tint a project with no colour of its own gets, in this theme's greys (what `projectTint` reads the page from).
     var plainTint: Tint {
-        palette == .dark ? Tint(bg: "#2c2c2e", fg: "#9a9aa1") : Tint(bg: "#efede7", fg: "#5e5a52")
+        Tint(bg: palette.raised.hex, fg: palette.muted.hex)
     }
 
     /// A project's colour as a fill behind its letter and the colour of the letter, readable on this theme's page.
