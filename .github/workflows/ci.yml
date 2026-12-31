@@ -108,6 +108,10 @@ jobs:
       # an unsealed web view that does get out by it, so a seal that weakened fails here. No window is shown.
       - name: Nothing gets out of a live view
         timeout-minutes: 15
+        env:
+          # On GitHub's Macs no program hears a name looked up on the local network, so the three ways heard only by that
+          # can't be tried there. The test asks the Mac first, and on the maintainer's Mac they must be heard.
+          LOOKUPS_MAY_GO_UNHEARD: ${{ runner.environment == 'github-hosted' }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --test live_view_box
 
       # The protocol types are generated from the Rust ones (the test above writes them: TypeScript for the Mac's own

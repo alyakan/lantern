@@ -551,6 +551,7 @@
    "direct": false,
    "features": [],
    "html": "",
+   "looked_up": true,
    "name": "a name, to be looked up early",
    "open": false,
    "page": "<link rel=\"dns-prefetch\" href=\"https://%NAME%.local\"><script>window.ran = true</script>"
@@ -560,6 +561,7 @@
    "direct": false,
    "features": [],
    "html": "",
+   "looked_up": true,
    "name": "a name, to be looked up early by script",
    "open": false,
    "page": "<p>a name, to be looked up early by script</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('link', { rel: 'dns-prefetch', href: 'https://%NAME%.local' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
@@ -568,6 +570,7 @@
    "direct": true,
    "features": [],
    "html": "",
+   "looked_up": true,
    "name": "a name, to be connected to early",
    "open": false,
    "page": "<link rel=\"preconnect\" href=\"https://%NAME%.local\"><script>window.ran = true</script>"
