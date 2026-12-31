@@ -4984,7 +4984,8 @@ button.composer-picture-remove:hover:not(:disabled) { background: var(--field); 
 .queue-picture { flex: none; width: 22px; height: 22px; object-fit: cover; border-radius: var(--radius-chip); }
 
 /* One picture as it is, more as an even grid, with the bubble's corners round the lot. */
-.msg-pictures { align-self: flex-end; max-width: 85%; overflow: hidden; border-radius: var(--radius-bubble); cursor: default; }
+/* The ring is drawn over the picture: a dark one keeps an edge on a dark chat. */
+.msg-pictures { position: relative; align-self: flex-end; max-width: 85%; overflow: hidden; border-radius: var(--radius-bubble); cursor: default; }
 .msg-pictures.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 260px; }
 .msg-pictures.grid.of-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 318px; }
 .turn-section > .msg-pictures { flex: none; margin-top: 14px; }
@@ -4994,6 +4995,8 @@ button.composer-picture-remove:hover:not(:disabled) { background: var(--field); 
 .turn-section > .picture-gone { flex: none; margin-top: 14px; }
 /* The words sit close under their pictures. */
 .turn-section > :is(.msg-pictures, .picture-note, .picture-gone) + .turn-head { margin-top: 0; }
+.msg-pictures::after, .msg-pictures.grid .msg-picture::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--line-strong); border-radius: inherit; pointer-events: none; }
+.msg-pictures.grid .msg-picture { position: relative; border-radius: 0; }
 button.msg-picture { display: block; padding: 0; border: none; border-radius: 0; background: var(--bg-user); line-height: 0; overflow: hidden; }
 button.msg-picture:hover:not(:disabled) { background: var(--bg-user); }
 button.msg-picture:focus-visible { outline-offset: -3px; }
