@@ -109,3 +109,41 @@ describe("the needs-you inbox", () => {
     await waitFor(() => expect(inboxButton()).toHaveAccessibleName("What needs you"), { timeout: 10_000 });
   });
 });
+
+describe("macOS notifications", () => {
+  type Posted = { banner: { id: string; title: string; body: string } };
+  const posted = (calls: Call[]) => calledWith(calls, "banner_post").map((a) => (a as Posted).banner);
+
+  it("replaces one banner per chat while the user is elsewhere, and takes it down when they are back", async () => {
+    const calls = await launch();
+    const box = screen.getByRole("textbox", { name: "Message to Claude" });
+    fireEvent.change(box, { target: { value: "retry the fetch" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.blur(window);
+    await waitFor(() => expect(posted(calls)).toHaveLength(1), { timeout: 20_000 });
+    const [asked] = posted(calls);
+    expect(asked.title).toMatch(/ needs you$/);
+    expect(asked.body).toBe("Wants to run a command");
+    fireEvent.click(inboxButton());
+    const row = within(await screen.findByRole("dialog", { name: "What needs you" })).getByRole("listitem");
+    await waitFor(() => expect(within(row).getByRole("button", { name: /^Allow / })).toHaveAttribute("aria-disabled", "false"), { timeout: 10_000 });
+    fireEvent.click(within(row).getByRole("button", { name: /^Allow / }));
+    // Answered: what it asked has passed.
+    await waitFor(() => expect(calledWith(calls, "banner_clear")).toEqual([{ ids: [asked.id] }]), { timeout: 10_000 });
+    await waitFor(() => expect(posted(calls)).toHaveLength(2), { timeout: 20_000 });
+    expect(posted(calls)[1]).toMatchObject({ id: asked.id, title: asked.title.replace(/needs you$/, "finished") });
+    fireEvent.focus(window);
+    await waitFor(() => expect(calledWith(calls, "banner_clear")).toHaveLength(2));
+  });
+
+  it("posts nothing while the window is in front", async () => {
+    fireEvent.focus(window);
+    const calls = await launch();
+    fireEvent.focus(window);
+    const box = screen.getByRole("textbox", { name: "Message to Claude" });
+    fireEvent.change(box, { target: { value: "retry the fetch" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(inboxButton()).toHaveAccessibleName("What needs you, 1 waiting"), { timeout: 20_000 });
+    expect(posted(calls)).toEqual([]);
+  });
+});

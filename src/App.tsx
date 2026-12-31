@@ -26,7 +26,7 @@ import { InsightsPanel } from "./components/InsightsPanel";
 import { StartScreen } from "./components/StartScreen";
 import { ReviewPrDialog } from "./components/ReviewPrDialog";
 import { usageRows } from "./lib/usage";
-import { windowFocused } from "./lib/windowFocus";
+import { onWindowFocus, windowFocused } from "./lib/windowFocus";
 import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type MergeProposal, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
 import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type AgentMeta, type Chats } from "./sessions";
@@ -37,6 +37,7 @@ import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesO
 import { batchPerFrame } from "./lib/frameBatch";
 import { useSteady } from "./lib/steady";
 import { attentionFor } from "./lib/attention";
+import { VARIATIONS_TOOL } from "./lib/shape";
 import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
 import { takesShellContext, withShellContext } from "./lib/shell";
@@ -60,7 +61,8 @@ import { PROJECT_COLORS } from "./lib/projectColors";
 import { NOTIFY_DEFAULTS, NOTIFY_KEY, shouldNotify, type NotifyPrefs } from "./lib/notifyPrefs";
 import { applyTheme, readDarkShade, readTheme, type TextSize } from "./lib/theme";
 import { DARK_SHADES, THEMES, isDarkShade, isThemeId, type DarkShade, type ThemeId } from "./lib/themes";
-import { notify } from "./lib/notify";
+import { notify, unnotify } from "./lib/notify";
+import { bannerName, chatBanner, checksBanner, dueBanner, finishedBanner, onlyTakingNote, TOGETHER, type Banner } from "./lib/banner";
 import { useWebClaudeInbox } from "./lib/useWebClaude";
 import { parseTodoCommand, todoPrompt, useTodos, type Todo, type TodoReminder } from "./lib/todos";
 import { TodoDoneBar, type TodoChat } from "./components/TodosTab";
@@ -209,6 +211,9 @@ const AboveBox = () => <>{useContext(OverBox)}</>;
 
 /** A new chat's first message: what the user typed, or (`click`) words Lantern wrote or passes on, sent by their click. */
 type Opener = string | { click: string };
+
+/** How long a finished chat has to go on by itself, or others to finish with it, before its notification. */
+const FINISH_SETTLE_MS = 4000;
 
 export default function App() {
   // What older Lanterns saved per project (one mode, Step by step's own auto-approve, how a team ran) becomes the two
@@ -912,7 +917,7 @@ export default function App() {
       .onTodosRemind((due: TodoReminder[]) => {
         const byProject = new Map<string, TodoReminder[]>();
         for (const r of due) byProject.set(r.key, [...(byProject.get(r.key) ?? []), r]);
-        for (const [key, list] of byProject) notify(basename(key), list.length === 1 ? `Due: ${list[0].todo.title}` : `${list.length} to-dos are due`, "reminder");
+        for (const [key, list] of byProject) void notify(dueBanner(key, list.map((r) => r.todo)), "reminder");
       })
       .catch(() => null);
     return () => {
@@ -2130,7 +2135,8 @@ export default function App() {
     warn: (text) => setHud({ key: Date.now(), kind: "warning", body: text }),
     paused: (text) => {
       setHud({ key: Date.now(), kind: "warning", detail: "Paused", body: text });
-      if (!windowFocused()) void notify("Lantern", text, "waiting");
+      const why = text.replace(/^Paused: /, "");
+      if (!windowFocused()) void notify({ id: "paused", group: "paused", title: "Your threads are paused", body: why.charAt(0).toUpperCase() + why.slice(1) }, "waiting");
     },
   });
   const paused = guards.pause !== null;
@@ -3259,6 +3265,29 @@ export default function App() {
   }, [paneShown, shownStatus]);
   // At full width the panel covers the chat, which is then not on screen.
   const onScreen = (slot: string) => (slot === chats.active && !wide) || slot === paneShown;
+  const bannerNameOf = (slot: string) => bannerName(chats.agents[slot]?.name ?? chatTitle(chats.slots[slot], titles), chats.slots[slot].folder);
+  // The chats whose banner may still be up, with the news it is about; and whether the one for several finishes is.
+  const bannersUp = useRef<Record<string, string>>({});
+  const togetherUp = useRef(false);
+  // Finished turns wait a moment before the banner: a chat that goes on by itself (a hook, a queued message, a thread's note)
+  // hasn't finished, and chats that finish together share one banner.
+  const finishes = useRef<{ slot: string; key: string; name: string; banner: Banner }[]>([]);
+  const finishTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(finishTimer.current), []);
+  const tellFinished = () => {
+    if (windowFocused()) return void (finishes.current = []);
+    const due = finishes.current.splice(0).filter(({ slot, key }) => {
+      const s = chats.slots[slot];
+      return s && announced.current[slot] === key && s.status !== "running" && s.queued.length === 0 && (s.wakes.length === 0 || s.autoPaused) && !onlyTakingNote(chats, slot);
+    });
+    const banner = finishedBanner(due);
+    if (!banner) return;
+    if (due.length === 1) bannersUp.current[due[0].slot] = due[0].key;
+    else togetherUp.current = true;
+    void notify(banner, "finished");
+  };
+  const tellFinishedNow = useRef(tellFinished);
+  tellFinishedNow.current = tellFinished;
   useEffect(() => {
     for (const [slot, s] of Object.entries(chats.slots)) {
       const a = attentionFor(s.items, s.folder, describeInput, agentName(s.provider));
@@ -3267,7 +3296,19 @@ export default function App() {
       announced.current[slot] = key;
       // Settings can have this kind of event off, or paused: then neither a notification nor a toast.
       const wanted = shouldNotify(notifyPrefs, a.kind);
-      if (wanted && (!windowFocused() || !onScreen(slot))) notify(a.title, a.body, a.kind);
+      // With the window in front, the toast below says it: a banner is for when the user is elsewhere.
+      const name = bannerNameOf(slot);
+      const banner = wanted && !windowFocused() ? chatBanner(a, s.items, { slot, name, folder: s.folder }) : null;
+      if (banner && a.kind === "finished") {
+        finishes.current = [...finishes.current.filter((f) => f.slot !== slot), { slot, key, name, banner }];
+        clearTimeout(finishTimer.current);
+        finishTimer.current = setTimeout(() => tellFinishedNow.current(), FINISH_SETTLE_MS);
+      } else if (banner) {
+        bannersUp.current[slot] = key;
+        // The versions to pick from: the first one shows in the banner.
+        const last = s.items[s.items.length - 1];
+        void notify(banner, a.kind, last.type === "permission" && last.toolName === VARIATIONS_TOOL ? { slot, requestId: last.id } : undefined);
+      }
       // A chat finished that isn't on screen: unread until it is opened.
       if (!onScreen(slot) && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
       // Another chat finished or needs an answer: say so in the window too, and let the toast take you there.
@@ -3277,6 +3318,26 @@ export default function App() {
       }
     }
   }, [chats.slots]);
+
+  // A chat's banner goes once the user has seen the chat, or it is about something that has passed (answered on the phone, say).
+  const clearBanners = () => {
+    const gone = Object.keys(bannersUp.current).filter((slot) => {
+      const s = chats.slots[slot];
+      const a = s && attentionFor(s.items, s.folder, describeInput);
+      return !a || `${s.sessionId}:${a.key}` !== bannersUp.current[slot] || (windowFocused() && onScreen(slot));
+    });
+    for (const slot of gone) delete bannersUp.current[slot];
+    const ids = gone.map((slot) => `chat:${slot}`);
+    if (togetherUp.current && windowFocused()) {
+      togetherUp.current = false;
+      ids.push(TOGETHER);
+    }
+    if (ids.length) void unnotify(ids);
+  };
+  const clearBannersNow = useRef(clearBanners);
+  clearBannersNow.current = clearBanners;
+  useEffect(() => clearBannersNow.current(), [chats.slots, active, paneShown, wide]);
+  useEffect(() => onWindowFocus((front) => front && clearBannersNow.current()), []);
 
   // A toast about a chat goes once you're in that chat; "Needs you" also once it isn't waiting any more.
   useEffect(() => {
@@ -3826,10 +3887,10 @@ export default function App() {
       return slot;
     },
     onFailed: (folder, slot, snap) => {
-      const body = `${basename(folder)}: pull request #${snap.pr.number}`;
       const wanted = shouldNotify(notifyPrefs, "failed");
-      if (wanted && (!windowFocused() || !onScreen(slot))) notify(`Checks failed on ${snap.pr.branch}`, body, "failed");
       const s = chats.slots[slot];
+      const failed = snap.checks.filter((c) => c.bucket === "fail").map((c) => c.name);
+      if (wanted && !windowFocused()) void notify(checksBanner(folder, snap.pr.number, s ? bannerNameOf(slot) : basename(folder), failed), "failed");
       if (wanted && s && !onScreen(slot)) setHud({ key: Date.now(), kind: "failed", body: `Checks failed on ${snap.pr.branch}`, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project: basename(folder) } });
     },
   });

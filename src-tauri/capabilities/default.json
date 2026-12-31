@@ -11,7 +11,6 @@
     "core:window:allow-destroy",
     "opener:default",
     "dialog:default",
-    "notification:default",
     "window-state:default"
   ]
 }

@@ -7,6 +7,7 @@ import type { FlavourGuide } from "./lib/pageNote";
 import type { HookTable } from "./lib/chatHooks";
 import type { RemoteClose, RemoteNewChat, RemoteRename, RemoteSetAccount, RemoteSetPermissions, RemoteSetPreset, RemoteSetWorkflow, RemoteSingle, WindowAccount, WindowChat, WindowModels, WindowPreset, WindowProvider, WindowRun, WindowSingle } from "./lib/remoteChats";
 import type { PairView, RemoteView } from "./lib/remoteControl";
+import type { Banner } from "./lib/banner";
 import type { WebCard, WebClaudeView } from "./lib/webClaude";
 import type { ArtifactListing } from "./lib/artifacts";
 import type { PastedImage } from "./lib/images";
@@ -436,6 +437,10 @@ export const api = {
   /** The sidebar is now hidden, or collapsed: View's two sidebar items say what choosing them does. */
   sidebarMenu: (hidden: boolean, compact: boolean) => invoke<void>("sidebar_menu", { hidden, compact }),
   /** Anything is working (and the user allows it): the Mac is kept from idle sleep until it isn't. */
+  /** Posts a macOS notification, in place of the one with the same id. `picture`: a waiting Variations card, whose first picture it carries. */
+  bannerPost: (banner: Banner, picture?: { slot: string; requestId: string }) => invoke<void>("banner_post", { banner, picture: picture ?? null }),
+  /** Takes down the notifications with these ids. */
+  bannerClear: (ids: string[]) => invoke<void>("banner_clear", { ids }),
   keepAwake: (working: boolean, allowed: boolean) => invoke<void>("keep_awake", { working, allowed }),
   /** The "Heavy jobs take turns" setting. Off, nothing a chat starts is held. */
   setHeavyTurns: (on: boolean) => invoke<void>("set_heavy_turns", { on }),
