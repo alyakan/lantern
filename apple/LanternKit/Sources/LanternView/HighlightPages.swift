@@ -186,7 +186,7 @@ private func page(_ reply: Reply, _ memo: HighlightMemo?) -> HighlightPage {
         headline: card?.headline ?? (whole.isEmpty && reply.parts.contains { replySegments($0) != nil } ? "A drawing" : said.headline),
         next: said.next,
         // A coordinator's card may have more lines of what is done than a page has room for: they come last.
-        lines: Array((card?.lines ?? []).prefix(3)),
+        lines: Array((card?.lines ?? []).filter { ($0.kind != .ask && $0.kind != .todo) || !saysNothing($0.text) }.prefix(3)),
         more: card?.more ?? 0,
         whole: whole,
         replies: reply.parts,
