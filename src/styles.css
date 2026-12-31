@@ -754,33 +754,38 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 
 /* Chat */
 .chat-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--sidebar); border-radius: var(--radius-card); box-shadow: var(--card-shadow); }
-/* No top padding: pinned prompts stick flush to the top edge (their own background covers the space above them). */
 .chat-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.chat { flex: 1; min-height: 0; overflow-y: auto; padding: 0 max(24px, calc((100% - var(--col)) / 2)) 12px; display: flex; flex-direction: column; gap: 12px; }
+.chat { flex: 1; min-height: 0; overflow-y: auto; padding: 20px max(24px, calc((100% - var(--col)) / 2)) 32px; display: flex; flex-direction: column; gap: 12px; }
 /* Back to the end: a small pill over the bottom of the scrolled view, just above the chat box. */
-.jump-latest { position: absolute; left: 0; right: 0; bottom: 10px; z-index: 5; width: max-content; margin: 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px 0 10px; border: 0.5px solid var(--glass-line); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--field) 92%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); color: var(--text-2); font-size: calc(11.5px * var(--font-scale)); box-shadow: var(--shadow); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out), background-color var(--dur-1); }
-/* Kept on the page out of sight, so it can leave as smoothly as it came. */
+/* One round button in the clear end of the chat (its words stay for a screen reader), as the Claude app has it. */
+.jump-latest { position: absolute; left: 0; right: 0; bottom: 6px; z-index: 5; width: 30px; height: 30px; margin: 0 auto; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text-2); font-size: 0; box-shadow: var(--box-shadow); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out), background-color var(--dur-1); }
 .jump-latest.away { opacity: 0; transform: translateY(6px); pointer-events: none; }
 .jump-latest:hover:not(:disabled) { background: var(--field); color: var(--text); }
-.jump-latest-arrow { font-size: calc(12px * var(--font-scale)); }
+.jump-latest-arrow { font-size: calc(15px * var(--font-scale)); line-height: 1; }
 @keyframes jump-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .jump-latest { transition: none; } }
-.chat > :first-child { margin-top: 16px; }
-/* A conversation starts with its first prompt band flush against the card's top edge. */
-.chat > .turn-section:first-child { margin-top: 0; }
-/* Each prompt + reply is a section; the prompt sticks to the top of the chat while its reply scrolls under it. */
+/*
+  Where a list of words scrolls out of sight, it fades instead of being cut: the scroller itself is masked, so it holds in every
+  theme and over whatever is docked under it. Its padding is as long as each fade, so at either end nothing is dimmed. The
+  scrollbar's edge is left out of the mask.
+*/
+@property --fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --clear-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.chat, .step-page { --fade-top: 20px; --fade-end: 28px; -webkit-mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--clear-end) - var(--fade-end)), transparent calc(100% - var(--clear-end))); mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--clear-end) - var(--fade-end)), transparent calc(100% - var(--clear-end))); scroll-padding-block: 24px 36px; transition: --clear-end var(--dur-2) var(--ease-out); }
+/* Scrolled up, the words end over the way back down, which stands in the clear. */
+:has(> .jump-latest:not(.away)) :is(.chat, .step-page) { --clear-end: 38px; }
+@media (prefers-reduced-motion: reduce) { .chat, .step-page { transition: none; } }
+/* Each prompt and its reply is a section. The first thing in the chat has the chat's own padding over it. */
 .turn-section { display: flex; flex-direction: column; gap: 12px; }
-/* The prompt is a full-width band, like Xcode's sticky section headers: edge to edge across the card, so the card's
-   own rounded corners and sides frame it when it pins to the top. */
-.turn-head { position: sticky; top: 0; z-index: 3; margin: 0 -20px; background: var(--sidebar); }
-.turn-head::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 14px; background: linear-gradient(var(--sidebar), transparent); pointer-events: none; }
-.chat > .turn-section:first-child .turn-head .msg.user { border-top-color: transparent; }
+.chat > :first-child, .chat > .turn-section:first-child > :first-child { margin-top: 0; }
+/* Your message: a soft bubble at the right, its Copy and Edit under it. It scrolls away with the conversation. */
+.turn-head { display: flex; flex-direction: column; align-items: flex-end; margin-top: 20px; padding-bottom: 6px; }
+.turn-head > .msg-actions { align-self: flex-end; margin: 2px 4px 0; }
 /* A long session opens with its last turns: this brings the ones before them. */
-.chat > .earlier-bar { flex: none; align-self: center; display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--radius-inner); background: transparent; color: var(--text); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.chat > .earlier-bar { flex: none; align-self: center; display: flex; align-items: center; gap: 10px; margin: 0 0 4px; padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--radius-inner); background: transparent; color: var(--text); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .chat > .earlier-bar:hover:not(:disabled) { background: var(--bg-user); }
 .chat > .earlier-bar:disabled { color: var(--muted); cursor: default; }
 .earlier-bar .earlier-count { color: var(--muted-text); }
-.chat > .earlier-bar + .turn-section { margin-top: 0; }
 .msg { font-size: calc(13.5px * var(--font-scale)); line-height: 1.6; }
 .msg.user { display: var(--user-display); gap: 1ch; background: var(--bg-user); border: var(--user-border); border-radius: var(--radius-bubble); padding: 10px 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user::before { content: var(--user-mark); flex: none; color: var(--accent-ink); }
@@ -4083,10 +4088,7 @@ input[type="radio"] { accent-color: var(--accent); }
 
 /* Calm chat, as the Claude app has it: your message is a soft bubble on the right (not a band across the card), Claude's words are
    set as a page in a serif, the work folds to quiet grey lines and the message box is one soft capsule. */
-.turn-head { margin: 0; padding: 20px 0 6px; display: flex; justify-content: flex-end; }
-.turn-head::after { display: none; }
-.turn-head .msg.user { max-width: 82%; max-height: 30vh; overflow-y: auto; border: none; border-radius: var(--radius-bubble); padding: 10px 16px; font-size: calc(15px * var(--font-scale)); line-height: 1.5; }
-.chat > .turn-section:first-child .turn-head { padding-top: 20px; }
+.turn-head .msg.user { max-width: 82%; border: none; border-radius: var(--radius-bubble); padding: 10px 16px; font-size: calc(15px * var(--font-scale)); line-height: 1.5; }
 .msg.assistant pre, .msg.assistant code, .msg.assistant .code-block { font-family: var(--mono); }
 .activity-line { padding: 3px 8px; margin-left: -8px; border-radius: var(--radius-btn); font-size: calc(13px * var(--font-scale)); }
 /* A command that failed is not an alarm: it is told in grey on the folded lines, and in red only inside the detail (the files and runs a line opens). */
@@ -4097,9 +4099,6 @@ input[type="radio"] { accent-color: var(--accent); }
 .chat > .turn-section:last-child > .msg-actions.start:last-child > .msg-time { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .chat > .turn-section:last-child > .msg:hover + .msg-actions.start:last-child > .msg-time, .chat > .turn-section:last-child > .msg-actions.start:last-child:is(:hover, :focus-within) > .msg-time { opacity: 1; }
 .activity > .activity-line.test-chip.failed { color: var(--muted-text); }
-/* Your message and its Copy / Edit stack at the trailing edge: the bubble, then its actions underneath it. */
-.turn-head { flex-direction: column; align-items: flex-end; }
-.turn-head > .msg-actions { align-self: flex-end; margin: 2px 4px 0; }
 /* Code blocks: a soft rounded block, its language and Copy quietly in one header line (no divider), Copy always in sight. */
 .code-block { border-radius: var(--radius-card); border-color: var(--line); }
 .code-block-head { height: 30px; padding: 0 8px 0 14px; border-bottom: none; background: transparent; }
@@ -4112,9 +4111,6 @@ button.code-block-copy { opacity: 0.7; height: 22px; border-radius: var(--radius
 .meta-item.mode-chip:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 .code-block-diff .diff-line.add { background: color-mix(in srgb, var(--add) 9%, transparent); }
 .code-block-diff .diff-line.del { background: color-mix(in srgb, var(--del) 8%, transparent); }
-/* Back to the latest: one round button over the chat (its words stay for a screen reader), as the Claude app has it. */
-.jump-latest { width: 34px; height: 34px; padding: 0; justify-content: center; gap: 0; font-size: 0; }
-.jump-latest-arrow { font-size: calc(16px * var(--font-scale)); line-height: 1; }
 /* "Chat compacted": a hairline each side of the words. */
 .compact-line::before, .compact-line::after { height: 1px; background: var(--line); }
 /* The right-hand pane is a card like the chat's: rounded, on the window, not a flat sheet pressed to its edges. */
@@ -4904,8 +4900,6 @@ button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px 
 .from-lead-line:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .from-lead-chev, .thread-pane-chev { flex: none; width: 0.4em; height: 0.4em; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
 .from-lead-line[aria-expanded="true"] .from-lead-chev { transform: rotate(45deg); }
-/* Not pinned over its turn as a message is: opened, a pinned brief covers what follows it. */
-.turn-head:has(.from-lead) { position: static; }
 .from-lead-text:not([hidden]) { align-self: stretch; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-2); font-size: calc(13px * var(--font-scale)); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .pane-plan { flex: none; align-self: stretch; margin: 6px 0; padding: 10px 14px; border-radius: var(--radius-card); background: var(--bg-subtle); }
 .pane-plan ol { margin: 0; padding: 0; list-style: none; }
@@ -4953,17 +4947,16 @@ button.composer-picture-remove:hover:not(:disabled) { background: var(--field); 
 .queue-picture { flex: none; width: 22px; height: 22px; object-fit: cover; border-radius: var(--radius-chip); }
 
 /* One picture as it is, more as an even grid, with the bubble's corners round the lot. */
-.msg-pictures { position: relative; z-index: 4; align-self: flex-end; max-width: 85%; overflow: hidden; border-radius: var(--radius-bubble); cursor: default; }
+.msg-pictures { align-self: flex-end; max-width: 85%; overflow: hidden; border-radius: var(--radius-bubble); cursor: default; }
 .msg-pictures.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 260px; }
 .msg-pictures.grid.of-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 318px; }
 .turn-section > .msg-pictures { flex: none; margin-top: 14px; }
 /* What is said of them sits under their side, close to them and to their words: one message. */
-.msg-note.picture-note { text-align: right; position: relative; z-index: 4; }
+.msg-note.picture-note { text-align: right; }
 .turn-section > .msg-pictures + .picture-note { margin-top: -8px; }
-.turn-section > .picture-gone { flex: none; margin-top: 14px; position: relative; z-index: 4; }
-.turn-section > .picture-note + .turn-head, .turn-section > .picture-gone + .turn-head { margin-top: -20px; }
-/* The pinned words sit close under their pictures. */
-.turn-section > .msg-pictures + .turn-head { margin-top: -20px; }
+.turn-section > .picture-gone { flex: none; margin-top: 14px; }
+/* The words sit close under their pictures. */
+.turn-section > :is(.msg-pictures, .picture-note, .picture-gone) + .turn-head { margin-top: 0; }
 button.msg-picture { display: block; padding: 0; border: none; border-radius: 0; background: var(--bg-user); line-height: 0; overflow: hidden; }
 button.msg-picture:hover:not(:disabled) { background: var(--bg-user); }
 button.msg-picture:focus-visible { outline-offset: -3px; }

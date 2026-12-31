@@ -1429,7 +1429,7 @@ const KNOWN_FOLDERS = [
 /** The places whose first relocate_folder call has failed, so the retry goes through. */
 const failedOnce = new Set<string>();
 
-// Long enough that a turn needs scrolling, so the pinned prompt header can be seen.
+// Long enough that a turn needs scrolling, so the chat's faded ends can be seen.
 const LONG_REPLY = Array.from({ length: 8 }, (_, i) => `**Step ${i + 1}.** Retrying only idempotent requests keeps side effects safe; the delay doubles each attempt and is capped so a slow upstream can't stall the UI for long. Tests cover 429, 502, 503 and 504, and assert that 4xx errors other than 429 fail immediately.`).join("\n\n");
 
 // With &pauses: a few short exchanges yesterday, this morning and just now, with real rests between them.
