@@ -9,6 +9,6 @@ import { useMenuShift } from "./menuShift";
 export function useMenuInside(open: boolean, deps: unknown[] = []) {
   const { ref, style } = useMenuShift(open, deps);
   // Measured again once the width is capped, since narrower rows can wrap and make it taller.
-  useFitMenu(ref, [open, style?.maxWidth, ...deps]);
+  useFitMenu(ref, [open, (style as Record<string, unknown> | undefined)?.["--menu-room"], ...deps]);
   return { ref, style };
 }

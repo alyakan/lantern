@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteThreadStory } from "../../shared/protocol/generated/RemoteThreadStory";
 import { api } from "../api";
 import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
+import { REVEAL_CARD } from "../lib/inlineCards";
 import type { MergeProposal } from "../store";
 import { ReadyToMerge } from "./ReadyToMerge";
 import { ThreadStory } from "./ThreadStory";
@@ -62,23 +63,30 @@ const actions = (over: Partial<NodeActions> = {}): NodeActions =>
     ...over,
   }) as unknown as NodeActions;
 
-const show = (p: MergeProposal, s: RemoteThreadStory | null, a = actions()) => {
-  const onClose = vi.fn();
+/** Each its own proposal: one put off stays so. */
+let at = 0;
+const card = () => screen.getByRole("region", { name: /^(Ready to merge|Merged|Not yet): Login form$/ });
+
+/** The card in a chat, with its details open unless `shut`. */
+const show = (p: MergeProposal, s: RemoteThreadStory | null, a = actions(), shut = false) => {
   const ui = (pp: MergeProposal) => (
     <NodeActionsContext.Provider value={a}>
-      <ReadyToMerge proposal={pp} story={s} onClose={onClose} />
+      <ReadyToMerge proposal={pp} story={s} />
     </NodeActionsContext.Provider>
   );
-  const r = render(ui(p));
-  return { a, onClose, update: (pp: MergeProposal) => r.rerender(ui(pp)) };
+  const r = render(ui({ at: ++at, ...p }));
+  if (!shut && p.status === "open") fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  return { a, update: (pp: MergeProposal) => r.rerender(ui(pp)) };
 };
 
 afterEach(cleanup);
 
-describe("the Ready to merge sheet", () => {
+describe("the Ready to merge card", () => {
   it("shows what changed, the tests it reported and its pictures", async () => {
     show(proposal, story());
-    expect(screen.getByRole("dialog", { name: "Ready to merge" })).toBeTruthy();
+    // Part of the conversation: nothing opens over it.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(card()).toBeTruthy();
     expect(screen.getByText(/3 commits · 2 files/)).toBeTruthy();
     expect(screen.getByText("+86")).toBeTruthy();
     expect(screen.getByText("src/LoginForm.tsx")).toBeTruthy();
@@ -86,14 +94,13 @@ describe("the Ready to merge sheet", () => {
     await waitFor(() => expect(screen.getByRole("img", { name: "login.png" })).toBeTruthy());
   });
 
-  it("closes only a picture opened over it on Escape, and hands the keyboard back to its thumbnail", async () => {
-    const { onClose } = show(proposal, story());
+  it("closes a picture opened from it on Escape, and hands the keyboard back to its thumbnail", async () => {
+    show(proposal, story());
     const thumb = await screen.findByRole("button", { name: "Open login.png full size" });
     fireEvent.click(thumb);
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Picture 1 of 1" }), { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Picture 1 of 1" })).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Ready to merge" })).toBeTruthy();
+    expect(card()).toBeTruthy();
     expect(document.activeElement).toBe(thumb);
   });
 
@@ -140,41 +147,64 @@ describe("the Ready to merge sheet", () => {
     expect(a.approveMerge).toHaveBeenCalledWith("w1");
   });
 
-  it("sends a note back to the thread, and closes", () => {
-    const { a, onClose } = show(proposal, story());
+  it("sends a note back to the thread, and folds to a line that says so", () => {
+    const { a } = show(proposal, story());
     fireEvent.click(screen.getByRole("button", { name: "Send back…" }));
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("What should it change?"), { target: { value: "  Use the shared button.  " } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(a.send).toHaveBeenCalledWith("w1", "Use the shared button.");
-    expect(onClose).toHaveBeenCalled();
+    expect(card().textContent).toContain("Login form · Sent back");
     expect(a.approveMerge).not.toHaveBeenCalled();
   });
 
-  it("Later closes without doing anything", () => {
-    const { a, onClose } = show(proposal, story());
+  it("Later folds it to a line, also when the chat is come back to, and Open brings it back with all its buttons", () => {
+    const later = { ...proposal, at: ++at };
+    const { a } = show(later, story(), actions(), true);
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
-    expect(onClose).toHaveBeenCalled();
+    expect(card().textContent).toBe("Login form · Ready to mergeOpen");
     expect(a.approveMerge).not.toHaveBeenCalled();
     expect(a.send).not.toHaveBeenCalled();
+    cleanup();
+    show(later, story(), actions(), true);
+    expect(screen.queryByRole("button", { name: "Merge to main" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(["Merge to main", "Send back…", "Later", "Details"].map((name) => screen.getByRole("button", { name }).textContent)).toHaveLength(4);
   });
 
-  it("Escape closes it", () => {
-    const { onClose } = show(proposal, story());
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  it("comes back whole when a merge put off has a problem, or it is asked for from elsewhere", () => {
+    const { update } = show(proposal, story(), actions(), true);
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    act(() => void card().dispatchEvent(new CustomEvent(REVEAL_CARD, { bubbles: true })));
+    expect(screen.getByRole("button", { name: "Merge to main" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    update({ ...proposal, at, problem: "Conflicts with main in src/App.tsx." });
+    expect(screen.getByRole("alert").textContent).toContain("Conflicts with main");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("opened from a list it has its details, and a way to close it", () => {
+    const onClose = vi.fn();
+    render(
+      <NodeActionsContext.Provider value={actions()}>
+        <ReadyToMerge proposal={proposal} story={story()} onClose={onClose} />
+      </NodeActionsContext.Provider>,
+    );
+    expect(screen.getByText("src/LoginForm.tsx")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalled();
   });
 
   it("after a merge offers to tidy up, says what that frees, and removes the worktree on a yes", async () => {
     const { a } = show({ ...proposal, status: "merged" }, story({ merge: { ...story().merge!, state: "merged" }, tidy_bytes: 4_200_000_000 }));
-    expect(screen.getByText(/Merged into main/)).toBeTruthy();
-    expect(screen.getByText(/frees about 4\.2 GB/)).toBeTruthy();
+    expect(screen.getByText(/Merged Login form into main/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tidy up" }).title).toMatch(/frees about 4\.2 GB/);
     expect(screen.queryByRole("button", { name: "Merge to main" })).toBeNull();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
     });
-    await waitFor(() => expect(a.tidy).toHaveBeenCalledWith({ ...proposal, status: "merged" }, undefined));
-    expect(await screen.findByText(/Tidied up/)).toBeTruthy();
+    await waitFor(() => expect(a.tidy).toHaveBeenCalledWith(expect.objectContaining({ worker: "w1", status: "merged" }), undefined));
+    expect(await screen.findByText(/and tidied it up/)).toBeTruthy();
   });
 
   it("asks before tidying up over work that would be lost", async () => {
@@ -195,7 +225,7 @@ describe("the Ready to merge sheet", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Tidy up" }));
     });
-    expect(screen.getByText("There is nothing to tidy up: the thread this was for is gone.")).toBeTruthy();
+    expect(screen.getByText(/Its thread is already gone/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Tidy up" })).toBeNull();
     expect(a.tidy).not.toHaveBeenCalled();
     expect(a.closeWorker).not.toHaveBeenCalled();
@@ -243,7 +273,7 @@ describe("a thread's story header", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("offers the sheet only when asked to", () => {
+  it("offers the way to the card only when asked to", () => {
     const onClick = vi.fn();
     const { rerender } = render(<ThreadStory slot="w1" parent={parent} onOpenParent={() => {}} story={story()} />);
     expect(screen.queryByRole("button", { name: "Ready to merge" })).toBeNull();

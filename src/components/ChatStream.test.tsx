@@ -15,7 +15,7 @@ const items: ChatItem[] = [
 const handlers = { onDecide: () => {}, onOpenFile: () => {} };
 
 describe("ChatStream", () => {
-  it("groups each prompt and its reply into a section headed by a sticky prompt", () => {
+  it("groups each prompt and its reply into a section headed by the prompt", () => {
     const { container } = render(<ChatStream items={items} folder={null} sections {...handlers} />);
     const sections = container.querySelectorAll("section.turn-section");
     expect(sections).toHaveLength(2);
@@ -268,7 +268,7 @@ describe("a sent message with pictures", () => {
     const { container } = render(<ChatStream items={sent} folder={null} sections {...handlers} />);
     const pictures = screen.getByRole("group", { name: "2 pictures you sent" });
     expect(container.querySelector(".msg.user")?.textContent).toBe("what is this");
-    // Above the pinned words, not inside them: they scroll away with the reply.
+    // Above the words, not inside them.
     expect(pictures.closest(".turn-head")).toBeNull();
     expect(pictures.nextElementSibling?.className).toBe("turn-head");
     expect(screen.queryByText("2 pictures sent with it")).toBeNull();

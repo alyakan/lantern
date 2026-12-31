@@ -29,7 +29,7 @@ const boundsOf = (clip: Element | null) => {
 
 /**
  * Keeps an open dropdown menu on screen. Returns a ref for the menu element and a style to spread on it: while open it
- * caps the menu's width to its clipping ancestor (or the window) and nudges it horizontally so it stays inside, both
+ * caps the menu's width (`--menu-room`, see .menu) to its clipping ancestor (or the window) and nudges it horizontally so it stays inside, both
  * recomputed as that region resizes, and again when `deps` change (the menu's contents or width did).
  */
 export function useMenuShift(open: boolean, deps: unknown[] = []) {
@@ -52,7 +52,7 @@ export function useMenuShift(open: boolean, deps: unknown[] = []) {
       const left = (parent ? parent.getBoundingClientRect().left : 0) + el.offsetLeft;
       const width = Math.min(el.offsetWidth, maxWidth);
       const shift = menuShift({ left, right: left + width }, bounds);
-      setStyle({ maxWidth, transform: shift ? `translateX(${shift}px)` : undefined });
+      setStyle({ "--menu-room": `${maxWidth}px`, transform: shift ? `translateX(${shift}px)` : undefined } as CSSProperties);
     };
     reclamp();
     if (typeof ResizeObserver === "undefined") return;

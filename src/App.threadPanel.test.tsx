@@ -3,6 +3,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { SavedChat } from "./lib/restore";
 import { ALLOW_ARRIVE_MS } from "./components/PermissionCard";
+import { chooseIn } from "./dev/chooseIn";
 
 // A thread open in the side panel beside its chat: two live chats, and nothing typed, stopped or answered in one may reach
 // the other.
@@ -113,6 +114,25 @@ describe("a thread open beside its chat", () => {
     act(() => box(main()).focus());
     fireEvent.keyDown(box(main()), { key: ".", metaKey: true });
     expect(sent("interrupt").map((a) => a.slot)).toEqual([own, lead]);
+  });
+
+  it("links a thread its coordinator names by id, which opens it here, and leaves an unknown id and the stored words alone", async () => {
+    const { sent, slotOf, emit } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const own = slotOf("9b7e01");
+    await emit(slotOf("c0ffee"), { kind: "assistant_text", parent: null, block_id: "m1:0", text: `${own} is done, and w77 is a stray.` });
+    const link = await within(main()).findByRole("link", { name: "Login form" });
+    expect(link.closest("p")!.textContent).toBe("Login form is done, and w77 is a stray.");
+    // Back at the list, the link brings the thread up again.
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(side()).toBeNull());
+    fireEvent.click(link);
+    await waitFor(() => expect(within(side()!).getByRole("heading", { name: /Login form/ })).toBeInTheDocument());
+    // What the thread says names its siblings, and itself, the same way.
+    await emit(own, { kind: "assistant_text", parent: null, block_id: "m2:0", text: `This is ${own}.` });
+    expect(await within(side()!).findByRole("link", { name: "Login form" })).toBeInTheDocument();
+    expect(sent("send_message")).toEqual([]);
   });
 
   it("answers each docked request for its own chat, by button and by ⌘⏎, and asks a thread's only once", async () => {
@@ -301,7 +321,7 @@ describe("a thread open beside its chat", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /Edit presets/ }));
     const settings = await screen.findByRole("dialog", { name: "Settings", hidden: true });
     fireEvent.click(within(settings).getByRole("button", { name: /^Thrifty/, hidden: true }));
-    fireEvent.change(within(settings).getByRole("combobox", { name: "Effort", hidden: true }), { target: { value: "max" } });
+    chooseIn(within(settings).getByRole("combobox", { name: "Effort", hidden: true }), "max");
     await waitFor(() => expect(sent("apply_preset").map((a) => [a.slot, a.effort])).toEqual([[own, "max"]]));
   });
 

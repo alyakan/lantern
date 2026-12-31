@@ -69,16 +69,17 @@ async function launch(providers = false) {
     await waitFor(() => expect(slotOf(id)).toBeTruthy());
     await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
     // A thread has no account of its own to choose.
-    expect(screen.queryByRole("button", { name: /^Default login/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Signed in as Default login/ })).toBeNull();
   }
   fireEvent.click(coordinator);
-  await screen.findByRole("button", { name: /^Default login/ });
+  await screen.findByRole("button", { name: /Signed in as Default login/ });
   return { sent, slotOf, emit: (slot: string, event: Args) => (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("ui-event", { slot, event }) };
 }
 
 const choose = async (from: RegExp, to: string) => {
   await waitFor(() => expect((screen.getByRole("button", { name: from }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: from }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Account/ }));
   fireEvent.click(await screen.findByRole("menuitemradio", { name: to }));
 };
 const savedAccounts = () => JSON.parse(localStorage.getItem("settings.accountBySession") ?? "{}") as Record<string, string>;
@@ -103,7 +104,8 @@ describe("a coordinator is moved to another Claude account", () => {
 
   it("takes its threads along, and everything is saved on the new account", async () => {
     const { sent, slotOf } = await launch();
-    fireEvent.click(screen.getByRole("button", { name: /^Default login/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Signed in as Default login/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Account/ }));
     expect(screen.getByText(/^Its 3 threads move with it/)).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Work" }));
     await screen.findByText("Moved to Work, with all 3 of its threads.");
@@ -123,7 +125,7 @@ describe("a coordinator is moved to another Claude account", () => {
     answers["Login form"] = () => (working ? "busy" : "moved");
     const { sent, slotOf, emit } = await launch();
     await emit(slotOf("9b7e01"), { kind: "thinking", parent: null });
-    await choose(/^Default login/, "Work");
+    await choose(/Signed in as Default login/, "Work");
     await screen.findByText("Moved to Work. “Login form” is busy and moves to Work as soon as it's done.");
     expect(screen.getByText("Still on the default login. It moves to Work as soon as it's done.")).toBeTruthy();
     // It is still on its old account, and is saved so.
@@ -144,7 +146,7 @@ describe("a coordinator is moved to another Claude account", () => {
       throw "Not signed in";
     };
     const { slotOf, sent } = await launch();
-    await choose(/^Default login/, "Work");
+    await choose(/Signed in as Default login/, "Work");
     await screen.findByText("Moved to Work. “API docs” couldn't move to Work and is still on the default login: Not signed in. Try it again in Threads.");
     await waitFor(() => expect(savedAccounts()["9b7e01"]).toBe("work"));
     expect(savedAccounts()["5d2f44"] ?? "").toBe("");
@@ -161,7 +163,7 @@ describe("a coordinator is moved to another Claude account", () => {
     let up = () => {};
     restart = new Promise((r) => (up = r));
     const { sent, slotOf, emit } = await launch();
-    await choose(/^Default login/, "Work");
+    await choose(/Signed in as Default login/, "Work");
     await waitFor(() => expect(sent("set_account")).toHaveLength(1));
     const notes = () => sent("send_message").filter((a) => a.slot === slotOf("c0ffee") && String(a.text).includes("Login form is done"));
     await emit(slotOf("c0ffee"), { kind: "agent_wake", text: "[Lantern: Login form is done]" });
@@ -177,7 +179,7 @@ describe("a coordinator is moved to another Claude account", () => {
     let no = (_: string) => {};
     restart = new Promise((_, reject) => (no = reject));
     const { sent, slotOf, emit } = await launch();
-    await choose(/^Default login/, "Work");
+    await choose(/Signed in as Default login/, "Work");
     await waitFor(() => expect(sent("set_account")).toHaveLength(1));
     await emit(slotOf("c0ffee"), { kind: "agent_wake", text: "[Lantern: Login form is done]" });
     no("This chat just started on something, so it wasn't moved. Try again once it's done.");
@@ -190,29 +192,29 @@ describe("a coordinator is moved to another Claude account", () => {
   it("moves none of them when it can't move itself", async () => {
     setAccountFails = "That account was removed.";
     const { sent } = await launch();
-    await choose(/^Default login/, "Work");
+    await choose(/Signed in as Default login/, "Work");
     await screen.findByText("That account was removed.");
     expect(sent("orchestra_follow_account")).toEqual([]);
-    expect(screen.getByRole("button", { name: /^Default login/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Signed in as Default login/ })).toBeTruthy();
   });
 
   it("leaves its threads where they are when it goes to another provider, where each has an account of its own, and takes them along again when it comes back", async () => {
     const { sent, slotOf } = await launch(true);
-    await choose(/^Default login/, "Work");
+    await choose(/Signed in as Default login/, "Work");
     await screen.findByText("Moved to Work, with all 3 of its threads.");
     await configured(slotOf("c0ffee"), CODEX);
     // On Codex the coordinator has no account; its threads stay on Work, and each can be moved by itself.
-    await waitFor(() => expect(screen.queryByRole("button", { name: /^Work(?!flow)/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Signed in as Work/ })).toBeNull());
     fireEvent.click(within(screen.getByRole("list", { name: "Threads in Coordinator" })).getByRole("button", { name: /^Login form, Claude/ }));
-    await choose(/^Work(?!flow)/, "Default login");
+    await choose(/Signed in as Work/, "Default login");
     await waitFor(() => expect(sent("set_account")).toContainEqual({ slot: slotOf("9b7e01"), account: null }));
-    await screen.findByRole("button", { name: /^Default login/ });
+    await screen.findByRole("button", { name: /Signed in as Default login/ });
     expect(sent("orchestra_follow_account")).toHaveLength(2);
     // Back on Claude Code (the default login), the one still on Work follows it; the one already there has nothing to do.
     await configured(slotOf("c0ffee"), CLAUDE);
     await waitFor(() => expect(sent("orchestra_follow_account").slice(2).map((a) => a.slot)).toEqual([slotOf("5d2f44")]));
     // And a thread goes back to having no account of its own.
-    await waitFor(() => expect(screen.queryByRole("button", { name: /^Default login/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Signed in as Default login/ })).toBeNull());
   });
 
   it("takes a chat that joins a coordinator to the coordinator's account", async () => {
@@ -232,7 +234,7 @@ describe("a coordinator is moved to another Claude account", () => {
     const { default: App } = await import("./App");
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByRole("button", { name: /^Work/ });
+    await screen.findByRole("button", { name: /Signed in as Work/ });
     await (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("remote-start-coordinator", FOLDER);
     const slot = calls.find(([c]) => c === "open_session")![1].slot;
     await waitFor(() => expect(calls.filter(([c]) => c === "orchestra_follow_account").map(([, a]) => a.slot)).toEqual([slot]));

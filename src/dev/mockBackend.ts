@@ -4,6 +4,8 @@
 // &pauses: the saved chat is short messages with rests between them (the times over them).
 // &artifacts: 40 artifacts from several weeks in the folder, for the Artifacts tab (&artifacts=slow: their pages take a while to come).
 // &providers: a second, fake agent CLI ("Codex", without Auto mode, advisor, skills or dollar cost) beside Claude Code.
+// &several: what a well-used Lantern has, two providers and two accounts with real-length names, the chat on the second account
+// (&several=long: longer names still). &panel has it always, unless &single. &text=small|large: Settings' text size.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { DashboardRun, McpServer, NetworkDetail, NetworkItem, NetworkTx, NetworkView, ShipAction, ShipCard, ShipChange, ShipProposal, ShipRunCard, ShipStatus, ShipWhich, SkillEntry, UiEvent } from "../types";
@@ -23,7 +25,14 @@ const FOLDER = `/Users/you/projects/${new URLSearchParams(typeof location === "u
 // With &providers a second, fake agent CLI ("Codex") is installed beside Claude Code, with what such a CLI lacks: no Auto
 // mode, no advisor, no skills, no dollar cost. It is for seeing the provider pickers and everything a provider hides.
 // Without it the app has Claude Code alone, as the real one does until another CLI is installed.
-let SECOND_PROVIDER = new URLSearchParams(typeof location === "undefined" ? "" : location.search).has("providers");
+/** `&several` (and every `&panel` scene, unless `&single`): two providers and two accounts, so what only breaks with more than one is seen. */
+const severalOf = (search: string): "yes" | "long" | null => {
+  const flags = new URLSearchParams(search);
+  if (flags.get("several") === "long") return "long";
+  return flags.has("several") || (flags.has("panel") && !flags.has("single")) ? "yes" : null;
+};
+const SEVERAL = severalOf(typeof location === "undefined" ? "" : location.search);
+let SECOND_PROVIDER = new URLSearchParams(typeof location === "undefined" ? "" : location.search).has("providers") || !!SEVERAL;
 const CLAUDE_INFO = { id: "claude", capabilities: { supports_auto_mode: true, supports_advisor: true, reports_cost_usd: true, supports_skills: true, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, auto_bypasses_permissions: false } };
 const CODEX_INFO = { id: "codex", capabilities: { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: false, auto_bypasses_permissions: false } };
 /** An endpoint the user set up: Claude Code sent elsewhere, with its skills and tools but not Anthropic's auto mode, advisor, effort or price. */
@@ -38,7 +47,8 @@ const slotPrefs: Record<string, { model: string | null; effort: string | null }>
 type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; bypass_permissions?: boolean; context_tokens?: number | null; lean?: boolean; threads?: boolean };
 /** `&sidebar`: six projects with over thirty chats, for the sidebar (see sidebarScene.ts). */
 const SIDEBAR = typeof location !== "undefined" && new URLSearchParams(location.search).has("sidebar");
-const mockAccounts: { id: string; name: string }[] = SIDEBAR || (typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1") ? [{ id: "work", name: "Work" }] : [];
+const SEVERAL_ACCOUNTS = [{ id: "personal", name: SEVERAL === "long" ? "Personal, the shared family subscription" : "Personal (Sam)" }, { id: "work", name: "Acme Engineering" }];
+const mockAccounts: { id: string; name: string }[] = SEVERAL ? SEVERAL_ACCOUNTS : SIDEBAR || (typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1") ? [{ id: "work", name: "Work" }] : [];
 let mockEndpoints: MockEndpoint[] = [];
 const MOCK_DEEPSEEK = { url: "https://api.deepseek.com/anthropic", models: ["deepseek-v4-pro", "deepseek-flash"] };
 const mockHosted = () => {
@@ -1427,7 +1437,7 @@ const KNOWN_FOLDERS = [
 /** The places whose first relocate_folder call has failed, so the retry goes through. */
 const failedOnce = new Set<string>();
 
-// Long enough that a turn needs scrolling, so the pinned prompt header can be seen.
+// Long enough that a turn needs scrolling, so the chat's faded ends can be seen.
 const LONG_REPLY = Array.from({ length: 8 }, (_, i) => `**Step ${i + 1}.** Retrying only idempotent requests keeps side effects safe; the delay doubles each attempt and is capped so a slow upstream can't stall the UI for long. Tests cover 429, 502, 503 and 504, and assert that 4xx errors other than 429 fail immediately.`).join("\n\n");
 
 // With &pauses: a few short exchanges yesterday, this morning and just now, with real rests between them.
@@ -2016,11 +2026,10 @@ const mockResponse = (id: string): NetworkDetail => {
 };
 
 /**
- * `&stress` (with `?mock=ready`): as busy as a real day's work, for measuring the sidebar and the canvas. About 20 open chats
- * in 4 projects (3 of them a team's Lead with 6 agents), transcripts of hundreds of messages, and the agents streaming
- * events all the time. `&stress=N` streams N events a second (default 25; 0 sets it up and leaves it still).
- * `&agents=K` streams from the first team's first K agents only, N events a second each (for measuring the canvas with
- * 1, 3 or 6 agents at work); the rest still show as working.
+ * `&stress` (with `?mock=ready`): as busy as a real day's work, for measuring the sidebar. 17 open chats in 4 projects
+ * (`&chats=K` starts K more in each instead of 3), transcripts of hundreds of messages, and three chats streaming events all
+ * the time. `&stress=N` streams N events a second (default 25; 0 sets it up and leaves it still). `&working=K` streams from
+ * the first K of them only, N events a second each; the rest still show as working.
  * `window.__stress` says when it is set up. Every other scene is untouched.
  */
 const STRESS_PARAM = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("stress");
@@ -2070,7 +2079,7 @@ async function stressDrive() {
     await sleep(120);
   };
   const label = (folder: string) => folder.split("/").pop() ?? folder;
-  // Four projects, from the Open folder button (the dialog hands them out in turn), then chats in each, then a team in three.
+  // Four projects, from the Open folder button (the dialog hands them out in turn), then chats in each.
   click(await until(() => document.querySelector(".welcome-open")));
   await started(1);
   for (let p = 1; p < STRESS_FOLDERS.length; p++) {
@@ -2078,7 +2087,8 @@ async function stressDrive() {
     click(await until(() => [...document.querySelectorAll(".sb-menu .menu-row")].find((r) => r.textContent?.startsWith("Open folder"))));
     await started(p + 1);
   }
-  const chatsIn = [4, 3, 3, 3];
+  const each = Number(new URLSearchParams(location.search).get("chats") ?? 3);
+  const chatsIn = [each + 1, each, each, each];
   for (const [p, extra] of chatsIn.entries()) {
     for (let k = 0; k < extra; k++) {
       const had = stressStarted.length;
@@ -2086,35 +2096,15 @@ async function stressDrive() {
       await started(had + 1);
     }
   }
-  for (let p = 0; p < 3; p++) {
-    const had = stressStarted.length;
-    click(await until(() => document.querySelector(`button[aria-label="More for ${label(STRESS_FOLDERS[p])}"]`)));
-    click(await until(() => [...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent?.trim() === "New team")));
-    await started(had + 1);
-  }
   await sleep(300);
-  const leads = stressStarted.filter((s) => s.team);
-  const agents: string[] = [];
-  for (const lead of leads) {
-    const send = sendTo(lead.slot);
-    for (let k = 1; k <= 6; k++) {
-      const worker = `${lead.slot}-a${k}`;
-      agents.push(worker);
-      await send({ kind: "agent_spawned", worker, name: `Agent ${k} of ${label(lead.folder)}`, brief: "Work through your part of the task and report back.", folder: lead.folder, branch: null, base: null, isolation: "shared", mode: "ask" });
-    }
-  }
-  await sleep(300);
-  for (const s of stressStarted) await stressHistory(s.slot, s.team ? 300 : 60);
-  for (const worker of agents) await stressHistory(worker, 120);
-  // A few chats working, a few waiting, the rest done: the Leads and agents work all the time.
-  const plain = stressStarted.filter((s) => !s.team);
-  for (const s of plain.slice(0, 3)) await sendTo(s.slot)({ kind: "thinking", parent: null });
-  for (const s of plain.slice(3, 5)) await sendTo(s.slot)({ kind: "permission_requested", request_id: `stress-${s.slot}`, tool_name: "Bash", input: { command: "npm test" } });
-  for (const s of plain.slice(5)) await sendTo(s.slot)({ kind: "turn_done", is_error: false, result: "ok", cost_usd: 0.1, duration_ms: 4000, auth_hint: false, denied: 0, context_window: 200_000 });
-  const working = [...leads.map((l) => l.slot), ...agents];
+  for (const [i, s] of stressStarted.entries()) await stressHistory(s.slot, i < 3 ? 300 : 60);
+  // A few chats working all the time, a few waiting, the rest done.
+  const working = stressStarted.slice(0, 3).map((s) => s.slot);
+  for (const s of stressStarted.slice(3, 5)) await sendTo(s.slot)({ kind: "permission_requested", request_id: `stress-${s.slot}`, tool_name: "Bash", input: { command: "npm test" } });
+  for (const s of stressStarted.slice(5)) await sendTo(s.slot)({ kind: "turn_done", is_error: false, result: "ok", cost_usd: 0.1, duration_ms: 4000, auth_hint: false, denied: 0, context_window: 200_000 });
   for (const slot of working) await sendTo(slot)({ kind: "thinking", parent: null });
-  const only = new URLSearchParams(location.search).get("agents");
-  const streaming = only === null ? working : agents.slice(0, Number(only));
+  const only = new URLSearchParams(location.search).get("working");
+  const streaming = only === null ? working : working.slice(0, Number(only));
   const rate = (STRESS_PARAM === "" ? 25 : Number(STRESS_PARAM)) * (only === null ? 1 : streaming.length);
   let n = 0;
   if (rate > 0 && streaming.length > 0) {
@@ -2131,7 +2121,7 @@ async function stressDrive() {
       }
     }, 40);
   }
-  (window as unknown as { __stress: unknown }).__stress = { chats: stressStarted.length, agents: agents.length };
+  (window as unknown as { __stress: unknown }).__stress = { chats: stressStarted.length };
 }
 
 /** `providers`: installs the second, fake provider whatever the address says (the address's `&providers` otherwise). */
@@ -2146,7 +2136,11 @@ function mockTodos(folder: string): import("../lib/todos").Todo[] {
 
 export function installMockBackend(options: { providers?: boolean; endpoints?: boolean } = {}) {
   installed = installs.mockInstalls = (installs.mockInstalls ?? 0) + 1;
-  SECOND_PROVIDER = options.providers ?? new URLSearchParams(location.search).has("providers");
+  SECOND_PROVIDER = options.providers ?? (new URLSearchParams(location.search).has("providers") || !!severalOf(location.search));
+  if (SEVERAL) localStorage.setItem("settings.accountByFolder", JSON.stringify({ [FOLDER]: SEVERAL_ACCOUNTS[0].id }));
+  // `&text=small|large`: the text size.
+  const wantedText = new URLSearchParams(location.search).get("text");
+  if (wantedText) localStorage.setItem("settings.textSize", JSON.stringify(wantedText));
   // `&theme=light|dark`: the theme a screenshot is taken in (the setting the app reads at start).
   const wantedTheme = new URLSearchParams(location.search).get("theme");
   if (wantedTheme) localStorage.setItem("settings.theme", JSON.stringify(wantedTheme));
@@ -2436,7 +2430,11 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         }
         case "orchestra_approve_merge":
           if (mockStory[String(a.worker)]) mockStory[String(a.worker)].merged = true;
-          if (mockMain) void sendTo(mockMain)({ kind: "merge_resolved", worker: String(a.worker), outcome: "merged", detail: "main" });
+          {
+            // The panel scene's coordinator (panelScene.ts) is never sent a first message, which is what makes a chat the mock's main one.
+            const main = mockMain ?? (new URLSearchParams(location.search).has("panel") ? "s2" : null);
+            if (main) void sendTo(main)({ kind: "merge_resolved", worker: String(a.worker), outcome: "merged", detail: "main" });
+          }
           return null;
         // ?mock&space: the first thread's build files were cleared as it slept, and the second's branch is merged.
         case "thread_space": {

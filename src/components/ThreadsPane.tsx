@@ -11,13 +11,13 @@ import { AgentText } from "./AgentText";
 import { ArtifactStrip, ThreadThumb } from "./ArtifactThumb";
 import { FoldHead } from "./FoldHead";
 import { MERGE_ASK, useMergeApproval } from "./MergeCard";
-import { ReadyToMergeHost } from "./ThreadHeader";
+import { ReadyToMergeHost } from "./ReadyToMerge";
 import { ThreadSpace } from "./ThreadSpace";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
 
 const RESOLVED_LINE = "A thread is resolved when its branch is merged or when you mark it done. Reopen it from Resolved.";
-const MENU_WIDTH = 180;
+const MENU_WIDTH = 200;
 /** How many finished threads show before "Show more". */
 const FINISHED = 5;
 
@@ -200,7 +200,7 @@ function SearchBar({ query, filter, onQuery, onFilter }: { query: string; filter
         onClick={(e) => {
           if (at) return setAt(null);
           const box = e.currentTarget.getBoundingClientRect();
-          setAt({ x: box.right - MENU_WIDTH, y: box.bottom + 2 });
+          setAt({ x: box.right - MENU_WIDTH, y: box.bottom + 6 });
         }}
       >
         <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
@@ -209,7 +209,7 @@ function SearchBar({ query, filter, onQuery, onFilter }: { query: string; filter
       </button>
       {at &&
         createPortal(
-          <AgentMenu name="Filter" className="tp-menu" fit x={at.x} y={at.y} items={FILTERS.map(([key, text]) => ({ key, label: text, checked: key === filter, run: () => (setAt(null), onFilter(key)) }))} onDismiss={() => setAt(null)} />,
+          <AgentMenu name="Filter" fit x={at.x} y={at.y} items={FILTERS.map(([key, text]) => ({ key, label: text, checked: key === filter, run: () => (setAt(null), onFilter(key)) }))} onDismiss={() => setAt(null)} />,
           document.body,
         )}
     </div>
@@ -500,7 +500,7 @@ function Row({ thread, name, group, glyph, place, age, unread, words, line, tone
                     if (at) return setAt(null);
                     const box = e.currentTarget.getBoundingClientRect();
                     // Over the row's button rather than just short of it.
-                    setAt({ x: box.right - MENU_WIDTH, y: box.bottom - 2 });
+                    setAt({ x: box.right - MENU_WIDTH, y: box.bottom + 2 });
                   }}
                 >
                   <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true" fill="currentColor">
@@ -525,7 +525,7 @@ function Row({ thread, name, group, glyph, place, age, unread, words, line, tone
         {after}
         {at &&
           createPortal(
-            <AgentMenu name={name} className="tp-menu" fit x={at.x} y={at.y} items={menu.map((it) => ({ ...it, run: () => (setAt(null), it.run()) }))} onDismiss={() => setAt(null)} />,
+            <AgentMenu name={name} fit x={at.x} y={at.y} items={menu.map((it) => ({ ...it, run: () => (setAt(null), it.run()) }))} onDismiss={() => setAt(null)} />,
             document.body,
           )}
       </Folding>

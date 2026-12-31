@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { RuleEntry } from "../types";
 import { HAND_TOOLS, handMatches, handRule, newRule, rulePattern, type HandForm, type HandMatch, type HandTool } from "../lib/permissionRules";
 import { SettingsHint } from "./SettingsRow";
+import { Select } from "./Select";
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e));
 
@@ -75,13 +76,13 @@ export function PermissionRules({ slot }: { slot: string | null }) {
         <div className="rule-add-fields">
           <label>
             Tool
-            <select value={form.tool} onChange={(e) => edit({ tool: e.target.value as HandTool })} disabled={!slot}>
+            <Select value={form.tool} onChange={(v) => edit({ tool: v as HandTool })} disabled={!slot}>
               {HAND_TOOLS.map((t) => (
                 <option key={t} value={t}>
                   {TOOL_LABEL[t]}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {form.tool === "other" && (
             <label>
@@ -92,13 +93,13 @@ export function PermissionRules({ slot }: { slot: string | null }) {
           {handMatches(form.tool).length > 1 && (
             <label>
               Covers
-              <select value={form.match} onChange={(e) => edit({ match: e.target.value as HandMatch })} disabled={!slot}>
+              <Select value={form.match} onChange={(v) => edit({ match: v as HandMatch })} disabled={!slot}>
                 {handMatches(form.tool).map((m) => (
                   <option key={m} value={m}>
                     {MATCH_LABEL[m]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           {handMatches(form.tool).includes(form.match) && form.match !== "any" && (
@@ -109,10 +110,10 @@ export function PermissionRules({ slot }: { slot: string | null }) {
           )}
           <label>
             Applies to
-            <select value={form.scope} onChange={(e) => edit({ scope: e.target.value as HandForm["scope"] })} disabled={!slot}>
+            <Select value={form.scope} onChange={(v) => edit({ scope: v as HandForm["scope"] })} disabled={!slot}>
               <option value="folder">This folder</option>
               <option value="chat">This chat</option>
-            </select>
+            </Select>
           </label>
         </div>
         {slot && "meaning" in made && <p className="rule-add-meaning">{made.meaning}, {form.scope === "chat" ? "in this chat" : "in this folder"}.</p>}

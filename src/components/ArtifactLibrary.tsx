@@ -22,7 +22,7 @@ const NARROW = 560;
 /** How far outside the view a picture is drawn already, and how long it has to stay near: one flown past is never loaded. */
 const NEAR = "300px 0px";
 const SETTLED = 90;
-const TYPE_MENU = 180;
+const TYPE_MENU = 200;
 
 const ICONS: Record<ArtifactKind, () => React.JSX.Element> = { html: PageKindIcon, svg: PictureKindIcon, mermaid: DiagramKindIcon, markdown: NoteKindIcon };
 
@@ -263,7 +263,7 @@ function TypeFilter({ kinds, kind, onKind }: { kinds: ArtifactKind[]; kind: Arti
         {kind ? KINDS[kind].many : "Type"}
         <ChevronIcon />
       </button>
-      {at && createPortal(<AgentMenu name="Type" className="tp-menu" fit x={at.x} y={at.y} items={[pick(null), ...kinds.map(pick)]} onDismiss={() => setAt(null)} />, document.body)}
+      {at && createPortal(<AgentMenu name="Type" fit x={at.x} y={at.y} items={[pick(null), ...kinds.map(pick)]} onDismiss={() => setAt(null)} />, document.body)}
     </>
   );
 }

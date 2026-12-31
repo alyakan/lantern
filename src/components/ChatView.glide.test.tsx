@@ -23,6 +23,9 @@ function chatOf(height: number, props: { state?: State; loadEarlier?: () => Prom
   Object.defineProperty(chat, "scrollHeight", { get: () => size.height, configurable: true });
   Object.defineProperty(chat, "clientHeight", { value: VIEW, configurable: true });
   Object.defineProperty(chat, "scrollTop", { get: () => size.top, set: (v: number) => (size.top = Math.max(0, Math.min(v, size.height - VIEW))), configurable: true });
+  // Shown at its end, as a chat is.
+  size.top = height - VIEW;
+  fireEvent.scroll(chat);
   const rerender = (items: ChatItem[], grown = size.height) => {
     size.height = grown;
     view.rerender(<ChatView state={{ ...(props.state ?? running), items }} loadEarlier={props.loadEarlier} {...handlers} />);

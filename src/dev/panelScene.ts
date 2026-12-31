@@ -8,6 +8,9 @@ import type { UiEvent } from "../types";
  * and enough more to make over twelve. `&panel=one` has one thread alone, `&panel=empty` none. `&panel=long` is a list as it
  * is after weeks of work and a restart: two at work, the rest finished and asleep, some with nothing loaded. `&pick` adds a
  * thread that waits for a pick between pictures, and an artifact the docs audit made. `&reports` has two threads report back.
+ * It has two providers and two accounts (`&several` in mockBackend.ts), so the message box is always photographed with them;
+ * `&single` has one of each. `&reading` gives the chat long replies, one under a short message of yours and one under a long
+ * one (the chat's two ends, scrolled); `&proposing` has a thread's branch proposed in it (`=late`: at its end); `&checklist` adds its checklist and `&asking` ends it on a question, docked.
  */
 
 type Send = (slot: string) => (event: UiEvent) => Promise<unknown>;
@@ -83,12 +86,22 @@ const LONG: Thread[] = [
   { id: "w10", name: "Crash on launch", minutes: 6 * 24 * 60, state: "resolved", said: "Fixed: the app no longer crashes when the saved window size is zero." },
 ];
 
+/** The threads `&merges` says were merged. */
+const MERGED = ["Sidebar like Claude's", "Artifacts tab", "Settings panel polish", "Message box layout", "Sign in with a passkey", "Uploads come back after a flight", "Translations for German and Dutch", "Crash on launch"];
+
 export async function seedPanelScene(main: string, send: Send, folder: string, scene: string): Promise<void> {
-  if (scene === "empty") return;
+  const to = send(main);
+  // `&plan=96`: how full this account's session is, in percent; its week stands at 73%.
+  const plan = Number(new URLSearchParams(location.search).get("plan"));
+  if (plan > 0) {
+    await to({ kind: "plan_usage", used: plan / 100, resets_at: Math.floor(Date.now() / 1000) + 100 * 60, status: "allowed" });
+    await to({ kind: "week_usage", used: 0.73, resets_at: Math.floor(Date.now() / 1000) + 1.5 * 24 * 3600 });
+  }
+  if (scene === "empty") return seedReading(to, folder);
   const threads = [...(scene === "edge" ? [...BASE, ...EDGE] : scene === "one" ? BASE.slice(0, 1) : scene === "long" ? LONG : BASE)];
   const flags = new URLSearchParams(location.search);
   if (flags.has("pick")) threads.splice(6, 0, { id: "w15", name: "Refresh the chat list", minutes: 4, state: "pick" });
-  const to = send(main);
+  await to({ kind: "context_used", tokens: 60_000 });
   const merged: string[] = [];
   for (const t of threads) {
     await to({ kind: "agent_spawned", worker: t.id, name: t.name, brief: `Work on ${t.name.toLowerCase()}. Commit as you go.`, folder: `${folder}/.wt/${t.id}`, branch: `lantern/${t.id}`, base: "main", isolation: "worktree", mode: "auto" });
@@ -132,8 +145,18 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
   }
   // `&space`: two of them sleep, and their rows say what became of their build files and worktrees (see `thread_space`).
   if (new URLSearchParams(location.search).has("space")) for (const id of ["w1", "w2"]) await send(id)({ kind: "agent_asleep", asleep: true });
+  // `&merges=8`: how many threads were merged; `&untidy=2`: how many of those still have their worktree (all others are tidied up).
+  const merges = flags.has("merges") ? Number(flags.get("merges")) : null;
+  if (merges !== null) {
+    merged.splice(0);
+    for (const [i, name] of MERGED.slice(0, merges).entries()) {
+      merged.push(`m${i + 1}`);
+      await to({ kind: "merge_proposed", thread: `thread-m${i + 1}`, worker: `m${i + 1}`, name, branch: `lantern/m${i + 1}`, into: "main", summary: "Done.", verdict: null, commits: 1, files: [], uncommitted: 0, loose: [] });
+    }
+  }
   for (const worker of merged) await to({ kind: "merge_resolved", worker, outcome: "merged", detail: "main" });
-  if (scene === "one") return;
+  if (merges !== null) for (const worker of merged.slice(0, merges - Number(flags.get("untidy") ?? 0))) await to({ kind: "thread_closed", thread: `thread-${worker}` });
+  if (scene === "one") return seedReading(to, folder);
   await to({
     kind: "thread_suggestions",
     suggestions: [
@@ -184,6 +207,42 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
     });
     await to({ kind: "assistant_text", parent: null, block_id: "p-update", text: "Everything for the release is in, except one thing I could not check here.\n\n- **Login form:** merged, and its tests pass.\n- **API docs audit:** three pages fixed.\n- **Settings tabs:** ready to merge.\n\nI have not tried the update on a real phone. Do you want me to publish version 2.4?" });
   }
+  await seedReading(to, folder);
+  // `&proposing`: a thread's branch is proposed in the conversation, with more said after it; `&proposing=late` ends on it.
+  if (flags.has("proposing")) {
+    await to({ kind: "user_text", text: "How far is the login work?", at: Date.now() });
+    await to({ kind: "tool_started", parent: null, tool_use_id: "p-propose", name: "mcp__lantern__propose_merge", summary: "Login form" });
+    await to({ kind: "merge_proposed", thread: "thread-w1", worker: "w1", name: "Login form", branch: "lantern/w1", into: "main", summary: "The login form checks each field as you type, keeps what you wrote after a failed try and says **which field** is wrong. Its six new tests pass, and nothing else in the app uses the old form any more, so that one is gone too.", verdict: "Looks right. One name could be clearer, not worth holding it for.", commits: 3, files: [{ path: "src/auth/LoginForm.tsx", added: 84, removed: 21 }, { path: "src/auth/LoginForm.test.tsx", added: 63, removed: 0 }], uncommitted: 0, loose: [] });
+    await to({ kind: "tool_finished", parent: null, tool_use_id: "p-propose", is_error: false, output: "ok" });
+    await to({ kind: "assistant_text", parent: null, block_id: "p-proposed", text: "It is done and ready for you to merge. Search is still being worked on." });
+    if (flags.get("proposing") !== "late") await to({ kind: "assistant_text", parent: null, block_id: "p-proposed2", text: PARAGRAPHS.join("\n\n") });
+  }
   // `&rest`: the coordinator's own turn is over, so its box can change the account.
   if (new URLSearchParams(location.search).has("rest")) await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
+}
+
+const PARAGRAPHS = [
+  "The release goes out in three steps. First the build is checked on a clean machine, since the last two failures were both a tool that was installed here and nowhere else. Then it is signed and sent for notarization, which takes about four minutes.",
+  "While that runs, the notes are written from the commits since the last tag. Each line says what changes for the person using the app, so a commit that only moves code around is left out.",
+  "The update is offered to everyone at once. Someone who has work open keeps it: the app waits for the last chat to finish, restarts, and brings every chat back where it was.",
+  "If the check fails, nothing is published. The draft stays where it is, the reason is in its log, and running it again starts from the step that failed rather than from the beginning.",
+];
+const LONG_ASK = "Can you look at why the release failed twice last week? The first one stopped at signing and the second one never got that far.\n\nI think it is the machine, since both ran on the new one, but I would like to know for sure before we send it out again. Check the logs, compare the two machines, and tell me what is different.\n\nDon't change anything yet.";
+
+/** `&reading`, `&checklist`, `&asking`: a conversation long enough to scroll, and what docks under it. */
+async function seedReading(to: (event: UiEvent) => Promise<unknown>, folder: string): Promise<void> {
+  const flags = new URLSearchParams(location.search);
+  const reply = PARAGRAPHS.join("\n\n");
+  const done = () => to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
+  if (flags.has("reading"))
+    for (const [i, ask] of ["release", LONG_ASK].entries()) {
+      await to({ kind: "user_text", text: ask, at: Date.now() - (1 - i) * 26 * 3_600_000 });
+      await to({ kind: "assistant_text", parent: null, block_id: `p-read${i}`, text: `${reply}\n\n${reply}` });
+      await done();
+    }
+  if (flags.has("checklist")) {
+    await to({ kind: "todos", parent: null, items: [{ content: "Check the build on a clean machine", active_form: "Checking the build", status: "completed" }, { content: "Compare the two machines", active_form: "Comparing the two machines", status: "in_progress" }, { content: "Write the release notes", active_form: "Writing the release notes", status: "pending" }] });
+    await to({ kind: "tool_started", parent: null, tool_use_id: "p-check", name: "Read", summary: `${folder}/release.log` });
+  }
+  if (flags.has("asking")) await to({ kind: "permission_requested", request_id: "p-ask", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which machine should the next release run on?", header: "Machine", multiSelect: false, options: [{ label: "The old one", description: "Both of its last releases went through" }, { label: "The new one", description: "Faster, once its tools are fixed" }] }] } });
 }

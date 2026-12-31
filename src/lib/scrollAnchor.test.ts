@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { anchorOf, kept, scrollToAnchor } from "./scrollAnchor";
 
 /**
- * A chat laid out by hand (jsdom has no layout): each turn is a pinned prompt and rows of the given heights, stacked from
+ * A chat laid out by hand (jsdom has no layout): each turn is a prompt and rows of the given heights, stacked from
  * the top; the scroller's view starts at its scrollTop.
  */
 function chat(turns: { id: string; head: number; rows: number[] }[]) {
@@ -17,6 +17,7 @@ function chat(turns: { id: string; head: number; rows: number[] }[]) {
     const start = y;
     const head = document.createElement("div");
     head.className = "turn-head";
+    place(head, y, t.head);
     section.appendChild(head);
     y += t.head;
     for (const h of t.rows) {
@@ -51,13 +52,13 @@ describe("a chat's place", () => {
     expect(wide.scrollTop).toBe(40 + 100 + 150 + 40 + 100);
   });
 
-  it("is the turn's top, in pixels, when the view starts above its first row", () => {
+  it("is the prompt, and how far down it, when a long one is being read", () => {
     const scroller = chat([
       { id: "t1", head: 40, rows: [200] },
       { id: "t2", head: 60, rows: [100] },
     ]);
     scroller.scrollTop = 250;
-    expect(anchorOf(scroller)).toEqual({ turn: "t2", row: -1, within: 10 });
+    expect(anchorOf(scroller)).toMatchObject({ turn: "t2", row: 0, within: 10 / 60, px: 10 });
   });
 
   it("goes back to the row it was read at when rows before it in the turn were regrouped", () => {

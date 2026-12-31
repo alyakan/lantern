@@ -351,13 +351,12 @@ describe("askCardsOf: what over the box needs the user", () => {
     expect(card).toMatchObject({ kind: "question", slot: "w2", name: "Sync layer", text: "Keep the old lock for hand runs?", action: "Answer" });
   });
 
-  it("makes a card for a tool approval that says Look, and for a merge that says Merge…", () => {
+  it("makes a card for a tool approval that says Look, and for a merge", () => {
     let c = set(three(), "s1", { proposals: [{ ...proposal("w1"), summary: "Fixes checked, security check passed." }] });
     const all = cards(c);
-    expect(all.map((a) => [a.kind, a.slot, a.action])).toEqual([["approval", "w2", "Look"], ["merge", "w1", "Merge…"]]);
+    expect(all.map((a) => [a.kind, a.slot, a.action])).toEqual([["approval", "w2", "Look"], ["merge", "w1", "Look"]]);
     expect(all[0].text).toMatch(/^Asks to use /);
     expect(all[1]).toMatchObject({ name: "Login form", text: "Fixes checked, security check passed." });
-    expect(all[1].proposal?.worker).toBe("w1");
     c = set(c, "w3", failed);
     expect(cards(c).map((a) => a.kind)).toEqual(["approval", "merge", "failed"]);
   });

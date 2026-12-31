@@ -1,27 +1,13 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mergeAskOf, type AskCard } from "../lib/threads";
-import type { MergeProposal } from "../store";
+import { type AskCard } from "../lib/threads";
 import { ThreadAsks, shownWay } from "./ThreadAsks";
-
-// The sheet itself has its own tests; here only whether it stays.
-vi.mock("./ThreadHeader", () => ({
-  ReadyToMergeHost: ({ proposal, onClose }: { proposal: MergeProposal; onClose: () => void }) => (
-    <div role="dialog" aria-label={`Ready to merge ${proposal.worker}`}>
-      <span>status: {proposal.status}</span>
-      <button type="button" onClick={onClose}>
-        Close sheet
-      </button>
-    </div>
-  ),
-}));
 
 afterEach(cleanup);
 
-const proposal = (worker: string): MergeProposal => ({ worker, name: worker, branch: `lantern/${worker}`, into: "main", summary: "", commits: 1, files: [], uncommitted: 0, loose: [], status: "open", problem: null, attempts: 0 });
-const card = (kind: AskCard["kind"], slot: string): AskCard => ({ key: `${kind}:${slot}`, kind, slot, name: slot.toUpperCase(), text: `${slot} words`, action: kind === "question" ? "Answer" : kind === "merge" ? "Merge…" : "Look", proposal: kind === "merge" ? proposal(slot) : null });
+const card = (kind: AskCard["kind"], slot: string): AskCard => ({ key: `${kind}:${slot}`, kind, slot, name: slot.toUpperCase(), text: `${slot} words`, action: kind === "question" ? "Answer" : "Look" });
 
-const stack = (cards: AskCard[], proposals: MergeProposal[] = []) => <ThreadAsks cards={cards} proposals={proposals} onAnswer={() => {}} onOpen={() => {}} />;
+const stack = (cards: AskCard[]) => <ThreadAsks cards={cards} onAnswer={() => {}} onOpen={() => {}} />;
 
 describe("the stack of ask cards", () => {
   it("stays on the card the user is on when an earlier one is answered", () => {
@@ -56,18 +42,34 @@ describe("the stack of ask cards", () => {
     expect(screen.getByRole("region").textContent).toContain("W1 asks");
   });
 
-  it("keeps the merge sheet open after its card is gone, until the user closes it", () => {
-    const m = mergeAskOf(proposal("w1"), "Login form");
-    const { rerender } = render(stack([m]));
-    fireEvent.click(within(screen.getByRole("region")).getByRole("button", { name: "Merge…" }));
-    expect(screen.getByRole("dialog", { name: "Ready to merge w1" })).toBeTruthy();
-    // The proposal is no longer open once merged: no card, and the sheet with the outcome is still there.
-    rerender(stack([]));
-    expect(screen.queryByRole("region")).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Ready to merge w1" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close sheet" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+  it("is one line when its words are cut short, and opens to all of them", () => {
+    const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(60);
+    const seen = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(18);
+    try {
+      const { rerender } = render(stack([card("merge", "w1")]));
+      const more = screen.getByRole("button", { name: "Show all of it" });
+      expect(more).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(more);
+      expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+      // Look stays in reach, open or not, and a press on the words closes it again.
+      expect(screen.getByRole("button", { name: "Look" })).toBeInTheDocument();
+      fireEvent.click(screen.getByText("w1 words"));
+      expect(screen.getByRole("button", { name: "Show all of it" })).toBeInTheDocument();
+      // The next card starts as one line.
+      fireEvent.click(screen.getByText("w1 words"));
+      rerender(stack([card("failed", "w3")]));
+      expect(screen.getByRole("button", { name: "Show all of it" })).toBeInTheDocument();
+    } finally {
+      tall.mockRestore();
+      seen.mockRestore();
+    }
   });
+
+  it("has nothing to open when all its words fit", () => {
+    render(stack([card("merge", "w1")]));
+    expect(screen.queryByRole("button", { name: "Show all of it" })).toBeNull();
+  });
+
   it("stays on the first card too when a new ask arrives ahead of it, without an arrow ever pressed", () => {
     const m = card("merge", "w1");
     const { rerender } = render(stack([m]));
@@ -87,19 +89,10 @@ describe("the stack of ask cards", () => {
     expect(screen.getByRole("region").textContent).toContain("W3 asks");
     expect(screen.getByRole("region").textContent).toContain("1 of 2");
   });
-
-  it("gives the open sheet the proposal as it is now, so the merge's outcome shows in it", () => {
-    const m = mergeAskOf(proposal("w1"), "Login form");
-    const { rerender } = render(stack([m], [proposal("w1")]));
-    fireEvent.click(within(screen.getByRole("region")).getByRole("button", { name: "Merge…" }));
-    expect(screen.getByRole("dialog").textContent).toContain("status: open");
-    rerender(stack([], [{ ...proposal("w1"), status: "merged" } as MergeProposal]));
-    expect(screen.getByRole("dialog").textContent).toContain("status: merged");
-  });
 });
 
 describe("ThreadAsks motion", () => {
-  const card = (key: string): AskCard => ({ key, slot: key, name: key, kind: "question", text: `${key}?`, action: "Answer", proposal: null });
+  const card = (key: string): AskCard => ({ key, slot: key, name: key, kind: "question", text: `${key}?`, action: "Answer" });
 
   it("says which way the stack went, and rises for anything else", () => {
     expect(shownWay(0, 1, 3)).toBe("next");

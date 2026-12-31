@@ -1788,7 +1788,7 @@ async fn proposed_worker(o: &Arc<Orchestra>) {
 
 #[tokio::test]
 async fn the_merge_cards_tests_run_in_the_worktree_and_go_stale_when_the_branch_moves() {
-    let (_h, o, repo, _w) = setup();
+    let (host, o, repo, _w) = setup();
     spawn_idle(&o, "login").await;
     commit_in_worktree(&o, "w1", "b.txt", "b\n");
     // Only a merge that is waiting on the user has tests to run.
@@ -1814,7 +1814,9 @@ async fn the_merge_cards_tests_run_in_the_worktree_and_go_stale_when_the_branch_
     // The branch moves: what the tests said no longer describes it.
     commit_in_worktree(&o, "w1", "c.txt", "c\n");
     assert!(o.merge_tests_info("w1").await.unwrap().last.unwrap().stale);
-    // A run again says so afresh; one that fails is a result too.
+    // The card that asked about the old commit goes with it; asked again, a run says so afresh. One that fails is a result too.
+    until("the old card goes", || endings(&host) == ["changed"]).await;
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
     let failed = o.run_merge_tests("w1", sh("echo broke; exit 2")).await.unwrap().unwrap();
     assert_eq!((failed.report.result.as_str(), failed.report.exit_code, failed.stale), ("failed", Some(2), false));
     // Loose work changing after the run makes it stale as well, even under the same name.
@@ -2147,15 +2149,195 @@ async fn a_merge_is_only_proposed_and_approved_for_a_worker_that_has_finished_it
     assert!(err.contains("is working") && err.contains("finished its turn"), "{err}");
     o.observe("w1", &done("Done."));
     call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
-    // It starts again before the user answers: what they would merge has changed under them.
+    // It starts again before the user answers: what they would merge has changed under them, so there is nothing to approve.
     o.observe("w1", &UiEvent::Thinking { parent: None });
     let err = o.approve_merge("w1").await.unwrap_err();
-    assert!(err.contains("working") && err.contains("approve the merge"), "{err}");
-    assert!(!repo.path().join("b.txt").exists());
-    // The proposal is still there once it has finished.
+    assert!(err.contains("no merge proposal"), "{err}");
     o.observe("w1", &done("Done again."));
+    assert!(o.approve_merge("w1").await.is_err());
+    assert!(!repo.path().join("b.txt").exists());
+    // Asked again once it has finished, it can be.
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
     o.approve_merge("w1").await.unwrap();
     assert!(repo.path().join("b.txt").is_file());
+}
+
+/// How the merges asked about in `s1` ended, in order.
+fn endings(host: &FakeHost) -> Vec<String> {
+    host.events_for("s1").into_iter().filter_map(|e| if let UiEvent::MergeResolved { outcome, .. } = e { Some(outcome) } else { None }).collect()
+}
+
+#[tokio::test]
+async fn a_thread_that_works_again_loses_its_merge_card_and_its_lead_is_woken_to_ask_anew() {
+    for by_the_user in [false, true] {
+        let (host, o, _repo, _wt) = setup();
+        proposed_worker(&o).await;
+        if by_the_user {
+            o.note_user_message("w1", "one more thing");
+            o.observe("w1", &UiEvent::Thinking { parent: None });
+        } else {
+            call(&o, "message_thread", json!({"id": "w1", "text": "One more thing"})).await.unwrap();
+        }
+        assert_eq!(endings(&host), ["changed"]);
+        assert!(!call(&o, "list_threads", json!({})).await.unwrap().contains("merge proposed"));
+        // Said once, however long the turn goes on, and its end wakes the lead whoever started it.
+        o.observe("w1", &UiEvent::Thinking { parent: None });
+        o.observe("w1", &done("Did that too."));
+        assert_eq!(endings(&host), ["changed"]);
+        let wake = host.wakes().pop().unwrap();
+        assert!(wake.contains("its merge proposal was closed") && wake.contains("finished its turn"), "{wake}");
+    }
+}
+
+#[tokio::test]
+async fn a_branch_merged_without_lantern_closes_its_card_once_the_leads_turn_ends() {
+    for landing in ["here", "remote", "replayed"] {
+        let (host, o, repo, _wt) = setup();
+        proposed_worker(&o).await;
+        o.observe("s1", &done("Asked."));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(endings(&host).is_empty(), "it still waits on the user");
+        match landing {
+            "here" => git(repo.path(), &["merge", "-q", "--no-ff", "-m", "by hand", "lantern/login"]),
+            "remote" => origin_main(repo.path(), "lantern/login"),
+            _ => replay_on_origin_main(repo.path(), "lantern/login"),
+        }
+        o.observe("s1", &done("Merged it."));
+        until(&format!("the card goes ({landing})"), || endings(&host) == ["merged"]).await;
+        assert!(o.approve_merge("w1").await.unwrap_err().contains("no merge proposal"));
+        assert!(queued(&o, "s1").iter().any(|n| n.contains("nothing to approve")));
+    }
+}
+
+#[tokio::test]
+async fn a_card_shown_again_notices_a_branch_that_moved_or_is_gone() {
+    let (host, o, repo, _wt) = setup();
+    proposed_worker(&o).await;
+    o.merge_tests_info("w1").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(endings(&host).is_empty());
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    o.merge_tests_info("w1").await.unwrap();
+    until("the card goes", || endings(&host) == ["changed"]).await;
+    // Reset onto main, with what was asked about never merged: nothing is left to merge, and it is not said to be merged.
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    git(&wt.folder, &["reset", "-q", "--hard", "main"]);
+    let _ = repo;
+    o.merge_tests_info("w1").await.unwrap();
+    until("the second card goes", || endings(&host) == ["changed", "changed"]).await;
+}
+
+#[tokio::test]
+async fn a_proposal_with_loose_work_is_not_merged_while_that_work_is_only_in_the_worktree() {
+    let (host, o, repo, _wt) = setup();
+    spawn_idle(&o, "login").await;
+    commit_in_worktree(&o, "w1", "b.txt", "b\n");
+    let (_, _, wt) = o.worktree_of("w1").unwrap();
+    std::fs::write(wt.folder.join("loose.txt"), "l\n").unwrap();
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
+    git(repo.path(), &["merge", "-q", "--no-ff", "-m", "by hand", "lantern/login"]);
+    o.observe("s1", &done("Merged it."));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(endings(&host).is_empty(), "the loose file is still to be merged");
+}
+
+/// The merge cards the saved conversation of `s1` shows when it is opened again, each with how it ended (None: it is open).
+fn cards_shown(host: &FakeHost, o: &Orchestra) -> Vec<(String, Option<String>)> {
+    let mut events = host.events_for("s1");
+    o.rebind(&mut events);
+    let mut cards: Vec<(String, Option<String>)> = Vec::new();
+    for e in events {
+        match e {
+            UiEvent::MergeProposed { worker, .. } => {
+                cards.retain(|(w, _)| *w != worker);
+                cards.push((worker, None));
+            }
+            UiEvent::MergeResolved { worker, outcome, .. } => cards.iter_mut().filter(|(w, _)| *w == worker).for_each(|(_, how)| *how = Some(outcome.clone())),
+            _ => {}
+        }
+    }
+    cards
+}
+
+#[tokio::test]
+async fn a_proposal_nobody_answered_comes_back_after_a_restart_and_can_be_merged() {
+    for asleep in [false, true] {
+        let (host, o, repo, _wt) = setup();
+        proposed_worker(&o).await;
+        let (thread, branch) = merge_card(&host);
+        let (_, _, wt) = o.worktree_of("w1").unwrap();
+        // The window was only reloaded: it waits as it did.
+        assert_eq!(cards_shown(&host, &o), [("w1".to_string(), None)]);
+
+        // Twice over: what was put back is saved too, and comes back once.
+        for slot in ["s7", "s8"] {
+            let o = restarted(&host);
+            spawn_idle(&o, &format!("other {slot}")).await;
+            // Until its thread is back it is known by an id no thread has, never the one another has now.
+            assert_eq!(cards_shown(&host, &o), [(format!("past:{thread}"), None)]);
+            if asleep {
+                o.register_asleep("s1", slot, "login", &wt.folder, "sess-1", Some(&branch), false).await.unwrap();
+            } else {
+                o.adopt(slot, "s1", "login", &wt.folder, Some(&branch)).await.unwrap();
+            }
+            let back = host.events_for("s1").pop().unwrap();
+            assert!(matches!(&back, UiEvent::MergeProposed { worker, summary, commits: 1, restored: true, .. } if worker == slot && summary == "x"), "{back:?}");
+            assert_eq!(cards_shown(&host, &o), [(slot.to_string(), None)]);
+            assert!(call(&o, "list_threads", json!({})).await.unwrap().contains("merge proposed"));
+            if slot == "s8" {
+                o.approve_merge(slot).await.unwrap();
+                assert!(repo.path().join("b.txt").is_file());
+                assert_eq!(cards_shown(&host, &o), [(slot.to_string(), Some("merged".into()))]);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_proposal_that_no_longer_stands_after_a_restart_is_merged_or_gone_and_the_lead_is_told() {
+    for (what, ends, note) in [("merged", "merged", "nothing to approve"), ("pushed", "merged", "nothing to approve"), ("moved", "changed", "its branch has moved on"), ("reset", "changed", "nothing is left to merge")] {
+        let (host, o, repo, _wt) = setup();
+        proposed_worker(&o).await;
+        let (thread, branch) = merge_card(&host);
+        let (_, _, wt) = o.worktree_of("w1").unwrap();
+        // While Lantern was closed.
+        match what {
+            "merged" => git(repo.path(), &["merge", "-q", "--no-ff", "-m", "by hand", &branch]),
+            "pushed" => replay_on_origin_main(repo.path(), &branch),
+            "moved" => commit_in_worktree(&o, "w1", "c.txt", "c\n"),
+            _ => git(&wt.folder, &["reset", "-q", "--hard", "main"]),
+        }
+        let o = restarted(&host);
+        cards_shown(&host, &o);
+        o.adopt("s7", "s1", "login", &wt.folder, Some(&branch)).await.unwrap();
+        let end = host.events_for("s1").pop().unwrap();
+        assert!(matches!(&end, UiEvent::MergeResolved { worker, outcome, .. } if *worker == format!("past:{thread}") && outcome == ends), "{what}: {end:?}");
+        assert!(queued(&o, "s1").iter().any(|n| n.contains(note)), "{what}");
+        assert!(o.approve_merge("s7").await.unwrap_err().contains("no merge proposal"));
+        // Settled for good: the next restart asks nothing again.
+        let before = host.events_for("s1").len();
+        let o = restarted(&host);
+        assert_eq!(cards_shown(&host, &o), [(format!("past:{thread}"), Some(ends.to_string()))], "{what}");
+        o.adopt("s9", "s1", "login", &wt.folder, Some(&branch)).await.unwrap();
+        assert_eq!(host.events_for("s1").len(), before, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_proposal_saved_without_its_commit_is_not_shown_again_nor_an_older_one_in_its_place() {
+    let (host, o, _repo, _wt) = setup();
+    proposed_worker(&o).await;
+    commit_in_worktree(&o, "w1", "c.txt", "c\n");
+    call(&o, "propose_merge", json!({"id": "w1", "summary": "y"})).await.unwrap();
+    let mut events = host.events_for("s1");
+    for e in &mut events {
+        if let UiEvent::MergeProposed { tip, .. } = e {
+            *tip = None;
+        }
+    }
+    restarted(&host).rebind(&mut events);
+    assert!(!events.iter().any(|e| matches!(e, UiEvent::MergeProposed { .. })));
 }
 
 #[tokio::test]
@@ -2956,10 +3138,8 @@ async fn work_that_appeared_after_the_proposal_is_not_merged_and_the_main_agent_
     spawn_idle(&o, "login").await;
     commit_in_worktree(&o, "w1", "b.txt", "b\n");
     call(&o, "propose_merge", json!({"id": "w1", "summary": "x"})).await.unwrap();
-    // The worker takes another turn and commits more before the user answers.
-    o.observe("w1", &UiEvent::Thinking { parent: None });
+    // The branch gets another commit before the user answers, and nothing has looked at it since.
     commit_in_worktree(&o, "w1", "c.txt", "c\n");
-    o.observe("w1", &done("More."));
     o.approve_merge("w1").await.unwrap();
     assert!(!repo.path().join("b.txt").exists() && !repo.path().join("c.txt").exists(), "merged what the user wasn't shown");
     assert!(host.events_for("s1").iter().any(|e| matches!(e, UiEvent::MergeResolved { outcome, detail, .. } if outcome == "changed" && detail.contains("commits it didn't have"))));
@@ -4598,3 +4778,20 @@ mod pings;
 mod rest;
 
 mod story;
+
+#[tokio::test]
+async fn a_short_id_is_never_given_twice_not_even_after_a_restart() {
+    let kept = tempfile::tempdir().unwrap();
+    let file = kept.path().join("last-thread-id");
+    let started = |reply: String| reply.split_whitespace().nth(2).unwrap().to_string();
+    {
+        let (_host, o, _r, _w) = setup();
+        o.count_from(file.clone());
+        // The first run that keeps them starts above any id an old message can have.
+        assert_eq!(started(call(&o, "start_thread", json!({"name": "a", "brief": "x"})).await.unwrap()), "w101");
+        assert_eq!(started(call(&o, "start_thread", json!({"name": "b", "brief": "y"})).await.unwrap()), "w102");
+    }
+    let (_host, o, _r, _w) = setup();
+    o.count_from(file);
+    assert_eq!(started(call(&o, "start_thread", json!({"name": "c", "brief": "z"})).await.unwrap()), "w103");
+}

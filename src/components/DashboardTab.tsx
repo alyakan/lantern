@@ -4,6 +4,7 @@ import { commandLine, functionsOf } from "../lib/dashboard";
 import type { Dashboard, DashboardCommand, DashboardState } from "../types";
 import { FormPanel, HistoryPanel, ResultPanel } from "./DashboardPanels";
 import { TabEmpty } from "./TabEmpty";
+import { Select } from "./Select";
 
 interface Loaded {
   folder: string;
@@ -58,13 +59,13 @@ export function DashboardTab({ folder, refreshKey }: { folder: string; refreshKe
       <div className="dash-head">
         <div className="dash-head-text">
           {data.list.length > 1 ? (
-            <select className="dash-pick" aria-label="Dashboard" value={current.file} onChange={(e) => setPicked(e.target.value)}>
+            <Select className="dash-choose" aria-label="Dashboard" value={current.file} onChange={(v) => setPicked(v)}>
               {data.list.map((d) => (
                 <option key={d.file} value={d.file}>
                   {title(d)}
                 </option>
               ))}
-            </select>
+            </Select>
           ) : (
             <span className="dash-head-title">{title(current)}</span>
           )}

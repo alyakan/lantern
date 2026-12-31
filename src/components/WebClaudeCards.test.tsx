@@ -4,6 +4,7 @@ import { resetActionsForTest } from "../lib/actions";
 import type { WebCard } from "../lib/webClaude";
 import { cardBanner } from "../lib/useWebClaude";
 import { Inbox } from "./Inbox";
+import { chooseIn } from "../dev/chooseIn";
 
 const at = Date.now() - 60_000;
 const connect: WebCard = { kind: "connect", id: "c1", client: "Claude", at };
@@ -72,7 +73,7 @@ describe("web Claude's cards in the inbox", () => {
     const yes = within(row).getByRole("button", { name: "Run Rayak — Grocery" });
     fireEvent.click(yes);
     expect(runIt).not.toHaveBeenCalled();
-    fireEvent.change(within(row).getByLabelText("The project this canvas belongs to"), { target: { value: "/dev/rayak" } });
+    chooseIn(within(row).getByLabelText("The project this canvas belongs to"), "/dev/rayak");
     fireEvent.click(yes);
     expect(runIt).toHaveBeenCalledWith("r1", true, "/dev/rayak");
   });

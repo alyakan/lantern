@@ -60,6 +60,7 @@ struct TimelineRowView: View {
     /// Your own message that a flight from the box is carrying in: it waits unseen where it will be.
     var flying = false
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
 
     /// The reply this row is, when it is one: and, on a turn that did real work, what the turn did.
     private var reply: (item: AssistantItem, summary: SummaryRow?)? {
@@ -121,8 +122,8 @@ struct TimelineRowView: View {
             ReportCard(row: report, now: now, open: actions.thread.map { open in { open(report.name) } })
         case let .started(started):
             StartedCard(row: started, open: actions.thread.map { open in { open(started.name) } })
-        case let .note(_, text):
-            Text(text)
+        case let .note(_, text, about):
+            Text(attributed(noteSpans(text, about: about, threadIds), theme))
                 .font(.lantern(.footnote))
                 .foregroundStyle(theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -707,6 +708,7 @@ private struct PromptCard: View {
     let open: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
     @State private var sent: Bool?
     /// Answers that didn't go: each brings a fresh swipe back.
     @State private var tries = 0
@@ -735,7 +737,7 @@ private struct PromptCard: View {
                 .tracking(0.6)
                 .foregroundStyle(theme.accentInk)
             // The words, not the card: what is under them swipes and taps.
-            Text(view.title)
+            Text(view.kind == .question ? withThreadTitles(view.title, threadIds) : view.title)
                 .font(.lantern(.body).weight(.semibold))
                 .foregroundStyle(theme.ink)
                 .copies([("Copy", view.title), ("Copy Card", card)], margin: 10)
@@ -749,7 +751,7 @@ private struct PromptCard: View {
             if view.kind == .question, view.questions.count == 1, let q = view.questions.first, !q.multiSelect {
                 VStack(spacing: 8) {
                     ForEach(q.options, id: \.label) { option in
-                        choice(option.label, primary: false) { await go(true, [(q.question, option.label)]) }
+                        choice(withThreadTitles(option.label, threadIds), primary: false) { await go(true, [(q.question, option.label)]) }
                             .copies([("Copy Option", option.description.isEmpty ? option.label : "\(option.label): \(option.description)"), ("Copy Card", card)])
                     }
                 }
@@ -1039,6 +1041,7 @@ struct ReportCard: View {
     let now: Int
     let open: (() -> Void)?
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1050,7 +1053,7 @@ struct ReportCard: View {
             }
             Text(row.name).font(.lantern(.body).weight(.semibold)).foregroundStyle(theme.ink)
             if !row.message.isEmpty {
-                Text(row.message).font(.lantern(.callout)).foregroundStyle(theme.ink2).lineLimit(6)
+                Text(attributed(linkThreads([.text(row.message)], threadIds), theme)).font(.lantern(.callout)).foregroundStyle(theme.ink2).lineLimit(6)
             }
             if let open {
                 Button("Open thread", action: open)

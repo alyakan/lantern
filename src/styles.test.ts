@@ -1,3 +1,4 @@
+import { PEEK_SLIDE_MS } from "./lib/peek";
 import { describe, expect, it } from "vitest";
 import { contrast, isDark, mix, parseHex } from "./lib/color";
 import { syntaxFor } from "./lib/monacoTheme";
@@ -8,6 +9,7 @@ import { readFileSync } from "node:fs";
 
 // Read from disk: Vitest hands CSS imports to tests as empty strings.
 const css: string = readFileSync("src/styles.css", "utf8");
+const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 
 // The window turns text selection off; these are the selectors that turn it back on.
 const selectable = css
@@ -21,6 +23,12 @@ describe("the History menu", () => {
     const rule = css.match(/\.history-menu \.open-chats-list \{([^}]*)\}/)?.[1] ?? "";
     expect(rule).toMatch(/flex:\s*none/);
     expect(rule).toMatch(/max-height:/);
+  });
+
+  it("scrolls every project's chats inside the popover, so no row is drawn past its solid box over the chat", () => {
+    const rule = css.match(/^\.history-groups \{([^}]*)\}/m)?.[1] ?? "";
+    expect(rule).toMatch(/min-height:\s*0/);
+    expect(rule).toMatch(/overflow-y:\s*auto/);
   });
 });
 
@@ -42,12 +50,20 @@ describe("the sidebar's card", () => {
 
   it("leaves by its margin alone, so it slides out whole and the chat glides into the room", () => {
     expect(rule(".sidebar-slot")).toMatch(/transition: margin-left var\(--side-slide\);/);
-    expect(rule(".sidebar-slot.away")).toMatch(/margin-left: calc\(-1 \*/);
-    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.sidebar-slot \{ transition: none; \}/);
+    expect(rule(".sidebar-slot.away")).toMatch(/margin-left: calc\(-1 \* var\(--out\)\)/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.sidebar-slot, [^{]*\{ transition: none; \}/);
   });
 
-  it("gives its button a backing while the card is gone, so it still looks like one alone on the page", () => {
-    expect(rule("button.icon.sidebar-toggle.away")).toMatch(/background: var\(--glass\); border: 0\.5px solid var\(--glass-line\)/);
+  it("peeks by the same distance it is away by, as layout and not a transform, so the card stands still when it is pinned", () => {
+    expect(rule(".sidebar-slot.peek > .sidebar")).toMatch(/left: var\(--out\)/);
+    expect(rule(".sidebar-slot > .sidebar")).toMatch(/transition: left var\(--side-slide\)/);
+    expect(rule(".sidebar-slot.away > .sidebar")).toMatch(new RegExp(`left ${PEEK_SLIDE_MS / 1000}s`));
+    expect(css).not.toMatch(/\.sidebar-(slot|peek)[^{]*\{[^}]*(transform|animation):/);
+  });
+
+  it("leaves its button a bare icon, whether the card is there or not", () => {
+    expect(css).not.toContain(".sidebar-toggle.on");
+    expect(rule("button.icon.sidebar-toggle")).not.toMatch(/background/);
   });
 
   it("has nothing left of the minimized rail", () => {
@@ -73,7 +89,23 @@ describe("the sidebar (Paper & Clay)", () => {
     const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
     for (const sel of [".sb-nav", ".sb-row"]) expect(rule(sel), sel).toMatch(/height: 32px; padding: 0 8px;.*font-size: calc\(14px \* var\(--font-scale\)\); font-weight: 400/);
     expect(rule(".sb-header-toggle, .sb-resolved")).toMatch(/height: 32px; padding: 0 8px;.*color: var\(--muted-text\); font-size: calc\(13px/);
+    // A project's name is a heading over them: heavier and darker, with a line over it.
+    expect(rule(".sb-header-toggle")).toMatch(/color: var\(--text\); font-weight: 600/);
+    expect(rule(".sb-group .sb-row:not(.current)")).toMatch(/color: var\(--text-2\)/);
+    expect(rule(".sb-section + .sb-section::before")).toMatch(/height: 1px; background: var\(--line\)/);
     expect(rule(".sb-icon")).toMatch(/width: 20px; height: 20px/);
+  });
+
+  it("stands the window's top row on one line: the lights, the button, the head and the title bar", () => {
+    const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+    const middle = Number(/--row-y: (\d+)px/.exec(rule(".app"))![1]);
+    // A traffic light's middle is 2px above the y it is given.
+    expect(tauriConf.app.windows[0].trafficLightPosition.y - 2).toBe(middle);
+    expect(rule(".sidebar-toggle")).toMatch(/top: calc\(var\(--row-y\) - 14px\).*height: 28px/);
+    expect(rule(".topbar")).toMatch(/height: calc\(var\(--row-y\) \+ 24px\);.*padding: calc\(var\(--row-y\) - 24px\) 10px 0/);
+    // The card's inset, its border, the head's own room and half the switch.
+    expect(rule(".sb-head")).toMatch(/height: 36px; padding-top: 8px/);
+    expect(8 + 1 + 8 + 28 / 2).toBe(middle);
   });
 
   it("fades the list out at both ends, so no row is ever cut", () => {
@@ -413,8 +445,9 @@ describe("themes", () => {
     // A switch is clay when on; a picked choice has a plain fill.
     expect(css).toMatch(/input\[type="checkbox"\]\[role="switch"\][^{]*:checked \{ background: var\(--accent\); \}/);
     expect(rule(".general-choice:has(input:checked)")).toMatch(/background: var\(--bg-active\); color: var\(--text\); font-weight: 550/);
-    // Menus float, so they are glass.
-    expect(rule(".menu, .hud, .aside")).toMatch(/background: var\(--glass\)[^}]*backdrop-filter: blur/);
+    // The toast and the side chat are glass; a menu is solid, so nothing reads through its rows.
+    expect(rule(".hud, .aside")).toMatch(/background: var\(--glass\)[^}]*backdrop-filter: blur/);
+    expect(rule(".menu")).toMatch(/border-radius: var\(--menu-radius\); background: var\(--field\)/);
   });
 
   // Body text 4.5:1 and large or interface text 3:1 (WCAG AA), on the surfaces they sit on.
@@ -700,6 +733,20 @@ describe("themes", () => {
     expect(fixed.filter((px) => px > 2)).toEqual([]);
   });
 
+});
+
+describe("the chat", () => {
+  const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+
+  it("stands on its end when it is short, with its top still in reach when it is long", () => {
+    expect(rule(".chat > :first-child")).toMatch(/margin-top: auto/);
+    expect(rule(".chat")).not.toMatch(/justify-content/);
+  });
+
+  it("floats the button back to the end on the words, which keep no room for it", () => {
+    expect(rule(".jump-latest")).toMatch(/position: absolute/);
+    expect(css.split("}").filter((r) => /:has\([^)]*jump-latest/.test(r))).toEqual([]);
+  });
 });
 
 describe("the buttons under a message", () => {

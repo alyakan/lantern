@@ -36,6 +36,8 @@ struct ChatScreen: View {
     @State private var answering: String?
     /// The request id of the question that was docked from a card: a later question of the same thread waits for its own Answer.
     @State private var answeringId: String?
+    /// A thread named in a sheet's words, opened once the sheet has closed.
+    @State private var afterSheet: String?
     /// The thread whose Ready to merge sheet its card opened.
     @State private var mergeFor: MergeTarget?
     /// The Cards deck open full screen, by its message's id.
@@ -157,11 +159,13 @@ struct ChatScreen: View {
         // Under Work's page the bar isn't this chat's to fill.
         let barChat = underWork ? nil : chat
         let barTitle: String = underWork ? "" : chat.flatMap(nameOf) ?? "Chat"
+        // The threads its messages name by id, drawn as their titles; the chat that started it knows them too.
+        let ids = threadIdsOf(model.sync.state.chats, slot: slot, items: [view?.items ?? [], chat?.lead.flatMap { model.sync.state.views[$0]?.items } ?? []])
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = Int(context.date.timeIntervalSince1970 * 1000)
             let _ = stallTick
             let items = view.map { drawn.hold.items($0, now: Int(Date().timeIntervalSince1970 * 1000)) } ?? []
-            let rows = timeline(items, now: now, working: working, threads: updateThreads(chat)).filter { row in
+            let rows = timeline(items, now: now, working: working, threads: updateThreads(chat), ids: ids).filter { row in
                 if case let .prompt(p) = row, elsewhere.contains(p.id) { return false }
                 return true
             }
@@ -181,20 +185,27 @@ struct ChatScreen: View {
         .modifier(FollowsWords(live: live, words: liveWords(view)))
         .modifier(GrownOutOfBar(shown: $highlights, closed: closedHighlights) { highlightsPage(asleep: chat?.status == .asleep) })
         .environment(\.openURL, OpenURLAction { url in
+            if let thread = ThreadLink.slot(of: url) {
+                openThread(thread)
+                return .handled
+            }
             if let path = FileLink.path(of: url) {
                 if widthClass == .regular { panel = .changes(focus: path) } else { changes = ChangesRequest(focus: path) }
                 return .handled
             }
             return .systemAction
         })
-        .sheet(item: $deck) { request in
+        .environment(\.threadIds, ids)
+        .sheet(item: $deck, onDismiss: followThread) { request in
             DeckScreen(id: request.id, row: { deckRow(request.id) }, send: { text in Task { await model.sync.send(slot, text) } })
                 .themed()
+                .modifier(NamesThreads(ids: ids) { afterSheet = $0; deck = nil })
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(item: $activity) { row in
+        .sheet(item: $activity, onDismiss: followThread) { row in
             ActivitySheet(row: row, load: loadDiff).themed()
+                .modifier(NamesThreads(ids: ids) { afterSheet = $0; activity = nil })
                 .halfOrFullSheet()
         }
         .sheet(isPresented: $settings) {
@@ -206,6 +217,7 @@ struct ChatScreen: View {
             if let current = decide {
                 DecideSheet(request: $decide, current: current)
                     .themed()
+                    .environment(\.threadIds, ids)
                     .presentationDragIndicator(.visible)
             }
         }
@@ -227,6 +239,7 @@ struct ChatScreen: View {
         .modifier(PanelBeside(wide: widthClass == .regular, shown: Binding(get: { panel != nil }, set: { if !$0 { panel = nil } })) {
             panelView
                 .themed()
+                .modifier(NamesThreads(ids: ids, open: openThread))
         })
         .onChange(of: panel != nil) { _, open in panelOpened(open) }
         // A window that turns compact with a panel open (Split View, Slide Over) has no room beside the chat for it: what it
@@ -299,13 +312,13 @@ struct ChatScreen: View {
     }
 
     private func highlightsPage(asleep: Bool) -> some View {
-        HighlightsPage(slot: slot, live: live, reply: { closeHighlights($0.map { .ask($0) } ?? .type) }, canReply: !asleep, openFile: { closeHighlights(.file($0)) })
+        HighlightsPage(slot: slot, live: live, reply: { closeHighlights($0.map { .ask($0) } ?? .type) }, canReply: !asleep, openFile: { closeHighlights(.file($0)) }, openThread: { closeHighlights(.thread($0)) })
             .themed()
             .environment(model)
             .modifier(ZoomOutOfButton(id: "highlights", namespace: zoom, reduced: Motion.reduced(reduceMotion)))
     }
 
-    private enum AfterHighlights { case type, ask(ThreadAsk), file(String) }
+    private enum AfterHighlights { case type, ask(ThreadAsk), file(String), thread(String) }
 
     private func closeHighlights(_ then: AfterHighlights) {
         afterHighlights = then
@@ -332,6 +345,13 @@ struct ChatScreen: View {
         }
     }
 
+    /// A sheet whose words named a thread has closed: the thread opens, now that nothing stands over the chat.
+    private func followThread() {
+        guard let thread = afterSheet else { return }
+        afterSheet = nil
+        openThread(thread)
+    }
+
     private func closedHighlights() {
         guard let then = afterHighlights else { return }
         afterHighlights = nil
@@ -339,6 +359,7 @@ struct ChatScreen: View {
         // With a question docked in the box's place there is nothing to type into: it is what the reader came for.
         case .type: typeNow += 1
         case let .ask(ask): take(ask)
+        case let .thread(thread): openThread(thread)
         case let .file(path): if widthClass == .regular { panel = .changes(focus: path) } else { changes = ChangesRequest(focus: path) }
         }
     }
@@ -1315,6 +1336,22 @@ private struct Watched: ViewModifier {
 /// A Cards deck to open, by its message's id.
 struct DeckRequest: Identifiable {
     let id: String
+}
+
+/// For a page of its own over the chat, or beside it: the chat's threads are named in its words too, and `open` goes to one.
+private struct NamesThreads: ViewModifier {
+    let ids: ThreadIds
+    let open: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.threadIds, ids)
+            .environment(\.openURL, OpenURLAction { url in
+                guard let thread = ThreadLink.slot(of: url) else { return .systemAction }
+                open(thread)
+                return .handled
+            })
+    }
 }
 
 /// The thread a card's Merge… opens the Ready to merge sheet for.

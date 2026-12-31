@@ -1,13 +1,11 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { useChatState } from "../lib/canvasContext";
 import { threadDot, askCardsOf, mergeAskOf, threadsWords, visibleProposals, type ThreadGroup, type ThreadsView } from "../lib/threads";
-import { FOLD_MS, useSuggestionShelf, type SuggestionShelf } from "../lib/useSuggestionShelf";
 import type { AgentTodo } from "../types";
-import { AgentText } from "./AgentText";
-import { MergeCard } from "./MergeCard";
 import { NewAgent } from "./NewAgent";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";
+import { SuggestedThreads } from "./SuggestedThreads";
 import { ThreadAccount } from "./ThreadsPane";
 import { AgentPlanSheet } from "./AgentPlanSheet";
 import { ThreadAsks } from "./ThreadAsks";
@@ -33,9 +31,14 @@ interface Props {
   onRetryAccount?: (slot: string) => void;
   /**
    * On a project's coordinator, whose threads live in the side pane's Threads tab: the line brings that tab up instead of
-   * opening upward, and the merges are on the threads' cards there.
+   * opening upward.
    */
   onShowPane?: () => void;
+  /**
+   * The chat's conversation is on screen (not Cards' pages, nor the start screen): a branch to merge and the suggested threads
+   * are cards in it (ChatView), and only counted here.
+   */
+  inChat?: boolean;
   /** A card's Answer: docks the thread's question where the box is. */
   onAnswer?: (slot: string) => void;
   /** The thread open in the panel beside the chat: what it asks is asked there, not a second time here. */
@@ -45,34 +48,31 @@ interface Props {
 }
 
 /**
- * What sits over a chat's box about its threads, one job each: a card for what needs the user (a question, a merge, a thread
- * that stopped on an error, stacked when several wait), and one quiet line ("◌ 4 working · 7 threads ›") that opens the
+ * What sits over a chat's box about its threads, one job each: a line for a thread that can't go on (a question, one that
+ * stopped on an error, stacked when several wait), and one quiet line ("◌ 4 working · 7 threads ›") that opens the
  * threads, in the side pane on a coordinator and upward over the box elsewhere. A thread has the way back to the chat that
  * started it instead. With nothing to say, nothing sits there.
  */
-export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onRetryAccount, onShowPane, onAnswer, openSlot, todos = [] }: Props) {
+export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNewOpen, onResolve, onRetryAccount, onShowPane, inChat = true, onAnswer, openSlot, todos = [] }: Props) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [resolvedOpen, setResolvedOpen] = useState(false);
   const lead = parent?.slot ?? slot;
   const leadState = useChatState(lead);
   const proposals = visibleProposals(leadState?.proposals ?? [], parent ? slot : null);
-  // Its rows outlive the list they come from (to say Started, and to fold away), so they are kept here, above every shape
-  // the bar takes: the first thread must not start them over.
-  const shelf = useSuggestionShelf(lead, parent ? [] : (leadState?.suggestions ?? []));
-  const suggested = shelf.rows.length > 0 ? <Suggested key="suggested" shelf={shelf} /> : null;
+  // In the chat itself, except where there is no conversation to put them in (Cards, a chat with nothing said yet).
+  const suggested = !inChat && !parent && <SuggestedThreads key="suggested" lead={lead} suggestions={leadState?.suggestions ?? []} />;
   const shown = { open: newOpen, setOpen: onNewOpen };
   const answer = onAnswer ?? (() => {});
-  // A merge still to answer is a card; one answered (merged, "not yet") stays a quiet line with its own button.
-  const settled = proposals.filter((p) => p.status !== "open");
-  const cards = askCardsOf(view, proposals.filter((p) => p.status === "open")).filter((c) => c.slot !== openSlot || c.kind === "merge");
+  const needs = askCardsOf(view, proposals.filter((p) => p.status === "open")).filter((c) => c.slot !== openSlot || c.kind === "merge");
+  const cards = inChat ? needs.filter((c) => c.kind !== "merge") : needs;
 
   if (parent) {
-    const own = proposals.filter((p) => p.status === "open").map((p) => mergeAskOf(p));
+    // Where it has no conversation to be in, its merge is answered in the chat that asked for it.
+    const own = inChat ? [] : proposals.filter((p) => p.status === "open").map((p) => mergeAskOf(p));
     return (
       <div className="threads">
-        <ThreadAsks cards={own} proposals={proposals} onAnswer={answer} onOpen={onOpen} />
-        {settled.length > 0 && <Merges proposals={settled} />}
+        <ThreadAsks cards={own} onAnswer={answer} onOpen={() => onOpen(parent.slot)} />
         <button type="button" className="threads-back" aria-label={`Back to ${parent.title}`} onClick={() => onOpen(parent.slot)}>
           <svg className="threads-back-mark" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="M6.5 2 3.5 5 6.5 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -84,23 +84,24 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
   }
 
   if (!view)
-    return (canStart && newOpen) || suggested ? (
-      <section className="threads" ref={shelf.root}>
-        {suggested}
+    return (
+      <>
+        {!inChat && <SuggestedThreads alone lead={lead} suggestions={leadState?.suggestions ?? []} />}
         {canStart && newOpen && (
-          <div className="threads-tools">
-            <NewAgent main={slot} shown={shown} />
-          </div>
+          <section className="threads">
+            <div className="threads-tools">
+              <NewAgent main={slot} shown={shown} />
+            </div>
+          </section>
         )}
-      </section>
-    ) : null;
+      </>
+    );
 
-  const control = threadsWords(view.counts, cards.length);
+  const control = threadsWords(view.counts, needs.length);
   if (onShowPane)
     return (
-      <section className="threads" ref={shelf.root}>
-        <ThreadAsks cards={cards} proposals={proposals} onAnswer={answer} onOpen={onOpen} />
-        {settled.length > 0 && <Merges proposals={settled} />}
+      <section className="threads">
+        <ThreadAsks cards={cards} onAnswer={answer} onOpen={onOpen} />
         {suggested}
         <div className="threads-tools">
           <button type="button" className="threads-handle" aria-label={`Threads, ${control.said}. Show them in the side pane`} onClick={onShowPane}>
@@ -114,9 +115,8 @@ export function ThreadsBar({ slot, view, parent, canStart, onOpen, newOpen, onNe
       </section>
     );
   return (
-    <section className={`threads${open ? " open" : ""}`} ref={shelf.root}>
-      <ThreadAsks cards={cards} proposals={proposals} onAnswer={answer} onOpen={onOpen} />
-      {settled.length > 0 && <Merges proposals={settled} />}
+    <section className={`threads${open ? " open" : ""}`}>
+      <ThreadAsks cards={cards} onAnswer={answer} onOpen={onOpen} />
       {suggested}
       <div id={id} className="threads-details" role="region" aria-label="Threads" aria-hidden={!open} inert={!open}>
         <div className="threads-card">
@@ -208,101 +208,6 @@ function Rows({ group, onOpen, onResolve, onRetryAccount }: { group: ThreadGroup
         </li>
       ))}
     </ul>
-  );
-}
-
-/**
- * The threads the chat suggested (suggest_thread), each with why and Start and Dismiss: nothing runs until the user starts
- * one, and then it runs with the chat's brief, in its own worktree. A started row says so and folds away toward the threads
- * line under it; the card goes with its last row.
- */
-function Suggested({ shelf }: { shelf: SuggestionShelf }) {
-  const { rows, problem, busy, act, cardArrived } = shelf;
-  const going = rows.every((r) => r.phase === "leaving");
-  // The last reason, kept so its line can fold away after it is cleared.
-  const [said, setSaid] = useState(problem);
-  if (problem && problem !== said) setSaid(problem);
-  // Out once it has folded: with Reduce Motion a folded line keeps its height, and would stay as a blank one.
-  useEffect(() => {
-    if (problem || !said) return;
-    const done = window.setTimeout(() => setSaid(null), FOLD_MS);
-    return () => window.clearTimeout(done);
-  }, [problem, said]);
-  return (
-    <div className={`sugg-card sugg-fold${cardArrived ? " entering" : ""}${going ? " leaving" : ""}${going && rows.some((r) => r.choice === "start") ? " to-line" : ""}`}>
-      <div>
-        <section className="threads-suggested" aria-label="Suggested threads">
-          <h3 className="threads-suggested-title">
-            <span className="threads-suggested-eyebrow">Suggested</span>
-            <span className="threads-suggested-lede">Start the ones you want; nothing runs until you do.</span>
-          </h3>
-          <ul>
-            {rows.map(({ suggestion: s, phase, choice, arrived }) => {
-              const starting = choice === "start" && phase === "pressed";
-              const started = choice === "start" && (phase === "started" || phase === "leaving");
-              const off = busy || phase !== "resting" || undefined;
-              return (
-                <li key={s.id} data-suggestion={s.id} data-going={phase === "leaving" || undefined} className={`sugg-fold${arrived ? " entering" : ""}${!going && phase === "leaving" ? " leaving" : ""}`}>
-                  <div>
-                    <div className={`threads-suggestion${choice === "dismiss" ? " pressed" : ""}`}>
-                      <span className="threads-suggestion-text">
-                        <span className="threads-suggestion-name">{s.name}</span>
-                        <span className="threads-suggestion-why">
-                          <AgentText>{s.why}</AgentText>
-                        </span>
-                      </span>
-                      {/* One button from Start to Started, so the keyboard stays on it. */}
-                      <button type="button" data-start className={`threads-suggestion-start${starting ? " taken" : ""}${started ? " done" : ""}`} aria-disabled={off} onClick={() => act(s.id, "start")}>
-                        {starting ? (
-                          "Starting…"
-                        ) : started ? (
-                          <>
-                            <svg width="12" height="10" viewBox="0 0 12 10" aria-hidden="true">
-                              <path d="M1.5 5.5 4.5 8.5 10.5 1.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                            </svg>
-                            Started
-                          </>
-                        ) : (
-                          <>
-                            Start
-                            <svg width="12" height="10" viewBox="0 0 12 10" aria-hidden="true">
-                              <path d="M1 5h9.5M6.5 1l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                            </svg>
-                          </>
-                        )}
-                      </button>
-                      <button type="button" className={`threads-suggestion-dismiss${starting || started ? " away" : ""}`} aria-disabled={off} aria-label={`Dismiss ${s.name}`} onClick={() => act(s.id, "dismiss")}>
-                        Dismiss
-                      </button>
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          {/* Folds in and out as the rows do: a line that just appeared would move the chat by itself. */}
-          {said && (
-            <div className={`sugg-fold entering${problem ? "" : " leaving"}`}>
-              <div>
-                <p className="threads-suggested-problem" role={problem ? "alert" : undefined} aria-hidden={!problem || undefined}>
-                  {said}
-                </p>
-              </div>
-            </div>
-          )}
-        </section>
-      </div>
-    </div>
-  );
-}
-
-function Merges({ proposals }: { proposals: Parameters<typeof MergeCard>[0]["proposal"][] }) {
-  return (
-    <div className="threads-merges">
-      {proposals.map((p) => (
-        <MergeCard key={`${p.worker}-${p.at ?? p.branch}`} proposal={p} />
-      ))}
-    </div>
   );
 }
 

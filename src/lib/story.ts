@@ -2,7 +2,7 @@ import type { RemoteThreadStory } from "../../shared/protocol/generated/RemoteTh
 import type { RemoteThreadTests } from "../../shared/protocol/generated/RemoteThreadTests";
 
 /**
- * A thread's story header and its Ready to merge sheet, from what the backend says of the thread (`RemoteThreadStory`): the words
+ * A thread's story header and its Ready to merge card, from what the backend says of the thread (`RemoteThreadStory`): the words
  * and numbers they show, worked out here so they can be tested. (The phone works the same out in LanternView/ThreadStory.swift.)
  */
 

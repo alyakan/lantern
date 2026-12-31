@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import { withoutCommits } from "../lib/calm";
+import { ThreadText, useThreadTitles } from "../lib/threadLinks";
 import { updateLines, type UpdateLine } from "../lib/update";
 import type { HighlightCard } from "../types";
 
@@ -10,13 +11,15 @@ export function UpdateCard({ card, find, onOpen, children }: { card: HighlightCa
   const id = useId();
   // Commits are left out of the lines only where the whole text is there to read them in.
   const calm = (lines: UpdateLine[]) => (children ? lines.map((l) => ({ ...l, text: withoutCommits(l.text) || l.text })) : lines);
-  const all = updateLines(card, find);
+  // A line is a button already, so its threads are named in it, not linked; "w1: merged" is then a line about that thread.
+  const titled = useThreadTitles();
+  const all = updateLines({ ...card, lines: card.lines?.map((l) => ({ ...l, text: titled(l.text) })) }, find);
   const done = calm(all.done);
   const needs = calm(all.needs);
   const asks = needs.some((l) => l.kind !== "problem");
   return (
     <div className="update">
-      <p className="update-headline">{card.headline}</p>
+      <p className="update-headline"><ThreadText>{card.headline}</ThreadText></p>
       {done.length > 0 && <Group title="Done" look="done" lines={done} onOpen={onOpen} />}
       {needs.length > 0 && <Group title={asks ? "Needs you" : "Still open"} look={asks ? "needs" : "open"} lines={needs} onOpen={onOpen} />}
       {children && (

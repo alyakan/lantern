@@ -1,9 +1,10 @@
-import { memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FromLead, LeadContext, leadWords } from "./FromLead";
 import { MdStream } from "./Md";
 import { MessageActions, type MessageAction } from "./MessageActions";
 import type { ChatItem, TestRunItem } from "../store";
 import type { NewRule } from "../types";
+import { placeCards, type InlineCard } from "../lib/inlineCards";
 import { groupTurns, sameRow, type HookRow, type Row, type TurnCache } from "../lib/activity";
 import { draftOf } from "../lib/paste";
 import { workingVerb } from "../lib/verbs";
@@ -12,6 +13,7 @@ import { breakDay, clockTime, messageTime } from "../lib/time";
 import { timeBreaks } from "../lib/timeBreaks";
 import { useToday } from "../lib/today";
 import { leadOf } from "../lib/calm";
+import { ThreadText } from "../lib/threadLinks";
 import { ActivityGroup } from "./ActivityGroup";
 import { FailIcon, HudCheckIcon } from "./icons";
 import { PermissionCard } from "./PermissionCard";
@@ -36,7 +38,7 @@ const sentWith = (row: UserRow): SentWith | undefined => (row.images ? { id: row
 const drawn = (row: UserRow, waiting: boolean) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} windowOnly={row.windowOnly} waiting={waiting} /> : null);
 
 /** A line of a note from the agents: two lines of it, and Show more for the rest. */
-function NoteLine({ text }: { text: string }) {
+function NoteLine({ text, about }: { text: string; about?: { id: string; name: string } }) {
   const [open, setOpen] = useState(false);
   const line = useRef<HTMLSpanElement>(null);
   // Where there is layout it is measured; where there is none (a test), a long line is taken to be clipped.
@@ -48,7 +50,7 @@ function NoteLine({ text }: { text: string }) {
   return (
     <>
       <span ref={line} className={`auto-turn-line${open ? "" : " clamped"}`}>
-        {text}
+        <ThreadText about={about}>{text}</ThreadText>
       </span>
       {clipped && (
         <button className="link-button auto-turn-more" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -91,7 +93,7 @@ function ReportCard({ name, message, error, at, slot, onOpen }: { name: string; 
           <span className={`chev${open ? " open" : ""}`} aria-hidden />
         </span>
       </button>
-      {!open && lead && <p className="report-lead">{lead}</p>}
+      {!open && lead && <p className="report-lead"><ThreadText>{lead}</ThreadText></p>}
       <div id={id} hidden={!open}>
         {open && (
           <div className="report-body">
@@ -185,7 +187,7 @@ export interface StreamHandlers {
 interface Props extends StreamHandlers {
   items: ChatItem[];
   folder: string | null;
-  /** Main chat only: wrap each prompt and its reply in a section whose prompt sticks to the top while scrolling. */
+  /** Main chat only: wrap each prompt and its reply in a section. */
   sections?: boolean;
   /** The stream is still running, so its last turn's work shows live. */
   live?: boolean;
@@ -198,6 +200,8 @@ interface Props extends StreamHandlers {
   stopFor?: { id: string; onStop: () => void };
   /** The chat's own stream (not a page's or a step's): a deck Claude writes in it is drawn as a deck and answered here. */
   decks?: ChatDecks;
+  /** With `sections`: what stands between its rows, where it happened. */
+  cards?: InlineCard[];
 }
 
 /** What a thread's fold tucks away: tool steps, hook cards and requests already answered. The agent's short notes between steps are in the work's row (lib/activity.ts); its replies aren't. */
@@ -207,7 +211,7 @@ const rawWork = (row: Row) => row.type === "activity" || row.type === "hook" || 
 const RESTORE_TITLE = "Put the project's files back to how they were just before this message";
 const REGENERATE_TITLE = "Sends the last prompt again. Files it changes and commands it runs happen again.";
 
-export function ChatStream({ items, folder, sections, live = false, hideWork = false, resend, restore, stopFor, decks, ...handlers }: Props) {
+export function ChatStream({ items, folder, sections, live = false, hideWork = false, resend, restore, stopFor, decks, cards, ...handlers }: Props) {
   const turns = useRef<TurnCache>(new WeakMap());
   const rows = groupTurns(items, live, turns.current);
   // Each turn's word ("Pondering…") comes from its prompt, so the live line and the thinking line agree.
@@ -265,8 +269,9 @@ export function ChatStream({ items, folder, sections, live = false, hideWork = f
 
   if (!sections) return <>{rows.map((row) => render(row))}</>;
 
-  // Like section headers in an iOS list: each prompt stays pinned while its reply scrolls,
-  // and the next prompt pushes it away because each sticky header only lives inside its own section.
+  const placed = placeCards(rows, cards ?? []);
+  const after = (i: number) => placed.get(i)?.map((card) => <Fragment key={card.key}>{card.node}</Fragment>);
+  const indexOf = new Map(rows.map((row, i) => [row, i]));
   const breaks = timeBreaks(items);
   const sectionRows: Row[][] = [];
   for (const row of rows) {
@@ -275,15 +280,22 @@ export function ChatStream({ items, folder, sections, live = false, hideWork = f
   }
   return (
     <>
+      {after(-1)}
       {sectionRows.map(([first, ...rest]) => {
-        // The words pin while the reply scrolls; pictures, which would fill the window, sit above them and scroll away.
+        // Pictures sit above the words they went with.
         const head = first.type === "user" && !first.auto && wordsIn(first) ? first : null;
         return (
           <section key={first.id} className="turn-section" data-turn={first.id}>
             {breaks.has(first.id) && <TimeBreak at={breaks.get(first.id)!} />}
             {head && drawn(head, unwritten.has(head.id))}
             {head ? <div className="turn-head">{render(first, true)}</div> : render(first)}
-            {rest.map((row) => render(row))}
+            {after(indexOf.get(first)!)}
+            {rest.map((row) => (
+              <Fragment key={row.id}>
+                {render(row)}
+                {after(indexOf.get(row)!)}
+              </Fragment>
+            ))}
           </section>
         );
       })}
@@ -340,14 +352,14 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
       if (row.auto) {
         // A thread's report is a card of its own, as Claude's projects show one; other notes read as what happened.
         const parts = noteParts(row.text);
-        const lines = parts.flatMap((p) => (p.kind === "line" ? [p.text] : []));
+        const lines = parts.flatMap((p) => (p.kind === "line" ? [p] : []));
         return (
           <>
             {parts.map((p, i) => (p.kind === "report" ? <ReportCard key={i} name={p.name} message={p.message} error={p.error} at={row.at} slot={handlers.threadNamed?.(p.name) ?? null} onOpen={handlers.onOpenThread} /> : null))}
             {lines.length > 0 && (
               <div className="auto-turn" role="note">
                 <span className="auto-turn-dot" aria-hidden />
-                <span>{lines.map((line, i) => <NoteLine key={i} text={line} />)}</span>
+                <span>{lines.map((line, i) => <NoteLine key={i} text={line.text} about={line.about} />)}</span>
               </div>
             )}
           </>

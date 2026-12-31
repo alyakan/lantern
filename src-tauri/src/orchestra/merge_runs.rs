@@ -19,6 +19,10 @@ impl Orchestra {
             let last = w.tests.last.as_ref().map(|l| (l.report.clone(), l.fingerprint.clone(), l.moved));
             (w.parent.clone(), w.worktree.clone().ok_or("That agent shares your folder, so there is no branch to test.")?, running, last)
         };
+        // The card asks as it is shown and as the user comes back to the window: they may have merged the branch themselves meanwhile.
+        if running.is_none() {
+            self.recheck_merges(&main);
+        }
         let repo = self.host.main_folder(&main)?;
         let env = self.host.path_env().await;
         let (r, root, branch) = (repo.clone(), wt.root.clone(), wt.branch.clone());

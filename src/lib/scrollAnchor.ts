@@ -32,8 +32,8 @@ export interface Spot {
 
 const turnsOf = (scroller: HTMLElement) => Array.from(scroller.children).filter((el): el is HTMLElement => el instanceof HTMLElement && !!el.dataset.turn);
 
-/** A turn's prompt stays pinned at the top while its reply scrolls, so where it sits says nothing about the place. */
-const rowsOf = (turn: HTMLElement) => Array.from(turn.children).filter((el): el is HTMLElement => el instanceof HTMLElement && !el.classList.contains("turn-head"));
+/** A turn's rows, its prompt the first of them: it scrolls with the rest. */
+const rowsOf = (turn: HTMLElement) => Array.from(turn.children).filter((el): el is HTMLElement => el instanceof HTMLElement);
 
 /** A box that scrolls with the words around it: not one the browser pins or lifts out, nor a piece of a line. */
 function inFlow(el: HTMLElement) {

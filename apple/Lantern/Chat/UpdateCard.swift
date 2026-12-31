@@ -10,17 +10,18 @@ struct UpdateCard: View {
     let row: UpdateRow
     let open: ((String) -> Void)?
     @State private var reading = false
-    /// A file the page named, opened once the page has closed: two pages can't stand on the chat at once.
+    /// A file or a thread the page named, opened once the page has closed: two pages can't stand on the chat at once.
     @State private var link: URL?
     @Namespace private var zoom
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
     @Environment(\.accessibilityReduceMotion) private var reduceSetting
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(row.headline)
+            Text(attributed(linkThreads([.text(row.headline)], threadIds), theme))
                 .font(.lantern(.heading))
                 .foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
@@ -96,17 +97,18 @@ struct UpdatePage: View {
     /// The chat it is in.
     let slot: String
     let row: UpdateRow
-    /// Closes the page and opens a file the words name.
-    let openFile: (URL) -> Void
+    /// Closes the page and opens a file or a thread the words name.
+    let openLink: (URL) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.overApp) private var overApp
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.threadIds) private var threadIds
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(row.headline)
+                    Text(attributed(linkThreads([.text(row.headline)], threadIds), theme))
                         .font(.lantern(.title))
                         .foregroundStyle(theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -133,8 +135,8 @@ struct UpdatePage: View {
             }
         }
         .environment(\.openURL, OpenURLAction { url in
-            guard FileLink.path(of: url) != nil else { return .systemAction }
-            openFile(url)
+            guard FileLink.path(of: url) != nil || ThreadLink.slot(of: url) != nil else { return .systemAction }
+            openLink(url)
             return .handled
         })
     }

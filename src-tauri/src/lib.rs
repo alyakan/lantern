@@ -6586,8 +6586,10 @@ async fn recap_session(state: State<'_, AppState>, claude_path: String, folder: 
     if !recap_allowed(session_words(&state, &session_id).await.as_ref(), !state.endpoints.noted_ids().is_empty()) {
         return Ok(None);
     }
+    // The window knows the chat by its first session's id: /recap has to read the one it is on now, or it tells how the chat began.
+    let Some(live) = state.conversations.live_session(&session_id).filter(|id| history::valid_id(id)) else { return Ok(None) };
     let path_env = login_path(&state).await;
-    Ok(recap::generate(std::path::Path::new(&claude_path), std::path::Path::new(&folder), path_env.as_deref(), &session_id).await)
+    Ok(recap::generate(std::path::Path::new(&claude_path), std::path::Path::new(&folder), path_env.as_deref(), &live).await)
 }
 
 /// A chat's first message as the model that names the chat is told it: hidden with the chat's `words`. None while a key can't be
@@ -6765,12 +6767,7 @@ async fn recent_folders(state: State<'_, AppState>) -> Result<Vec<history::Recen
     let root = projects_root()?;
     let archived = state.conversations.listed();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut folders = history::recent_folders(&root, 8);
-        for c in archived.into_iter().filter(|c| c.prompts > 0 && std::path::Path::new(&c.folder).is_dir()) {
-            if let Some(f) = folders.iter_mut().find(|f| f.path == c.folder) { f.updated_ms = f.updated_ms.max(c.updated_ms); }
-            else { folders.push(history::RecentFolder { path: c.folder, updated_ms: c.updated_ms }); }
-        }
-        folders.sort_by_key(|f| std::cmp::Reverse(f.updated_ms)); folders.truncate(8); folders
+        conversations::merge_recent_folders(archived, history::recent_folders(&root, 8), 8)
     }).await.map_err(|e| e.to_string())
 }
 
@@ -6990,12 +6987,7 @@ async fn known_folders(state: State<'_, AppState>) -> Result<Vec<history::Folder
     let root = projects_root()?;
     let archived = state.conversations.listed();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut folders = history::session_folders(&root);
-        for c in archived {
-            if let Some(f) = folders.iter_mut().find(|f| f.path == c.folder) { f.updated_ms = f.updated_ms.max(c.updated_ms); }
-            else { folders.push(history::FolderSessions { path: c.folder.clone(), exists: std::path::Path::new(&c.folder).is_dir(), sessions: 1, updated_ms: c.updated_ms }); }
-        }
-        folders.sort_by_key(|f| std::cmp::Reverse(f.updated_ms)); folders
+        conversations::merge_known_folders(archived, history::session_folders(&root))
     }).await.map_err(|e| e.to_string())
 }
 
@@ -7144,6 +7136,9 @@ pub fn run() {
             let folder_rules = permission::rules::FolderRules::load(app.path().app_data_dir().ok().map(|d| d.join("permission_rules.json")));
             let relocations = relocate::Relocations::load(app.path().app_data_dir().ok().map(|d| d.join("relocations.json")));
             let orchestra = orchestra::Orchestra::new(Arc::new(AppHost { app: app.handle().clone() }));
+            if let Ok(dir) = app.path().app_data_dir() {
+                orchestra.count_from(dir.join("last-thread-id"));
+            }
             let capture = Arc::new(capture::Capture::new(app.path().app_data_dir().ok().map(|d| d.join("capture"))));
             let network = Arc::new(network::Monitor::new(
                 network::Store::load(app.path().app_data_dir().ok().map(|d| d.join("network.json"))),

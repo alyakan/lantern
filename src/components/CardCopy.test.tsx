@@ -138,7 +138,7 @@ describe("an approval card", () => {
 describe("a thread's card over the box", () => {
   it("copies who asks and the words on a right-click, without opening it", async () => {
     const onAnswer = vi.fn();
-    render(<ThreadAsks cards={[{ key: "q", kind: "question", slot: "w1", name: "Ship card", text: "Keep the badge?", action: "Answer", proposal: null }]} onAnswer={onAnswer} onOpen={onAnswer} />);
+    render(<ThreadAsks cards={[{ key: "q", kind: "question", slot: "w1", name: "Ship card", text: "Keep the badge?", action: "Answer" }]} onAnswer={onAnswer} onOpen={onAnswer} />);
     rightClick(screen.getByText("Keep the badge?"));
     await choose("Copy question");
     expect(writeText).toHaveBeenCalledWith("Ship card asks\nKeep the badge?");

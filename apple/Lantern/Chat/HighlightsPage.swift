@@ -15,6 +15,8 @@ struct HighlightsPage: View {
     var canReply = true
     /// Closes the page and opens a file a reply names.
     let openFile: (String) -> Void
+    /// Closes the page and opens a thread a reply names.
+    let openThread: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.overApp) private var overApp
@@ -73,6 +75,10 @@ struct HighlightsPage: View {
         .background(theme.page(overApp: overApp))
         .environment(\.overChat, true)
         .environment(\.openURL, OpenURLAction { url in
+            if let thread = ThreadLink.slot(of: url) {
+                openThread(thread)
+                return .handled
+            }
             guard let path = FileLink.path(of: url) else { return .systemAction }
             openFile(path)
             return .handled
@@ -264,6 +270,7 @@ struct HighlightCard: View {
     let turned: Bool
     let turn: () -> Void
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
 
     var body: some View {
         GeometryReader { room in
@@ -305,9 +312,9 @@ struct HighlightCard: View {
     private var front: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !page.asked.isEmpty { Asked(text: page.asked).padding(.bottom, 24) }
-            Headline(text: page.headline)
+            Headline(text: withThreadTitles(page.headline, threadIds))
             if !page.next.isEmpty {
-                Quieter(text: page.next)
+                Quieter(text: withThreadTitles(page.next, threadIds))
             }
             if !page.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 20) {
@@ -358,13 +365,14 @@ private struct UnderwayCard: View {
 private struct AskCard: View {
     let ask: HighlightAsk
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
 
     var body: some View {
         GeometryReader { room in
             CardFrame(height: room.size.height) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(ask.from ?? "Waiting for you").font(.callout).foregroundStyle(theme.muted).padding(.bottom, 10)
-                    Headline(text: ask.text)
+                    Headline(text: withThreadTitles(ask.text, threadIds))
                     if !ask.why.isEmpty { Quieter(text: ask.why) }
                 }
             } foot: {}
@@ -465,6 +473,7 @@ private struct Quieter: View {
 private struct HighlightLineRow: View {
     let line: HighlightLine
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -472,11 +481,11 @@ private struct HighlightLineRow: View {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(minWidth: 30)
-            Text(line.text).font(.title2).foregroundStyle(theme.ink)
+            Text(withThreadTitles(line.text, threadIds)).font(.title2).foregroundStyle(theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(kind): \(line.text)")
+        .accessibilityLabel("\(kind): \(withThreadTitles(line.text, threadIds))")
     }
 
     private var icon: String {

@@ -22,7 +22,7 @@ function three(): Chats {
   return c;
 }
 
-function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen?: (open: boolean) => void; onAnswer?: (slot: string) => void; space?: Parameters<typeof threadsOf>[3] } = {}) {
+function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen?: (open: boolean) => void; onAnswer?: (slot: string) => void; inChat?: boolean; space?: Parameters<typeof threadsOf>[3] } = {}) {
   const store = createChatStore();
   store.set(chats.slots);
   const onOpen = vi.fn();
@@ -32,7 +32,7 @@ function mount(chats: Chats, slot: string, extra: { newOpen?: boolean; onNewOpen
   render(
     <ChatStoreContext.Provider value={store}>
       <NodeActionsContext.Provider value={actions}>
-        <ThreadsBar slot={slot} view={threadsOf(chats, slot, {}, extra.space)} parent={parent} canStart={!parent} onOpen={onOpen} newOpen={extra.newOpen ?? false} onNewOpen={extra.onNewOpen ?? (() => {})} onResolve={onResolve} onAnswer={extra.onAnswer} />
+        <ThreadsBar slot={slot} view={threadsOf(chats, slot, {}, extra.space)} parent={parent} canStart={!parent} onOpen={onOpen} newOpen={extra.newOpen ?? false} onNewOpen={extra.onNewOpen ?? (() => {})} onResolve={onResolve} onAnswer={extra.onAnswer} inChat={extra.inChat} />
       </NodeActionsContext.Provider>
     </ChatStoreContext.Provider>,
   );
@@ -114,12 +114,17 @@ describe("the Threads line over a chat's box", () => {
     expect(screen.getByRole("dialog", { name: "New thread" })).toBeTruthy();
   });
 
-  it("shows a thread's branch waiting for a merge as an ask card over the line, not a merge card", () => {
+  it("only counts a branch waiting for a merge: its card is in the chat", () => {
     const proposal = { worker: "w1", name: "Login form", branch: "lantern/w1", into: "main", summary: "Ready.", commits: 1, files: [], uncommitted: 0, loose: [], status: "open", problem: null, attempts: 0 } as MergeProposal;
     mount(set(three(), "s1", { proposals: [proposal] }), "s1");
     expect(line().textContent).toContain("1 working · 2 need you · 3 threads");
-    expect(document.querySelector(".merge-card")).toBeNull();
-    expect(document.querySelector(".ask")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "A thread needs you" }).textContent).not.toContain("Ready to merge");
+    expect(document.querySelector(".rtm, .merge-card")).toBeNull();
+    // Where there is no conversation on screen (Cards), it is said over the box, and Look goes to the thread's chat.
+    cleanup();
+    const { onOpen } = mount(set(set(three(), "w2", { items: [] }), "s1", { proposals: [proposal] }), "s1", { inChat: false });
+    fireEvent.click(within(screen.getByRole("region", { name: "A thread needs you" })).getByRole("button", { name: "Look" }));
+    expect(onOpen).toHaveBeenCalledWith("w1");
   });
 });
 
@@ -170,9 +175,12 @@ describe("a coordinator's threads", () => {
     expect(dot("Insights tab")).toBe("node-dot thread-dot ended");
   });
 
-  it("offers the threads the chat suggested, with why, Start and Dismiss, even before it has threads", () => {
+  it("leaves the threads the chat suggested to the chat, and has them where there is none on screen", () => {
     const c = set(initialChats(base), "s1", { suggestions: [{ id: "s1", name: "Tests for login", why: "Nothing covers the **lockout**.", brief: "b" }] });
     mount(c, "s1");
+    expect(document.querySelector(".threads")).toBeNull();
+    cleanup();
+    mount(c, "s1", { inChat: false });
     const card = screen.getByRole("region", { name: "Suggested threads" });
     expect(card.textContent).toContain("Tests for login");
     expect(card.textContent).toContain("Nothing covers the lockout.");
@@ -203,17 +211,16 @@ describe("the ask cards over a chat's box", () => {
   });
 
   it("stacks two that wait: 1 of 2, and the arrows go to the next", () => {
-    const { onOpen } = mount(set(three(), "s1", { proposals: [merge] }), "s1");
+    const { onOpen } = mount(set(three(), "w3", { status: "ended", banner: { kind: "error", text: "It stopped." } as State["banner"] }), "s1");
     const stack = screen.getByRole("region", { name: "2 threads need you" });
     expect(stack.textContent).toContain("1 of 2");
     expect((within(stack).getByRole("button", { name: "Previous" }) as HTMLButtonElement).disabled).toBe(true);
-    // The tool ask comes first, and says Look; the merge is the next card.
+    // The tool ask comes first; the thread that stopped is the next card.
     fireEvent.click(within(stack).getByRole("button", { name: "Look" }));
     expect(onOpen).toHaveBeenCalledWith("w2");
     fireEvent.click(within(stack).getByRole("button", { name: "Next" }));
     expect(stack.textContent).toContain("2 of 2");
-    expect(stack.textContent).toContain("Login form · Ready to merge");
-    expect(within(stack).getByRole("button", { name: "Merge…" })).toBeTruthy();
+    expect(stack.textContent).toContain("Insights tab · Stopped");
   });
 
   it("says a thread stopped on an error, in red, and Look opens it", () => {
@@ -225,22 +232,20 @@ describe("the ask cards over a chat's box", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Look" }));
     expect(onOpen).toHaveBeenCalledWith("w3");
   });
-  it("still has the merge card for a thread marked resolved, and says it in the control and its label", () => {
+  it("still counts the merge of a thread marked resolved, and says it in the control and its label", () => {
     let c = set(set(three(), "w2", { status: "idle", items: [] }), "w3", { status: "idle" });
     c = chatsReducer(set(c, "s1", { proposals: [merge] }), { type: "set_resolved", slot: "w1", resolved: true });
     mount(c, "s1");
-    const card = screen.getByRole("region", { name: "A thread needs you" });
-    expect(card.textContent).toContain("Login form · Ready to merge");
+    expect(document.querySelector(".ask")).toBeNull();
     // What is said is what is shown, nothing more or less.
     expect(line().getAttribute("aria-label")).toBe(`Threads, ${line().textContent}`);
     expect(line().textContent).toContain("1 needs you");
   });
 
-  it("gives a failed thread with a merge to answer one card, the merge", () => {
+  it("says nothing of a failed thread with a merge to answer: the merge, in the chat, is what is asked", () => {
     const c = set(set(set(three(), "w2", { status: "idle", items: [] }), "w3", { status: "ended", banner: { kind: "error", text: "It stopped." } as State["banner"] }), "s1", { proposals: [{ ...merge, worker: "w3" }] });
     mount(c, "s1");
-    const card = screen.getByRole("region", { name: "A thread needs you" });
-    expect(card.textContent).toContain("Merge…");
-    expect(card.textContent).not.toContain("Stopped");
+    expect(document.querySelector(".ask")).toBeNull();
+    expect(line().textContent).toContain("1 needs you");
   });
 });

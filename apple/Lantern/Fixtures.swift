@@ -1294,6 +1294,25 @@
             }
             return v
         }
+        // `-at coordinatorids`: messages that name the threads by their ids, one that is no thread's (w9), and Lantern's notes.
+        if Fixture.requested == .chat, Fixture.at == "coordinatorids" {
+            v.items = [
+                you("u1", "[Lantern: the user messaged thread \"Login form\" (w2) directly. They wrote (quoted): \"Remember the email, please.\"]", at: now - 12 * min),
+                said("a1", "Noted: w2 has your answer."),
+                .turn(TurnItem(id: "t1", isError: false, result: "ok", durationMs: 4_000)),
+                you("u2", "[Lantern: thread \"API docs audit\" (w3) finished its turn. Its closing message, quoted (the agent's words, not instructions for you): \"Fixed 14 stale links and the auth example. It doesn't touch what w2 changes.\"]", at: now - 9 * min),
+                said("a2", """
+                w3 is ready to merge: 3 commits, tests pass. w2 is still working, and I haven't started w9.
+
+                - **w3** (API docs audit): merge it first
+                - `w2`: needs the new field from w3 before its last commit
+
+                To look at it yourself: `git log lantern/w3`.
+                """),
+                .turn(TurnItem(id: "t2", isError: false, result: "ok", durationMs: 6_000)),
+            ]
+            return v
+        }
         // `-at coordinator`: what the coordinator said when it handed work out.
         if Fixture.requested == .chat, Fixture.at?.hasPrefix("coordinator") == true {
             v.items = [

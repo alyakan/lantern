@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useFitMenu } from "../lib/useFitMenu";
+import { useMenuInside } from "../lib/useMenuInside";
 import type { MovedFolder, RecentFolder } from "../types";
 import { basename } from "../lib/diff";
 import { FolderIcon } from "./icons";
@@ -74,16 +74,15 @@ export function FolderPill({ folder, loadRecent, onPick, onBrowse, disabled, rel
  * undefined for a menu with no list of folders (the title bar's: the sidebar lists them). The arrow keys are the caller's
  * (`onKeyDown`), since focus goes back to whichever button opened the menu.
  */
-export function FolderMenu({ folder, recent, onPick, onBrowse, onClose, onKeyDown, relocate }: { folder: string | null; recent?: RecentFolder[] | null; onPick?: (path: string) => void; onBrowse: () => void; onClose: () => void; onKeyDown?: (e: ReactKeyboardEvent<HTMLElement>) => void; relocate?: RelocateMenu }) {
+export function FolderMenu({ folder, recent, onPick, onBrowse, onClose, onKeyDown, relocate, left }: { folder: string | null; recent?: RecentFolder[] | null; onPick?: (path: string) => void; onBrowse: () => void; onClose: () => void; onKeyDown?: (e: ReactKeyboardEvent<HTMLElement>) => void; relocate?: RelocateMenu; /** Where along its anchor it opens, when not at the start. */ left?: number }) {
   const choose = (act: () => void) => {
     onClose();
     act();
   };
   // Opened from the chat box at the bottom of the window, it opens upward when it doesn't fit below.
-  const root = useRef<HTMLDivElement>(null);
-  useFitMenu(root, [recent === null, recent?.length ?? 0, relocate?.moved.length ?? 0]);
+  const { ref: root, style } = useMenuInside(true, [recent === null, recent?.length ?? 0, relocate?.moved.length ?? 0]);
   return (
-    <div className={`menu folder-menu${recent !== undefined && relocate && relocate.moved.length > 0 ? " has-moved" : ""}`} role="menu" aria-label="Folders" onKeyDown={onKeyDown} ref={root}>
+    <div className={`menu folder-menu${recent !== undefined && relocate && relocate.moved.length > 0 ? " has-moved" : ""}`} role="menu" aria-label="Folders" onKeyDown={onKeyDown} ref={root} style={{ ...style, left }}>
       {recent !== undefined && relocate && relocate.moved.length > 0 && (
         <>
           <MovedFolders moved={relocate.moved} onRelocate={(m) => choose(() => relocate.onRelocate(m))} onDismiss={relocate.onDismiss} />

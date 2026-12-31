@@ -4,6 +4,7 @@ import { DashboardTab } from "./DashboardTab";
 import { api } from "../api";
 import fixture from "../../src-tauri/tests/fixtures/dashboard.spec.json";
 import type { Dashboard, DashboardRun, DashboardSpec, DashboardState } from "../types";
+import { choicesOf, chooseIn } from "../dev/chooseIn";
 
 vi.mock("../api", () => ({
   api: {
@@ -680,8 +681,8 @@ describe("DashboardTab", () => {
     load([dash(), dash({ file: "flags.json", hash: "h2", spec: other })], state({ trusted: ["h1", "h2"] }));
     render(<DashboardTab folder="/p" refreshKey={0} />);
     const pick = await screen.findByRole("combobox", { name: "Dashboard" });
-    expect(within(pick).getAllByRole("option").map((o) => o.textContent)).toEqual(["Staging data", "Feature flags"]);
-    fireEvent.change(pick, { target: { value: "flags.json" } });
+    expect(choicesOf(pick)).toEqual(["Staging data", "Feature flags"]);
+    chooseIn(pick, "flags.json");
     expect(await screen.findByRole("region", { name: "Result" })).toBeInTheDocument();
     expect(screen.queryByLabelText(/Staging/)).toBeNull();
   });
