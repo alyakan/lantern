@@ -168,7 +168,7 @@ fn mid_turn_prompt(r: &Value) -> Option<Value> {
 fn without_lantern_note(text: &str) -> &str {
     let mut rest = text;
     loop {
-        let long = [crate::args::SETTINGS_NOTE_START, crate::highlights::NOTE_ON_START, crate::highlights::NOTE_OFF_START, crate::widgets::NOTE_ON_START, crate::widgets::NOTE_OFF_START];
+        let long = [crate::args::SETTINGS_NOTE_START, crate::highlights::NOTE_ON_START, crate::highlights::NOTE_OFF_START, crate::widgets::NOTE_ON_START, crate::widgets::NOTE_ON_START_BEFORE, crate::widgets::NOTE_OFF_START];
         let after = if long.iter().any(|start| rest.starts_with(start)) {
             rest.split_once(crate::args::NOTE_END).map(|(_, after)| after.trim_start())
         } else if rest.starts_with("[Lantern note:") {
@@ -1666,6 +1666,9 @@ mod tests {
             let noted = format!("{}\n\nwhy?", crate::widgets::note(drawn, touch));
             assert_eq!(typed(&noted), Some("why?".into()));
             assert_eq!(crate::remote::hub::without_notes(&noted), "why?");
+            // As a chat was told while only a phone drew them.
+            let before = noted.replace(crate::widgets::NOTE_ON_START, crate::widgets::NOTE_ON_START_BEFORE);
+            assert_eq!(typed(&before), Some("why?".into()));
         }
         // Everything Lantern can put in front of one message, in the order it does: cleared build output, Highlights, settings.
         let cleared = "[Lantern note: while this thread was asleep, Lantern cleared build output.]";

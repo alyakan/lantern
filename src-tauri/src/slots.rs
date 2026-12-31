@@ -51,7 +51,7 @@ pub struct Slot {
     pub settings_note: Mutex<Option<String>>,
     /// The chat's Highlights, as a phone switched it (see highlights::Told).
     pub highlights: Mutex<crate::highlights::Told>,
-    /// Widgets: on while the last message a person sent came from a phone that draws them (see widgets::note).
+    /// Widgets: on while they are drawn where the chat is read, which is always on a Mac (see widgets::read_by).
     pub widgets: Mutex<crate::highlights::Told>,
     /// Whether the chat's pre-hook is due, and where its post-hook stands (see hooks.rs).
     pub hooks: crate::hooks::SlotHooks,
@@ -153,7 +153,7 @@ impl Slots {
         let socket = socket_dir.join(format!("lantern-{}-{id}.sock", std::process::id()));
         let claude_pid: Arc<std::sync::atomic::AtomicU32> = Arc::default();
         let bridge = PermissionBridge::start(socket, tagged(id, emit), folder_rules, auth(claude_pid.clone())).map_err(|e| e.to_string())?;
-        let slot = Arc::new(Slot { control: Default::default(), models: Default::default(), session: tokio::sync::Mutex::new(None), config: Mutex::new(None), changes: Arc::default(), bridge, file_index: Mutex::new(None), text_search: Default::default(), shells: Arc::default(), claude_pid, checkpoints: Default::default(), view_main: Default::default(), pin: Default::default(), settings_note: Mutex::new(None), highlights: Default::default(), widgets: Default::default(), hooks: Default::default(), sending: Default::default(), killed_on_purpose: Default::default(), read_from: Default::default() });
+        let slot = Arc::new(Slot { control: Default::default(), models: Default::default(), session: tokio::sync::Mutex::new(None), config: Mutex::new(None), changes: Arc::default(), bridge, file_index: Mutex::new(None), text_search: Default::default(), shells: Arc::default(), claude_pid, checkpoints: Default::default(), view_main: Default::default(), pin: Default::default(), settings_note: Mutex::new(None), highlights: Default::default(), widgets: Mutex::new(crate::widgets::at_first()), hooks: Default::default(), sending: Default::default(), killed_on_purpose: Default::default(), read_from: Default::default() });
         slots.insert(id.to_string(), slot.clone());
         Ok(slot)
     }
