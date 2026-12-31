@@ -1042,7 +1042,7 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .pill:disabled { opacity: 1; }
 .pill .chev { margin-left: 2px; }
 /* White on the paper, a hairline and a breath of shadow; what runs it is in its foot. */
-.composer-box { position: relative; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-box); padding: 14px 12px 10px 18px; background: var(--field); box-shadow: var(--box-shadow); cursor: text; transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out); }
+.composer-box { position: relative; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: var(--radius-box); padding: 16px 12px 12px 18px; background: var(--field); box-shadow: var(--box-shadow); cursor: text; transition: border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out); }
 /* The checklist sits behind the input. Only .composer-box gets the working border. */
 /* The checklist: a slim line over the composer (clay progress, the step now, the count), opening upward into a card
    sized to its steps. Only the card's rows and opacity move. */
@@ -1151,7 +1151,7 @@ button.slash-issue:hover:not(:disabled) { background: color-mix(in srgb, var(--w
 .slash-name { flex: none; font-family: var(--mono); font-size: calc(12px * var(--font-scale)); color: var(--text); }
 .slash-hint { flex: none; font-family: var(--mono); font-size: calc(11.5px * var(--font-scale)); color: var(--faint); }
 .slash-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--font-scale)); color: var(--muted); }
-.composer-box:focus-within { border-color: color-mix(in srgb, var(--faint) 35%, var(--line-strong)); box-shadow: var(--box-shadow-focus); }
+.composer-box:focus-within { border-color: var(--line-strong); box-shadow: var(--box-shadow-focus); }
 .composer-box.dropping { border-color: var(--accent-ink); }
 /* Messages typed while Claude works, waiting for the turn to end. */
 /* A heavy job of the chat's is waiting its turn (lib/heavyTurns.ts). */
@@ -1182,8 +1182,16 @@ button.icon.queue-remove { flex: none; width: 20px; height: 20px; font-size: cal
 .composer-footer:is([data-fit="2"], [data-fit="3"]) .mode-chip :is(.mode-chip-text, .chev) { display: none; }
 .composer-footer[data-fit="3"] .context-note { display: none; }
 .composer-footer[data-fit="3"] .composer-lead { flex: 0 1 auto; min-width: 0; }
-.composer-footer[data-fit="3"] .composer-lead > :first-child, .composer-footer[data-fit="3"] .model-button { min-width: 0; max-width: 100%; }
+.composer-footer[data-fit="3"] .composer-lead > .model-picker, .composer-footer[data-fit="3"] .model-button { min-width: 0; max-width: 100%; }
 .composer-footer[data-fit="3"] .composer-lead > .mode-menu-anchor { flex: none; }
+/* At rest it is words alone: the chips' icons stand in for them only when there is no room, and their chevrons go, since each
+   says what it is by its fill under the pointer. The model keeps its chevron: it is the one most changed. */
+.composer-footer:is([data-fit="0"], [data-fit="1"]) .mode-chip svg { display: none; }
+.composer-footer .mode-chip .chev { display: none; }
+.composer-footer button.ghost.add-button { width: 30px; height: 30px; margin-left: 2px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: none; color: var(--text-2); }
+.composer-footer button.ghost.add-button:hover:not(:disabled), .composer-footer .add-button[aria-expanded="true"] { background: var(--bg-hover); color: var(--text); }
+.add-menu-anchor { position: relative; flex: none; }
+.add-menu { left: 0; bottom: calc(100% + var(--menu-gap)); }
 .composer-item { display: inline-flex; align-items: center; gap: 5px; font-size: calc(12px * var(--font-scale)); color: var(--muted); }
 .context-meter { display: inline-flex; align-items: center; gap: 10px; margin-right: 8px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted); font-variant-numeric: tabular-nums; cursor: default; }
 .context-used { display: inline-flex; align-items: center; gap: 6px; }

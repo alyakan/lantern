@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, useContext } from "react";
 import { createPortal } from "react-dom";
 import type { Status } from "../store";
+import { AddMenu } from "./AddMenu";
 import { AgentPlanSheet } from "./AgentPlanSheet";
 import type { AgentTodo, FoundFile, ModelOption, ProviderInfo, RecentFolder, SessionSummary, SkillEntry, SlashCommand } from "../types";
 import { agentName, capabilitiesOf } from "../lib/provider";
@@ -579,6 +580,14 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     setCaret(caretTo.current);
     caretTo.current = null;
   }, [text]);
+  /** Types "@" or "/" where the caret is, a word of its own, so its list opens as it does when it is typed. */
+  const typeMark = (mark: "@" | "/") => {
+    const at = area.current?.selectionStart ?? text.length;
+    const before = at > 0 && !/\s/.test(text[at - 1]) ? ` ${mark}` : mark;
+    caretTo.current = at + before.length;
+    setText(text.slice(0, at) + before + text.slice(area.current?.selectionEnd ?? at));
+    area.current?.focus();
+  };
   const put = (value: string) => {
     if (!open) return;
     const next = replaceTrigger(text, open, value);
@@ -907,6 +916,14 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
         )}
         <div className="composer-footer" ref={footer}>
           <div className="composer-lead">
+            {!terminal && (
+              <AddMenu
+                disabled={!canType}
+                onPictures={caps.supports_images !== false ? (files) => void addPictures(files.map((f) => ({ name: f.name, blob: () => f }))) : undefined}
+                onType={typeMark}
+                commands={!!caps.supports_skills}
+              />
+            )}
             {terminal ? (
               <span className="terminal-hint">{agent} sees the output with your next message · backspace to leave</span>
             ) : models ? (

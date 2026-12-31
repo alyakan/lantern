@@ -31,7 +31,7 @@ afterEach(() => {
 describe("the message box's foot with several providers and accounts", () => {
   it("has one control for what the chat runs on, then Permissions and Workflow, and Send last", () => {
     render(<MessageInput {...base} {...several} />);
-    expect(within(foot()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Opus 5.5 · Runs on Claude · Signed in as Personal (Sam)", "Permissions: Auto", "Workflow: Chat", "Ask a side question", "Send"]);
+    expect(within(foot()).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Add to the message", "Opus 5.5 · Runs on Claude · Signed in as Personal (Sam)", "Permissions: Auto", "Workflow: Chat", "Ask a side question", "Send"]);
     expect(foot().querySelector(".composer-end")?.lastElementChild).toBe(screen.getByRole("button", { name: "Send" }));
     expect(screen.getByLabelText("30% of context used")).toBeInTheDocument();
   });
@@ -79,7 +79,7 @@ describe("how the foot stays on one row", () => {
     render(<MessageInput {...base} {...several} />);
     expect(foot().dataset.fit).toBe(fit);
     // Whatever it gave up, every control is there and named.
-    expect(within(foot()).getAllByRole("button")).toHaveLength(5);
+    expect(within(foot()).getAllByRole("button")).toHaveLength(6);
   });
 
   it("is measured again when what is in it changes", async () => {
@@ -90,5 +90,30 @@ describe("how the foot stays on one row", () => {
     room.now = 300;
     await act(async () => rerender(<MessageInput {...base} {...several} accounts={{ ...several.accounts, chosen: "work" }} />));
     expect(foot().dataset.fit).toBe("2");
+  });
+});
+
+describe("the box's +", () => {
+  it("offers what can go in a message, and types the mark that opens each list", () => {
+    render(<MessageInput {...base} />);
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "look at" } });
+    box.setSelectionRange(7, 7);
+    fireEvent.click(screen.getByRole("button", { name: "Add to the message" }));
+    const menu = screen.getByRole("menu", { name: "Add to the message" });
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.querySelector(".menu-row-title")?.textContent)).toEqual(["Add pictures…", "Mention a file", "Use a command or skill"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Mention a file/ }));
+    expect(box.value).toBe("look at @");
+    expect(screen.queryByRole("menu", { name: "Add to the message" })).toBeNull();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("closes on Escape, back to the button", () => {
+    render(<MessageInput {...base} />);
+    const add = screen.getByRole("button", { name: "Add to the message" });
+    fireEvent.click(add);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(add);
   });
 });
