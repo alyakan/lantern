@@ -290,7 +290,7 @@ impl ClaudeSession {
         if cfg.endpoint.is_none() && cfg.config_dir.is_none() {
             crate::provider_keys::apply_claude_tokio_in(&mut cmd, &cfg.folder)?;
         }
-        let mut session = Self::start(cmd, &cfg.binary, &cfg.folder, cfg.resume.clone(), sink, on_edit)?;
+        let mut session = Self::start(cmd, &cfg.binary, &cfg.folder, cfg.resume.clone(), crate::widgets::can(cfg), sink, on_edit)?;
         session.prompt = Some(prompt);
         Ok(session)
     }
@@ -302,7 +302,8 @@ impl ClaudeSession {
 
     /// Runs `cmd` (a claude command line, already built) as a session: `folder` is where it works and `resume` the session
     /// id it starts from. A chat is started through `spawn`; the side chat (aside.rs) brings its own command line.
-    pub fn start(mut cmd: Command, binary: &std::path::Path, folder: &std::path::Path, resume: Option<String>, sink: Sink, on_edit: EditHook) -> Result<ClaudeSession, String> {
+    /// `draws`: whether its replies may hold widgets. A change of Workflow starts claude again, so it holds as long as this runs.
+    pub fn start(mut cmd: Command, binary: &std::path::Path, folder: &std::path::Path, resume: Option<String>, draws: bool, sink: Sink, on_edit: EditHook) -> Result<ClaudeSession, String> {
         // Its own session, so its own group (the pid is the group id): stopping claude signals the group, and the
         // background tasks it started go with it. A session rather than just a group, so no terminal Lantern was started
         // from is shared: a child that touches it from a background group is stopped there, where here it just fails.
@@ -346,6 +347,7 @@ impl ClaudeSession {
             let folder = folder.to_path_buf();
             tokio::spawn(async move {
                 let mut parser = StreamParser::default();
+                parser.draws_widgets(draws);
                 let mut reader = BufReader::new(stdout);
                 let mut buf = Vec::new();
                 // Work running off the stream (workflow agents, background subagents), followed from its transcripts

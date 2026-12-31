@@ -277,7 +277,7 @@ fn start(agent: &Arc<Agent>, dir: &Path, binary: &Path, path_env: Option<&str>) 
     });
     // Nothing it does is an edit, and it has no tool that could make one.
     let no_edits: crate::session::EditHook = Arc::new(|_: &str, _: Option<String>| {});
-    let mut session = ClaudeSession::start(cmd, binary, dir, None, sink, no_edits)?;
+    let mut session = ClaudeSession::start(cmd, binary, dir, None, false, sink, no_edits)?;
     session.keep_prompt(prompt);
     Ok(session)
 }
