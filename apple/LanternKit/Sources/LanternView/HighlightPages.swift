@@ -261,7 +261,7 @@ private func words(_ spans: [Span]) -> String {
         switch span {
         case let .bold(text, inner), let .italic(text, inner), let .strike(text, inner), let .link(text, _, inner), let .file(text, _, _, inner):
             inner.map(words) ?? text
-        case let .text(text), let .code(text):
+        case let .text(text), let .code(text), let .thread(text, _):
             text
         }
     }.joined()

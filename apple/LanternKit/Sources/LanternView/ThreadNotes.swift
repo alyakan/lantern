@@ -8,7 +8,8 @@ import Foundation
 public enum ThreadNote: Equatable, Sendable {
     /// A thread finished its turn: its name, its last message (its report), and whether the turn ended in an error.
     case report(name: String, message: String, error: Bool)
-    case line(String)
+    /// Anything else, and the thread it is about.
+    case line(String, about: ThreadMention? = nil)
 }
 
 /// A thread's report, as a card in its chat.
@@ -38,18 +39,18 @@ private func match(_ pattern: String, _ text: String) -> [String?]? {
 }
 
 /// One note's words, as the chat shows them.
-func threadNote(_ inner: String) -> ThreadNote {
+func threadNote(_ inner: String, about: ThreadMention? = nil) -> ThreadNote {
     if let m = match(#"^\#(who) "(.+?)" \(\w+\) finished its turn( with an error)?\. Its closing message, quoted \([^)]*\): "(.*)"(?: \(clipped[^)]*\))?$"#, inner) {
         return .report(name: m[1] ?? "A thread", message: m[3] ?? "", error: m[2] != nil)
     }
-    if let m = match(#"^\#(who) "(.+?)" \(\w+\) stopped unexpectedly"#, inner) { return .line("\(m[1] ?? "A thread") stopped unexpectedly") }
+    if let m = match(#"^\#(who) "(.+?)" \(\w+\) stopped unexpectedly"#, inner) { return .line("\(m[1] ?? "A thread") stopped unexpectedly", about: about) }
     if let m = match(#"^\#(who) "(.+?)" \(\w+\) asked the user with a card, and the user answered it.*?\(quoted\): "(.*)"$"#, inner) {
-        return .line("You answered \(m[1] ?? "a thread"): \(m[2] ?? "")")
+        return .line("You answered \(m[1] ?? "a thread"): \(m[2] ?? "")", about: about)
     }
     if let m = match(#"^the user messaged \#(who) "(.+?)" \(\w+\) directly\. They wrote \(quoted\): "(.*)"$"#, inner) {
-        return .line("You messaged \(m[1] ?? "a thread"): \(m[2] ?? "")")
+        return .line("You messaged \(m[1] ?? "a thread"): \(m[2] ?? "")", about: about)
     }
-    if let m = match(#"^\#(who) "(.+?)" \(\w+\) has been waiting on the user"#, inner) { return .line("\(m[1] ?? "A thread") is waiting for you") }
+    if let m = match(#"^\#(who) "(.+?)" \(\w+\) has been waiting on the user"#, inner) { return .line("\(m[1] ?? "A thread") is waiting for you", about: about) }
     return .line("A note from Lantern")
 }
 
@@ -73,7 +74,7 @@ public func threadNotes(_ text: String) -> (notes: [ThreadNote], rest: String?)?
         if let note = open, note.hasSuffix("]") {
             let inner = String(note.dropFirst("[Lantern: ".count).dropLast())
             if inner.range(of: #"^(?:the user \w+ )?\#(who) ""#, options: .regularExpression) != nil { about = true }
-            notes.append(threadNote(inner))
+            notes.append(threadNote(inner, about: threadMention(note)))
             open = nil
         }
         i += 1

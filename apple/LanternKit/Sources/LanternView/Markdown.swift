@@ -14,10 +14,12 @@ public indirect enum Span: Equatable, Hashable, Sendable {
     case link(String, url: String, spans: [Span]? = nil)
     /// A link to a file on the Mac (`[a.ts:35](/repo/src/a.ts#L35)`): its path, and the line it points at.
     case file(String, path: String, line: Int?, spans: [Span]? = nil)
+    /// One of the chat's threads, by its title, where the words had its id (see linkThreads).
+    case thread(String, slot: String)
 
     public var text: String {
         switch self {
-        case let .text(t), let .code(t), let .bold(t, _), let .italic(t, _), let .strike(t, _), let .link(t, _, _), let .file(t, _, _, _): t
+        case let .text(t), let .code(t), let .bold(t, _), let .italic(t, _), let .strike(t, _), let .link(t, _, _), let .file(t, _, _, _), let .thread(t, _): t
         }
     }
 }

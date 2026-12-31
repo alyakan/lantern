@@ -574,7 +574,7 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
     /// A thread this chat started, as a card that opens it.
     case started(StartedRow)
     /// Something else Lantern told the chat about its threads, as a quiet line.
-    case note(key: String, text: String)
+    case note(key: String, text: String, about: ThreadMention?)
 
     public var id: String {
         switch self {
@@ -594,7 +594,7 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
         case let .hook(h): h.key
         case let .report(r): r.key
         case let .started(s): s.key
-        case let .note(key, _): key
+        case let .note(key, _, _): key
         }
     }
 
@@ -638,8 +638,9 @@ public enum TimelineRow: Equatable, Sendable, Identifiable {
     }
 }
 
-/// `threads`: the names of a coordinator's threads, whose updates are drawn as cards; nil for any other chat.
-public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 * 1000), working: Bool = false, threads: [String]? = nil, calendar: Calendar = .current) -> [TimelineRow] {
+/// `threads`: the names of a coordinator's threads, whose updates are drawn as cards; nil for any other chat. `ids`: what the threads' ids mean, for
+/// those cards' lines.
+public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 * 1000), working: Bool = false, threads: [String]? = nil, ids: ThreadIds = [:], calendar: Calendar = .current) -> [TimelineRow] {
     let (items, hooks) = apart(all)
     let files = filesByItem(items)
     let folded = foldedNotes(items)
@@ -702,7 +703,7 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
                 for (n, note) in split.notes.enumerated() {
                     switch note {
                     case let .report(name, message, error): rows.append(.report(ReportRow(key: "r-\(u.id)-\(n)", name: name, message: message, error: error, at: u.at)))
-                    case let .line(text): rows.append(.note(key: "nt-\(u.id)-\(n)", text: text))
+                    case let .line(text, about): rows.append(.note(key: "nt-\(u.id)-\(n)", text: text, about: about))
                     }
                 }
                 if let rest = split.rest {
@@ -720,7 +721,7 @@ public func timeline(_ all: [Item], now: Int = Int(Date().timeIntervalSince1970 
                 rows.append(.deck(DeckRow(item: a, state: deckState(items, i, deck), files: files[i])))
             } else if !a.streaming, let page = readPage(a.text) {
                 rows.append(.page(PageRow(item: a, page: page, live: livePage(items, i), files: files[i])))
-            } else if let threads, let update = updateOf(a, threads: threads, files: files[i]) {
+            } else if let threads, let update = updateOf(a, threads: threads, ids: ids, files: files[i]) {
                 rows.append(.update(update))
             } else if let s = summaryOf(items, i) {
                 rows.append(.summary(SummaryRow(item: a, chips: s.chips, durationMs: s.durationMs, files: files[i], result: s.result)))

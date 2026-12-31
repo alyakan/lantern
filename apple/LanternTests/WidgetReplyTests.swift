@@ -91,7 +91,7 @@ struct WidgetReplyTests {
 
     @Test func readItAllDrawsThem() async throws {
         let row = UpdateRow(item: reply, headline: "The week is counted.", needs: [], done: [], more: 0, hasWords: true, files: [])
-        let window = try window(UpdatePage(slot: "read", row: row, openFile: { _ in }))
+        let window = try window(UpdatePage(slot: "read", row: row, openLink: { _ in }))
         defer { close(window) }
         try await until("its two widgets are drawn") { webs(window).count == 2 }
     }

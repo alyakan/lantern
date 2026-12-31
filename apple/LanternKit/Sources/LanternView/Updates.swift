@@ -33,10 +33,10 @@ public struct UpdateRow: Equatable, Sendable {
     public var files: [String]
 }
 
-func updateOf(_ item: AssistantItem, threads: [String], files: [String]) -> UpdateRow? {
+func updateOf(_ item: AssistantItem, threads: [String], ids: ThreadIds = [:], files: [String]) -> UpdateRow? {
     guard let card = item.highlights else { return nil }
     let lines = card.lines.map { line in
-        let (thread, text) = named(line.text, threads)
+        let (thread, text) = named(withThreadTitles(line.text, ids), threads)
         let kind: UpdateLine.Kind = switch line.kind {
         case .ask: .ask
         case .todo: .todo
