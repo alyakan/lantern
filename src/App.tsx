@@ -4138,6 +4138,8 @@ export default function App() {
     onOpenFolder: then(sidebarHandlers.onOpenFolder),
     onNewChat: then(sidebarHandlers.onNewChat),
     onReviewPr: then(sidebarHandlers.onReviewPr),
+    onPrChecks: then(sidebarHandlers.onPrChecks),
+    ...(sidebarHandlers.onNewThread ? { onNewThread: then(sidebarHandlers.onNewThread) } : {}),
   };
   const sidebarProps = {
     memory: sidebarMemoryRef.current,

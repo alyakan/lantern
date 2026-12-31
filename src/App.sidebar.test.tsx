@@ -379,6 +379,25 @@ describe("the hidden sidebar", () => {
     expect(localStorage.getItem("sidebar.collapsed")).toBe("true");
   });
 
+  it("puts itself away for what opens a form over the chat: a new thread, a project's pull request checks", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const gone = () => waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
+    fireEvent.pointerEnter(button());
+    await rest();
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Thread/ }));
+    expect(await screen.findByRole("dialog", { name: "New thread" })).toBeInTheDocument();
+    await gone();
+    fireEvent.pointerLeave(button());
+    fireEvent.pointerEnter(button());
+    await rest();
+    const acme = await project("acme-api");
+    fireEvent.click(within(acme).getByRole("button", { name: "More for acme-api" }));
+    fireEvent.click(within(acme).getByTitle(/^What happens after a pull request is open/));
+    await gone();
+  });
+
   it("stays for a project folded or unfolded in it: that only changes the list", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });
