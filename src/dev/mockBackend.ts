@@ -10,6 +10,7 @@ import { version as APP_VERSION } from "../../package.json";
 import dashboardSpec from "../../src-tauri/tests/fixtures/dashboard.spec.json";
 import { TESTO_MAP } from "../lib/testoMap";
 import { DENSE_MAP, DENSE_PARTS } from "../lib/denseMap";
+import { SIDEBAR_FOLDERS, playSidebarScene, saveSidebarScene, sidebarSceneEvents, sidebarSceneOpened, sidebarSceneTitle } from "./sidebarScene";
 
 // The next patch release, which the update checks find.
 const NEXT_VERSION = APP_VERSION.replace(/\d+$/, (patch) => String(Number(patch) + 1));
@@ -33,7 +34,9 @@ const slotProvider: Record<string, string> = {};
 const slotPrefs: Record<string, { model: string | null; effort: string | null }> = {};
 /** The endpoints saved (with `endpoints`: one to begin with, as Settings → Endpoints lists them). */
 type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; bypass_permissions?: boolean; context_tokens?: number | null; lean?: boolean; threads?: boolean };
-const mockAccounts: { id: string; name: string }[] = typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1" ? [{ id: "work", name: "Work" }] : [];
+/** `&sidebar`: six projects with over thirty chats, for the sidebar (see sidebarScene.ts). */
+const SIDEBAR = typeof location !== "undefined" && new URLSearchParams(location.search).has("sidebar");
+const mockAccounts: { id: string; name: string }[] = SIDEBAR || (typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1") ? [{ id: "work", name: "Work" }] : [];
 let mockEndpoints: MockEndpoint[] = [];
 const MOCK_DEEPSEEK = { url: "https://api.deepseek.com/anthropic", models: ["deepseek-v4-pro", "deepseek-flash"] };
 const mockHosted = () => {
@@ -2066,7 +2069,8 @@ async function stressDrive() {
   click(await until(() => document.querySelector(".welcome-open")));
   await started(1);
   for (let p = 1; p < STRESS_FOLDERS.length; p++) {
-    click(await until(() => document.querySelector(".sb-foot")));
+    click(await until(() => document.querySelector('.sidebar [aria-label="Projects"].sb-nav')));
+    click(await until(() => [...document.querySelectorAll(".sb-menu .menu-row")].find((r) => r.textContent?.startsWith("Open folder"))));
     await started(p + 1);
   }
   const chatsIn = [4, 3, 3, 3];
@@ -2156,7 +2160,10 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
   };
   const mode = new URLSearchParams(location.search).get("mock");
   // ?mock = UI with no folder; ?mock=ready = folder open, empty chat; ?mock=demo = a scripted turn.
-  if (STRESS) void stressDrive();
+  if (SIDEBAR) {
+    saveSidebarScene();
+    void playSidebarScene(sendTo);
+  } else if (STRESS) void stressDrive();
   else if (mode === "demo" || mode === "ready" || mode === "history") autoplay(new URLSearchParams(location.search).has("allow"), mode === "ready", mode === "history");
   mockWindows("main");
   // `?mock&menubar` is the menu bar panel in a browser: a few open chats arrive, as the main window would send them.
@@ -2787,7 +2794,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "set_model":
           return null;
         case "recent_folders":
-          return new Promise((r) => setTimeout(() => r([FOLDER, "/Users/you/projects/web-dashboard", "/Users/you/src/infra", "/Users/you/notes", "/Users/you/Documents/Github/web-dashboard"].map((path, i) => ({ path, updated_ms: Date.now() - i * 3_600_000 }))), 100));
+          return new Promise((r) => setTimeout(() => r((SIDEBAR ? SIDEBAR_FOLDERS : [FOLDER, "/Users/you/projects/web-dashboard", "/Users/you/src/infra", "/Users/you/notes", "/Users/you/Documents/Github/web-dashboard"]).map((path, i) => ({ path, updated_ms: Date.now() - i * 3_600_000 }))), 100));
         case "list_sessions":
           return new Promise((r) => setTimeout(() => r(a.folder === FOLDER ? SESSIONS : (OTHER_SESSIONS[String(a.folder)] ?? [])), 150));
         case "search_history":
@@ -2975,7 +2982,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "remote_set_allow_shell":
         case "remote_remove_device":
         case "remote_set_live_key":
-          return { enabled: false, show_titles: false, rich_notifications: false, keep_awake: false, tailnet: [], anywhere: false, anywhere_link: "off", allow_phone_auto: false, allow_phone_shell: false, devices: [], connected: [], listening: false, pairing: false };
+          return { enabled: false, show_titles: false, rich_notifications: false, keep_awake: false, tailnet: [], anywhere: false, anywhere_link: "off", allow_phone_auto: false, allow_phone_shell: false, devices: SIDEBAR ? [{ id: "phone", name: "iPhone" }] : [], connected: SIDEBAR ? ["phone"] : [], listening: false, pairing: false };
         case "remote_pair":
           throw "Remote control needs the app.";
         // Web Claude: off, with sample cards in the inbox when the page's address has ?webclaude (to look at them). With =on, =starting,
@@ -3038,6 +3045,10 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           {
             // As it was left (auto_turns.rs): its count, and the notes the Mac kept for it.
             const kept = mockAutoSaved[String(a.sessionId)];
+            if (SIDEBAR) {
+              sidebarSceneOpened(String(a.sessionId), String(a.slot));
+              return { events: sidebarSceneEvents(String(a.sessionId)), earlier: 0, moved_from: null, read_only: null, provider: CLAUDE_INFO };
+            }
             if (kept?.paused) mockAutoTurns[String(a.slot)] = AUTO_TURN_LIMIT;
             // ?earlier opens it as a long session would: its last turns, with one earlier turn still on disk.
             return { events: REPLAY, earlier: new URLSearchParams(location.search).has("earlier") ? 1 : 0, moved_from: null, read_only: null, provider: providerInfo(slotProvider[String(a.slot)]), ...(kept ? { auto_paused: kept.paused, waiting: kept.waiting } : {}) };
@@ -3056,7 +3067,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           // A worker's worktree is removed once its branch is merged: the one whose name ends "-gone" is.
           return (a.folders as string[]).filter((f) => f.endsWith("-gone"));
         case "take_restore_marker":
-          return false;
+          return SIDEBAR;
         case "moved_folder_candidates":
           // Folders that are gone, each with the one place it's at now when there's exactly one folder of the same name. The
           // worker's and the subagent's worktrees are gone too, but the app never lists an agent's folder (see history::is_agent_folder).
@@ -3191,6 +3202,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return new Promise((r) => setTimeout(() => r("You're adding retries to fetchJson, and the backoff is in with its tests. Next: decide whether a 429 should wait for Retry-After."), 800));
         case "title_session":
           // Like the Haiku call: a moment later, a few words.
+          if (SIDEBAR) return sidebarSceneTitle(String(a.prompt));
           return new Promise((r) => setTimeout(() => r(/review/i.test(String(a.prompt)) ? "Review retries PR" : /^Chat \w+/.test(String(a.prompt)) ? String(a.prompt).split(":")[0] : "Retry transient fetch errors"), 600));
         case "change_summary":
           // One commit of the History list: the test commit adds the test file, the others change the retry code.
