@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 
 // These render the whole app against the mock backend, which a loaded CI runner can take longer than
@@ -107,5 +107,98 @@ describe("the needs-you inbox", () => {
     await waitFor(() => expect(calledWith(calls, "respond_permission")).toHaveLength(1), { timeout: 10_000 });
     await waitFor(() => expect(within(dialog).getByText("Nothing is waiting for you.")).toBeInTheDocument(), { timeout: 10_000 });
     await waitFor(() => expect(inboxButton()).toHaveAccessibleName("What needs you"), { timeout: 10_000 });
+  });
+});
+
+describe("macOS notifications", () => {
+  type Posted = { banner: { id: string; title: string; body: string; token: string; buttons: string | null } };
+  const posted = (calls: Call[]) => calledWith(calls, "banner_post").map((a) => (a as Posted).banner);
+
+  it("replaces one banner per chat while the user is elsewhere, and takes it down when they are back", async () => {
+    const calls = await launch();
+    const box = screen.getByRole("textbox", { name: "Message to Claude" });
+    fireEvent.change(box, { target: { value: "retry the fetch" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.blur(window);
+    await waitFor(() => expect(posted(calls)).toHaveLength(1), { timeout: 20_000 });
+    const [asked] = posted(calls);
+    expect(asked.title).toMatch(/ needs you$/);
+    expect(asked.body).toBe("Run: npm test -- retry");
+    fireEvent.click(inboxButton());
+    const row = within(await screen.findByRole("dialog", { name: "What needs you" })).getByRole("listitem");
+    await waitFor(() => expect(within(row).getByRole("button", { name: /^Allow / })).toHaveAttribute("aria-disabled", "false"), { timeout: 10_000 });
+    fireEvent.click(within(row).getByRole("button", { name: /^Allow / }));
+    // Answered: what it asked has passed.
+    await waitFor(() => expect(calledWith(calls, "banner_clear")).toEqual([{ ids: [asked.id] }]), { timeout: 10_000 });
+    await waitFor(() => expect(posted(calls)).toHaveLength(2), { timeout: 20_000 });
+    expect(posted(calls)[1]).toMatchObject({ id: asked.id, title: asked.title.replace(/needs you$/, "finished") });
+    fireEvent.focus(window);
+    await waitFor(() => expect(calledWith(calls, "banner_clear")).toHaveLength(2));
+  });
+
+  it("answers the request from the banner's own buttons, once, and does nothing for a banner that isn't up", async () => {
+    const calls = await launch();
+    const { emit } = await import("@tauri-apps/api/event");
+    const box = screen.getByRole("textbox", { name: "Message to Claude" });
+    fireEvent.change(box, { target: { value: "retry the fetch" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.blur(window);
+    await waitFor(() => expect(posted(calls)).toHaveLength(1), { timeout: 20_000 });
+    const [{ id, token, buttons }] = posted(calls);
+    expect(buttons).toBe("decide");
+    const press = (action: string, by = token) => act(() => emit("banner-action", { id, token: by, action }));
+    await press("allow", "a banner from before");
+    await press("deny", "a banner from before");
+    expect(calledWith(calls, "respond_permission")).toEqual([]);
+    await press("deny");
+    await waitFor(() => expect(calledWith(calls, "respond_permission")).toHaveLength(1));
+    expect(calledWith(calls, "respond_permission")[0]).toMatchObject({ allow: false, message: null, updatedInput: null });
+    // Pressed again, or Allow after the Deny: it has been answered.
+    await press("deny");
+    await press("allow");
+    expect(calledWith(calls, "respond_permission")).toHaveLength(1);
+    expect(calledWith(calls, "banner_show_window")).toEqual([]);
+  });
+
+  it("takes a to-do's reminder down once it is done, or its list is opened", async () => {
+    const calls = await launch();
+    const { emit } = await import("@tauri-apps/api/event");
+    const { api } = await import("./api");
+    const { key, items } = await api.todosList(FOLDER);
+    const todo = items.find((t) => !t.done)!;
+    const remind = () => act(() => emit("todos-remind", [{ key, todo: { ...todo } }]));
+    const cleared = () => calledWith(calls, "banner_clear");
+    fireEvent.blur(window);
+    await remind();
+    await waitFor(() => expect(posted(calls)).toHaveLength(1));
+    const { id } = posted(calls)[0];
+    expect(id).toBe(`todo:${todo.id}`);
+    // Back in the window with something else on screen, and a change that leaves it due: it stays.
+    fireEvent.focus(window);
+    const reads = calledWith(calls, "todos_list").length;
+    await act(() => emit("todos-changed", key));
+    await waitFor(() => expect(calledWith(calls, "todos_list").length).toBeGreaterThan(reads));
+    expect(cleared()).toEqual([]);
+    await api.todosEdit(FOLDER, { op: "done", id: todo.id, done: true });
+    await act(() => emit("todos-changed", key));
+    await waitFor(() => expect(cleared()).toEqual([{ ids: [id] }]));
+    await api.todosEdit(FOLDER, { op: "done", id: todo.id, done: false });
+    await remind();
+    await waitFor(() => expect(posted(calls)).toHaveLength(2));
+    const box = screen.getByRole("textbox", { name: "Message to Claude" });
+    fireEvent.change(box, { target: { value: "/todo" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(cleared()).toHaveLength(2));
+  });
+
+  it("posts nothing while the window is in front", async () => {
+    fireEvent.focus(window);
+    const calls = await launch();
+    fireEvent.focus(window);
+    const box = screen.getByRole("textbox", { name: "Message to Claude" });
+    fireEvent.change(box, { target: { value: "retry the fetch" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(inboxButton()).toHaveAccessibleName("What needs you, 1 waiting"), { timeout: 20_000 });
+    expect(posted(calls)).toEqual([]);
   });
 });

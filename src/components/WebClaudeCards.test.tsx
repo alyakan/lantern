@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { resetActionsForTest } from "../lib/actions";
 import type { WebCard } from "../lib/webClaude";
-import { cardNotice } from "../lib/useWebClaude";
+import { cardBanner } from "../lib/useWebClaude";
 import { Inbox } from "./Inbox";
 
 const at = Date.now() - 60_000;
@@ -97,8 +97,10 @@ describe("web Claude's cards in the inbox", () => {
   });
 
   it("notifies in words that never carry a sign-in code", () => {
-    expect(cardNotice(connect).title).toBe("Web Claude wants to connect");
-    expect(cardNotice(run())).toEqual({ title: "Web Claude sent work: Rayak — Grocery", body: "Move the rating under the price." });
-    expect(cardNotice(run({ answer: true })).title).toBe("Web Claude answered: Rayak — Grocery");
+    expect(cardBanner([run(), connect])?.title).toBe("Web Claude wants to connect");
+    expect(cardBanner([run()])).toMatchObject({ title: "Web Claude sent work", body: "Rayak — Grocery" });
+    expect(cardBanner([run(), run()])?.title).toBe("Web Claude sent 2 things");
+    expect(cardBanner([])).toBeNull();
+    expect(cardBanner([run({ answer: true })])?.title).toBe("Web Claude answered");
   });
 });

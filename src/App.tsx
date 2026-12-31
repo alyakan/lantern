@@ -26,7 +26,7 @@ import { InsightsPanel } from "./components/InsightsPanel";
 import { StartScreen } from "./components/StartScreen";
 import { ReviewPrDialog } from "./components/ReviewPrDialog";
 import { usageRows } from "./lib/usage";
-import { windowFocused } from "./lib/windowFocus";
+import { onWindowFocus, windowFocused } from "./lib/windowFocus";
 import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type MergeProposal, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
 import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type AgentMeta, type Chats } from "./sessions";
@@ -37,6 +37,7 @@ import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesO
 import { batchPerFrame } from "./lib/frameBatch";
 import { useSteady } from "./lib/steady";
 import { attentionFor } from "./lib/attention";
+import { VARIATIONS_TOOL } from "./lib/shape";
 import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
 import { takesShellContext, withShellContext } from "./lib/shell";
@@ -60,7 +61,8 @@ import { PROJECT_COLORS } from "./lib/projectColors";
 import { NOTIFY_DEFAULTS, NOTIFY_KEY, shouldNotify, type NotifyPrefs } from "./lib/notifyPrefs";
 import { applyTheme, readDarkShade, readPalette, readTheme, type TextSize } from "./lib/theme";
 import { DARK_SHADES, PALETTES, THEMES, isDarkShade, isPalette, isThemeId, type DarkShade, type PaletteId, type ThemeId } from "./lib/themes";
-import { notify } from "./lib/notify";
+import { notify, unnotify } from "./lib/notify";
+import { bannerDoes, bannerName, buttonsFor, chatBanner, checksBanner, checksSettled, dueBanner, dueSettled, finishedBanner, newsKey, onlyTakingNote, TOGETHER, type Banner, type BannerAction, type BannerUp } from "./lib/banner";
 import { useWebClaudeInbox } from "./lib/useWebClaude";
 import { parseTodoCommand, todoPrompt, useTodos, type Todo, type TodoReminder } from "./lib/todos";
 import { TodoDoneBar, type TodoChat } from "./components/TodosTab";
@@ -212,6 +214,9 @@ const AboveBox = () => <>{useContext(OverBox)}</>;
 
 /** A new chat's first message: what the user typed, or (`click`) words Lantern wrote or passes on, sent by their click. */
 type Opener = string | { click: string };
+
+/** How long a finished chat has to go on by itself, or others to finish with it, before its notification. */
+const FINISH_SETTLE_MS = 4000;
 
 export default function App() {
   // What older Lanterns saved per project (one mode, Step by step's own auto-approve, how a team ran) becomes the two
@@ -911,19 +916,6 @@ export default function App() {
     return true;
   };
   const todoList = useTodos(state.folder);
-  // A to-do's reminder went off (the backend pushes it to phones too): one notification per project.
-  useEffect(() => {
-    const unlisten = api
-      .onTodosRemind((due: TodoReminder[]) => {
-        const byProject = new Map<string, TodoReminder[]>();
-        for (const r of due) byProject.set(r.key, [...(byProject.get(r.key) ?? []), r]);
-        for (const [key, list] of byProject) notify(basename(key), list.length === 1 ? `Due: ${list[0].todo.title}` : `${list.length} to-dos are due`, "reminder");
-      })
-      .catch(() => null);
-    return () => {
-      unlisten.then((f) => f?.());
-    };
-  }, []);
 
   /**
    * `team`: the chat comes back with threads (a restored one): it stays a Chat, on Claude Code, whatever the project's Workflow
@@ -2135,7 +2127,8 @@ export default function App() {
     warn: (text) => setHud({ key: Date.now(), kind: "warning", body: text }),
     paused: (text) => {
       setHud({ key: Date.now(), kind: "warning", detail: "Paused", body: text });
-      if (!windowFocused()) void notify("Lantern", text, "waiting");
+      const why = text.replace(/^Paused: /, "");
+      if (!windowFocused()) void notify({ id: "paused", group: "paused", title: "Your threads are paused", body: why.charAt(0).toUpperCase() + why.slice(1) }, "waiting");
     },
   });
   const paused = guards.pause !== null;
@@ -3264,6 +3257,30 @@ export default function App() {
   }, [paneShown, shownStatus]);
   // At full width the panel covers the chat, which is then not on screen.
   const onScreen = (slot: string) => (slot === chats.active && !wide) || slot === paneShown;
+  const bannerNameOf = (slot: string) => bannerName(chats.agents[slot]?.name ?? chatTitle(chats.slots[slot], titles), chats.slots[slot].folder);
+  // The banners that may still be up, by id: what a click or a button on each does, and when it is to go.
+  const bannersUp = useRef<Record<string, BannerUp>>({});
+  const tell = (banner: Banner, kind: "waiting" | "finished" | "failed" | "reminder", about: Pick<BannerUp, "slot" | "key" | "about"> & { ask?: string; buttons?: "decide" | "deny" | null }, picture?: { slot: string; requestId: string }) => {
+    const token = notify(banner, kind, { picture, buttons: about.buttons });
+    if (token) bannersUp.current[banner.id] = { token, slot: about.slot, key: about.key, ask: about.ask ?? null, at: Date.now(), about: about.about };
+  };
+  // Finished turns wait a moment before the banner: a chat that goes on by itself (a hook, a queued message, a thread's note)
+  // hasn't finished, and chats that finish together share one banner.
+  const finishes = useRef<{ slot: string; key: string; name: string; banner: Banner }[]>([]);
+  const finishTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(finishTimer.current), []);
+  const tellFinished = () => {
+    if (windowFocused()) return void (finishes.current = []);
+    const due = finishes.current.splice(0).filter(({ slot, key }) => {
+      const s = chats.slots[slot];
+      return s && announced.current[slot] === key && s.status !== "running" && s.queued.length === 0 && (s.wakes.length === 0 || s.autoPaused) && !onlyTakingNote(chats, slot);
+    });
+    const banner = finishedBanner(due);
+    if (!banner) return;
+    tell(banner, "finished", due.length === 1 ? due[0] : { slot: null, key: null });
+  };
+  const tellFinishedNow = useRef(tellFinished);
+  tellFinishedNow.current = tellFinished;
   useEffect(() => {
     for (const [slot, s] of Object.entries(chats.slots)) {
       const a = attentionFor(s.items, s.folder, describeInput, agentName(s.provider));
@@ -3272,7 +3289,20 @@ export default function App() {
       announced.current[slot] = key;
       // Settings can have this kind of event off, or paused: then neither a notification nor a toast.
       const wanted = shouldNotify(notifyPrefs, a.kind);
-      if (wanted && (!windowFocused() || !onScreen(slot))) notify(a.title, a.body, a.kind);
+      // With the window in front, the toast below says it: a banner is for when the user is elsewhere.
+      const name = bannerNameOf(slot);
+      const banner = wanted && !windowFocused() ? chatBanner(a, s.items, { slot, name, folder: s.folder }) : null;
+      if (banner && a.kind === "finished") {
+        finishes.current = [...finishes.current.filter((f) => f.slot !== slot), { slot, key, name, banner }];
+        clearTimeout(finishTimer.current);
+        finishTimer.current = setTimeout(() => tellFinishedNow.current(), FINISH_SETTLE_MS);
+      } else if (banner) {
+        const last = s.items[s.items.length - 1];
+        const asked = last.type === "permission" ? last : null;
+        const buttons = asked && buttonsFor(asked);
+        // The versions to pick from: the first one shows in the banner.
+        tell(banner, a.kind === "failed" ? "failed" : "waiting", { slot, key, ask: buttons ? asked.id : undefined, buttons }, asked?.toolName === VARIATIONS_TOOL ? { slot, requestId: asked.id } : undefined);
+      }
       // A chat finished that isn't on screen: unread until it is opened.
       if (!onScreen(slot) && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
       // Another chat finished or needs an answer: say so in the window too, and let the toast take you there.
@@ -3282,6 +3312,70 @@ export default function App() {
       }
     }
   }, [chats.slots]);
+
+  const takeDown = (ids: string[]) => {
+    for (const id of ids) delete bannersUp.current[id];
+    if (ids.length) unnotify(ids);
+  };
+  // The project whose to-dos the side pane shows.
+  const todosShown = useRef<string | null>(null);
+  // A banner goes once the user has seen what it is about, or that has passed (answered on the phone, say). `opened`: the user
+  // has just come back to the window or opened the to-dos. A reminder only goes then: one may go off with its list in view.
+  const clearBanners = (opened = false) => {
+    const front = windowFocused();
+    takeDown(
+      Object.entries(bannersUp.current).flatMap(([id, { slot, key, about }]) => {
+        const passed = (slot !== null && key !== null && newsKey(chats, slot) !== key) || (!!about && "checks" in about && checksSettled(about.checks, Object.values(prChecks.views)));
+        const inView = slot !== null ? onScreen(slot) : !about ? id === TOGETHER : "checks" in about ? state.folder === about.checks.folder : opened && !reviewCollapsed && todosShown.current === about.due.project;
+        return passed || (front && inView) ? [id] : [];
+      }),
+    );
+  };
+  const clearBannersNow = useRef(clearBanners);
+  clearBannersNow.current = clearBanners;
+  useEffect(() => clearBannersNow.current(), [chats.slots, active, paneShown, wide]);
+  useEffect(() => onWindowFocus((front) => front && clearBannersNow.current(true)), []);
+  useEffect(() => clearBannersNow.current(true), [reviewCollapsed]);
+  const onTodosShown = useCallback((key: string | null) => {
+    todosShown.current = key;
+    if (key) clearBannersNow.current(true);
+  }, []);
+  // A to-do's reminder went off (the backend pushes it to phones too): one notification per project, up until they are dealt with.
+  useEffect(() => {
+    const reminds = api
+      .onTodosRemind((due: TodoReminder[]) => {
+        const byProject = new Map<string, Todo[]>();
+        for (const r of due) byProject.set(r.key, [...(byProject.get(r.key) ?? []), r.todo]);
+        for (const [project, todos] of byProject) tell(dueBanner(project, todos), "reminder", { slot: null, key: null, about: { due: { project, todos } } });
+      })
+      .catch(() => null);
+    const dueUp = (project: string) => Object.entries(bannersUp.current).flatMap(([id, { about }]) => (about && "due" in about && about.due.project === project ? [{ id, todos: about.due.todos }] : []));
+    const changes = api
+      .onTodosChanged((project) => {
+        if (dueUp(project).length === 0) return;
+        api.todosList(project).then(({ items }) => takeDown(dueUp(project).filter(({ todos }) => dueSettled(todos, items)).map(({ id }) => id)), () => {});
+      })
+      .catch(() => null);
+    return () => {
+      void reminds.then((f) => f?.());
+      void changes.then((f) => f?.());
+    };
+  }, []);
+  // A click on a banner opens its chat; its Allow and Deny answer the request it asked about, as the chat's card does.
+  const onBanner = ({ id, token, action }: { id: string; token: string; action: BannerAction }) => {
+    const does = bannerDoes(bannersUp.current[id], token, action, chats, Date.now());
+    if (!does) return;
+    delete bannersUp.current[id];
+    if ("answer" in does) return decideIn(does.slot, does.answer, does.allow);
+    if (action !== "open") api.bannerShowWindow().catch(() => {});
+    switchTo(does.open);
+  };
+  const onBannerNow = useRef(onBanner);
+  onBannerNow.current = onBanner;
+  useEffect(() => {
+    const unlisten = api.onBannerAction((e) => onBannerNow.current(e)).catch(() => null);
+    return () => void unlisten.then((f) => f?.());
+  }, []);
 
   // A toast about a chat goes once you're in that chat; "Needs you" also once it isn't waiting any more.
   useEffect(() => {
@@ -3831,13 +3925,16 @@ export default function App() {
       return slot;
     },
     onFailed: (folder, slot, snap) => {
-      const body = `${basename(folder)}: pull request #${snap.pr.number}`;
       const wanted = shouldNotify(notifyPrefs, "failed");
-      if (wanted && (!windowFocused() || !onScreen(slot))) notify(`Checks failed on ${snap.pr.branch}`, body, "failed");
       const s = chats.slots[slot];
+      const failed = snap.checks.filter((c) => c.bucket === "fail").map((c) => c.name);
+      if (wanted && !windowFocused()) tell(checksBanner(folder, snap.pr.number, s ? bannerNameOf(slot) : basename(folder), failed), "failed", { slot: s ? slot : null, key: null, about: { checks: { folder, number: snap.pr.number } } });
       if (wanted && s && !onScreen(slot)) setHud({ key: Date.now(), kind: "failed", body: `Checks failed on ${snap.pr.branch}`, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project: basename(folder) } });
     },
   });
+  // Checks that pass, or that something now deals with, take their banner down.
+  const checksKey = Object.values(prChecks.views).map((v) => `${v.place}:${v.snap?.pr.number}:${v.needsYou}`).join(",");
+  useEffect(() => clearBannersNow.current(), [checksKey]);
   // Settings → Pull requests lists every project: the open ones and the recents (read when Settings opens).
   const [prFolders, setPrFolders] = useState<string[]>([]);
   useEffect(() => {
@@ -4519,7 +4616,7 @@ export default function App() {
                 follow={state.follow}
                 refreshKey={state.editCount}
                 lastEdit={{ slot: active, path: state.lastEdited, count: state.claudeEdits }}
-                todos={{ chats: todoChatList, onStart: agentReady && state.folder ? (todo) => startTodo(state.folder!, todo) : undefined, onOpenChat: switchTo, openKey: todosOpenKey || undefined }}
+                todos={{ chats: todoChatList, onStart: agentReady && state.folder ? (todo) => startTodo(state.folder!, todo) : undefined, onOpenChat: switchTo, openKey: todosOpenKey || undefined, onShown: onTodosShown }}
                 onSaved={() => syncChanges(active)}
                 onSummarizeRequest={state.status === "idle" || state.status === "running" ? (item) => clickOrHold(summarizeRequest(item)) : undefined}
                 // An artifact's Refresh data: asks Claude, when it is free.

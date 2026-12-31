@@ -2,17 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { WebInboxProps } from "../components/WebClaudeCards";
 import { notify } from "./notify";
-import { firstLine, type WebCard, type WebClaudeView } from "./webClaude";
+import { calmLine, type Banner } from "./banner";
+import type { WebCard, WebClaudeView } from "./webClaude";
 
 type Down = NonNullable<WebInboxProps["down"]>;
 /** The connector's row: it is on and has stayed down, or its Funnel was closed in Tailscale. */
 const downOf = (v: WebClaudeView): Down | null => (v.link === "down" || v.link === "gone" ? { why: v.error ?? "", since: v.since ?? 0, gone: v.link === "gone" } : null);
 
-/** What a new card says in a macOS notification. */
-export function cardNotice(card: WebCard): { title: string; body: string } {
-  return card.kind === "connect"
-    ? { title: "Web Claude wants to connect", body: "Type the code from the claude.ai page on the card in Lantern, or Deny it." }
-    : { title: card.answer ? `Web Claude answered: ${card.title}` : `Web Claude sent work: ${card.title}`, body: firstLine(card.message) };
+/** The macOS notification for the cards that just came: one, however many they are. */
+export function cardBanner(cards: WebCard[]): Banner | null {
+  const say = (title: string, body: string): Banner => ({ id: "web", group: "web", title, body });
+  // Someone at the door goes first: the rest waits in the inbox.
+  if (cards.some((c) => c.kind === "connect")) return say("Web Claude wants to connect", "Enter the code from claude.ai to let it in");
+  const [card] = cards;
+  if (card?.kind !== "run") return null;
+  if (cards.length > 1) return say(`Web Claude sent ${cards.length} things`, "They're waiting for you in Lantern");
+  return say(card.answer ? "Web Claude answered" : "Web Claude sent work", calmLine(card.title));
 }
 
 /**
@@ -35,11 +40,9 @@ export function useWebClaudeInbox(): WebInboxProps {
         (next) => {
           if (!live) return;
           if (seen.current) {
-            for (const c of next) {
-              if (seen.current.has(c.id)) continue;
-              const { title, body } = cardNotice(c);
-              void notify(title, body, "waiting");
-            }
+            const known = seen.current;
+            const banner = cardBanner(next.filter((c) => !known.has(c.id)));
+            if (banner) void notify(banner, "waiting");
           }
           seen.current = new Set([...(seen.current ?? []), ...next.map((c) => c.id)]);
           setCards(next);

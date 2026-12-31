@@ -120,7 +120,7 @@ interface Props {
   /** The file the chat's latest edit was to, in which chat (`slot`), and its count of edits: an artifact Claude writes opens in Artifacts. */
   lastEdit?: { slot: string; path: string | null; count: number };
   /** The Todos tab: the chats open now (an item's linked chat), how to start a chat on an item, and how to open a chat. */
-  todos?: { chats: Record<string, TodoChat>; onStart?: (todo: Todo) => void; onOpenChat: (slot: string) => void; openKey?: number };
+  todos?: { chats: Record<string, TodoChat>; onStart?: (todo: Todo) => void; onOpenChat: (slot: string) => void; openKey?: number; onShown?: (key: string | null) => void };
   /** Claude is in the middle of a turn in this chat. */
   chatBusy?: boolean;
   /** The Pull requests tab's buttons: hand a step to a chat on its branch, and say where it went (absent: no chat to ask). */
@@ -479,7 +479,7 @@ export function ReviewPanel(props: Props) {
       )}
       {shownTab === "todos" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("todos")}>
-          {props.folder ? <TodosTab folder={props.folder} chats={props.todos?.chats ?? {}} onStart={props.todos?.onStart} onOpenChat={props.todos?.onOpenChat ?? (() => {})} /> : <TabEmpty title="To-dos">Open a folder to see its project's to-dos.</TabEmpty>}
+          {props.folder ? <TodosTab folder={props.folder} chats={props.todos?.chats ?? {}} onStart={props.todos?.onStart} onOpenChat={props.todos?.onOpenChat ?? (() => {})} onShown={props.todos?.onShown} /> : <TabEmpty title="To-dos">Open a folder to see its project's to-dos.</TabEmpty>}
         </div>
       )}
       {/* Kept mounted while hidden so the tree keeps its expanded folders across tab switches. */}
