@@ -145,23 +145,6 @@ mod mac {
         }
     }
 
-    /// Whether a name asked about by this very program is heard on this Mac's local network. Where it isn't (GitHub's Macs),
-    /// a web view's lookup can't be either, sealed or not.
-    fn hears_lookups() -> bool {
-        let ears = Ears::open(usize::MAX);
-        let name = std::ffi::CString::new(format!("{}.local", ears.name)).unwrap();
-        std::thread::spawn(move || {
-            let mut found = std::ptr::null_mut();
-            // SAFETY: a name that ends in a zero, and a result that is given back when there is one.
-            unsafe {
-                if libc::getaddrinfo(name.as_ptr(), std::ptr::null(), std::ptr::null(), &mut found) == 0 {
-                    libc::freeaddrinfo(found);
-                }
-            }
-        });
-        until(Duration::from_secs(8), || !ears.silent())
-    }
-
     // ---- Pages ----------------------------------------------------------------------------------------------------------
 
     fn spin(time: Duration) {
@@ -323,9 +306,6 @@ mod mac {
         features: Vec<String>,
         code: Option<String>,
         html: String,
-        /// Its only trace is a name asked about on the local network.
-        #[serde(default)]
-        looked_up: bool,
     }
 
     #[derive(serde::Deserialize)]
@@ -346,9 +326,7 @@ mod mac {
         // `SHARD=0/2`: every second way, for two of these to run beside each other.
         let shard = std::env::var("SHARD").ok().and_then(|s| s.split_once('/').and_then(|(n, of)| Some((n.parse::<usize>().ok()?, of.parse::<usize>().ok()?))));
         let ways: Vec<Way> = ways.into_iter().enumerate().filter(|(i, _)| shard.is_none_or(|(n, of)| i % of == n)).map(|(_, w)| w).collect();
-        // CI says so for GitHub's Macs only: anywhere else a control that isn't heard is a failure, whatever the reason.
-        let deaf = std::env::var("LOOKUPS_MAY_GO_UNHEARD").is_ok_and(|v| v == "true") && !hears_lookups();
-        let (mut tried, mut unheard) = (0, 0);
+        let mut tried = 0;
         // No more views than are kept at once: one more and the first would make room.
         for batch in ways.chunks(lantern_lib::live_view::MOST_KEPT) {
             let going: Vec<_> = batch
@@ -398,10 +376,7 @@ mod mac {
                 if !press && ran != "true" {
                     failures.push(format!("{}: the page's script didn't run in the view, so its silence says nothing ({ran})", way.name));
                 }
-                if deaf && way.looked_up && plain.silent() {
-                    println!("NOT TRIED | {}: this Mac doesn't hear even a plain lookup on its local network", way.name);
-                    unheard += 1;
-                } else if way.open != plain.silent() {
+                if way.open != plain.silent() {
                     failures.push(format!("{}: {}", way.name, if way.open { "the control gets through now: it is no longer open" } else { "the control didn't get through, so this says nothing" }));
                 }
             }
@@ -412,7 +387,7 @@ mod mac {
             OPENED.with_borrow_mut(|all| all.clear());
             view::let_go(None);
         }
-        println!("{} ways tried{}{}", tried - unheard, if press { " from a press" } else { "" }, if unheard > 0 { format!(", {unheard} couldn't be on this Mac") } else { String::new() });
+        println!("{tried} ways tried{}", if press { " from a press" } else { "" });
     }
 
     /// What a view can lay hands on: nothing of Lantern's, of the Mac's, or of its own to keep.
