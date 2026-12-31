@@ -2,12 +2,14 @@
 // It answers the app's Tauri commands and plays a scripted Claude turn. Never imported in production builds.
 // Address flags: &say=<words> (the message the demo sends, e.g. &say=show+variations), ?mock (no folder), ?mock=ready (a folder, empty chat), ?mock=demo (a scripted turn), &more, &rich (a long reply with code blocks, a table and quotes), &longprompt (a long message of yours), &bgend, &allow, and
 // &pauses: the saved chat is short messages with rests between them (the times over them).
+// &artifacts: 40 artifacts from several weeks in the folder, for the Artifacts tab (&artifacts=slow: their pages take a while to come).
 // &providers: a second, fake agent CLI ("Codex", without Auto mode, advisor, skills or dollar cost) beside Claude Code.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { DashboardRun, McpServer, NetworkDetail, NetworkItem, NetworkTx, NetworkView, ShipAction, ShipCard, ShipChange, ShipProposal, ShipRunCard, ShipStatus, ShipWhich, SkillEntry, UiEvent } from "../types";
 import { version as APP_VERSION } from "../../package.json";
 import dashboardSpec from "../../src-tauri/tests/fixtures/dashboard.spec.json";
+import { serveShelf, shelf, shelfText, shelfTheme } from "./artifactScene";
 import { TESTO_MAP } from "../lib/testoMap";
 import { DENSE_MAP, DENSE_PARTS } from "../lib/denseMap";
 
@@ -930,6 +932,9 @@ const QUIET = typeof location !== "undefined" && new URLSearchParams(location.se
 const NO_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("noask");
 const THREAD_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("threadask");
 /** &panel&pick: a page among the folder's artifacts, and threads with something to look at (see panelScene.ts). */
+/** `&artifacts`: 40 artifacts from several weeks, for the Artifacts tab (see artifactScene.ts). */
+const SHELVED = typeof location !== "undefined" ? new URLSearchParams(location.search).get("artifacts") : null;
+if (SHELVED !== null) serveShelf(SHELVED === "slow");
 const PICK = typeof location !== "undefined" && new URLSearchParams(location.search).has("pick");
 const pendingInterrupt: Record<string, () => void> = {};
 /** The threads in the middle of a turn, which don't follow their coordinator to another account until it ends. */
@@ -2802,6 +2807,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           return { ...mockRenames };
         // A browser can't serve the artifact scheme, so the mock has a Markdown and a Mermaid artifact to show.
         case "artifacts_list":
+          if (SHELVED !== null) return { key: "mock", scripts: true, items: shelf(String(a.folder)) };
           return {
             key: "mock",
             scripts: true,
@@ -2813,9 +2819,11 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             ],
           };
         case "artifacts_read":
+          if (SHELVED !== null) return shelfText(String(a.name));
           if (a.name === "docs-audit.md") return "# API docs audit\n\nFour of eleven routes have no docs.\n\n| Route | Docs |\n| --- | --- |\n| /signup | missing |\n| /login | missing |\n| /sessions | missing |\n| /webhooks | missing |\n| /users | complete |\n\nThe webhooks page matters most: partners call it.";
           return a.name === "auth-flow.mmd" ? "flowchart LR\n  App --> Gateway --> Auth\n  Auth --> DB[(Users)]" : "# Weekly report\n\n- 12 pull requests merged\n- 2 releases";
         case "artifacts_theme":
+          shelfTheme(a.vars as Record<string, string>);
           return null;
         // An in-memory to-do list per folder, with one overdue item and one Claude added, to show the tab's states.
         case "todos_list":

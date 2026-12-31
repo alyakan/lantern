@@ -411,7 +411,7 @@ export function ReviewPanel(props: Props) {
       )}
       {coord && coordTab === "threads" && (
         <div className="tab-body" role="tabpanel" aria-labelledby="review-threads-tab">
-          {coord.thread ?? <ThreadsTab popped={coord.popped} onSettled={coord.onSettled} lead={coord.lead} view={coord.view} unread={coord.unread} folder={props.folder} refreshKey={props.refreshKey} onArtifact={(name) => (name && openArtifact(name), setTab("artifacts"))} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} onAnswer={coord.onAnswer} />}
+          {coord.thread ?? <ThreadsTab popped={coord.popped} onSettled={coord.onSettled} lead={coord.lead} view={coord.view} unread={coord.unread} folder={props.folder} refreshKey={props.refreshKey} onArtifact={(name) => (openArtifact(name), setTab("artifacts"))} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} onAnswer={coord.onAnswer} />}
         </div>
       )}
       {coord && coordTab === "suggested" && (
@@ -540,10 +540,10 @@ const seenEdits = new Map<string, number>();
 
 /**
  * When the chat's latest edit is to an artifact, brings up the Artifacts tab on it: once per edit, and only for an edit
- * made while the chat was on screen, not one found when switching to it.
+ * made while the chat was on screen, not one found when switching to it. The Threads pane asks for one too, or for all of them (null).
  */
 function useArtifactEdits(edit: Props["lastEdit"], folder: string | null, show: () => void) {
-  const [open, setOpen] = useState<{ name: string; key: number } | null>(null);
+  const [open, setOpen] = useState<{ name: string | null; key: number } | null>(null);
   useEffect(() => {
     if (!edit) return;
     const seen = seenEdits.get(edit.slot);
@@ -554,7 +554,7 @@ function useArtifactEdits(edit: Props["lastEdit"], folder: string | null, show: 
     setOpen({ name, key: Date.now() });
     show();
   }, [edit?.slot, edit?.count]);
-  return [open, (name: string) => setOpen({ name, key: Date.now() })] as const;
+  return [open, (name: string | null) => setOpen({ name, key: Date.now() })] as const;
 }
 
 /**

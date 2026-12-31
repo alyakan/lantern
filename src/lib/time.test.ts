@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breakDay, messageTime, relativeTime } from "./time";
+import { breakDay, dayHeading, messageTime, relativeTime } from "./time";
 import { initials } from "./userName";
 
 const now = new Date("2026-09-29T12:00:00").getTime();
@@ -48,5 +48,14 @@ describe("initials", () => {
     expect(initials("Ada Lovelace")).toBe("AL");
     expect(initials("Mary Ann van der Berg")).toBe("MB");
     expect(initials("sam")).toBe("S");
+  });
+});
+
+describe("dayHeading", () => {
+  it("names today and yesterday, then writes the day out, with another year's year", () => {
+    expect(dayHeading(now - HOUR, now)).toBe("Today");
+    expect(dayHeading(now - DAY, now)).toBe("Yesterday");
+    expect(dayHeading(new Date("2026-09-22T08:00:00").getTime(), now)).toBe("Tuesday 22 Sep");
+    expect(dayHeading(new Date("2025-12-30T08:00:00").getTime(), now)).toBe("Tuesday 30 Dec 2025");
   });
 });

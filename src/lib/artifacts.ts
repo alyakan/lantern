@@ -13,6 +13,8 @@ export interface Artifact {
   /** Last changed, in milliseconds since 1970. */
   modified: number;
   size: number;
+  /** What the file calls itself (a page's title or first heading), when it has one. Words from the file: anyone's. */
+  title?: string | null;
 }
 
 export interface ArtifactListing {
@@ -51,10 +53,30 @@ export function artifactAt(path: string | null | undefined): ArtifactPlace | nul
   return name ? { folder, name } : null;
 }
 
-/** An artifact's name as it is shown: its file name without the extension. */
+/** What an artifact is called where only its file's name is known: the name made readable. "lum-3496-draft-pr-texts.md" is "LUM-3496 draft pr texts". */
 export function artifactTitle(name: string): string {
   const file = name.split("/").pop() ?? name;
-  return file.replace(/\.[^.]+$/, "") || file;
+  const bare = file.replace(/\.[^.]+$/, "") || file;
+  // A ticket's key keeps its hyphen, and its capitals: LUM-3496.
+  const words = bare.replace(/(^|[^a-z0-9])([a-z]{2,5})-(\d{3,})(?![a-z0-9])/gi, (_, lead: string, team: string, n: string) => `${lead}${team.toUpperCase()}\0${n}`).replace(/[-_\s]+/g, " ").replace(/\0/g, "-").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : bare;
+}
+
+/** What an artifact is called: what it calls itself, or its file's name made readable. */
+export const titleOf = (artifact: Artifact): string => artifact.title || artifactTitle(artifact.name);
+
+/** What each kind is called, one and many of them. */
+export const KINDS: Record<ArtifactKind, { one: string; many: string }> = {
+  html: { one: "Page", many: "Pages" },
+  svg: { one: "Picture", many: "Pictures" },
+  mermaid: { one: "Diagram", many: "Diagrams" },
+  markdown: { one: "Note", many: "Notes" },
+};
+
+/** Whether an artifact has every word of a search in what it is called or in its file's name. */
+export function matchesArtifact(artifact: Artifact, query: string): boolean {
+  const text = `${titleOf(artifact)} ${artifactTitle(artifact.name)} ${artifact.name}`.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
 }
 
 /**
