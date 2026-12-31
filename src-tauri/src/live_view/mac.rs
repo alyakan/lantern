@@ -113,7 +113,10 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
-            if let Some(under) = self.ivars().under.load() {
+            // Up and down is the chat's; sideways, a table wider than the card is looked along.
+            if event.scrollingDeltaX().abs() > event.scrollingDeltaY().abs() {
+                let _: () = unsafe { msg_send![super(self), scrollWheel: event] };
+            } else if let Some(under) = self.ivars().under.load() {
                 let _: () = unsafe { msg_send![&*under, scrollWheel: event] };
             }
         }
@@ -391,6 +394,7 @@ fn sealed_store(port: u16, mtm: MainThreadMarker) -> Option<Retained<WKWebsiteDa
 }
 
 /// The sealed web view, or none: when any of the seals can't be put on, nothing is drawn at all.
+#[allow(clippy::too_many_arguments)]
 fn make(under: Option<&WKWebView>, id: &str, width: f64, zoom: f64, rules: &WKContentRuleList, make: &Make, tell: Tell, mtm: MainThreadMarker) -> Option<View> {
     let store = sealed_store(make.proxy_port, mtm)?;
     let keeper = mtm.alloc::<Keeper>().set_ivars(KeeperIvars {

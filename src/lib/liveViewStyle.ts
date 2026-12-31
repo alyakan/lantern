@@ -43,7 +43,8 @@ export function liveViewStyle(scale = parseFloat(document.documentElement.style.
   const arrow = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23${(colors.muted ?? "#777777").slice(1, 7)}' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E")`;
   return `:root{${vars.join(";")};--box:var(--bg-subtle);--soft:var(--accent-soft);--radius:6px;--radius-md:8px;--card-radius:10px;--ground:${ground};--color-scheme:${dark ? "dark" : "light"};color-scheme:${dark ? "dark" : "light"}}
 *,*::before,*::after{box-sizing:border-box}
-html{font-size:${(14 * scale).toFixed(2)}px;-webkit-text-size-adjust:100%;overflow-x:auto;background:var(--ground)}
+html{font-size:${(14 * scale).toFixed(2)}px;-webkit-text-size-adjust:100%;overflow-x:auto;overflow-y:hidden;background:var(--ground)}
+html::-webkit-scrollbar{display:none}
 html,body{height:auto!important;min-height:0!important;margin:0;padding:0}
 body{-webkit-user-select:none;cursor:default;-webkit-font-smoothing:antialiased;display:flow-root;padding:2px 10px 8px;color:var(--text);font:1rem/1.5 var(--ui);overflow-wrap:break-word;font-variant-numeric:tabular-nums}
 input,textarea{-webkit-user-select:text}
@@ -116,7 +117,7 @@ progress::-webkit-progress-value{background:var(--accent);border-radius:99px}
 .pick{text-align:left}
 .chips{display:flex;flex-wrap:wrap;gap:.45rem;margin:.6rem 0}
 .chips>*{margin:0;border-radius:99px;font-size:.9rem}
-.pick[aria-pressed=true],.pick.on,.chips>[aria-pressed=true],.chips>.on,button[aria-pressed=true]{background:var(--soft);border-color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-ink)}
+.pick[aria-pressed=true],.pick.on,.chips>[aria-pressed=true],.chips>.on,button[aria-pressed=true]{background:var(--soft);border-color:var(--accent-ink)}
 .pick[aria-pressed=true]::after,.pick.on::after,.chips>[aria-pressed=true]::after,.chips>.on::after{content:"\\00a0✓" / ""}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important;scroll-behavior:auto!important}}`;
 }

@@ -220,7 +220,7 @@ pub async fn live_view_place(window: tauri::WebviewWindow, id: String, place: Pl
         on_main(&window, move |main| {
             let _ = said.send(mac::place(main, &id, place));
         })?;
-        return Ok(hears.await.unwrap_or(false));
+        Ok(hears.await.unwrap_or(false))
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -517,6 +517,29 @@ mod mac {
             // Its own process.
             let pid = |w: &WKWebView| { let pid: i32 = msg_send![w, _webProcessIdentifier]; pid };
             check(pid(&web) > 0 && pid(&web) != pid(&main), &format!("it runs in a process of its own ({} beside {})", pid(&web), pid(&main)));
+            // The wheel up and down is the chat's; sideways it is the view's.
+            let wheel = |down: i32, across: i32| {
+                #[link(name = "CoreGraphics", kind = "framework")]
+                extern "C" {
+                    fn CGEventCreateScrollWheelEvent2(source: *const c_void, units: u32, count: u32, down: i32, across: i32, third: i32) -> *mut c_void;
+                    fn CGEventSetLocation(event: *mut c_void, at: NSPoint);
+                }
+                let event = CGEventCreateScrollWheelEvent2(std::ptr::null(), 0, 2, down, across, 0);
+                // An event of no window counts from the foot of the screen.
+                let at = main.convertPoint_toView(NSPoint::new(150.0, 80.0), None);
+                let screen: Retained<AnyObject> = msg_send![class!(NSScreen), mainScreen];
+                let all: NSRect = msg_send![&screen, frame];
+                CGEventSetLocation(event, NSPoint::new(at.x, all.size.height - at.y));
+                let event: Retained<objc2_app_kit::NSEvent> = msg_send![class!(NSEvent), eventWithCGEvent: event as *mut AnyObject];
+                let _: () = msg_send![&web, scrollWheel: &*event];
+            };
+            ask("used", "document.body.insertAdjacentHTML('beforeend', '<div style=\"width:900px;height:900px\"></div>')");
+            spin(Duration::from_millis(400));
+            wheel(-30, 0);
+            wheel(0, -40);
+            check(until(Duration::from_secs(3), || ask("used", "scrollX > 0") == "true"), "a wheel sideways looks along what is wide");
+            check(ask("used", "scrollY") == "0", "and one up or down is not the view's");
+            ask("used", "document.body.lastElementChild.remove()");
             let before = pictures(&events);
             view::away("used");
             check(web.window().is_none(), "it is taken away");
