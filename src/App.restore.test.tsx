@@ -41,6 +41,12 @@ const lastTime: SavedChat[] = [
 
 type Call = [string, Record<string, unknown> | undefined];
 
+/** A sidebar row by its chat's title: the tooltip has it on its first line, and what the chat is doing after it. */
+const titled = (title: string | RegExp) => (_: string, el: Element | null) => {
+  const first = el?.getAttribute("title")?.split("\n")[0] ?? "";
+  return typeof title === "string" ? first === title : title.test(first);
+};
+
 /** Opens the app with the chats from last time on offer, recording every command it sends to the backend. */
 async function launch(offered = true, markerFile = false, providers = false): Promise<Call[]> {
   const { installMockBackend } = await import("./dev/mockBackend");
@@ -88,7 +94,7 @@ describe("restoring chats at launch", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
     // The other chat is there to click, with its title, but has no claude and no history yet.
-    const asleep = await screen.findByTitle("Retry transient fetch errors");
+    const asleep = await screen.findByTitle(titled("Retry transient fetch errors"));
     expect(opened()).toEqual(["3f1c2a"]);
     fireEvent.click(asleep);
     await waitFor(() => expect(opened()).toEqual(["3f1c2a", "9b7e01"]));
@@ -105,7 +111,7 @@ describe("restoring chats at launch", () => {
       fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
       await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
       // Opening the other chat leaves the first one off screen and idle: its clock starts.
-      fireEvent.click(await screen.findByTitle("Retry transient fetch errors"));
+      fireEvent.click(await screen.findByTitle(titled("Retry transient fetch errors")));
       await waitFor(() => expect(sent("open_session")).toHaveLength(2));
       await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
       expect(sent("close_session")).toEqual([]);
@@ -117,7 +123,7 @@ describe("restoring chats at launch", () => {
       const slept = saved.find((c) => c.sessionId === "3f1c2a");
       expect(slept).toBeDefined();
       // The mock gives every chat the same first prompt, so two rows can share a title: the one that isn't the open chat is it.
-      const row = screen.getAllByTitle(slept!.title).find((el) => el.getAttribute("aria-current") !== "true");
+      const row = screen.getAllByTitle(titled(slept!.title)).find((el) => el.getAttribute("aria-current") !== "true");
       expect(row).toBeDefined();
       // Opening it brings it back.
       fireEvent.click(row!);
@@ -138,14 +144,14 @@ describe("restoring chats at launch", () => {
       await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
       await waitFor(() => expect(pins()).toEqual(["/Users/you/projects/web-dashboard-wt/login"]));
       // The other chat, which has no worktree, isn't put in one.
-      fireEvent.click(await screen.findByTitle("Retry transient fetch errors"));
+      fireEvent.click(await screen.findByTitle(titled("Retry transient fetch errors")));
       await waitFor(() => expect(sent("open_session")).toHaveLength(2));
       await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
       // The first chat sleeps (its slot, and the worktree in it, are gone), then is opened again: it goes back in.
       vi.setSystemTime(Date.now() + 11 * 60_000);
       await vi.advanceTimersByTimeAsync(31_000);
       await waitFor(() => expect(sent("close_session")).toHaveLength(1));
-      const row = screen.getAllByTitle(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "3f1c2a").title).find((el) => el.getAttribute("aria-current") !== "true");
+      const row = screen.getAllByTitle(titled(JSON.parse(localStorage.getItem("session.openChats") ?? "[]").find((c: SavedChat) => c.sessionId === "3f1c2a").title)).find((el) => el.getAttribute("aria-current") !== "true");
       fireEvent.click(row!);
       await waitFor(() => expect(sent("open_session")).toHaveLength(3));
       await waitFor(() => expect(pins()).toEqual(["/Users/you/projects/web-dashboard-wt/login", "/Users/you/projects/web-dashboard-wt/login"]));
@@ -159,7 +165,7 @@ describe("restoring chats at launch", () => {
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
-    fireEvent.click(await screen.findByTitle("Retry transient fetch errors"));
+    fireEvent.click(await screen.findByTitle(titled("Retry transient fetch errors")));
     await waitFor(() => expect(calls.filter(([c]) => c === "open_session")).toHaveLength(2));
     const woken = calls.filter(([c]) => c === "open_session").map(([, a]) => a as { sessionId: string; settings: { mode: string } });
     expect(woken.map((a) => [a.sessionId, a.settings.mode])).toEqual([["3f1c2a", "ask"], ["9b7e01", "auto"]]);
@@ -192,7 +198,7 @@ describe("restoring chats at launch", () => {
     localStorage.setItem("session.openChats", JSON.stringify([{ ...lastTime[0], draft: "and the jitter?" }, lastTime[1]]));
     await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
-    await screen.findByTitle("Retry transient fetch errors");
+    await screen.findByTitle(titled("Retry transient fetch errors"));
     await waitFor(() => {
       const saved: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(saved.find((c) => c.sessionId === "9b7e01")).toMatchObject({ title: "Retry transient fetch errors", draft: "and the jitter?", active: false });
@@ -216,7 +222,7 @@ describe("restoring chats at launch", () => {
     expect(screen.getByRole("textbox")).toHaveValue("and log the state param");
     expect(screen.queryByText(/were open when Lantern closed/)).toBeNull();
     // The chat on screen is running again; the other is in the sidebar, asleep, and both stay saved.
-    expect(await screen.findByTitle("Retry transient fetch errors")).toBeInTheDocument();
+    expect(await screen.findByTitle(titled("Retry transient fetch errors"))).toBeInTheDocument();
     expect(calls.filter(([c]) => c === "open_session").map(([, a]) => a?.sessionId)).toEqual(["3f1c2a"]);
     // The last project isn't also reopened as a fresh chat beside them.
     expect(calls.filter(([c]) => c === "start_session")).toEqual([]);
@@ -237,7 +243,7 @@ describe("restoring chats at launch", () => {
     expect(opened().map((a) => [a.sessionId, a.claudePath, a.settings.provider, a.settings.mode])).toEqual([["3f1c2a", "/Users/you/.local/bin/codex", "codex", "ask"]]);
     // Nothing started the project's chat over them, and the other one wakes as Claude's.
     expect(calls.filter(([c]) => c === "start_session")).toEqual([]);
-    fireEvent.click(await screen.findByTitle("Retry transient fetch errors"));
+    fireEvent.click(await screen.findByTitle(titled("Retry transient fetch errors")));
     await waitFor(() => expect(opened()).toHaveLength(2));
     expect(opened()[1]).toMatchObject({ sessionId: "9b7e01", claudePath: "/Users/you/.local/bin/claude" });
     expect(opened()[1].settings.provider).toBeUndefined();
@@ -257,7 +263,7 @@ describe("restoring chats at launch", () => {
     fireEvent.click(screen.getByRole("button", { name: "New" }));
     await waitFor(() => expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toContain("Thread⇧⌘N"));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(await screen.findByTitle("Retry transient fetch errors"));
+    fireEvent.click(await screen.findByTitle(titled("Retry transient fetch errors")));
     await waitFor(() => expect(opened()).toHaveLength(2));
     expect(opened()[1].sessionId).toBe("9b7e01");
     expect(opened()[1].settings.orchestrator).toBeUndefined();
@@ -267,7 +273,7 @@ describe("restoring chats at launch", () => {
     const calls = await launch(false, true);
     await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
     expect(screen.queryByText(/were open when Lantern closed/)).toBeNull();
-    expect(await screen.findByTitle("Retry transient fetch errors")).toBeInTheDocument();
+    expect(await screen.findByTitle(titled("Retry transient fetch errors"))).toBeInTheDocument();
     expect(calls.filter(([c]) => c === "open_session").map(([, a]) => a?.sessionId)).toEqual(["3f1c2a"]);
     expect(calls.filter(([c]) => c === "start_session")).toEqual([]);
   });
@@ -532,10 +538,10 @@ describe("restoring a chat with threads at launch", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     await screen.findByRole("button", { name: /^Threads, .*1 thread/ });
-    // The chat's own thread is nested under it in the sidebar (folded under "1 thread" until opened): no project of its own, no row among the chats.
+    // The chat's own thread is nested under it in the sidebar (folded until it is opened): no project of its own, no row among the chats.
     const acme = await screen.findByRole("region", { name: "acme-api" });
-    fireEvent.click(await within(acme).findByRole("button", { name: /^1 thread in / }));
-    expect(within(acme).getByTitle(/Login form/)).toBeInTheDocument();
+    fireEvent.click(await within(acme).findByRole("button", { name: /^Show the threads of / }));
+    expect(within(acme).getByTitle(titled(/Login form/))).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: /login-form|worktrees|old-w2/ })).toBeNull();
     await waitFor(() => {
       const saved: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
@@ -574,8 +580,8 @@ describe("restoring several chats with threads at launch", () => {
     const listed = calls.filter(([c]) => c === "orchestra_adopt_asleep").map(([, a]) => [a?.sessionId, a?.userChat]);
     expect(listed).toEqual([["agent1", false]]);
     // The other team and the plain chat are in the sidebar, asleep, and are still saved for the next launch.
-    expect(await screen.findByTitle("Lead lead2")).toBeInTheDocument();
-    expect(screen.getByTitle("Plain plain1")).toBeInTheDocument();
+    expect(await screen.findByTitle(titled("Lead lead2"))).toBeInTheDocument();
+    expect(screen.getByTitle(titled("Plain plain1"))).toBeInTheDocument();
     await waitFor(() => {
       const now: SavedChat[] = JSON.parse(localStorage.getItem("session.openChats") ?? "[]");
       expect(now.map((c) => [c.sessionId, c.orchestra?.role ?? null]).sort()).toEqual([["agent1", "worker"], ["agent2", "worker"], ["lead1", "main"], ["lead2", "main"], ["plain1", null]]);
@@ -596,7 +602,7 @@ describe("restoring several chats with threads at launch", () => {
     const calls = await launch();
     fireEvent.click(screen.getByRole("button", { name: /^Restore( all)?$/ }));
     await waitFor(() => expect(opened(calls)).toHaveLength(1));
-    fireEvent.click(await screen.findByTitle("Lead lead2"));
+    fireEvent.click(await screen.findByTitle(titled("Lead lead2")));
     await waitFor(() => expect(opened(calls)).toHaveLength(2));
     await new Promise((r) => setTimeout(r, 500));
     expect(opened(calls)).toEqual(["lead1", "lead2"]);
@@ -647,7 +653,7 @@ describe("restoring several chats with threads at launch", () => {
       await waitFor(() => expect(opened(calls)).toHaveLength(1));
       // Opening the other team puts the first off screen, resting: its clock starts. Its agent is asleep already, so it
       // holds nothing up.
-      fireEvent.click(await screen.findByTitle("Lead lead2"));
+      fireEvent.click(await screen.findByTitle(titled("Lead lead2")));
       await waitFor(() => expect(opened(calls)).toHaveLength(2));
       expect(closed(calls)).toBe(0);
       vi.setSystemTime(Date.now() + 11 * 60_000);
@@ -658,7 +664,7 @@ describe("restoring several chats with threads at launch", () => {
       expect(now.map((c) => [c.sessionId, c.orchestra?.role ?? null]).sort()).toEqual([["agent1", "worker"], ["agent2", "worker"], ["lead1", "main"], ["lead2", "main"]]);
       // Opening it brings its Lead back, and not its agent.
       // (The mock names every awake chat the same, so the sleeping team's Lead is the row that isn't the open chat.)
-      const row = (await screen.findAllByTitle("Retry transient fetch errors")).find((el) => el.getAttribute("aria-current") !== "true");
+      const row = (await screen.findAllByTitle(titled("Retry transient fetch errors"))).find((el) => el.getAttribute("aria-current") !== "true");
       expect(row).toBeDefined();
       fireEvent.click(row!);
       await waitFor(() => expect(opened(calls)).toHaveLength(3));
@@ -687,7 +693,8 @@ describe("unsent pictures across a restart", () => {
     expect(await screen.findByRole("button", { name: "Open picture 1" })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("Ask Claude…"));
     // The mock's history names the chat; it is the one on screen. Closing it discards its unsent text, so it asks first.
-    fireEvent.click(await findButton(/^Close Add retries/));
+    fireEvent.click(await findButton(/^More for Add retries/));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Close chat" }));
     const ask = screen.queryByRole("group", { name: /^Close Add retries/ });
     if (ask) fireEvent.click(within(ask).getAllByRole("button").find((b) => /close/i.test(b.textContent ?? ""))!);
     await waitFor(() => expect(stored.current).toEqual({}));

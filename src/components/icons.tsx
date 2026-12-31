@@ -409,3 +409,100 @@ export const DisclosureIcon = () => (
     <path d="m2 2 4 4-4 4" />
   </svg>
 );
+
+// Two speech bubbles: the sidebar's list of chats.
+export const ChatsIcon = () => (
+  <svg width="16" height="15" viewBox="0 0 16 15" {...base}>
+    <path d="M7 10.2H5.4L2.6 12.2V9.6A4.5 4.5 0 0 1 1 6.2C1 3.3 3.4 1 6.6 1c2.7 0 4.9 1.7 5.4 4.1" />
+    <path d="M15 10.3a3.2 3.2 0 1 0-1.4 2.6l1.3.8-.4-1.7c.3-.5.5-1.1.5-1.7z" />
+  </svg>
+);
+
+// A line with an entry at each stop: the sidebar's Timeline.
+export const TimelineIcon = () => (
+  <svg width="15" height="14" viewBox="0 0 15 14" {...base}>
+    <circle cx="2.6" cy="2.6" r="1.5" />
+    <circle cx="2.6" cy="11.4" r="1.5" />
+    <path d="M2.6 4.1v5.8M7 2.6h7M7 7h4.6M7 11.4h7" />
+  </svg>
+);
+
+// A box with its lid and sheets above it: Projects.
+export const BoxIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" {...base}>
+    <path d="M4.4 1.2h7.2M2.8 4.1h10.4M1.8 7h12.4l-.9 6.3c-.1.9-.8 1.5-1.7 1.5H4.4c-.9 0-1.6-.6-1.7-1.5z" />
+  </svg>
+);
+
+// Three dots: what else a row can do.
+export const MoreIcon = () => (
+  <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden>
+    <circle cx="2" cy="2" r="1.25" fill="currentColor" />
+    <circle cx="7" cy="2" r="1.25" fill="currentColor" />
+    <circle cx="12" cy="2" r="1.25" fill="currentColor" />
+  </svg>
+);
+
+// A cross, sized to a row: put away.
+export const CrossIcon = () => (
+  <svg width="11" height="11" viewBox="0 0 11 11" {...base}>
+    <path d="m2 2 7 7M9 2 2 9" />
+  </svg>
+);
+
+// Four squares, and three lines with a dot each: a page of cards, or a list.
+export const GridIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 14 14" {...base}>
+    <rect x="1.6" y="1.6" width="4.2" height="4.2" rx="1.1" />
+    <rect x="8.2" y="1.6" width="4.2" height="4.2" rx="1.1" />
+    <rect x="1.6" y="8.2" width="4.2" height="4.2" rx="1.1" />
+    <rect x="8.2" y="8.2" width="4.2" height="4.2" rx="1.1" />
+  </svg>
+);
+export const ListIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 14 14" {...base}>
+    <path d="M5 2.8h7.4M5 7h7.4M5 11.2h7.4M1.9 2.8h.01M1.9 7h.01M1.9 11.2h.01" />
+  </svg>
+);
+
+export const SearchIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 14 14" {...base}>
+    <path d="M9.4 9.4 12.7 12.7M10.6 6A4.6 4.6 0 1 1 1.4 6a4.6 4.6 0 0 1 9.2 0Z" />
+  </svg>
+);
+
+// A drum of data with an arrow coming down into it: gather an artifact's data again (Reload, a turning arrow, only reads the file).
+export const DataIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 15 15" {...base}>
+    <path d="M1.8 3.4c0-1 2-1.8 4.5-1.8s4.5.8 4.5 1.8-2 1.8-4.5 1.8-4.5-.8-4.5-1.8Z" />
+    <path d="M1.8 3.4v7.4c0 1 1.9 1.8 4.3 1.8M10.8 3.4v2.2M1.8 7.1c0 1 1.9 1.8 4.3 1.8M11 7.8v5.4M8.8 11.1l2.2 2.2 2.2-2.2" />
+  </svg>
+);
+
+// What an artifact is, where it has no picture of its own: a page, a picture, a diagram, a note.
+export const PageKindIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" {...base}>
+    <rect x="2" y="3" width="14" height="12" rx="2.2" />
+    <path d="M2 6.8h14M4.6 4.95h.01M6.7 4.95h.01" />
+  </svg>
+);
+export const PictureKindIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" {...base}>
+    <rect x="2" y="3" width="14" height="12" rx="2.2" />
+    <circle cx="6.2" cy="7" r="1.2" />
+    <path d="m2.4 13.6 4-3.6 2.6 2.2 3.2-3.4 3.7 3.8" />
+  </svg>
+);
+export const DiagramKindIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" {...base}>
+    <rect x="6.4" y="2" width="5.2" height="4.2" rx="1.2" />
+    <rect x="1.8" y="11.8" width="5.2" height="4.2" rx="1.2" />
+    <rect x="11" y="11.8" width="5.2" height="4.2" rx="1.2" />
+    <path d="M9 6.2V9M4.4 11.8V10c0-.55.45-1 1-1h7.2c.55 0 1 .45 1 1v1.8" />
+  </svg>
+);
+export const NoteKindIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 18 18" {...base}>
+    <path d="M3.4 3.6c0-.9.7-1.6 1.6-1.6h5.4l4.2 4.2v8.2c0 .9-.7 1.6-1.6 1.6H5c-.9 0-1.6-.7-1.6-1.6zM10.4 2v4.2h4.2M6.2 9.4h5.6M6.2 12.4h3.6" />
+  </svg>
+);

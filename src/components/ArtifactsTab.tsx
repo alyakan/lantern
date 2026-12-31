@@ -1,32 +1,49 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api } from "../api";
-import { artifactTitle, artifactUrl, BIG_TEXT, canAskAbout, plainParts, textParts, type Artifact, type TextPart } from "../lib/artifacts";
+import { artifactUrl, BIG_TEXT, canAskAbout, plainParts, textParts, type Artifact, type ArtifactListing, type TextPart } from "../lib/artifacts";
 import { useArtifacts, useArtifactTheme } from "../lib/artifactFeed";
-import { relativeTime } from "../lib/time";
+import { ArtifactHead } from "./ArtifactHead";
+import { ArtifactLibrary, FRESH, type LibraryLook } from "./ArtifactLibrary";
 import { Md } from "./Md";
 import { TabEmpty } from "./TabEmpty";
 
-/** Which artifact each folder was left on, kept while the tab is away. */
+/** The artifact each folder was left on (none: its library), and what its library was left on, kept while the tab is away. */
 const chosen = new Map<string, string>();
+const looks = new Map<string, LibraryLook>();
 /** The last request to bring one up: acted on once, however often the tab is opened again after it. */
 let brought = 0;
 
 /**
- * `open`: an artifact to bring up (Claude just wrote it); `key` changes for every request. `busy`: Claude is in a turn in
- * this chat. `onRefresh`: asks Claude to gather an artifact's data again (absent: Claude isn't free to ask).
+ * The folder's artifacts as a library, and the one picked from it full size. `open`: an artifact to bring up (Claude just wrote
+ * it), or the library (null); `key` changes for every request. `busy`: Claude is in a turn in this chat. `onRefresh`: asks
+ * Claude to gather an artifact's data again (absent: Claude isn't free to ask).
  */
-export function ArtifactsTab({ folder, refreshKey, open, busy = false, onRefresh }: { folder: string; refreshKey: number; open?: { name: string; key: number } | null; busy?: boolean; onRefresh?: (name: string) => void }) {
+export function ArtifactsTab({ folder, refreshKey, open, busy = false, onRefresh }: { folder: string; refreshKey: number; open?: { name: string | null; key: number } | null; busy?: boolean; onRefresh?: (name: string) => void }) {
   const { data, reload } = useArtifacts(folder, refreshKey);
-  const [picked, setPicked] = useState<string | null>(() => chosen.get(folder) ?? null);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const theme = useArtifactTheme();
   // The artifact Claude was asked to refresh, until the turn that does it ends.
   const [refreshing, setRefreshing] = useState<string | null>(null);
-  useEffect(() => {
+  // Who opened or closed it by hand has the focus follow; one Claude opens leaves it where it is.
+  const byHand = useRef(false);
+  const cameFrom = useRef<string | null>(null);
+  // What was known of the folder when one was asked for: it may not have been written yet when that was read.
+  const before = useRef<ArtifactListing | null>(null);
+  const show = (name: string | null) => {
+    if (name === null) chosen.delete(folder);
+    else chosen.set(folder, name);
+    before.current = data;
+    redraw();
+    // Its file may have changed, or gone, since the folder was read.
+    if (name !== null) reload();
+  };
+  useLayoutEffect(() => {
     if (!open || open.key === brought) return;
     brought = open.key;
-    chosen.set(folder, open.name);
-    setPicked(open.name);
-    reload();
+    byHand.current = false;
+    cameFrom.current = null;
+    if (open.name === null) looks.delete(folder);
+    show(open.name);
   }, [open?.key]);
   // A turn ended: read again, since Claude may have rewritten an artifact with a script, which isn't an edit the app sees.
   const wasBusy = useRef(busy);
@@ -39,53 +56,59 @@ export function ArtifactsTab({ folder, refreshKey, open, busy = false, onRefresh
   }, [busy]);
   if (!data) return <div className="tests-note dash-loading">Loading…</div>;
   if (data.items.length === 0) return <ArtifactsEmpty />;
-  const current = data.items.find((a) => a.name === picked) ?? data.items[0];
-  const pick = (name: string) => {
-    chosen.set(folder, name);
-    setPicked(name);
-  };
+  const name = chosen.get(folder) ?? null;
+  if (name === null) {
+    return (
+      <ArtifactLibrary
+        key={folder}
+        folder={folder}
+        listing={data}
+        theme={theme}
+        look={looks.get(folder) ?? FRESH}
+        onLook={(look) => {
+          const was = looks.get(folder) ?? FRESH;
+          looks.set(folder, look);
+          // Where it is scrolled to is only remembered: nothing drawn changes with it.
+          if (was.query !== look.query || was.kind !== look.kind) redraw();
+        }}
+        back={cameFrom.current}
+        onOpen={(picked) => {
+          byHand.current = true;
+          show(picked);
+        }}
+      />
+    );
+  }
+  const current = data.items.find((a) => a.name === name) ?? null;
   return (
     <>
-      <div className="dash-head">
-        <div className="dash-head-text">
-          {data.items.length > 1 ? (
-            <select className="dash-pick" aria-label="Artifact" value={current.name} onChange={(e) => pick(e.target.value)}>
-              {data.items.map((a) => (
-                <option key={a.name} value={a.name}>
-                  {artifactTitle(a.name)}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="dash-head-title">{artifactTitle(current.name)}</span>
-          )}
-          <span className="dash-bar-file">
-            {current.name} · {relativeTime(current.modified)}
-          </span>
-        </div>
-        {refreshing === current.name ? (
-          <span className="tests-note artifact-refreshing" role="status">
-            Refreshing…
-          </span>
-        ) : (
-          onRefresh && canAskAbout(current.name) && (
-            <button
-              className="ghost artifact-refresh"
-              onClick={() => {
-                setRefreshing(current.name);
-                onRefresh(current.name);
-              }}
-              title="Ask Claude in this chat to gather this artifact's data again and rewrite it; it shows again when Claude is done"
-            >
-              Refresh data
-            </button>
-          )
-        )}
-        <button className="ghost dash-reload" aria-label="Reload" onClick={reload} title="Read the artifacts folder and this artifact again">
-          ↻
-        </button>
-      </div>
-      <Viewer key={`${folder}\n${current.name}`} folder={folder} artifactKey={data.key} scripts={data.scripts} artifact={current} theme={theme} />
+      <ArtifactHead
+        key={folder}
+        name={name}
+        artifact={current}
+        all={data.items}
+        takeFocus={byHand.current}
+        onBack={() => {
+          cameFrom.current = name;
+          show(null);
+        }}
+        onPick={show}
+        refreshing={refreshing === name}
+        onRefresh={
+          onRefresh && current && canAskAbout(name)
+            ? () => {
+                setRefreshing(name);
+                onRefresh(name);
+              }
+            : undefined
+        }
+        onReload={reload}
+      />
+      {current ? (
+        <Viewer key={`${folder}\n${name}`} folder={folder} artifactKey={data.key} scripts={data.scripts} artifact={current} theme={theme} />
+      ) : (
+        <div className="artifact-body">{data === before.current ? <div className="tests-note dash-loading">Loading…</div> : <TabEmpty title="This artifact is gone">{`${name} isn't in this folder's artifacts any more. It may have been deleted or renamed.`}</TabEmpty>}</div>
+      )}
     </>
   );
 }
@@ -119,7 +142,7 @@ function TextArtifact({ folder, artifact }: { folder: string; artifact: Artifact
   // A long one is drawn a part at a time; a long diagram isn't drawn at all, only its source shown.
   const parts = useMemo(() => (text?.ok && text.text.length > BIG_TEXT ? (artifact.kind === "mermaid" ? plainParts(text.text) : textParts(text.text)) : null), [text, artifact.kind]);
   if (!text) return <div className="tests-note dash-loading">Loading…</div>;
-  if (!text.ok) return <div className="tests-note">{text.text}</div>;
+  if (!text.ok) return <div className="artifact-body tests-note dash-loading">{text.text}</div>;
   if (parts) {
     return (
       <div className="artifact-body artifact-text">

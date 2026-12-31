@@ -82,6 +82,8 @@ pub struct Artifact {
     /// Last changed, in milliseconds since 1970.
     pub modified: u64,
     pub size: u64,
+    /// What the file calls itself, when it was asked for and it has one (see artifact_titles).
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -374,7 +376,7 @@ pub fn list(folder: &Path) -> Vec<Artifact> {
         let Ok(rel) = entry.path().strip_prefix(&root) else { continue };
         let name = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
         let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
-        items.push(Artifact { name, path: entry.path().display().to_string(), kind, modified, size: meta.len() });
+        items.push(Artifact { name, path: entry.path().display().to_string(), kind, modified, size: meta.len(), title: None });
     }
     items.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
     items

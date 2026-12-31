@@ -21,6 +21,11 @@ interface Props {
   onOpenFolder: () => void;
   /** Shows and hides the side panel; none until a folder is open (there is no panel before then). */
   onToggleReview?: () => void;
+  /**
+   * The places the sidebar has as rows too (What needs you, Insights, Storage, the phones, Settings). "here": they are the
+   * bar's; "covered": the sidebar is over the chat with them, so the bar keeps only their room; "gone": it is there for good.
+   */
+  places?: "here" | "covered" | "gone";
   /** Opens Settings (MCP servers, skills). */
   onOpenSettings?: () => void;
   /** Opens the Storage panel (the disk scan); `suggested` is how many deletions Claude has marked there, shown as a dot. */
@@ -76,7 +81,7 @@ function taskKind(type: string): string {
 // Xcode's activity viewer: the folder and branch (it opens the folder menu, like Xcode's scheme), then what Claude is
 // doing, as plain words on the paper. The projects, new chats and
 // teams, and past chats are in the sidebar.
-export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFolder, onToggleReview, onOpenSettings, storage, insights, mcpIssues = [], branch = null, activity, issues, background = [], onStopTask, onShowFailure, onClearFailures, onBringOld, usage, inbox, run, phones, back, lead }: Props) {
+export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFolder, onToggleReview, onOpenSettings, storage, insights, mcpIssues = [], branch = null, activity, issues, background = [], onStopTask, onShowFailure, onClearFailures, onBringOld, usage, inbox, run, phones, back, lead, places = "here" }: Props) {
   // A working chat keeps running in the background when you switch away, so only a starting one blocks switching.
   const busy = status === "starting";
   const toggleLabel = reviewCollapsed ? "Show side panel" : "Hide side panel";
@@ -274,41 +279,47 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
       <div className="topbar-side end" data-tauri-drag-region>
         <div className="toolbar-group">
           <PlanMeter usage={usage} />
-          {inbox && <Inbox {...inbox} />}
-          {insights && (
-            <button className="icon insights-button" aria-label="Insights" aria-haspopup="dialog" aria-expanded={!!insights.open} title="Insights" onClick={insights.onOpen}>
-              <ChartIcon />
-            </button>
-          )}
-          {storage && (
-            <button
-              className="icon storage-button"
-              aria-label={storage.suggested > 0 ? `Storage, Claude suggested ${storage.suggested} ${storage.suggested === 1 ? "deletion" : "deletions"}` : "Storage"}
-              aria-haspopup="dialog"
-              aria-expanded={!!storage.open}
-              title={storage.suggested > 0 ? `Storage: Claude suggested ${storage.suggested} ${storage.suggested === 1 ? "deletion" : "deletions"}` : "Storage"}
-              onClick={storage.onOpen}
-            >
-              <DiskIcon />
-              {storage.suggested > 0 && <span className="dot" aria-hidden="true" />}
-            </button>
-          )}
-          {phones && phones.names.length > 0 && (
-            <button className="phones-connected" onClick={phones.onOpen} title="Remote control (Settings)" aria-label={phonesLabel(phones.names)}>
-              <span className="phones-dot" aria-hidden="true" />
-              <span className="phones-label">{phonesLabel(phones.names)}</span>
-            </button>
-          )}
-          {onOpenSettings && (
-            <button
-              className="icon settings-button"
-              aria-label={mcpIssues.length ? `Settings, ${mcpIssues.join(", ")}` : "Settings"}
-              title={mcpIssues.length ? `Settings (⌘,): ${mcpIssues.join(" · ")}` : "Settings (⌘,)"}
-              onClick={onOpenSettings}
-            >
-              <GearIcon />
-              {mcpIssues.length > 0 && <span className="dot warn" aria-hidden="true" />}
-            </button>
+          {(inbox || insights || storage || phones || onOpenSettings) && (
+            <div className={`topbar-places ${places}`} inert={places !== "here" || undefined} aria-hidden={places !== "here" || undefined}>
+              <div className="topbar-places-row">
+              {inbox && <Inbox {...inbox} away={places !== "here"} />}
+              {insights && (
+                <button className="icon insights-button" aria-label="Insights" aria-haspopup="dialog" aria-expanded={!!insights.open} title="Insights" onClick={insights.onOpen}>
+                  <ChartIcon />
+                </button>
+              )}
+              {storage && (
+                <button
+                  className="icon storage-button"
+                  aria-label={storage.suggested > 0 ? `Storage, Claude suggested ${storage.suggested} ${storage.suggested === 1 ? "deletion" : "deletions"}` : "Storage"}
+                  aria-haspopup="dialog"
+                  aria-expanded={!!storage.open}
+                  title={storage.suggested > 0 ? `Storage: Claude suggested ${storage.suggested} ${storage.suggested === 1 ? "deletion" : "deletions"}` : "Storage"}
+                  onClick={storage.onOpen}
+                >
+                  <DiskIcon />
+                  {storage.suggested > 0 && <span className="dot" aria-hidden="true" />}
+                </button>
+              )}
+              {phones && phones.names.length > 0 && (
+                <button className="phones-connected" onClick={phones.onOpen} title="Remote control (Settings)" aria-label={phonesLabel(phones.names)}>
+                  <span className="phones-dot" aria-hidden="true" />
+                  <span className="phones-label">{phonesLabel(phones.names)}</span>
+                </button>
+              )}
+              {onOpenSettings && (
+                <button
+                  className="icon settings-button"
+                  aria-label={mcpIssues.length ? `Settings, ${mcpIssues.join(", ")}` : "Settings"}
+                  title={mcpIssues.length ? `Settings (⌘,): ${mcpIssues.join(" · ")}` : "Settings (⌘,)"}
+                  onClick={onOpenSettings}
+                >
+                  <GearIcon />
+                  {mcpIssues.length > 0 && <span className="dot warn" aria-hidden="true" />}
+                </button>
+              )}
+              </div>
+            </div>
           )}
           {onToggleReview && (
             <button className={`icon pane-toggle${reviewCollapsed ? "" : " active"}`} aria-label={toggleLabel} aria-pressed={!reviewCollapsed} title={`${toggleLabel} (⌘\\)`} onClick={onToggleReview}>

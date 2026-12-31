@@ -22,6 +22,16 @@ describe("Inbox", () => {
     vi.useFakeTimers();
   });
 
+  it("is a row with its name and count in the sidebar, and opens the same list", () => {
+    resetActionsForTest();
+    render(<Inbox row items={[item({ slot: "s1" })]} onGo={vi.fn()} onDecide={vi.fn()} paused={null} onResume={vi.fn()} onDismissPause={vi.fn()} />);
+    const row = screen.getByRole("button", { name: "What needs you, 1 waiting" });
+    expect(row).toHaveTextContent("What needs you");
+    expect(row).toHaveTextContent("1");
+    fireEvent.click(row);
+    expect(within(screen.getByRole("dialog", { name: "What needs you" })).getAllByRole("listitem")).toHaveLength(1);
+  });
+
   describe("when the teams' work was paused", () => {
     const pause = (): PlanPause => ({ percent: 95, resetsAt: Math.floor(Date.now() / 1000) + 72 * 60 + 30, since: Date.now() - 60_000, slots: ["s1", "w1"] });
 

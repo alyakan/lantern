@@ -120,7 +120,7 @@ import { type Routine, routineTitle } from "./lib/routines";
 import { checkItems, type InboxItem, inboxItems } from "./lib/inbox";
 import { useTeamGuards } from "./lib/teamGuards";
 import { PlanPaused } from "./components/PlanPaused";
-import { usePeek } from "./lib/peek";
+import { usePeek, useSlidOut } from "./lib/peek";
 import { still } from "./lib/still";
 import { storyKeyOf } from "./lib/story";
 import { MessageInput } from "./components/MessageInput";
@@ -216,6 +216,9 @@ type Opener = string | { click: string };
 
 /** How long a finished chat has to go on by itself, or others to finish with it, before its notification. */
 const FINISH_SETTLE_MS = 4000;
+
+/** What the sidebar draws at the end of the page, outside its card: its menus, the list of what needs you, the rename box. */
+const SIDEBAR_FLOATS = ".sb-menu, .inbox-menu, .sb-rename";
 
 export default function App() {
   // What older Lanterns saved per project (one mode, Step by step's own auto-approve, how a team ran) becomes the two
@@ -4070,6 +4073,10 @@ export default function App() {
   // Hidden, it slides in over the chat when the pointer rests on its button.
   const sidebarPeek = usePeek(sidebarHidden);
   const sidebarAway = sidebarHidden && sidebarPeek.phase !== "in";
+  // What needs you, Insights, Storage, the phones and Settings are the sidebar's rows, or the title bar's buttons once it is
+  // right out of sight: never both. The bar keeps their room while the sidebar slides, so the title stands still.
+  const slidOut = useSlidOut(sidebarHidden);
+  const barPlaces = !sidebarHidden ? "gone" : slidOut && sidebarPeek.phase === "off" ? "here" : "covered";
   const fullScreen = useFullScreen();
   const slotRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -4078,6 +4085,17 @@ export default function App() {
     if (to instanceof Node && (slotRef.current?.contains(to) || toggleRef.current?.contains(to))) return;
     sidebarPeek.close();
   };
+  // Its menus are drawn at the end of the page and can reach past the card. One that closes under the pointer leaves it over the
+  // chat with no word that it left, so while the sidebar peeks, a pointer that moves anywhere else puts it away too.
+  const peeking = sidebarHidden && sidebarPeek.phase === "in";
+  useEffect(() => {
+    if (!peeking) return;
+    const onMove = (e: PointerEvent) => {
+      if (!(e.target instanceof Element && e.target.closest(SIDEBAR_FLOATS))) leavePeek(e.target);
+    };
+    document.addEventListener("pointermove", onMove);
+    return () => document.removeEventListener("pointermove", onMove);
+  }, [peeking]);
   // History: the past chats of every project, from the sidebar's History button or ⌘K (a project's, filtered to it, from
   // "Bring old chats here"). The projects are read when it opens, so it lists the ones the sidebar knows now.
   const [history, setHistory] = useState<{ folder: string | null; projects: HistoryProject[] } | null>(null);
@@ -4119,7 +4137,22 @@ export default function App() {
   };
   // The inbox's Go: the same place the sidebar's row for it goes to.
   const goToInbox = (item: InboxItem) => sidebarHandlers.onChat(item.slot);
-  const sidebarHandlers = sidebarBase;
+  // What needs you, Insights, Storage, the account and Settings: rows of the sidebar, or the title bar's buttons while it is hidden.
+  const inboxProps = { items: inbox, onGo: goToInbox, onDecide: answerFromInbox, onContinue: (it: InboxItem) => continueTurns(it.slot), paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox };
+  const insightsProps = { onOpen: () => setInsightsOpen(true), open: insightsOpen };
+  const storageProps = { onOpen: () => setStorageOpen(true), suggested: suggestedCount(storage), open: storageOpen };
+  const issueWords = (mcpIssues[active] ?? []).map((i) => `${i.name} ${i.problem}`);
+  // Whose login the chat on screen is on: an account of Claude's, or the provider that signs in on its own.
+  const accountInUse = activeProvider !== CLAUDE ? agentName(state.provider) : (accounts.find((a) => a.id === accountOf(active))?.name ?? "Default login");
+  const sidebarHandlers = {
+    ...sidebarBase,
+    inbox: inboxProps,
+    insights: insightsProps,
+    storage: storageProps,
+    account: { name: accountInUse, onOpen: () => setSettingsAt("accounts") },
+    settings: { onOpen: () => setSettingsAt("general"), issues: issueWords },
+    onPhones: () => setSettingsAt("remote"),
+  };
   // Picking something in the peeked sidebar takes you there and puts it away. Folding a project, or choosing the one project
   // it lists, only changes the list, so it stays for the next click.
   const then = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
@@ -4140,6 +4173,12 @@ export default function App() {
     onReviewPr: then(sidebarHandlers.onReviewPr),
     onPrChecks: then(sidebarHandlers.onPrChecks),
     ...(sidebarHandlers.onNewThread ? { onNewThread: then(sidebarHandlers.onNewThread) } : {}),
+    inbox: { ...inboxProps, onGo: then(goToInbox) },
+    insights: { ...insightsProps, onOpen: then(insightsProps.onOpen) },
+    storage: { ...storageProps, onOpen: then(storageProps.onOpen) },
+    account: { ...sidebarHandlers.account, onOpen: then(sidebarHandlers.account.onOpen) },
+    settings: { ...sidebarHandlers.settings, onOpen: then(sidebarHandlers.settings.onOpen) },
+    onPhones: then(sidebarHandlers.onPhones),
   };
   const sidebarProps = {
     memory: sidebarMemoryRef.current,
@@ -4163,7 +4202,6 @@ export default function App() {
     noted: notedFolders(notesBy),
     timeline: () => timelineEvents(chats, openByProject, inbox),
     phones: phonesOn,
-    onPhones: () => setSettingsAt("remote"),
   };
 
   const restartToUpdate = () => {
@@ -4478,10 +4516,11 @@ export default function App() {
           reviewCollapsed={reviewCollapsed}
           onOpenFolder={openFolder}
           onToggleReview={state.folder ? () => setReviewCollapsed(!reviewCollapsed) : undefined}
+          places={barPlaces}
           onOpenSettings={() => setSettingsAt("general")}
-          storage={{ onOpen: () => setStorageOpen(true), suggested: suggestedCount(storage), open: storageOpen }}
-          insights={{ onOpen: () => setInsightsOpen(true), open: insightsOpen }}
-          mcpIssues={(mcpIssues[active] ?? []).map((i) => `${i.name} ${i.problem}`)}
+          storage={storageProps}
+          insights={insightsProps}
+          mcpIssues={issueWords}
           onBringOld={bringHere}
           branch={branch}
           activity={activityStatus(state, finishedAt[active] ?? null)}
@@ -4493,7 +4532,7 @@ export default function App() {
           onShowFailure={showFailure}
           usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, provider: activeProvider, account: accountOf(active) ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
           back={goBack && { run: goBack, label: "Back to the previous chat" }}
-          inbox={{ items: inbox, onGo: goToInbox, onDecide: answerFromInbox, onContinue: (it) => continueTurns(it.slot), paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox }}
+          inbox={inboxProps}
           run={topRun ? { command: topRun, running: state.run?.status === "running", onRun: () => doing.run(active) } : undefined}
           phones={phonesOn.length ? { names: phonesOn, onOpen: () => setSettingsAt("remote") } : undefined}
         />

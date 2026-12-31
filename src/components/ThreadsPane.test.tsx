@@ -122,9 +122,9 @@ describe("the pictures of what was made", () => {
     listing([page("home.html"), page("maps/auth.html"), page("c.html"), page("d.html")]);
     const onArtifact = vi.fn();
     show({ folder: "/p", onArtifact });
-    fireEvent.click(await screen.findByRole("button", { name: "Open auth" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Auth" }));
     expect(onArtifact).toHaveBeenLastCalledWith("maps/auth.html");
-    expect(screen.queryByRole("button", { name: "Open d" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open D" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "View all" }));
     expect(onArtifact).toHaveBeenLastCalledWith(null);
     // Only looked at: a page's scripts never run in its picture, whatever the Artifacts tab allows.
@@ -149,7 +149,7 @@ describe("the pictures of what was made", () => {
     const list = listing([page("home.html")]);
     const made = { ...insights, artifact: { folder: "/w/insights", name: "home.html" } };
     show({ view: viewOf({ idle: [made], working: [sync] }) });
-    expect(await within(card("Insights tab")).findByRole("img", { name: "Preview of home" })).toBeInTheDocument();
+    expect(await within(card("Insights tab")).findByRole("img", { name: "Preview of Home" })).toBeInTheDocument();
     expect(list).toHaveBeenCalledWith("/w/insights");
     expect(card("Sync layer").querySelector(".tp-thumb")).toBeNull();
     cleanup();
@@ -172,7 +172,7 @@ describe("the pictures of what was made", () => {
       const list = listing([page("home.html")]);
       const listens = vi.spyOn(window, "addEventListener");
       const { unmount } = render(pane([here("w1", "One"), here("w2", "Two"), here("w3", "Three"), here("w4", "Other", { artifact: { folder: "/w/other", name: "home.html" } })]));
-      await waitFor(() => expect(screen.getAllByRole("img", { name: "Preview of home" })).toHaveLength(4));
+      await waitFor(() => expect(screen.getAllByRole("img", { name: "Preview of Home" })).toHaveLength(4));
       expect(list.mock.calls.map(([f]) => f).sort()).toEqual(["/p", "/w/other"]);
       expect(listens.mock.calls.filter(([type, fn]) => type === "focus" && (fn as () => void).name === "loadAll")).toHaveLength(1);
       expect(api.artifactsTheme).toHaveBeenCalledTimes(1);
@@ -191,7 +191,7 @@ describe("the pictures of what was made", () => {
     it("don't read it again at each step a thread takes, only when it changes an artifact or its turn ends", async () => {
       const list = listing([page("home.html", { modified: 5 })]);
       const { rerender } = render(pane([here("w1", "One")]));
-      await screen.findByRole("img", { name: "Preview of home" });
+      await screen.findByRole("img", { name: "Preview of Home" });
       await settle();
       const frame = card("One").querySelector("iframe");
       const src = frame!.getAttribute("src");

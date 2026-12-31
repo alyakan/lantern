@@ -35,6 +35,12 @@ async function launch(): Promise<Call[]> {
 }
 
 const project = (name: string) => screen.findByRole("region", { name });
+/** A sidebar row by its chat's title: the tooltip has it on its first line, and what the chat is doing after it. */
+const titled = (title: string | RegExp) => (_: string, el: Element | null) => {
+  const first = el?.getAttribute("title")?.split("\n")[0] ?? "";
+  return typeof title === "string" ? first === title : title.test(first);
+};
+
 const calledWith = (calls: Call[], cmd: string) => calls.filter(([c]) => c === cmd).map(([, a]) => a);
 
 beforeEach(() => {
@@ -53,7 +59,7 @@ describe("the sidebar in the app", () => {
     const acme = await project("acme-api");
     expect(within(acme).getByRole("button", { name: /^acme-api/ })).toHaveAttribute("aria-expanded", "true");
     // The empty chat on screen is there, as the open chat.
-    expect(within(acme).getByTitle("New chat")).toHaveAttribute("aria-current", "true");
+    expect(within(acme).getByTitle(titled("New chat"))).toHaveAttribute("aria-current", "true");
     // The other recent folders and every past chat are in History, not in the pane.
     expect(screen.queryByRole("region", { name: "web-dashboard · projects" })).toBeNull();
     expect(screen.queryByText(/Show all/)).toBeNull();
@@ -64,8 +70,8 @@ describe("the sidebar in the app", () => {
   it("has a History button under New that opens the past chats of every project, grouped by project, and toggles it", async () => {
     const calls = await launch();
     await project("acme-api");
-    const button = screen.getByRole("button", { name: "History" });
-    expect(button).toHaveAttribute("title", "History");
+    const button = screen.getByRole("button", { name: "Search" });
+    expect(button).toHaveAttribute("title", "Search your past chats (⌘K)");
     fireEvent.click(button);
     const dialog = await history();
     expect(await within(dialog).findByText("Fix the login redirect after OAuth callback")).toBeInTheDocument();
@@ -75,7 +81,7 @@ describe("the sidebar in the app", () => {
     await waitFor(() => expect(new Set(calledWith(calls, "list_sessions").map((a) => a?.folder)).has(OTHER)).toBe(true));
     // A press on the button again closes it, and Escape does. The button is looked up each time: the sidebar can draw it
     // again while the app settles, and a press on the one that was replaced does nothing.
-    const toggle = () => screen.getByRole("button", { name: "History" });
+    const toggle = () => screen.getByRole("button", { name: "Search" });
     fireEvent.mouseDown(toggle());
     fireEvent.click(toggle());
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat history" })).toBeNull());
@@ -90,7 +96,7 @@ describe("the sidebar in the app", () => {
     localStorage.setItem("session.agentIds", JSON.stringify(["3f1c2a", "c0ffee"]));
     await launch();
     await project("acme-api");
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     const acme = within(await history());
     expect(await acme.findByText("Add retries with backoff to fetchJson")).toBeInTheDocument();
     expect(acme.queryByText("Fix the login redirect after OAuth callback")).toBeNull();
@@ -100,7 +106,7 @@ describe("the sidebar in the app", () => {
   it("resumes a past chat of another project from History, in that project", async () => {
     const calls = await launch();
     await project("acme-api");
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await within(await history()).findByText("Chart tooltips clip at the edge"));
     await waitFor(() => expect(calledWith(calls, "open_session").length).toBe(1));
     expect(calledWith(calls, "open_session")[0]).toMatchObject({ folder: OTHER, sessionId: "d4a501" });
@@ -113,11 +119,11 @@ describe("the sidebar in the app", () => {
   it("starts a chat in a project with nothing open from its header in History", async () => {
     const calls = await launch();
     await project("acme-api");
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await within(await history()).findByRole("button", { name: "New chat in web-dashboard · projects" }));
     await waitFor(() => expect(calledWith(calls, "start_session").pop()).toMatchObject({ folder: OTHER }));
     expect(screen.queryByRole("dialog", { name: "Chat history" })).toBeNull();
-    expect(await within(await project("web-dashboard")).findByTitle("New chat")).toHaveAttribute("aria-current", "true");
+    expect(await within(await project("web-dashboard")).findByTitle(titled("New chat"))).toHaveAttribute("aria-current", "true");
   });
 
   it("has New ▾ in place of the title bar's New chat, and the title bar lost its History clock", async () => {
@@ -135,6 +141,22 @@ describe("the sidebar in the app", () => {
     await waitFor(() => expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Chat⌘N", "Thread⇧⌘N", "Review a PR…"]));
     fireEvent.click(screen.getByRole("menuitem", { name: /^Thread/ }));
     expect(await screen.findByRole("dialog", { name: "New thread" })).toBeInTheDocument();
+  });
+
+  it("has What needs you, Insights, Storage and Settings while it shows, and hands them to the title bar when it hides", async () => {
+    await launch();
+    await project("acme-api");
+    const names = [/^What needs you/, /^Insights/, /^Storage/, /^Settings/];
+    const side = () => within(screen.getByRole("complementary", { name: "Projects" }));
+    const bar = () => within(screen.getByRole("banner"));
+    for (const name of names) {
+      expect(side().getByRole("button", { name })).toBeInTheDocument();
+      expect(bar().queryByRole("button", { name })).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
+    // Once the card is right out of the window: never both at once.
+    for (const name of names) expect(await bar().findByRole("button", { name })).toBeInTheDocument();
   });
 
   it("opens History for every project on ⌘K, and closes it on ⌘K again, with or without a project open", async () => {
@@ -266,6 +288,8 @@ describe("the sidebar in the app", () => {
 });
 
 describe("the hidden sidebar", () => {
+  /** Closes what a row opened: the next one is pressed on a clear window. */
+  const cleanupDialogs = () => document.querySelectorAll("dialog[open]").forEach((d) => fireEvent(d, new Event("close")));
   const button = () => document.querySelector(".sidebar-toggle") as HTMLElement;
   // Whole-app tests run in real time: the pointer rests on the button for the peek's delay.
   const rest = () => new Promise((r) => setTimeout(r, 220));
@@ -394,8 +418,71 @@ describe("the hidden sidebar", () => {
     await rest();
     const acme = await project("acme-api");
     fireEvent.click(within(acme).getByRole("button", { name: "More for acme-api" }));
-    fireEvent.click(within(acme).getByTitle(/^What happens after a pull request is open/));
+    fireEvent.click(screen.getByTitle(/^What happens after a pull request is open/));
     await gone();
+  });
+
+  // The sidebar has them as rows, the title bar as buttons while it is hidden: one copy that can be reached, in every state.
+  it("has What needs you, Insights, Storage and Settings in one place at a time, through the whole slide", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const bar = document.querySelector(".topbar-places")!;
+    const slot = document.querySelector(".sidebar-slot")!;
+    const PLACES = [/^What needs you/, "Insights", "Storage", /^Settings/];
+    const allIn = (where: Element, other: Element) => {
+      expect(other).toHaveAttribute("inert");
+      expect(where).not.toHaveAttribute("inert");
+      for (const name of PLACES) expect(within(where as HTMLElement).getByRole("button", { name })).toBeInTheDocument();
+    };
+    allIn(bar, slot);
+    fireEvent.pointerEnter(button());
+    await rest();
+    expect(slot).toHaveClass("peek");
+    allIn(slot, bar);
+    // The bar keeps their room, so the title stands still.
+    expect(bar).toHaveClass("covered");
+    // Sliding out they are still the sidebar's; once it is right out of sight, the bar's.
+    fireEvent.pointerLeave(slot);
+    expect(slot).not.toHaveClass("peek");
+    expect(slot).not.toHaveAttribute("inert");
+    expect(bar).toHaveAttribute("inert");
+    await waitFor(() => allIn(bar, slot));
+    // Shown for good, and then hidden: the bar's buttons wait for the card to be gone.
+    fireEvent.click(button());
+    allIn(slot, bar);
+    expect(bar).toHaveClass("gone");
+    fireEvent.click(button());
+    expect(bar).toHaveClass("covered");
+    await waitFor(() => allIn(bar, slot));
+  });
+
+  it("puts itself away for the rows that open something over the app", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const slot = document.querySelector(".sidebar-slot") as HTMLElement;
+    for (const name of ["Insights", "Storage", /^Settings/, /^Account/]) {
+      fireEvent.pointerLeave(button());
+      fireEvent.pointerEnter(button());
+      await rest();
+      fireEvent.click(within(slot).getByRole("button", { name }));
+      await waitFor(() => expect(slot).toHaveClass("gone"));
+      cleanupDialogs();
+    }
+  });
+
+  it("goes when the pointer moves over the chat, but not over a menu of its own that reaches past the card", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const slot = document.querySelector(".sidebar-slot") as HTMLElement;
+    fireEvent.pointerEnter(button());
+    await rest();
+    fireEvent.click(within(slot).getByRole("button", { name: "New" }));
+    fireEvent.pointerMove(screen.getByRole("menuitem", { name: /^Thread/ }));
+    expect(slot).toHaveClass("peek");
+    fireEvent.pointerMove(document.querySelector(".chat-pane")!);
+    expect(slot).not.toHaveClass("peek");
+    // Its menu goes with it.
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("stays for a project folded or unfolded in it: that only changes the list", async () => {
@@ -418,9 +505,9 @@ describe("the hidden sidebar", () => {
     await rest();
     const acme = await project("acme-api");
     fireEvent.click(within(acme).getByRole("button", { name: "More for acme-api" }));
-    expect(within(acme).getByRole("menu")).toBeInTheDocument();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
     fireEvent.pointerLeave(document.querySelector(".sidebar-slot")!);
-    await waitFor(() => expect(document.querySelector('.sidebar [role="menu"]')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
   it("is kept open by the same button: a normal sidebar again", async () => {
@@ -466,13 +553,13 @@ describe("a chat with threads in the sidebar", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Restore( all)?$/ }));
     const acme = await project("acme-api");
     const row = await within(acme).findByRole("button", { name: /^Retry transient fetch errors/ });
-    // Folded: only the chat's line says it has a thread, until it is pressed.
+    // Folded: only a mark on the chat's row says it has a thread, until they are shown.
     expect(within(acme).queryByRole("list", { name: /^Threads in / })).toBeNull();
-    fireEvent.click(within(acme).getByRole("button", { name: /^1 thread in / }));
+    fireEvent.click(within(acme).getByRole("button", { name: /^Show the threads of / }));
     const threads = within(acme).getByRole("list", { name: /^Threads in / });
-    expect(within(threads).getAllByRole("button", { name: /, acme-api,/ }).map((b) => b.getAttribute("title"))).toEqual(["Login form"]);
+    expect(within(threads).getAllByRole("button", { name: /, acme-api,/ }).map((b) => b.getAttribute("title")?.split("\n")[0])).toEqual(["Login form"]);
     // The thread is under its chat only: one row in the whole sidebar, and its worktree isn't a project.
-    expect(within(screen.getByRole("complementary", { name: "Projects" })).getAllByTitle("Login form")).toHaveLength(1);
+    expect(within(screen.getByRole("complementary", { name: "Projects" })).getAllByTitle(titled("Login form"))).toHaveLength(1);
     expect(screen.queryByRole("region", { name: /login-form/ })).toBeNull();
 
     fireEvent.click(row);
@@ -486,6 +573,11 @@ describe("a chat with threads in the sidebar", () => {
   });
 });
 
+const close = async (more: HTMLElement) => {
+  fireEvent.click(more);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Close chat" }));
+};
+
 describe("closing chats from the sidebar", () => {
   const WORKTREE = "/Users/you/Library/Application Support/lantern/worktrees/acme-api/login-form-w1";
   const team = [
@@ -493,13 +585,13 @@ describe("closing chats from the sidebar", () => {
     { sessionId: "bbbb22", folder: FOLDER, title: "Build the login flow", draft: "", active: true, orchestra: { role: "main" } },
   ];
 
-  it("closes the chat on screen from its ×: nothing is left open, so the pane says so", async () => {
+  it("closes the chat on screen from its ⋯: nothing is left open, so the pane says so", async () => {
     const calls = await launch();
     const acme = await project("acme-api");
-    fireEvent.click(within(acme).getByRole("button", { name: "Close New chat" }));
+    await close(within(acme).getByRole("button", { name: "More for New chat" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "acme-api" })).toBeNull());
     expect(calledWith(calls, "close_session").length).toBeGreaterThan(0);
-    expect(await screen.findByText("Nothing open. Start a chat with New, or find an old one in History.")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing open. Start a chat with New, or find an old one with Search.")).toBeInTheDocument();
   });
 
   it("asks \"Stop and close?\" before closing a chat that waits on an answer, and stops it on yes", async () => {
@@ -510,7 +602,7 @@ describe("closing chats from the sidebar", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await screen.findByText("Where should retries live?");
     const before = calledWith(calls, "close_session").length;
-    fireEvent.click(await screen.findByRole("button", { name: /^Close ask me first/ }));
+    await close(await screen.findByRole("button", { name: /^More for ask me first/ }));
     const ask = await screen.findByRole("group", { name: /^Close ask me first/ });
     expect(ask).toHaveTextContent("Stop and close?");
     expect(calledWith(calls, "close_session").length).toBe(before);
@@ -525,7 +617,7 @@ describe("closing chats from the sidebar", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Restore( all)?$/ }));
     const acme = await project("acme-api");
     const lead = await within(acme).findByRole("button", { name: /^Retry transient fetch errors/ });
-    fireEvent.click(lead.parentElement!.querySelector<HTMLElement>(".sb-close")!);
+    await close(lead.parentElement!.querySelector<HTMLElement>(".sb-more")!);
     const ask = await screen.findByRole("group", { name: /^Close / });
     expect(ask).toHaveTextContent("Close the chat and its 1 thread?");
     expect(ask).toHaveTextContent("2 uncommitted files and 1 commit that isn't merged would be lost.");

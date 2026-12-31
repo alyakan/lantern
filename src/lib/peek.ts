@@ -107,3 +107,17 @@ export function usePeek(away: boolean) {
 
   return { phase: away ? phase : "off", hover, unhover, enter, close, closeAfterPick } as const;
 }
+
+/** The slide when the sidebar is hidden or shown for good (the same in the stylesheet, `--side-slide`). */
+export const SIDE_SLIDE_MS = 280;
+
+/** Whether a sidebar that was hidden (`away`) has finished sliding out. One that starts hidden has. */
+export function useSlidOut(away: boolean): boolean {
+  const [out, setOut] = useState(away);
+  useEffect(() => {
+    if (!away) return setOut(false);
+    const timer = setTimeout(() => setOut(true), reducedMotion() ? 0 : SIDE_SLIDE_MS);
+    return () => clearTimeout(timer);
+  }, [away]);
+  return away && out;
+}

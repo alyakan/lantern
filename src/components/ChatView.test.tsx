@@ -17,34 +17,68 @@ const byHand = (el: HTMLElement) => {
 };
 
 describe("ChatView under a thread's story", () => {
-  const long: ChatItem[] = Array.from({ length: 30 }, (_, i): ChatItem => ({ type: "assistant", id: `a${i}`, text: `Step ${i}.` }));
+  const tool = (id: string): ChatItem => ({ type: "tool", id, name: "Read", summary: `/p/${id}.ts`, status: "done", output: "raw output", edit: null, children: [], startedAt: 0 });
+  const steps = (turn: string) => Array.from({ length: 10 }, (_, i) => tool(`${turn}-${i}`));
+  const long: ChatItem[] = [{ type: "user", id: "u1", text: "Add retries" }, { type: "assistant", id: "a1", text: "I'll look first." }, ...steps("t1"), { type: "assistant", id: "a2", text: "Retries are in." }];
   const props = { onDecide: () => {}, onOpenFile: () => {} };
+  const work = (container: HTMLElement) => container.querySelectorAll(".turn-section .activity");
 
-  it("shows the header over the conversation, and folds a long conversation behind Show the raw work", () => {
+  it("shows the header over the conversation, and folds a long conversation's work behind Show the raw work", () => {
     const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items: long }} top={<div>The story</div>} foldRaw {...props} />);
     expect(screen.getByText("The story")).toBeTruthy();
-    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: /Show the raw work/ }));
-    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(false);
+    expect(work(container)).toHaveLength(0);
+    // The count is of the steps it hides, not of the messages that still show.
+    fireEvent.click(screen.getByRole("button", { name: /Show the raw work\s*10 steps/ }));
+    expect(work(container)).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Hide the raw work" }));
-    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(true);
+    expect(work(container)).toHaveLength(0);
+  });
+
+  it("keeps every message and reply in sight while folded, in the middle of a turn too", () => {
+    const midTurn: ChatItem[] = [...long, { type: "user", id: "u2", text: "Now the tests" }, { type: "assistant", id: "a3", text: "On the tests now." }, ...steps("t2")];
+    const { container, rerender } = render(<ChatView state={{ ...initialState, status: "running", folder: "/p", items: midTurn }} top={<div>The story</div>} foldRaw {...props} />);
+    for (const text of ["Add retries", "I'll look first.", "Retries are in.", "Now the tests", "On the tests now."]) expect(screen.getByText(text)).toBeVisible();
+    expect(work(container)).toHaveLength(0);
+    expect(screen.getByRole("status", { name: "Claude is thinking" })).toBeVisible();
+    // The reply as it comes in after the work.
+    rerender(<ChatView state={{ ...initialState, status: "running", folder: "/p", items: [...midTurn, { type: "assistant", id: "a4", text: "The tests pass." }] }} top={<div>The story</div>} foldRaw {...props} />);
+    expect(screen.getByText("The tests pass.")).toBeVisible();
+  });
+
+  it("hides hook cards and answered requests", () => {
+    const answered: ChatItem[] = [
+      ...long,
+      { type: "permission", id: "p1", toolName: "ExitPlanMode", input: { plan: "The whole plan" }, decision: "allowed" },
+      { type: "hook", id: "h1", text: "Check it" },
+    ];
+    const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items: answered }} foldRaw {...props} />);
+    expect(container.textContent).not.toContain("Check it");
+    expect(container.textContent).not.toMatch(/plan/i);
+  });
+
+  it("has nothing to fold in a long conversation of messages alone", () => {
+    const talk = Array.from({ length: 30 }, (_, i): ChatItem => ({ type: "assistant", id: `a${i}`, text: `Reply ${i}.` }));
+    render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items: talk }} foldRaw {...props} />);
+    expect(screen.queryByRole("button", { name: /raw work/ })).toBeNull();
+    expect(screen.getByText("Reply 29.")).toBeVisible();
   });
 
   it("leaves a short conversation open", () => {
     const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items }} top={<div>The story</div>} foldRaw {...props} />);
-    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(false);
+    expect(container.textContent).toContain("Done.");
     expect(screen.queryByRole("button", { name: /raw work/ })).toBeNull();
   });
 
   it("never folds a chat that isn't a thread's", () => {
     const { container } = render(<ChatView state={{ ...initialState, status: "idle", folder: "/p", items: long }} {...props} />);
-    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(false);
+    expect(work(container)).toHaveLength(1);
   });
 
   it("shows a waiting card even in a long folded conversation", () => {
     const waiting: ChatItem[] = [...long, { type: "permission", id: "p1", toolName: "Bash", input: { command: "ls" }, decision: null }];
     const { container } = render(<ChatView state={{ ...initialState, status: "running", folder: "/p", items: waiting }} top={<div>The story</div>} foldRaw {...props} />);
-    expect(container.querySelector(".chat")!.classList.contains("raw-folded")).toBe(false);
+    expect(work(container)).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /^Allow/ })).toBeVisible();
   });
 });
 
