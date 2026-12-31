@@ -113,7 +113,7 @@ export const KEPT_MESSAGE_CHARS = 280;
 
 /**
  * Whether something the agent says between its steps is a message for the user (a finding, a status, what it needs), not
- * a note on what it does next: a long one, or one with a list or a heading. It stays in the conversation, where it was said.
+ * a note on what it does next: a long one, or one with a list or a heading (one with a live view is kept too). It stays in the conversation, where it was said.
  */
 export function important(text: string): boolean {
   const t = text.trim();
@@ -129,7 +129,7 @@ function foldTurn(items: ChatItem[], live: boolean): Row[] {
   const firstTool = items.findIndex((it) => it.type === "tool");
   const opening = new Set(items.flatMap((it, i) => (i < firstTool && it.type === "assistant" ? [i] : [])));
   // A message for the user said between steps stays out too, and the work before and after it are blocks of their own.
-  const kept = (it: ChatItem, i: number) => it.type === "assistant" && i <= lastTool && i !== reply && !opening.has(i) && important(it.text);
+  const kept = (it: ChatItem, i: number) => it.type === "assistant" && i <= lastTool && i !== reply && !opening.has(i) && (important(it.text) || !!it.parts?.some((p) => p.widget?.done));
   const inBlock = (it: ChatItem, i: number) =>
     i <= lastTool && i !== reply && !opening.has(i) && !kept(it, i) && (it.type === "tool" || it.type === "assistant" || (it.type === "permission" && it.decision !== null && !KEPT_CARDS.includes(it.toolName)));
   // Live until the turn is fully done, even while the reply streams: the work line keeps moving until then.

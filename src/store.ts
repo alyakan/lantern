@@ -1,3 +1,4 @@
+import type { ReplyPart } from "../shared/protocol/generated/ReplyPart";
 import type { RevertOutcome } from "./api";
 import { isRefusal } from "./lib/refusal";
 import type { AgentTodo, HighlightCard, Hunk, ModelCost, ModelOption, Mode, ProviderInfo, Rule, RuleScope, SlashCommand, ThreadSuggestion, UiEvent, TestRun } from "./types";
@@ -131,8 +132,8 @@ export type ChatItem =
       /** Its agent keeps no transcript Lantern reads: the pictures are only what this window still holds of them. */
       windowOnly?: boolean;
     }
-  /** `card`: the short card it opens with, drawn in a coordinator's chat (see UpdateCard). */
-  | { type: "assistant"; id: string; text: string; card?: HighlightCard; at?: number }
+  /** `card`: the short card it opens with, drawn in a coordinator's chat (see UpdateCard). `parts`: its words and its live views, in order (lib/replyParts.ts). */
+  | { type: "assistant"; id: string; text: string; card?: HighlightCard; parts?: ReplyPart[]; at?: number }
   /** The post-hook (see lib/chatHooks.ts) was sent: what follows it, up to the turn's end, is Claude doing it. `text` is the hook's words. */
   | { type: "hook"; id: string; text: string; at?: number }
   /** Where the conversation was compacted: `running` while it is, `done` once it was, `ended` when the turn ended without it. */
@@ -805,6 +806,10 @@ function applyEvent(state: State, ev: UiEvent): State {
       // Before its words, for a reply on its way: the row is made here then.
       const items = upsertText(state.items, null, ev.block_id, (t) => t);
       return { ...state, items: items.map((it) => (it.type === "assistant" && it.id === ev.block_id ? { ...it, card: ev.card } : it)) };
+    }
+    case "widgets": {
+      const items = upsertText(state.items, null, ev.block_id, (t) => t);
+      return { ...state, items: items.map((it) => (it.type === "assistant" && it.id === ev.block_id ? { ...it, parts: ev.parts } : it)) };
     }
     case "tool_started": {
       const s = wake(state, ev.parent);

@@ -1,3 +1,4 @@
+import type { ReplyPart } from "../shared/protocol/generated/ReplyPart";
 import type { ProviderUsage } from "../shared/protocol/generated/ProviderUsage";
 
 /**
@@ -169,6 +170,8 @@ export type UiEvent =
   | { kind: "text_delta"; parent: string | null; block_id: string; text: string }
   | { kind: "assistant_text"; parent: string | null; block_id: string; text: string; at?: number }
   | { kind: "highlights"; block_id: string; card: HighlightCard }
+  /** How the reply `block_id` is laid out around its live views (widgets.rs): sent again as each is written. */
+  | { kind: "widgets"; block_id: string; parts: ReplyPart[] }
   | { kind: "tool_started"; parent: string | null; tool_use_id: string; name: string; summary: string }
   | { kind: "edit_applied"; parent: string | null; tool_use_id: string; path: string; created: boolean; hunks: Hunk[] }
   | { kind: "tool_finished"; parent: string | null; tool_use_id: string; is_error: boolean; output: string }
