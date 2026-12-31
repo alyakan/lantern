@@ -20,7 +20,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 mod merge_runs;
@@ -624,6 +624,9 @@ pub(crate) struct Proposed {
     verdict: Option<String>,
 }
 
+/// Above any short id given before they were kept.
+const FIRST_KEPT_ID: u64 = 100;
+
 #[derive(Default)]
 struct Inner {
     workers: HashMap<String, Worker>,
@@ -659,6 +662,8 @@ pub struct Orchestra {
     park_cap: Duration,
     /// The user's setting: a proposed merge's tests run by themselves.
     auto_tests: AtomicBool,
+    /// Where the number of the last short id is kept (see `count_from`); unset in tests, which count from 1.
+    last_id: OnceLock<PathBuf>,
     /// One agent goes to sleep or wakes at a time, so a message can't wake an agent that is still being put to sleep.
     asleep: tokio::sync::Mutex<()>,
 }
@@ -669,7 +674,27 @@ impl Orchestra {
     }
 
     fn build(host: Arc<dyn Host>, wait_notice: Duration, batch_delay: Duration, held_grace: Duration, park_cap: Duration) -> Arc<Self> {
-        Arc::new(Self { host, inner: Mutex::default(), wait_notice, batch_delay, held_grace, park_cap, auto_tests: AtomicBool::new(false), asleep: Default::default() })
+        Arc::new(Self { host, inner: Mutex::default(), wait_notice, batch_delay, held_grace, park_cap, auto_tests: AtomicBool::new(false), last_id: OnceLock::new(), asleep: Default::default() })
+    }
+
+    /// Short ids go on from the last one ever given, kept in `file`: a chat's old messages name its threads by them, and the
+    /// window and the phone show those names, so "w3" must never come to be another thread's.
+    pub fn count_from(&self, file: PathBuf) {
+        let kept = std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<u64>().ok());
+        let mut inner = self.inner.lock().unwrap();
+        inner.next = inner.next.max(kept.unwrap_or(0)).max(FIRST_KEPT_ID);
+        let _ = self.last_id.set(file);
+    }
+
+    /// The next thread's short id, kept as given before it is used.
+    fn next_id(&self, inner: &mut Inner) -> String {
+        inner.next += 1;
+        if let Some(file) = self.last_id.get() {
+            if let Err(e) = std::fs::write(file, inner.next.to_string()) {
+                eprintln!("lantern: the last thread id couldn't be kept: {e}");
+            }
+        }
+        format!("w{}", inner.next)
     }
 
     #[cfg(test)]
@@ -1227,8 +1252,7 @@ impl Orchestra {
             if let Some(full) = Self::no_room(&inner, main, limit, provider, &account) {
                 return Err(full);
             }
-            inner.next += 1;
-            let id = format!("w{}", inner.next);
+            let id = self.next_id(&mut inner);
             inner.order.push(id.clone());
             inner.workers.insert(
                 id.clone(),

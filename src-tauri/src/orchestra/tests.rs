@@ -4598,3 +4598,20 @@ mod pings;
 mod rest;
 
 mod story;
+
+#[tokio::test]
+async fn a_short_id_is_never_given_twice_not_even_after_a_restart() {
+    let kept = tempfile::tempdir().unwrap();
+    let file = kept.path().join("last-thread-id");
+    let started = |reply: String| reply.split_whitespace().nth(2).unwrap().to_string();
+    {
+        let (_host, o, _r, _w) = setup();
+        o.count_from(file.clone());
+        // The first run that keeps them starts above any id an old message can have.
+        assert_eq!(started(call(&o, "start_thread", json!({"name": "a", "brief": "x"})).await.unwrap()), "w101");
+        assert_eq!(started(call(&o, "start_thread", json!({"name": "b", "brief": "y"})).await.unwrap()), "w102");
+    }
+    let (_host, o, _r, _w) = setup();
+    o.count_from(file);
+    assert_eq!(started(call(&o, "start_thread", json!({"name": "c", "brief": "z"})).await.unwrap()), "w103");
+}
