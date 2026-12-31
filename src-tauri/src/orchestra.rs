@@ -1901,6 +1901,10 @@ impl Orchestra {
                 w.notice.switching = w.notice.switching.map(|_| false);
             }
         }
+        let withdrawn = self.inner.lock().unwrap().workers.get_mut(id).and_then(|w| withdraw_working(w).then(|| w.parent.clone()));
+        if let Some(main) = withdrawn {
+            self.withdrawn(&main, id, name);
+        }
         Ok(())
     }
 
@@ -2172,6 +2176,60 @@ impl Orchestra {
         }
     }
 
+    /// Thread `worker` works again, so the merge the user was asked about is no longer all there is: its card goes, and the main agent
+    /// hears it with its next wake-up.
+    fn withdrawn(&self, main: &str, worker: &str, name: &str) {
+        self.host.emit(main, UiEvent::MergeResolved { worker: worker.into(), outcome: "changed".into(), detail: "It started working again.".into() });
+        self.queue(main, format!("[Lantern: thread \"{name}\" ({worker}) started working again, so its merge proposal was closed. Propose the merge again once it is ready.]"));
+    }
+
+    /// Looks again at the merges chat `main` asks the user about, off to the side: a branch can be merged without Lantern (the main
+    /// agent's own git, a pull request, the user's terminal), or move on. Its proposal is closed then, as merged or as gone.
+    pub(super) fn recheck_merges(self: &Arc<Self>, main: &str) {
+        let waiting = self.inner.lock().unwrap().workers.values().any(|w| w.parent == main && w.merge == Merge::Proposed);
+        if !waiting {
+            return;
+        }
+        let (this, main) = (self.clone(), main.to_string());
+        let look = async move { this.recheck_merges_now(&main).await };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(look);
+            }
+            Err(_) => {
+                tauri::async_runtime::spawn(look);
+            }
+        }
+    }
+
+    async fn recheck_merges_now(self: &Arc<Self>, main: &str) {
+        let waiting: Vec<(String, String, git::Worktree, Proposed)> = {
+            let inner = self.inner.lock().unwrap();
+            let open = inner.workers.iter().filter(|(_, w)| w.parent == main && w.merge == Merge::Proposed);
+            open.filter_map(|(id, w)| Some((id.clone(), w.thread.clone(), w.worktree.clone()?, w.proposed.clone()?))).collect()
+        };
+        let Ok(repo) = self.host.main_folder(main) else { return };
+        let env = self.host.path_env().await;
+        for (id, thread, wt, proposed) in waiting {
+            let (repo, env, branch, asked) = (repo.clone(), env.clone(), wt.branch.clone(), proposed.clone());
+            let stands = tokio::task::spawn_blocking(move || git::standing(&repo, &asked.into, &wt.root, &wt.branch, &asked.seen, env.as_deref())).await.unwrap_or(git::Standing::Waits);
+            let (state, outcome, detail, told) = match stands {
+                git::Standing::Waits => continue,
+                git::Standing::Merged => (Merge::Merged, "merged", proposed.into.clone(), format!("[Lantern: {} is already in {}, so the merge you proposed is closed. The user has nothing to approve.]", untrusted(&branch, 120), untrusted(&proposed.into, 80))),
+                git::Standing::Moved(why) => (Merge::None, "changed", why.clone(), format!("[Lantern: {} changed since you proposed its merge ({why}), so the proposal was closed. Propose it again if it is ready.]", untrusted(&branch, 120))),
+            };
+            {
+                let mut inner = self.inner.lock().unwrap();
+                // Answered, asked again or given to another thread while git looked: that one is not this one.
+                let Some(w) = inner.workers.get_mut(&id).filter(|w| w.thread == thread && w.merge == Merge::Proposed && w.proposed.as_ref().map(Proposed::token) == Some(proposed.token())) else { continue };
+                w.merge = state;
+                w.story.tidy_bytes = None;
+            }
+            self.host.emit(main, UiEvent::MergeResolved { worker: id, outcome: outcome.into(), detail });
+            self.queue(main, told);
+        }
+    }
+
     /// The proposal waiting for the user's answer, taken for merging: a worker with none (never proposed, already
     /// merged, declined, or being merged right now) has nothing to approve.
     fn begin_merge(&self, worker: &str, expect: Option<&str>, confirmed: bool) -> Result<(String, String, git::Worktree, Proposed), String> {
@@ -2385,11 +2443,18 @@ impl Orchestra {
     }
 
     /// The merges in a saved conversation that is shown again, given the short ids their threads go by now. A thread that isn't
-    /// held (closed, or not opened again yet) gets one no thread ever has: its old one may be another thread's.
-    pub fn rebind(&self, events: &mut [UiEvent]) {
-        let held: HashMap<String, String> = self.inner.lock().unwrap().workers.iter().map(|(slot, w)| (w.thread.clone(), slot.clone())).collect();
+    /// held (closed, or not opened again yet) gets one no thread ever has: its old one may be another thread's. A proposal the
+    /// user never answered is left out unless it still waits on them: what it would merge is known only while Lantern runs, so
+    /// after a restart its Merge could do nothing, and the branch may be merged or have moved on since.
+    pub fn rebind(&self, events: &mut Vec<UiEvent>) {
+        let (held, waiting) = {
+            let inner = self.inner.lock().unwrap();
+            let held: HashMap<String, String> = inner.workers.iter().map(|(slot, w)| (w.thread.clone(), slot.clone())).collect();
+            let waiting: std::collections::HashSet<String> = inner.workers.iter().filter(|(_, w)| matches!(w.merge, Merge::Proposed | Merge::Merging)).map(|(slot, _)| slot.clone()).collect();
+            (held, waiting)
+        };
         let mut now: HashMap<String, String> = HashMap::new();
-        for event in events {
+        for event in events.iter_mut() {
             match event {
                 UiEvent::MergeProposed { worker, thread, .. } => {
                     let to = thread.as_ref().map_or_else(|| format!("{PAST}{worker}"), |t| held.get(t).cloned().unwrap_or_else(|| format!("{PAST}{t}")));
@@ -2399,6 +2464,25 @@ impl Orchestra {
                 _ => {}
             }
         }
+        // The last proposal of each thread, while it is open: a merge that failed or conflicted leaves it open.
+        let mut open: HashMap<String, usize> = HashMap::new();
+        for (at, event) in events.iter().enumerate() {
+            match event {
+                UiEvent::MergeProposed { worker, .. } => {
+                    open.insert(worker.clone(), at);
+                }
+                UiEvent::MergeResolved { worker, outcome, .. } if !matches!(outcome.as_str(), "conflicts" | "failed") => {
+                    open.remove(worker);
+                }
+                _ => {}
+            }
+        }
+        let over: std::collections::HashSet<usize> = open.into_iter().filter(|(worker, _)| !waiting.contains(worker)).map(|(_, at)| at).collect();
+        let mut at = 0;
+        events.retain(|_| {
+            at += 1;
+            !over.contains(&(at - 1))
+        });
     }
 
     /// The user closed a worker from its card: it is stopped, its worktree and branch removed, and it leaves the team. What
@@ -2789,7 +2873,14 @@ impl Orchestra {
         if matches!(ev, UiEvent::TurnDone { .. } | UiEvent::SessionStarted { .. }) && inner.mains.contains_key(slot) {
             inner.listed.remove(slot);
         }
-        let Some(w) = inner.workers.get_mut(slot) else { return };
+        let Some(w) = inner.workers.get_mut(slot) else {
+            let main_done = matches!(ev, UiEvent::TurnDone { .. }) && inner.mains.contains_key(slot);
+            drop(guard);
+            if main_done {
+                self.recheck_merges(slot);
+            }
+            return;
+        };
         let (id, name, main) = (slot.to_string(), w.name.clone(), w.parent.clone());
         w.story.note(ev);
         // What this event has for the main agent: a note that wakes it, or one for its next wake-up.
@@ -2975,8 +3066,17 @@ impl Orchestra {
             }
             _ => {}
         }
+        let withdrawn = withdraw_working(w);
         let parked = w.notice.parked_change(w.status);
         drop(guard);
+        // Nothing more is told of this event by the proposal going: its thread's end will be.
+        if withdrawn {
+            self.withdrawn(&main, slot, &name);
+        }
+        // A turn of the chat's own or of one of its threads may have merged a branch the user is asked about, or moved it.
+        if matches!(ev, UiEvent::TurnDone { .. }) {
+            self.recheck_merges(&main);
+        }
         if woke {
             self.host.emit(slot, UiEvent::AgentAsleep { asleep: false });
         }
@@ -3202,6 +3302,18 @@ enum Approved {
 }
 
 /// Activity means a worker that was waiting on a prompt got its answer.
+/// Closes the merge proposed for a thread that works again: true when there was one to close. Whoever started the turn, its end is
+/// the main agent's to hear of then, as it is the one to propose the merge again.
+fn withdraw_working(w: &mut Worker) -> bool {
+    if w.merge != Merge::Proposed || w.status != Status::Working {
+        return false;
+    }
+    w.merge = Merge::None;
+    w.story.tidy_bytes = None;
+    w.notice.user_turn = false;
+    true
+}
+
 fn resume(w: &mut Worker) {
     if w.status == Status::Waiting {
         w.status = Status::Working;
