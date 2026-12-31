@@ -21,7 +21,7 @@ const LABEL: Record<SidebarState, string> = { shown: "Hide sidebar", hidden: "Sh
 export function SidebarToggle({ state, needs, onToggle, onPointerLeave, ref }: { state: SidebarState; needs: number; onToggle: () => void; onPointerLeave?: (e: PointerEvent<HTMLButtonElement>) => void; ref?: Ref<HTMLButtonElement> }) {
   const away = state !== "shown";
   const badge = away && needs > 0 ? needs : 0;
-  const label = state === "hidden" && badge ? `Show sidebar, ${badge} ${badge === 1 ? "chat needs" : "chats need"} you` : LABEL[state];
+  const label = badge ? `${LABEL[state]}, ${badge} ${badge === 1 ? "chat needs" : "chats need"} you` : LABEL[state];
   return (
     <button ref={ref} className={`icon sidebar-toggle${state === "hidden" ? " away" : ""}`} aria-label={label} title={`${LABEL[state]}${shortcut}`} onClick={onToggle} onPointerLeave={onPointerLeave}>
       <SidebarIcon />

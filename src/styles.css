@@ -3474,6 +3474,9 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 /* The one button that shows and hides it, at the same place whether the card is there or not. */
 .sidebar-toggle { position: absolute; z-index: 21; top: 10px; left: var(--toggle-x); width: 28px; height: 28px; }
 button.icon.sidebar-toggle { width: 28px; height: 28px; border-radius: var(--radius); color: var(--muted); }
+/* With the card gone the button is alone on the page, so it has a backing of its own; over a card, shown or slid in, the card is that. */
+button.icon.sidebar-toggle.away { background: var(--glass); border: 0.5px solid var(--glass-line); box-shadow: var(--box-shadow); }
+button.icon.sidebar-toggle.away:hover:not(:disabled) { background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--glass); }
 button.icon.sidebar-toggle:hover:not(:disabled) { color: var(--text); }
 /* Its head: room on the left for the traffic lights and that button, History and Projects on the right. */
 .sb-head { flex: none; height: 30px; display: flex; align-items: center; gap: 2px; }

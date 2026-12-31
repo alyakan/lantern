@@ -46,6 +46,10 @@ describe("the sidebar's card", () => {
     expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.sidebar-slot \{ transition: none; \}/);
   });
 
+  it("gives its button a backing while the card is gone, so it still looks like one alone on the page", () => {
+    expect(rule("button.icon.sidebar-toggle.away")).toMatch(/background: var\(--glass\); border: 0\.5px solid var\(--glass-line\)/);
+  });
+
   it("has nothing left of the minimized rail", () => {
     expect(css).not.toMatch(/\.sb-(rail|panel|open|chip|initials|mark|corner-close)\b/);
   });
