@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { api } from "../api";
 import { PrChecksDialog } from "./PrChecksDialog";
 import { PrChecksSettings } from "./PrChecksSettings";
+import { choicesOf, chooseIn } from "../dev/chooseIn";
 
 vi.mock("../api", () => ({ api: { ghAccess: vi.fn() } }));
 const ghAccess = vi.mocked(api.ghAccess);
@@ -44,18 +45,18 @@ describe("the Pull request checks dialog", () => {
 
   it("has a tries number from 1 to 5 that only Fix it myself uses", () => {
     open();
-    const tries = screen.getByRole("combobox", { name: "Tries" }) as HTMLSelectElement;
-    expect([...tries.options].map((o) => o.value)).toEqual(["1", "2", "3", "4", "5"]);
+    const tries = screen.getByRole("combobox", { name: "Tries" }) as HTMLButtonElement;
     expect(tries.value).toBe("3");
     expect(tries).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: /Fix it myself/ }));
     expect(tries).toBeEnabled();
+    expect(choicesOf(tries)).toEqual(["1", "2", "3", "4", "5"]);
   });
 
   it("saves the choice and the tries, then closes", () => {
     const { onSave, onClose } = open();
     fireEvent.click(screen.getByRole("radio", { name: /Fix it myself/ }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Tries" }), { target: { value: "5" } });
+    chooseIn(screen.getByRole("combobox", { name: "Tries" }), "5");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(onSave).toHaveBeenCalledWith({ mode: "fix", tries: 5 });
     expect(onClose).toHaveBeenCalled();
@@ -96,14 +97,14 @@ describe("Settings → Pull requests", () => {
     render(<PrChecksSettings folders={["/dev/lantern", "/dev/lumiform"]} saved={{ "/dev/lantern": { mode: "fix", tries: 2 } }} onChange={onChange} />);
     const rows = screen.getAllByRole("listitem");
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]).getByRole("combobox", { name: "After checks run in lantern" })).toHaveValue("fix");
-    expect(within(rows[0]).getByRole("combobox", { name: "Tries in lantern" })).toHaveValue("2");
+    expect(within(rows[0]).getByRole("combobox", { name: "After checks run in lantern" })).toHaveAttribute("value", "fix");
+    expect(within(rows[0]).getByRole("combobox", { name: "Tries in lantern" })).toHaveAttribute("value", "2");
     // The default is Tell me, with no tries to choose.
-    expect(within(rows[1]).getByRole("combobox", { name: "After checks run in lumiform" })).toHaveValue("tell");
+    expect(within(rows[1]).getByRole("combobox", { name: "After checks run in lumiform" })).toHaveAttribute("value", "tell");
     expect(within(rows[1]).queryByRole("combobox", { name: /Tries/ })).toBeNull();
-    fireEvent.change(within(rows[1]).getByRole("combobox", { name: "After checks run in lumiform" }), { target: { value: "off" } });
+    chooseIn(within(rows[1]).getByRole("combobox", { name: "After checks run in lumiform" }), "off");
     expect(onChange).toHaveBeenCalledWith("/dev/lumiform", { mode: "off", tries: 3 });
-    fireEvent.change(within(rows[0]).getByRole("combobox", { name: "Tries in lantern" }), { target: { value: "4" } });
+    chooseIn(within(rows[0]).getByRole("combobox", { name: "Tries in lantern" }), "4");
     expect(onChange).toHaveBeenCalledWith("/dev/lantern", { mode: "fix", tries: 4 });
   });
 

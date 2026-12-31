@@ -84,6 +84,8 @@ export type SidebarMode = "pinned" | "peek";
 
 interface Props extends SidebarHandlers {
   mode: SidebarMode;
+  /** Out of sight past the window's edge, still mounted: what floats from it closes. */
+  away?: boolean;
   /** How wide the card is. */
   width: number;
   onWidth: (width: number) => void;
@@ -131,6 +133,9 @@ interface Props extends SidebarHandlers {
   settings?: { onOpen: () => void; issues: string[] };
 }
 
+/** The sidebar is away, or on its way: nothing of its own stays open over the chat. */
+const AwayContext = createContext(false);
+
 /** A menu's arrow keys, over the items inside it. */
 const menuKeys = (e: ReactKeyboardEvent<HTMLElement>) => void moveFocus(e, [...e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)')]);
 
@@ -145,6 +150,10 @@ function RowMenu({ label, at, opener, onClose, className = "", children }: { lab
   const root = useAnchored(true, at);
   const latest = useRef({ opener, onClose });
   latest.current = { opener, onClose };
+  const away = useContext(AwayContext);
+  useEffect(() => {
+    if (away) latest.current.onClose();
+  }, [away]);
   useEffect(() => {
     root.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
     const onDown = (e: MouseEvent) => {
@@ -715,7 +724,7 @@ const lostIn = (checks: CloseCheck[]) => lostText({ worktree: true, branch: null
  * Past chats are in Search (History). A chat's ⋯ (or a right click) names and closes it, a project's has the rest.
  */
 export function Sidebar(props: Props) {
-  const { mode, width, onWidth, open, currentFolder, branch, canNew, loadRecent, hidden, moved, onRelocate, onDismissMoved, memory, order = [], onOrder, colors: savedColors, onColors, noted = [], single, onSingle: setSingle, timeline, phones = [], onPhones, inbox, insights, storage, account, settings, ...h } = props;
+  const { mode, away = false, width, onWidth, open, currentFolder, branch, canNew, loadRecent, hidden, moved, onRelocate, onDismissMoved, memory, order = [], onOrder, colors: savedColors, onColors, noted = [], single, onSingle: setSingle, timeline, phones = [], onPhones, inbox, insights, storage, account, settings, ...h } = props;
   // The list it shows: the chats by project, or the timeline of what happened in them.
   const [view, setView] = usePersistentState<"chats" | "timeline">("sidebar.view", "chats");
   const [recent, setRecent] = useState<RecentFolder[]>(() => memory?.recent ?? []);
@@ -850,6 +859,13 @@ export function Sidebar(props: Props) {
     }
   };
   const closer: Closer = { closing, ask, menu: (next) => setMenu((was) => (was?.opener && was.opener === next.opener ? null : next)), menuFor: menu?.target.slot ?? null, confirm, cancel: () => setClosing(null) };
+  // Slid away, it asks nothing and shows nothing of its own over the chat.
+  useEffect(() => {
+    if (!away) return;
+    setMenu(null);
+    setRenaming(null);
+    setClosing(null);
+  }, [away]);
   // A chat can be named once it has had a conversation (a draft has nothing to name yet); a thread keeps its own name.
   const canRename = !!h.onRename && !!menu && menu.target.kind !== "agent" && menu.target.state !== "draft";
   useEffect(
@@ -888,6 +904,7 @@ export function Sidebar(props: Props) {
 
   return (
     <NowContext.Provider value={Date.now()}>
+    <AwayContext.Provider value={away}>
     <CoordFold.Provider value={coordFold}>
     <aside className={`sidebar ${mode}${dragWidth !== null ? " dragging" : ""}${reorder.drag ? " reordering" : ""}`} aria-label="Projects" style={{ width: shownWidth }}>
       <div className="sb-card">
@@ -913,7 +930,7 @@ export function Sidebar(props: Props) {
           <NewMenu canNew={canNew} onNewChat={h.onNewChat} onNewThread={h.onNewThread} onReviewPr={h.onReviewPr} />
           <NavRow icon={<SearchIcon />} label="Search" data-history-toggle aria-haspopup="dialog" title={`Search your past chats (${shortcut("session-history")})`} onClick={h.onHistory} />
           <ProjectsRow single={single === null ? null : choiceOf(single)} choices={choices} onPick={setSingle} onNewChatIn={opening(h.onNewChatIn)} onOpenFolder={h.onOpenFolder} />
-          {inbox && <Inbox {...inbox} row />}
+          {inbox && <Inbox {...inbox} row away={away} />}
           {insights && <NavRow icon={<ChartIcon />} label="Insights" aria-haspopup="dialog" aria-expanded={!!insights.open} title="What you used, saved and got done" onClick={insights.onOpen} />}
           {storage && (
             <NavRow
@@ -1038,6 +1055,7 @@ export function Sidebar(props: Props) {
       {mode === "pinned" && <div className="sb-resize" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={shownWidth} tabIndex={0} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onKeyDown={onResizeKey} />}
     </aside>
     </CoordFold.Provider>
+    </AwayContext.Provider>
     </NowContext.Provider>
   );
 }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
 import { MODEL_CHOICES } from "../lib/models";
 import { NewAgent } from "./NewAgent";
+import { choicesOf, chooseIn } from "../dev/chooseIn";
 
 afterEach(() => {
   cleanup();
@@ -39,9 +40,9 @@ describe("the form to start an agent", () => {
     expect((within(form()).getByLabelText("Own worktree") as HTMLInputElement).checked).toBe(true);
     expect((within(form()).getByLabelText("Shared folder") as HTMLInputElement).checked).toBe(false);
     expect(form().textContent).toContain("Shared is for work that writes nothing");
-    const model = within(form()).getByLabelText("Model") as HTMLSelectElement;
+    const model = within(form()).getByLabelText("Model") as HTMLButtonElement;
     expect(model.value).toBe("");
-    expect([...model.options].map((o) => o.value)).toEqual(MODEL_CHOICES.map((m) => m.value ?? ""));
+    expect(choicesOf(model)).toHaveLength(MODEL_CHOICES.length);
   });
 
   it("asks for a task and doesn't start anything without one", () => {
@@ -61,7 +62,7 @@ describe("the form to start an agent", () => {
     type(task(), "  Add dark mode to settings  ");
     type(within(form()).getByLabelText(/^Name/), " Dark mode ");
     fireEvent.click(within(form()).getByLabelText("Shared folder"));
-    type(within(form()).getByLabelText("Model"), "sonnet");
+    chooseIn(within(form()).getByLabelText("Model"), "sonnet");
     fireEvent.click(within(form()).getByRole("button", { name: "Start thread" }));
     expect(spawn).toHaveBeenCalledWith("s1", { task: "Add dark mode to settings", name: "Dark mode", isolation: "shared", model: "sonnet" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

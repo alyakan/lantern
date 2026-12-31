@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { api } from "../api";
 import type { AsideEvent, UiEvent } from "../types";
 import { SideChat } from "./SideChat";
+import { chooseIn } from "../dev/chooseIn";
 
 vi.mock("../api", () => ({ api: { asideAsk: vi.fn(), asideStop: vi.fn(), asideStopAnswering: vi.fn(), onAsideEvent: vi.fn() } }));
 const ask = vi.mocked(api.asideAsk);
@@ -98,7 +99,7 @@ describe("SideChat", () => {
 
   it("a follow-up continues the same side chat, and the model is fixed after the first question", async () => {
     const { type } = open();
-    fireEvent.change(screen.getByLabelText("Model for the side chat"), { target: { value: "haiku" } });
+    chooseIn(screen.getByLabelText("Model for the side chat"), "haiku");
     expect(localStorage.getItem("lantern.sideChatModel")).toBe("haiku");
     type("first");
     const id = idOf();

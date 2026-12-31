@@ -1,6 +1,7 @@
 import { EFFORT_HINT, effortLabel } from "../lib/effort";
 import type { ModelOption } from "../types";
 import { SettingsHint, SettingsRow } from "./SettingsRow";
+import { Select } from "./Select";
 
 export interface ProviderDefault {
   /** The provider's id, for the section's anchor. */
@@ -36,14 +37,14 @@ export function ProviderDefaults({ providers }: { providers: ProviderDefault[] }
             <SettingsRow
               label="Model"
               control={
-                <select aria-label={`${p.agent} model`} value={p.chosen ?? ""} onChange={(e) => p.onChoose(e.target.value || null)}>
+                <Select aria-label={`${p.agent} model`} value={p.chosen ?? ""} onChange={(v) => p.onChoose(v || null)}>
                   <option value="">{p.agent}'s default</option>
                   {p.options.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.display_name}
                     </option>
                   ))}
-                </select>
+                </Select>
               }
               hint={`New chats on ${p.agent} start on this model.`}
             />
@@ -51,14 +52,14 @@ export function ProviderDefaults({ providers }: { providers: ProviderDefault[] }
               <SettingsRow
                 label="Thinking effort"
                 control={
-                  <select aria-label={`${p.agent} thinking effort`} value={p.effort.chosen ?? ""} onChange={(e) => p.effort!.onChoose(e.target.value || null)}>
+                  <Select aria-label={`${p.agent} thinking effort`} value={p.effort.chosen ?? ""} onChange={(v) => p.effort!.onChoose(v || null)}>
                     <option value="">{p.agent}'s default</option>
                     {levels.map((level) => (
                       <option key={level} value={level}>
                         {effortLabel(level)}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 }
                 hint={EFFORT_HINT[p.effort.chosen ?? ""] ?? undefined}
               />

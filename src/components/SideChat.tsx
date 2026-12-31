@@ -6,6 +6,7 @@ import { batchPerFrame } from "../lib/frameBatch";
 import { useSlot } from "../lib/slot";
 import type { AsideEvent } from "../types";
 import { Md } from "./Md";
+import { Select } from "./Select";
 
 /** What a side question may run on. "" is the chat's own model; Haiku is the cheap one for a quick question. */
 const MODELS: { value: string; label: string }[] = [
@@ -122,13 +123,13 @@ export function SideChat({ onClose }: { onClose: () => void }) {
     <div className="aside" role="dialog" aria-label="Side chat">
       <div className="aside-head">
         <span className="aside-title">Side chat</span>
-        <select className="aside-model" aria-label="Model for the side chat" title={state.turns.length ? "Close this side chat to change the model" : "Which model answers"} value={model} disabled={state.turns.length > 0} onChange={(e) => changeModel(e.target.value)}>
+        <Select className="aside-model" aria-label="Model for the side chat" title={state.turns.length ? "Close this side chat to change the model" : "Which model answers"} value={model} disabled={state.turns.length > 0} onChange={(v) => changeModel(v)}>
           {MODELS.map((m) => (
             <option key={m.value} value={m.value}>
               {m.label}
             </option>
           ))}
-        </select>
+        </Select>
         <button type="button" className="icon" aria-label="Close side chat" title="Close (Esc)" onClick={onClose}>
           ×
         </button>

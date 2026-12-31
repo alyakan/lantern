@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { initialState, type ChatItem } from "../store";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { initialState, reducer, type ChatItem } from "../store";
+import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
+import { visibleProposals } from "../lib/threads";
 import { recallScroll } from "../lib/scrollMemory";
 import { ChatView } from "./ChatView";
 import { ALLOW_ARRIVE_MS } from "./PermissionCard";
@@ -107,20 +109,90 @@ describe("ChatView", () => {
     expect(screen.queryByRole("button", { name: /Latest/ })).toBeNull();
   });
 
-  it("follows the end for as long as the pill back to it isn't showing, with no stretch where neither does", () => {
-    const props = { onDecide: () => {}, onOpenFile: () => {} };
-    const { container, rerender } = render(<ChatView state={{ ...initialState, status: "running", folder: "/p", items }} {...props} />);
-    const chat = container.querySelector(".chat") as HTMLElement;
-    let height = 2000;
-    Object.defineProperty(chat, "scrollHeight", { get: () => height, configurable: true });
+  /** A 500px view of a chat `height` tall, at its end, as the browser keeps it (jsdom lays nothing out). */
+  const laidOut = (chat: HTMLElement, height: number) => {
+    const page = { height, top: height - 500 };
+    Object.defineProperty(chat, "scrollHeight", { get: () => page.height, configurable: true });
     Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
-    // Nudged up 120px: less than the pill's distance, so still following.
-    chat.scrollTop = 1380;
-    byHand(chat);
+    Object.defineProperty(chat, "scrollTop", { get: () => page.top, set: (v: number) => (page.top = Math.max(0, Math.min(v, page.height - 500))), configurable: true });
+    return page;
+  };
+  /** One event of a trackpad's scroll: the wheel, then the scroll it makes. */
+  const trackpad = (chat: HTMLElement, by: number) => {
+    fireEvent.wheel(chat, { deltaY: by });
+    chat.scrollTop += by;
+    fireEvent.scroll(chat);
+  };
+  const reply = (n: number): ChatItem[] => [...items, { type: "assistant", id: "a2", text: "word ".repeat(n) }];
+  const live = (list: ChatItem[]) => <ChatView state={{ ...initialState, status: "running", folder: "/p", items: list }} onDecide={() => {}} onOpenFile={() => {}} />;
+
+  it("lets a slow scroll up go on while a reply streams in, and shows the way back however near the end it is", () => {
+    const { container, rerender } = render(live(items));
+    const chat = container.querySelector(".chat") as HTMLElement;
+    const page = laidOut(chat, 2000);
+    for (let n = 1; n <= 30; n++) {
+      trackpad(chat, -3);
+      page.height += 10;
+      rerender(live(reply(n)));
+      expect(page.top).toBe(1500 - 3 * n);
+      expect(screen.getByRole("button", { name: /Latest/ })).toBeInTheDocument();
+    }
+  });
+
+  it("stops following at the wheel itself: a word that lands before the chat has moved doesn't undo the first step", () => {
+    const { container, rerender } = render(live(items));
+    const chat = container.querySelector(".chat") as HTMLElement;
+    const page = laidOut(chat, 2000);
+    rerender(live(reply(1)));
+    fireEvent.wheel(chat, { deltaY: -2 });
+    // The event of Lantern's own last move to the end comes in after it, and is no return of the reader's.
+    fireEvent.scroll(chat);
+    page.height += 20;
+    rerender(live(reply(2)));
+    expect(page.top).toBe(1500);
+  });
+
+  it("follows again once the reader is back at the very end, also at one that moved on as they got there", () => {
+    const { container, rerender } = render(live(items));
+    const chat = container.querySelector(".chat") as HTMLElement;
+    const page = laidOut(chat, 2000);
+    trackpad(chat, -60);
+    trackpad(chat, 40);
+    page.height = 2010;
+    rerender(live(reply(1)));
+    expect(page.top).toBe(1480);
+    trackpad(chat, 600);
     expect(screen.queryByRole("button", { name: /Latest/ })).toBeNull();
-    height = 2100;
-    rerender(<ChatView state={{ ...initialState, status: "running", folder: "/p", items: [...items, { type: "assistant", id: "a2", text: "More." }] }} {...props} />);
-    expect(chat.scrollTop).toBe(2100);
+    page.height = 2100;
+    rerender(live(reply(2)));
+    expect(page.top).toBe(1600);
+    // Up, and down to where the end was a moment ago.
+    trackpad(chat, -60);
+    fireEvent.wheel(chat, { deltaY: 60 });
+    page.top = 1600;
+    page.height = 2125;
+    fireEvent.scroll(chat);
+    page.height = 2150;
+    rerender(live(reply(3)));
+    expect(page.top).toBe(1650);
+  });
+
+  it("goes on following after a wheel up that moved nothing here (a box in the chat scrolled instead)", () => {
+    vi.useFakeTimers();
+    try {
+      const { container, rerender } = render(live(items));
+      const chat = container.querySelector(".chat") as HTMLElement;
+      const page = laidOut(chat, 2000);
+      fireEvent.wheel(chat, { deltaY: -40 });
+      page.height = 2100;
+      act(() => void vi.advanceTimersByTime(700));
+      expect(page.top).toBe(1600);
+      page.height = 2200;
+      rerender(live(reply(1)));
+      expect(page.top).toBe(1700);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lets what arrives while you watch settle in, but not what it was first drawn with or a load of many at once", async () => {
@@ -395,6 +467,9 @@ describe("ChatView", () => {
       Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
       let top = 0;
       Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
+      // Shown at its end.
+      top = 1500;
+      fireEvent.scroll(chat);
       // The reader scrolls up to read: that is what is meant now.
       top = 600;
       byHand(chat);
@@ -419,7 +494,7 @@ describe("ChatView", () => {
     }
   });
 
-  it("keeps the reader where they read as the chat resizes, and remembers the place as it is by then", () => {
+  it("keeps the reader where they read as the chat resizes, and remembers the place as it is by then", async () => {
     let resized = () => {};
     vi.stubGlobal(
       "ResizeObserver",
@@ -439,6 +514,9 @@ describe("ChatView", () => {
       Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
       Object.defineProperty(chat, "scrollHeight", { value: 2000, configurable: true });
       Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
+      // Shown at its end.
+      top = 1500;
+      fireEvent.scroll(chat);
       chat.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, width: 600 }) as DOMRect;
       /** Draws `el` at `y` in the chat's content, `height` tall (jsdom has no layout). */
       const draw = (el: Element, y: number, height: number) => (el.getBoundingClientRect = () => ({ top: y - top, bottom: y + height - top, height, width: 600 }) as DOMRect);
@@ -456,11 +534,75 @@ describe("ChatView", () => {
       draw(reply, 0, 1020);
       draw(paragraph, 420, 300);
       resized();
-      expect(top).toBe(570);
+      // Not under the reader's fingers: once the trackpad rests.
+      expect(top).toBe(450);
+      await waitFor(() => expect(top).toBe(570));
       expect(recallScroll("s1:chat")).toMatchObject({ px: 570, width: 600 });
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("has a branch to merge in the conversation where it was proposed, and keeps it there as the chat goes on", () => {
+    const merge = { worker: "w1", name: "Login form", branch: "lantern/w1", into: "main", summary: "It is done.", commits: 1, files: [], uncommitted: 0, loose: [], verdict: null };
+    let state = reducer({ ...initialState, status: "idle", folder: "/p", items }, { type: "ui_event", event: { kind: "merge_proposed", thread: "t1", ...merge } });
+    const view = () => (
+      <NodeActionsContext.Provider value={{} as NodeActions}>
+        <ChatView state={state} merges={state.proposals} onDecide={() => {}} onOpenFile={() => {}} />
+      </NodeActionsContext.Provider>
+    );
+    const { container, rerender } = render(view());
+    const card = screen.getByRole("region", { name: "Ready to merge: Login form" });
+    expect(container.querySelector(".chat")).toContainElement(card);
+    state = { ...state, items: [...state.items, { type: "user", id: "later", text: "And the next thing?" }, { type: "assistant", id: "later-r", text: "On it." }] };
+    rerender(view());
+    expect(card.compareDocumentPosition(screen.getByText("And the next thing?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The thread works again, or its branch moved: nothing is left of it.
+    const open = state;
+    state = reducer(state, { type: "ui_event", event: { kind: "merge_resolved", worker: "w1", outcome: "changed", detail: "It started working again." } });
+    state = { ...state, proposals: visibleProposals(state.proposals, null) };
+    rerender(view());
+    expect(screen.queryByRole("region", { name: /Login form/ })).toBeNull();
+    state = open;
+    // Merged: a line in the same place.
+    state = reducer(state, { type: "ui_event", event: { kind: "merge_resolved", worker: "w1", outcome: "merged", detail: "main" } });
+    rerender(view());
+    const line = screen.getByRole("region", { name: "Merged: Login form" });
+    expect(line.compareDocumentPosition(screen.getByText("And the next thing?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("has a merge nobody answered before a restart back where it was, once its thread is", () => {
+    const proposed = (over: object) => ({ type: "ui_event" as const, event: { kind: "merge_proposed" as const, thread: "t1", worker: "past:t1", name: "Login form", branch: "lantern/login", into: "main", summary: "It is done.", commits: 1, files: [], uncommitted: 0, loose: [], ...over } });
+    let state = reducer({ ...initialState, status: "idle", folder: "/p", items }, proposed({}));
+    state = { ...state, items: [...state.items, { type: "user", id: "later", text: "And the next thing?" }] };
+    const view = () => (
+      <NodeActionsContext.Provider value={{} as NodeActions}>
+        <ChatView state={state} merges={visibleProposals(state.proposals, null)} onDecide={() => {}} onOpenFile={() => {}} />
+      </NodeActionsContext.Provider>
+    );
+    const { rerender } = render(view());
+    // Not until it is known to stand.
+    expect(screen.queryByRole("region", { name: /Login form/ })).toBeNull();
+    const resting = state;
+    state = reducer(resting, proposed({ worker: "s7", restored: true }));
+    rerender(view());
+    expect(state.proposals).toHaveLength(1);
+    const card = screen.getByRole("region", { name: "Ready to merge: Login form" });
+    expect(card.compareDocumentPosition(screen.getByText("And the next thing?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Or it was merged while Lantern was closed.
+    state = reducer(resting, { type: "ui_event", event: { kind: "merge_resolved", worker: "past:t1", outcome: "merged", detail: "main" } });
+    rerender(view());
+    expect(screen.getByRole("region", { name: "Merged: Login form" })).toBeInTheDocument();
+    // Or moved on: gone.
+    state = reducer(resting, { type: "ui_event", event: { kind: "merge_resolved", worker: "past:t1", outcome: "changed", detail: "its branch has moved on" } });
+    rerender(view());
+    expect(screen.queryByRole("region", { name: /Login form/ })).toBeNull();
+  });
+
+  it("has the threads Claude suggested where it suggested them", () => {
+    const state = reducer({ ...initialState, status: "idle", folder: "/p", items }, { type: "ui_event", event: { kind: "thread_suggestions", suggestions: [{ id: "s1", name: "Lockout tests", why: "Nothing covers it.", brief: "" }] } });
+    const { container } = render(<ChatView state={state} onDecide={() => {}} onOpenFile={() => {}} />);
+    expect(container.querySelector(".chat")).toContainElement(screen.getByRole("region", { name: "Suggested threads" }));
   });
 
   it("announces that Claude is thinking while it runs", () => {
@@ -476,6 +618,9 @@ describe("ChatView", () => {
     Object.defineProperty(chat, "clientHeight", { value: 500, configurable: true });
     let top = 0;
     Object.defineProperty(chat, "scrollTop", { get: () => top, set: (v: number) => (top = v), configurable: true });
+    // Shown at its end.
+    top = 1500;
+    fireEvent.scroll(chat);
     top = 600;
     byHand(chat);
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });

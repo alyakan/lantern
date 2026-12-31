@@ -67,7 +67,7 @@ async function startWorking(calls: Call[]) {
 }
 
 async function pick(chip: RegExp, row: RegExp) {
-  const find = () => within(document.querySelector(".composer-meta") as HTMLElement).getByRole("button", { name: chip });
+  const find = () => within(document.querySelector(".composer-lead") as HTMLElement).getByRole("button", { name: chip });
   await waitFor(() => expect(find()).toBeEnabled());
   await waitFor(() => {
     if (find().getAttribute("aria-expanded") !== "true") fireEvent.click(find());

@@ -20,7 +20,7 @@
         "minHeight": 600,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 20, "y": 20 },
+        "trafficLightPosition": { "x": 20, "y": 33 },
         "acceptFirstMouse": true
       }
     ],

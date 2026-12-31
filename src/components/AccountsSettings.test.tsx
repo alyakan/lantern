@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { AccountsSettings } from "./AccountsSettings";
-import { AccountPicker } from "./AccountPicker";
+import { ModelsPicker } from "./ModelsPicker";
 
 let calls: [string, Record<string, unknown>][] = [];
 let listed: { id: string; name: string }[] = [];
@@ -68,21 +68,41 @@ describe("Settings → Accounts", () => {
   });
 });
 
-describe("The account picker", () => {
+describe("The account row of the model menu", () => {
+  const picker = (accounts: Partial<Parameters<typeof ModelsPicker>[0]["accounts"] & object>) => <ModelsPicker running="claude-opus-5-5" chosen={null} onChoose={() => {}} accounts={{ list: [{ id: "work", name: "Work" }], chosen: "", onChoose: () => {}, ...accounts }} />;
+  const open = () => {
+    fireEvent.click(screen.getByRole("button", { name: /Signed in as/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Account/ }));
+  };
+
   it("offers the default login and each account, and says which one is chosen", () => {
     const onChoose = vi.fn();
-    render(<AccountPicker accounts={[{ id: "work", name: "Work" }]} chosen="" onChoose={onChoose} />);
-    fireEvent.click(screen.getByRole("button", { name: /Default login/ }));
+    render(picker({ onChoose }));
+    expect(screen.getByRole("button", { name: /Signed in as Default login/ })).toHaveTextContent("Opus 5.5Default login");
+    open();
     expect(screen.getByRole("menuitemradio", { name: "Default login" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Work" }));
     expect(onChoose).toHaveBeenCalledWith("work");
   });
 
   it("says what moving a started chat does, and says nothing of it for a new one", () => {
-    const { rerender } = render(<AccountPicker accounts={[{ id: "work", name: "Work" }]} chosen="work" onChoose={() => {}} started />);
-    fireEvent.click(screen.getByRole("button", { name: /Work/ }));
+    const { rerender } = render(picker({ chosen: "work", started: true }));
+    open();
     expect(screen.getByText(/restarts the chat on the same conversation/)).toBeInTheDocument();
-    rerender(<AccountPicker accounts={[{ id: "work", name: "Work" }]} chosen="work" onChoose={() => {}} />);
+    rerender(picker({ chosen: "work" }));
     expect(screen.queryByText(/restarts the chat on the same conversation/)).not.toBeInTheDocument();
+  });
+
+  it("can't be changed while the chat's threads are still moving, and says so", () => {
+    render(picker({ moving: true }));
+    open();
+    expect(screen.getByRole("menuitem", { name: /^Account/ })).toHaveTextContent("Its threads are still moving");
+    expect(screen.queryByRole("menuitemradio", { name: "Work" })).toBeNull();
+  });
+
+  it("isn't there with no account added", () => {
+    render(picker({ list: [] }));
+    fireEvent.click(screen.getByRole("button", { name: "Opus 5.5" }));
+    expect(screen.queryByRole("menuitem", { name: /^Account/ })).toBeNull();
   });
 });

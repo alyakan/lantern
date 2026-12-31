@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { BUILT_IN } from "../lib/preset";
 import { PresetSettings } from "./PresetSettings";
+import { choicesOf, chooseIn } from "../dev/chooseIn";
 
 describe("PresetSettings", () => {
   const props = { saved: BUILT_IN.slice(1), folder: "/p/acme", folderDefault: "default", onFolderDefault: vi.fn(), fallbackModel: null };
@@ -11,8 +12,8 @@ describe("PresetSettings", () => {
     render(<PresetSettings {...props} onSave={onSave} />);
     fireEvent.click(within(screen.getByRole("list", { name: "Model presets" })).getByText("Thrifty"));
     // Haiku main: Haiku can advise it.
-    expect(within(screen.getByLabelText("Advisor")).getByRole("option", { name: "Haiku" })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Advisor"), { target: { value: "haiku" } });
+    expect(choicesOf(screen.getByLabelText("Advisor"))).toContain("Haiku");
+    chooseIn(screen.getByLabelText("Advisor"), "haiku");
     expect(onSave).toHaveBeenLastCalledWith(expect.arrayContaining([expect.objectContaining({ id: "thrifty", advisor: "haiku" })]));
   });
 
@@ -20,14 +21,14 @@ describe("PresetSettings", () => {
     const onSave = vi.fn();
     render(<PresetSettings {...props} saved={[{ ...BUILT_IN[2], advisor: "haiku" }]} onSave={onSave} />);
     fireEvent.click(within(screen.getByRole("list", { name: "Model presets" })).getByText("Thrifty"));
-    fireEvent.change(screen.getByLabelText("Main model"), { target: { value: "opus" } });
+    chooseIn(screen.getByLabelText("Main model"), "opus");
     expect(onSave).toHaveBeenLastCalledWith([expect.objectContaining({ model: "opus", advisor: null })]);
   });
 
   it("sets the folder's default, adds presets and notes Fable", () => {
     const onSave = vi.fn();
     render(<PresetSettings {...props} onSave={onSave} />);
-    fireEvent.change(screen.getByRole("combobox", { name: /New chats in acme start with/ }), { target: { value: "max" } });
+    chooseIn(screen.getByRole("combobox", { name: /New chats in acme start with/ }), "max");
     expect(props.onFolderDefault).toHaveBeenCalledWith("max");
     fireEvent.click(within(screen.getByRole("list", { name: "Model presets" })).getByText("Max"));
     expect(screen.getByText(/run \/model fable in Claude Code/)).toBeInTheDocument();

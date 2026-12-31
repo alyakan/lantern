@@ -1,6 +1,6 @@
 //! Lantern's durable, provider-neutral conversations. Provider session ids are transport details;
 //! a conversation keeps its first id when its provider changes. Native transcripts remain readable.
-use crate::{provider::ProviderId, session::SessionConfig, ui_event::UiEvent};
+use crate::{history::{is_agent_folder, FolderSessions, RecentFolder}, provider::ProviderId, session::SessionConfig, ui_event::UiEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashMap, path::PathBuf, sync::{mpsc, Arc, Mutex}};
@@ -445,6 +445,21 @@ impl Store {
     /// The session the conversation in `slot` is on.
     pub fn native_id_in(&self, slot: &str) -> Option<String> {
         self.data.lock().unwrap().slots.get(slot).map(|c| c.native_id.clone()).filter(|id| !id.is_empty())
+    }
+    /// The agent's own session that conversation `id` is on now, for what reads the agent's transcript itself (a recap). `id` is the
+    /// one the window knows the chat by: the first session it had, kept through a provider switch, Continue fresh and a /clear, so
+    /// its transcript stops where the chat first left it. None when the chat has no session to read yet (see
+    /// `Conversation::session_here`); a session Lantern has no conversation of is itself.
+    pub fn live_session(&self, id: &str) -> Option<String> {
+        // The open one is told without its file being read; the lock goes before a saved one is.
+        let open = self.data.lock().unwrap().slots.values().find(|c| c.id == id).map(|c| c.session_here().map(str::to_string));
+        if let Some(live) = open { return live; }
+        match self.get(id) {
+            Some(c) => c.session_here().map(str::to_string),
+            // Kept but unreadable just now: which session it is on isn't known, and the first one may be long past.
+            None if self.head(id).is_some() => None,
+            None => Some(id.to_string()),
+        }
     }
     /// Whether the conversation in `slot` was started afresh and not written to since (see `Conversation::session_here`): it has no
     /// session to go on from, and starts from its handoff.
@@ -920,6 +935,37 @@ pub fn merge_search(archived: Searched, query: &str, scope: &crate::history_sear
         }
 }
 
+/// Adds the folders of the saved conversations to the `recent` ones (see history::recent_folders), newest first, `limit` at most.
+pub fn merge_recent_folders(archived: Vec<Listed>, mut recent: Vec<RecentFolder>, limit: usize) -> Vec<RecentFolder> {
+    for c in in_projects(archived).filter(|c| c.prompts > 0 && std::path::Path::new(&c.folder).is_dir()) {
+        match recent.iter_mut().find(|f| f.path == c.folder) {
+            Some(f) => f.updated_ms = f.updated_ms.max(c.updated_ms),
+            None => recent.push(RecentFolder { path: c.folder, updated_ms: c.updated_ms }),
+        }
+    }
+    recent.sort_by_key(|f| std::cmp::Reverse(f.updated_ms));
+    recent.truncate(limit);
+    recent
+}
+
+/// Adds the folders of the saved conversations to the `known` ones (see history::session_folders), gone ones included, newest first.
+pub fn merge_known_folders(archived: Vec<Listed>, mut known: Vec<FolderSessions>) -> Vec<FolderSessions> {
+    for c in in_projects(archived) {
+        match known.iter_mut().find(|f| f.path == c.folder) {
+            Some(f) => f.updated_ms = f.updated_ms.max(c.updated_ms),
+            None => known.push(FolderSessions { exists: std::path::Path::new(&c.folder).is_dir(), path: c.folder, sessions: 1, updated_ms: c.updated_ms }),
+        }
+    }
+    known.sort_by_key(|f| std::cmp::Reverse(f.updated_ms));
+    known
+}
+
+/// The saved conversations whose folder is a project of the user's. A thread's is kept too, but its worktree is part of the
+/// project it was started in, never one of its own (see history::is_agent_folder).
+fn in_projects(archived: Vec<Listed>) -> impl Iterator<Item = Listed> {
+    archived.into_iter().filter(|c| !is_agent_folder(&c.folder))
+}
+
 /// The private archive retains edit originals for Changes/Restore. Public events still
 /// omit them through UiEvent's serialization rule.
 pub fn encode(event: &UiEvent) -> Value {
@@ -933,6 +979,38 @@ mod regression_tests {
     use super::*;
     use serde_json::json;
     fn chat(id: &str) -> Conversation { Conversation { id: id.into(), native_id: id.into(), model: None, effort: None, folder: "/p".into(), provider: ProviderId::Codex, endpoint: None, picked: false, ran_on: vec![], past_ids: vec![], afresh: false, handoff: None, auto: Default::default(), updated_ms: 0, events: vec![] } }
+
+    /// A thread's chat is saved like any other, in the worktree Lantern made for it: that must not make the worktree a project.
+    #[test]
+    fn a_threads_worktree_is_no_project_though_its_chat_is_saved_and_the_users_own_folders_are() {
+        // Not in the system temp dir, nor in a worktree of Lantern's: see scratch_dir.
+        let work = tempfile::tempdir_in(crate::scratch_dir()).unwrap();
+        let (project, saved_only) = (work.path().join("acme"), work.path().join("web"));
+        for f in [&project, &saved_only] { std::fs::create_dir_all(f).unwrap(); }
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&project).args(args).output().unwrap().status.success(), "git {args:?}");
+        git(&["init", "-q", "-b", "main"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "first"]);
+        // A thread's worktree as Lantern makes it, and one the user made: that is theirs, and stays listed.
+        let made = crate::git::add_worktree(&project, &work.path().join("io.github.alyakan.lantern/worktrees"), "Fix login", "w3", None).unwrap();
+        let own = work.path().join("acme-wt");
+        git(&["worktree", "add", "-q", "-b", "mine", own.to_str().unwrap()]);
+        assert!(made.folder.is_dir() && own.is_dir());
+
+        let listed = |folder: &std::path::Path, updated_ms: u64| Listed { id: format!("s{updated_ms}"), folder: folder.display().to_string(), updated_ms, title: "t".into(), prompts: 1 };
+        let gone = work.path().join("io.github.alyakan.lantern/worktrees/acme/gone-w1");
+        let archived = || vec![listed(&made.folder, 50), listed(&gone, 45), listed(&own, 40), listed(&project, 30), listed(&saved_only, 20)];
+        let path = |f: &std::path::Path| f.display().to_string();
+        let expected = vec![path(&own), path(&project), path(&saved_only)];
+
+        let recent = merge_recent_folders(archived(), vec![RecentFolder { path: path(&project), updated_ms: 10 }], 8);
+        assert_eq!(recent.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), expected);
+        assert_eq!(recent[1].updated_ms, 30, "a saved chat still moves its project up");
+        // The limit counts projects only: a thread's worktree doesn't push one out.
+        assert_eq!(merge_recent_folders(archived(), vec![], 3).len(), 3);
+        let known = merge_known_folders(archived(), vec![FolderSessions { path: path(&project), exists: true, sessions: 4, updated_ms: 10 }]);
+        assert_eq!(known.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), expected);
+        assert_eq!(known[1].sessions, 4);
+    }
 
     /// A session opened again from history while a saved chat holds it as its last id (not its first) makes a conversation of its own
     /// under that id: the endpoints of both count. A chat being set up is not one that is known.
@@ -1263,6 +1341,37 @@ mod regression_tests {
         other.endpoint = Some("c".into());
         again.attach("w1", other);
         assert_eq!(again.ran_on_in("w1", Some("aaaa")), ["a", "b", "c"]);
+    }
+
+    /// An agent's own reading of a chat (its /recap) must be of the session the chat is on: under the id the window knows it by is
+    /// the first one, which ends where the chat left it ("we've only said hello", hours into the work).
+    #[test]
+    fn a_chats_live_session_is_the_one_it_is_on_not_the_first_it_had() {
+        let started = |id: &str| UiEvent::SessionStarted { session_id: id.into(), model: "m".into(), cwd: "/p".into(), permission_mode: "default".into(), claude_version: "1".into() };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().into()));
+        store.attach("s1", Conversation { provider: ProviderId::Claude, ..chat("aaaa") });
+        assert_eq!(store.live_session("aaaa").as_deref(), Some("aaaa"));
+
+        // A new session in the same chat (Continue fresh, a /clear): the window is still told the first id.
+        let mut event = started("claude-2");
+        store.observe("s1", &mut event);
+        assert!(matches!(&event, UiEvent::SessionStarted { session_id, .. } if session_id == "aaaa"));
+        assert_eq!(store.live_session("aaaa").as_deref(), Some("claude-2"));
+
+        // Moved, and not written to since: neither session it left is what it is on.
+        let mut c = store.get("aaaa").unwrap();
+        c.moved_to(ProviderId::Claude, None);
+        store.attach("s1", c);
+        assert_eq!(store.live_session("aaaa"), None);
+        store.observe("s1", &mut started("claude-3"));
+        assert_eq!(store.live_session("aaaa").as_deref(), Some("claude-3"));
+
+        // The same of a saved chat that isn't open, and a session Lantern has no conversation of is itself.
+        store.flush();
+        let store = Store::load(Some(dir.path().into()));
+        assert_eq!(store.live_session("aaaa").as_deref(), Some("claude-3"));
+        assert_eq!(store.live_session("zzzz").as_deref(), Some("zzzz"));
     }
 
     /// Moved from Codex to an endpoint and never written to there, then opened again after a restart: Claude Code was asked to go

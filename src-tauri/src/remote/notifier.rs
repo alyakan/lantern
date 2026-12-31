@@ -209,6 +209,8 @@ impl Notifier {
                 let text = rich::prompt_text(needs, tool_name, input, folder.as_deref());
                 self.push(slot, Kind::NeedsYou, Some(Ask { request_id: Some(request_id.clone()), needs, detail: detail_of(needs, tool_name, input), text })).await
             }
+            // One put back after a restart was told when it was proposed.
+            UiEvent::MergeProposed { restored: true, .. } => {}
             UiEvent::MergeProposed { .. } => self.push(slot, Kind::NeedsYou, Some(Ask { request_id: None, needs: Needs::Approval, detail: None, text: None })).await,
             // Nothing waits any more (answered anywhere, or withdrawn): the next thing that waits is news again.
             UiEvent::PermissionResolved { .. } | UiEvent::PermissionWithdrawn { .. } | UiEvent::MergeResolved { .. } => {
@@ -957,7 +959,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn merge_proposals_need_you_too() {
         let r = rig(1);
-        r.event("a", UiEvent::MergeProposed { thread: None, worker: "w".into(), name: "Builder".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None }).await;
+        r.event("a", UiEvent::MergeProposed { thread: None, worker: "w".into(), name: "Builder".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None, tip: None, restored: false }).await;
         assert_eq!(r.pushed()[0].body, "A chat needs you.");
         assert!(!serde_json::to_string(&r.pushed()).unwrap().contains("Builder"));
     }
@@ -1112,7 +1114,7 @@ pub(crate) mod tests {
     async fn a_question_a_merge_and_an_error_have_no_buttons_and_no_request_id() {
         let r = rig_apple(1);
         r.event("a", question("q1")).await;
-        r.event("b", UiEvent::MergeProposed { thread: None, worker: "w".into(), name: "SECRET-NAME".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None }).await;
+        r.event("b", UiEvent::MergeProposed { thread: None, worker: "w".into(), name: "SECRET-NAME".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None, tip: None, restored: false }).await;
         r.event("c", done(true)).await;
         r.event("d", done(false)).await;
         let sent = r.alerts();

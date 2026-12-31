@@ -73,11 +73,11 @@ function SettingMenu<T extends string>({ name, value, text, rows, onChange, disa
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
-        title={`${name}: ${current.hint}`}
+        title={`${name}: ${text}. ${current.hint}`}
         onClick={() => setOpen(!open)}
       >
         {!compact && current.icon}
-        {text}
+        <span className="mode-chip-text">{text}</span>
         <span className="chev down" aria-hidden />
       </button>
       {open && (

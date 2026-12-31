@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { RestoreResult } from "../api";
 import { ArchitecturePane } from "../lib/architecturePane";
 import { FileLinksProvider } from "../lib/fileLinks";
@@ -19,7 +20,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { LeadContext } from "./FromLead";
 import { docksInPlaceOfBox, PermissionCard } from "./PermissionCard";
 import { DockedPrompt } from "./QuestionCard";
-import { ReadyToMergeHost } from "./ThreadHeader";
+import { revealMerge } from "../lib/inlineCards";
+import { visibleProposals } from "../lib/threads";
 import { threadState } from "./ThreadsPane";
 import { ThreadStory, useThreadStory } from "./ThreadStory";
 
@@ -82,7 +84,6 @@ interface Props {
 export function ThreadPane({ slot, state, view, name, proposal, actions, composer, viewing = false, extras, onBack, onOpenFull, onResolve, onShown, takeFocus, briefed = false, pushed, onSettled }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const [merging, setMerging] = useState(false);
   const [about, setAbout] = useState(false);
   useSidePaneUp();
   useEffect(() => {
@@ -129,7 +130,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
   const { row, group, word, mark } = threadState(view, slot, state);
   const briefId = briefed && state.earlierTurns === 0 ? (state.items.find((it) => it.type === "user")?.id ?? null) : null;
   const lead = useMemo(() => ({ briefId }), [briefId]);
-  const ready = proposal && proposal.status !== "declined" ? { label: proposal.status === "merged" ? "Merged: tidy up…" : "Ready to merge…", run: () => setMerging(true) } : null;
+  const ready = proposal && proposal.status !== "declined" ? { label: proposal.status === "merged" ? "Merged: tidy up…" : "Ready to merge…", run: () => void (revealMerge(slot, root.current ?? undefined) || onOpenFull()) } : null;
   const items: AgentMenuItem[] = [
     { key: "full", label: "Open in full", run: onOpenFull },
     { key: "about", label: "About this thread", run: () => setAbout(true) },
@@ -181,12 +182,12 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            setMenu({ x: r.right - 180, y: r.bottom + 4 });
+            setMenu({ x: r.right - 200, y: r.bottom + 6 });
           }}
         >
           ⋯
         </button>
-        {menu && <AgentMenu name={name} className="tp-menu" fit x={menu.x} y={menu.y} items={items.map((it) => ({ ...it, run: () => (setMenu(null), it.run()) }))} onDismiss={() => setMenu(null)} />}
+        {menu && createPortal(<AgentMenu name={name} fit x={menu.x} y={menu.y} items={items.map((it) => ({ ...it, run: () => (setMenu(null), it.run()) }))} onDismiss={() => setMenu(null)} />, document.body)}
       </div>
       {about && (
         <About
@@ -224,6 +225,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
                         restore={restore}
                         stopFor={notRead ? { id: notRead, onStop: () => actions.stop(slot) } : undefined}
                         loadEarlier={() => actions.loadEarlier(slot)}
+                        merges={proposal ? visibleProposals([proposal], slot) : undefined}
                         onSendDeck={(text) => actions.send(slot, text)}
                       />
                     </FileLinksProvider>
@@ -233,7 +235,7 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
                   <div className="thread-pane-over" role="status">
                     <span>{over}</span>
                     {proposal?.status === "merged" && (
-                      <button type="button" className="ghost" onClick={() => setMerging(true)}>
+                      <button type="button" className="ghost" onClick={() => revealMerge(slot, root.current ?? undefined)}>
                         Tidy up…
                       </button>
                     )}
@@ -253,7 +255,6 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
           </ErrorBoundary>
         </PaneContext.Provider>
       </SlotContext.Provider>
-      {merging && proposal && <ReadyToMergeHost proposal={proposal} onClose={() => setMerging(false)} />}
     </div>
   );
 }

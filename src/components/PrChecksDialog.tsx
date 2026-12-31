@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../api";
 import type { GhAccess } from "../types";
 import { PR_MODES, TRIES_MAX, TRIES_MIN, type PrMode, type PrSetting } from "../lib/prChecks";
+import { Select } from "./Select";
 
 /** What to tell the user when the GitHub CLI can't be used (the choice is still theirs to make). */
 /** Under Fix it myself: what the chat's Permissions mean for the fixes it makes. */
@@ -95,13 +96,13 @@ export function PrChecksDialog({ label, setting, onSave, onClose }: Props) {
         )}
         <label className={`pr-tries${mode === "fix" ? "" : " off"}`}>
           <span>Tries for Fix it myself</span>
-          <select aria-label="Tries" value={tries} disabled={mode !== "fix"} onChange={(e) => setTries(Number(e.target.value))}>
+          <Select aria-label="Tries" value={tries} disabled={mode !== "fix"} onChange={(v) => setTries(Number(v))}>
             {TRIES_OPTIONS.map((n) => (
               <option key={n} value={n}>
                 {n}
               </option>
             ))}
-          </select>
+          </Select>
           <span className="pr-tries-hint">Per pull request. After the last try, or if you stop it, it goes back to Tell me.</span>
         </label>
         {mode !== "off" && access !== null && access !== "ready" && (

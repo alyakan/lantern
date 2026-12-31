@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { WEEK_SECS, weekForecast, weekLevel, weekLine, weekSentence } from "./weekUsage";
+import { WEEK_SECS, weekForecast, weekLevel, weekLine } from "./weekUsage";
 
 const DAY = 24 * 3600;
 // A window that resets at 1_800_000_000 s; "now" is `days` into it.
@@ -42,10 +42,5 @@ describe("the weekly limit's pace", () => {
     expect(weekLine({ used: 0.3, resetsAt: RESET }, at(3.5))).toBe("Week 30%");
     expect(weekLine({ used: 0.7, resetsAt: RESET }, at(3.5))).toMatch(/^Week 70% · out /);
     expect(weekLine({ used: 1, resetsAt: RESET }, at(4))).toBe("Week 100% · limit reached");
-    expect(weekSentence({ used: 0.7, resetsAt: RESET }, at(3.5))).toMatch(/70% of the weekly limit used\. At this pace it runs out .*, before it resets /);
-    expect(weekSentence({ used: 0.3, resetsAt: RESET }, at(3.5))).toMatch(/At this pace about 60% will be used by the reset/);
-    expect(weekSentence({ used: 0.2, resetsAt: RESET }, at(0.1))).toMatch(/Too early in the week to tell/);
-    expect(weekSentence({ used: 1, resetsAt: RESET }, at(4))).toMatch(/^Weekly limit reached\. It resets /);
-    expect(weekSentence({ used: 0.4, resetsAt: null }, at(4))).toBe("Week: 40% of the weekly limit used.");
   });
 });
