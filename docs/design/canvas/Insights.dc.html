@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Insights</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.in-sec{display:flex;flex-direction:column;gap:10px}
+.in-headline{margin:0;font-size:19px;line-height:26px;font-weight:600}
+.in-card{background:var(--surface);border-radius:16px;padding:14px 18px}
+.in-fig{display:flex;flex-direction:column;gap:2px}
+.in-fig b{font-family:var(--rounded);font-size:28px;line-height:30px;font-weight:700}
+.in-fig span{font-size:12px;color:var(--ink2)}
+.in-fig i{font-style:normal;font-size:11.5px;font-weight:600}
+.in-share{display:grid;grid-template-columns:90px 1fr 40px;gap:10px;align-items:center;font-size:12.5px;height:24px}
+.in-share .t{height:6px;border-radius:9999px;background:var(--track);overflow:hidden}
+.in-share .t span{display:block;height:100%;background:var(--ink2);border-radius:9999px}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="position: relative; width: 100%; height: 900px; overflow: hidden; background: var(--ground); color: var(--ink);">
+  <dc-import name="Main" theme="{{theme}}" hint-size="100%,900px"></dc-import>
+  <div class="scrim"></div>
+  <div class="sheet" role="dialog" aria-label="Insights" style="left: 50%; top: 70px; width: 960px; height: 760px; margin-left: -480px; display: flex; flex-direction: column;">
+    <header style="display: flex; align-items: center; gap: 16px; padding: 20px 24px 14px 28px;">
+      <h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700;">Insights</h2>
+      <div role="tablist" aria-label="Stretch of time" style="display: flex; gap: 2px; padding: 2px; border-radius: 9999px; background: var(--fill-tertiary);">
+        <sc-for list="{{ranges}}" as="r" hint-placeholder-count="3">
+          <button role="tab" aria-selected="{{r.on}}" style="height: 28px; padding: 0 14px; border-radius: 9999px; font-size: 12.5px; background: {{r.bg}}; color: {{r.fg}}; font-weight: {{r.fw}}; border: 1.5px solid {{r.edge}};">{{r.label}}</button>
+        </sc-for>
+      </div>
+      <span style="flex: 1;"></span>
+      <span style="font-size: 12px; color: var(--ink2);">Updated just now</span>
+      <button class="btn-quiet" style="height: 30px;">Close</button>
+    </header>
+    <div style="flex: 1; overflow: hidden; padding: 4px 28px 28px; display: flex; flex-direction: column; gap: 20px;">
+      <section class="in-sec" aria-label="Usage">
+        <div class="eyebrow">Usage</div>
+        <p class="in-headline">You used about a third more than last week, most of it on the Mac facelift team.</p>
+        <div class="in-card" style="display: flex; flex-direction: column; gap: 10px;">
+          <div role="img" aria-label="Usage by day, highest 4.1M weighted tokens on Thursday" style="height: 92px; display: flex; align-items: flex-end; gap: 14px; padding: 0 4px;">
+            <sc-for list="{{bars}}" as="b" hint-placeholder-count="7">
+              <div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end;">
+                <span style="width: 100%; max-width: 56px; height: {{b.h}}; border-radius: 6px 6px 2px 2px; background: {{b.c}};"></span>
+                <span style="font-size: 11px; color: {{b.lc}}; font-weight: {{b.lw}};">{{b.label}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <div style="font-size: 12px; color: var(--ink2);"><span class="num" style="color: var(--ink);">18.6M</span> weighted tokens · <span class="num" style="color: var(--ink);">212M</span> sent and received · Opus 5.5 71%, Sonnet 5.5 24%, Haiku 5.5 5%</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+          <div class="in-card">
+            <div class="sec-title" style="padding: 0 0 8px;">By project</div>
+            <div class="in-share"><span>lantern</span><span class="t"><span style="width: 68%;"></span></span><span class="num" style="text-align: right;">68%</span></div>
+            <div class="in-share"><span>FuelFox</span><span class="t"><span style="width: 21%;"></span></span><span class="num" style="text-align: right;">21%</span></div>
+            <div class="in-share"><span>Lumiform iOS</span><span class="t"><span style="width: 11%;"></span></span><span class="num" style="text-align: right;">11%</span></div>
+          </div>
+          <div class="in-card">
+            <div class="sec-title" style="padding: 0 0 8px;">Cost the most</div>
+            <div style="display: flex; flex-direction: column; gap: 9px; font-size: 12.5px;">
+              <span style="display: flex; align-items: center; gap: 8px;"><span style="flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Mac facelift team</span><span class="num" style="color: var(--ink2);">6.2M</span><span style="height: 20px; padding: 0 8px; border-radius: 9999px; background: var(--notice-soft); color: var(--notice); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center;">4 agents</span></span>
+              <span style="display: flex; align-items: center; gap: 8px;"><span style="flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Phone reconnect after sleep</span><span class="num" style="color: var(--ink2);">2.4M</span><span style="height: 20px; padding: 0 8px; border-radius: 9999px; background: var(--notice-soft); color: var(--notice); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center;">long context</span></span>
+              <span style="display: flex; align-items: center; gap: 8px;"><span style="flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Liquid meal rows</span><span class="num" style="color: var(--ink2);">1.1M</span></span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="in-sec" aria-label="Savings">
+        <div class="eyebrow">Savings</div>
+        <p class="in-headline">Chats start lighter than before, and more of each call comes from the cache.</p>
+        <div class="in-card" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
+          <div class="in-fig"><b>41k</b><span>context a call</span><i style="color: var(--green);">▼ 18% better</i></div>
+          <div class="in-fig"><b>12k</b><span>a chat's start</span><i style="color: var(--green);">▼ 34% better</i></div>
+          <div class="in-fig"><b>86%</b><span>from the cache</span><i style="color: var(--notice);">▼ 3 points</i></div>
+        </div>
+      </section>
+      <section class="in-sec" aria-label="Done">
+        <div class="eyebrow">Done</div>
+        <p class="in-headline">9 pull requests merged and 3 releases out.</p>
+        <div class="in-card" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;">
+          <div class="in-fig"><b>9</b><span>PRs merged</span></div>
+          <div class="in-fig"><b>3</b><span>releases</span></div>
+          <div class="in-fig"><b>64</b><span>commits</span></div>
+          <div class="in-fig"><b>27</b><span>chats</span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const ranges = ['Today', 'Week', 'Month'].map((label) => {
+const on = label === 'Week';
+return { label, on: on ? 'true' : 'false', bg: on ? 'var(--saffron-soft)' : 'transparent', fg: on ? 'var(--lit-ink)' : 'var(--ink2)', fw: on ? '700' : '500', edge: on ? 'var(--saffron)' : 'transparent' };
+});
+const days = [['Fri', 38], ['Sat', 12], ['Sun', 6], ['Mon', 64], ['Tue', 71], ['Wed', 58], ['Thu', 100]];
+const bars = days.map(([label, v], i) => {
+const now = i === days.length - 1;
+return { label: now ? 'Today' : label, h: v + '%', c: now ? 'var(--saffron)' : 'var(--fill-tertiary)', lc: now ? 'var(--ink)' : 'var(--ink2)', lw: now ? '700' : '500' };
+});
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', ranges, bars };
+}
+}
+</script>
+</body>
+</html>

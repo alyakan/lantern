@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step by step, a Build step</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.sp-col{width:100%;max-width:700px;display:flex;flex-direction:column;gap:18px}
+.sp-col > *{flex-shrink:0}
+.sp-title{margin:0;font-size:28px;line-height:34px;font-weight:700;letter-spacing:-0.01em;text-wrap:balance}
+.sp-p{margin:0;font-size:15px;line-height:24px}
+.sp-code{margin:0;border-radius:14px;background:var(--code-bg);overflow:hidden;font-family:var(--mono);font-size:12.5px;line-height:20px}
+.sp-code-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:0.5px solid var(--line);font-size:12px;color:var(--ink2)}
+.sp-line{display:block;padding:0 12px;white-space:pre}
+.sp-card{background:var(--surface);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.sp-cmd{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12.5px}
+.sp-cmd + .sp-cmd{border-top:0.5px solid var(--line)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Step 3 of 6 · needs you" status-kind="needs" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" phone-state="needs" hint-size="232px,852px"></dc-import>
+    </div>
+    <dc-import name="PartStepRoute" theme="{{theme}}" route="build" hint-size="248px,852px"></dc-import>
+
+    <!-- The page: one readable column on ink. The dock floats over its foot; the page scrolls under it. -->
+    <main aria-label="Step 3 of 6" style="position: relative; flex: 1; min-width: 0; height: 852px; overflow: hidden;">
+      <div style="height: 100%; display: flex; justify-content: center; padding: 36px 48px 220px; box-sizing: border-box;">
+        <article class="sp-col">
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <span class="eyebrow" style="color: var(--saffron-text);">Step 3 of 6 · Build</span>
+            <h1 class="sp-title">Check the link when the app wakes</h1>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <span class="pill" style="height: 26px; font-size: 12.5px; color: var(--ink2);">Edited 2 files <span class="num" style="color: var(--green);">+64</span><span class="num" style="color: var(--coral);">−9</span></span>
+              <span class="chip">mobile/src/link/wake.ts</span>
+              <span class="chip">mobile/src/link/socket.ts</span>
+            </div>
+          </div>
+
+          <p class="sp-p">When iOS brings Lantern back, <span class="code">AppState</span> turns <span class="code">active</span>. The phone now pings the Mac over the socket it had and waits 1.5 seconds. No answer means iOS closed it while the phone slept, so it drops it and opens a fresh one with the same pairing.</p>
+
+          <div class="sp-code" role="figure" aria-label="The change in wake.ts">
+            <div class="sp-code-head"><span style="flex: 1;">mobile/src/link/wake.ts</span><span class="num" style="color: var(--green);">+18</span></div>
+            <span class="sp-line" style="color: var(--ink2);">  AppState.addEventListener("change", async (state) =&gt; {</span>
+            <span class="sp-line" style="background: var(--add-bg);">+   if (state !== "active") return;</span>
+            <span class="sp-line" style="background: var(--add-bg);">+   const alive = await link.ping({ timeoutMs: 1500 });</span>
+            <span class="sp-line" style="background: var(--add-bg);">+   if (!alive) link.reopen({ keepPairing: true });</span>
+            <span class="sp-line" style="color: var(--ink2);">  });</span>
+          </div>
+
+          <aside class="sp-card" aria-label="Why this way">
+            <span class="eyebrow">Why this way</span>
+            <span style="font-size: 14px; line-height: 21px;">A ping costs one round trip and tells a live socket from a dead one. Reopening every time the app wakes would cut off a reply that was still streaming in.</span>
+          </aside>
+
+          <section aria-label="Commands" style="display: flex; flex-direction: column; gap: 8px;">
+            <span class="eyebrow">Commands</span>
+            <div class="group" style="border-radius: 14px;">
+              <div class="sp-cmd"><svg width="15" height="15" viewBox="0 0 16 16" role="img" aria-label="passed"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><code class="mono" style="flex: 1;">npx vitest run src/link</code><span style="color: var(--ink2);"><span class="num">18</span> passed</span></div>
+              <div class="sp-cmd"><svg width="15" height="15" viewBox="0 0 16 16" role="img" aria-label="running"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--track)" stroke-width="2"></circle><path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" fill="none" stroke="var(--cyan)" stroke-width="2" stroke-linecap="round"></path></svg><code class="mono" style="flex: 1;">npm run test:mobile</code><span style="color: var(--cyan);">in background</span></div>
+            </div>
+          </section>
+
+          <section aria-label="Discussion" style="display: flex; flex-direction: column; gap: 12px; padding-top: 4px;">
+            <div style="display: flex; align-items: center; gap: 10px;"><span class="eyebrow">Discussion</span><span style="flex: 1; height: 0.5px; background: var(--line);"></span></div>
+            <div style="align-self: flex-end; max-width: 440px; background: var(--raised); border-radius: 18px 18px 6px 18px; padding: 9px 14px; font-size: 14px; line-height: 21px;">What if the Mac is asleep too?</div>
+            <p class="sp-p" style="font-size: 14px; line-height: 22px;">Then the ping times out and the phone shows Waiting for the Mac, as it does at launch. Telling the Mac the phone woke is step 4.</p>
+            <button class="btn-quiet" style="align-self: flex-start; height: 28px; font-size: 12.5px;">Write the step again with this</button>
+          </section>
+        </article>
+      </div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 200px; background: linear-gradient(to top, var(--ground) 55%, transparent); pointer-events: none;"></div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; padding: 0 32px;">
+        <div style="width: 100%; max-width: 760px;"><dc-import name="PartStepDock" theme="{{theme}}" placeholder="Ask about step 3, or say what to change" secondary="Next, no commit" primary="Commit &amp; next" hint-size="100%,136px"></dc-import></div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false };
+}
+}
+</script>
+</body>
+</html>

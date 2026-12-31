@@ -1,0 +1,3 @@
+# Summary
+
+How a finished turn reads. A lead line (Mac 19 / 27, phone 20 / 27, semibold) says what the turn came to. Then eyebrow sections ("What changed", "Not done", "To check"), each a list of bullets: a 6 px saffron dot (an `ink-faint` dot under "Not done"), a bold lead-in ending in a full stop, the sentence, inline `code` chips, and file:line chips (mono, `surface-raised`) that open the diff at that line. More than two sections fold to "N more sections". The result pill and a PR pill follow, then a quiet time and cost. The consumer provides the text; Lantern parses Claude's markdown into it.

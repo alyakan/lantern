@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings nav</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<nav class="sai {{tc}}" aria-label="Settings" style="width: 220px; height: 100%; min-height: 720px; box-sizing: border-box; padding: 18px 12px; display: flex; flex-direction: column; gap: 14px; background: var(--ground); border-right: 0.5px solid var(--line); color: var(--ink);">
+  <label style="height: 30px; border-radius: 9999px; display: flex; align-items: center; gap: 7px; padding: 0 12px; background: var(--fill-tertiary); color: var(--ink2);">
+    <svg width="12" height="12" viewBox="0 0 13 13" aria-hidden="true"><circle cx="5.5" cy="5.5" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="m8.8 8.8 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+    <input aria-label="Search settings" placeholder="Search settings" style="flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: var(--ink); font-size: 12.5px;">
+  </label>
+  <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+    <div style="display: flex; flex-direction: column; gap: 1px;">
+      <div class="eyebrow" style="padding: 0 10px 5px;">{{g.title}}</div>
+      <sc-for list="{{g.items}}" as="i" hint-placeholder-count="3">
+        <button aria-current="{{i.on}}" style="height: 28px; text-align: left; padding: 0 10px; border-radius: 8px; font-size: 13px; background: {{i.bg}}; color: {{i.fg}}; font-weight: {{i.fw}}; border: 1.5px solid {{i.edge}};">{{i.label}}</button>
+      </sc-for>
+    </div>
+  </sc-for>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"active":{"editor":null},"$preview":{"width":220,"height":720}}'>
+class Component extends DCLogic {
+renderVals() {
+const active = this.props.active ?? 'General';
+const groups = [
+  { title: 'Lantern', items: ['General', 'Appearance', 'Updates'] },
+  { title: 'Agent', items: ['Models', 'Allow rules', 'Skills'] },
+  { title: 'Automation', items: ['Routines', 'Hooks', 'Pull requests'] },
+  { title: 'Connected', items: ['MCP servers', 'Accounts', 'Endpoints', 'API keys', 'Integrations', 'Remote control', 'Web Claude'] },
+].map((g) => ({ title: g.title, items: g.items.map((label) => {
+  const on = label === active;
+  return { label, on: on ? 'page' : 'false', bg: on ? 'var(--saffron-soft)' : 'transparent', fg: on ? 'var(--lit-ink)' : 'var(--ink)', fw: on ? '700' : '500', edge: on ? 'var(--saffron)' : 'transparent' };
+}) }));
+return { tc: (this.props.theme ?? 'dark') === 'light' ? 'sai-light' : 'sai-dark', groups };
+}
+}
+</script>
+</body>
+</html>

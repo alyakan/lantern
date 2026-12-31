@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat, working, Changes open</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:var(--saffron-text)}a:hover{color:var(--saffron)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Working" status-kind="working" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" hint-size="232px,852px"></dc-import>
+    </div>
+
+    <main style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 0 32px;">
+      <div style="flex: 1; width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 18px; padding-top: 28px;">
+        <div style="align-self: flex-end; max-width: 460px; background: var(--raised); border-radius: 20px 20px 6px 20px; padding: 10px 16px; font-size: 15px; line-height: 22px;">When the phone wakes up, it should reconnect on its own. Can you fix that?</div>
+
+        <button class="pill" style="align-self: flex-start; height: 32px; color: var(--ink2);">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          Read 6 files · searched 3 times
+          <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+        </button>
+
+        <p style="margin: 0; font-size: 15px; line-height: 24px;">The link drops because the phone keeps the old socket after iOS suspends it. I'm making it check the link when the app comes back, and start a fresh one when the old one is gone.</p>
+
+        <button class="pill" style="align-self: flex-start; height: 32px; color: var(--ink2);">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          Edited 7 files
+          <span class="num" style="color: var(--green);">+184</span><span class="num" style="color: var(--coral);">−52</span>
+          <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+        </button>
+
+        <button class="pill" style="align-self: flex-start; height: 32px; background: transparent; padding-left: 2px; color: var(--ink2);">
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--track)" stroke-width="2"></circle><path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" fill="none" stroke="var(--cyan)" stroke-width="2" stroke-linecap="round"></path></svg>
+          <span style="color: var(--ink);">Running the tests</span>
+          <span style="color: var(--ink3);">·</span><span class="num" style="font-size: 12.5px;">9</span> steps
+        </button>
+      </div>
+      <div style="width: 100%; max-width: 760px;">
+        <dc-import name="PartComposer" theme="{{theme}}" working="{{yes}}" hint-size="100%,136px"></dc-import>
+      </div>
+    </main>
+
+    <aside aria-label="Side pane" style="flex: 1 1 440px; max-width: 520px; min-width: 0; border-left: 0.5px solid var(--line); display: flex; flex-direction: column;">
+      <dc-import name="PartPaneTabs" theme="{{theme}}" active="Changes" hint-size="100%,52px"></dc-import>
+      <dc-import name="PartChangesList" theme="{{theme}}" hint-size="100%,700px"></dc-import>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme: theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', yes: true };
+}
+}
+</script>
+</body>
+</html>

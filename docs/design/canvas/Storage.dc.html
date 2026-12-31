@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Storage</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.st-tick{flex-shrink:0;width:16px;height:16px;border-radius:5px;box-sizing:border-box;display:flex;align-items:center;justify-content:center}
+.st-row{display:flex;gap:12px;align-items:flex-start;padding:9px 14px}
+.st-row + .st-row{border-top:0.5px solid var(--line)}
+.st-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.st-name{font-size:13px;font-weight:600;font-family:var(--mono)}
+.st-meta{font-size:12px;color:var(--ink2)}
+.st-size{width:150px;display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.st-bar{flex:1;height:5px;border-radius:9999px;background:var(--track);overflow:hidden}
+.st-bar span{display:block;height:100%;border-radius:9999px}
+.st-chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:9999px;font-size:12px;box-sizing:border-box}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="position: relative; width: 100%; height: 900px; overflow: hidden; background: var(--ground); color: var(--ink);">
+  <dc-import name="Main" theme="{{theme}}" hint-size="100%,900px"></dc-import>
+  <div class="scrim"></div>
+  <div class="sheet" role="dialog" aria-label="Storage" style="left: 50%; top: 70px; width: 960px; height: 760px; margin-left: -480px; display: flex; flex-direction: column;">
+    <header style="display: flex; align-items: center; gap: 16px; padding: 20px 24px 12px 28px;">
+      <h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700;">Storage</h2>
+      <div role="tablist" aria-label="Storage view" style="display: flex; gap: 2px; padding: 2px; border-radius: 9999px; background: var(--fill-tertiary);">
+        <button role="tab" aria-selected="true" style="height: 28px; padding: 0 14px; border-radius: 9999px; font-size: 12.5px; background: var(--saffron-soft); color: var(--lit-ink); font-weight: 700; border: 1.5px solid var(--saffron);">Disk</button>
+        <button role="tab" aria-selected="false" style="height: 28px; padding: 0 14px; border-radius: 9999px; font-size: 12.5px; background: transparent; color: var(--ink2); font-weight: 500; border: 1.5px solid transparent;">Memory</button>
+      </div>
+      <span style="flex: 1;"></span>
+      <button class="btn-quiet" style="height: 30px;">Close</button>
+    </header>
+    <div style="display: flex; align-items: center; gap: 6px; padding: 0 24px 12px 28px; font-size: 12px;">
+      <span style="color: var(--ink2);">Scanned 2 minutes ago</span>
+      <span style="flex: 1;"></span>
+      <button class="btn-quiet" style="height: 28px; font-size: 12px;">Ask Claude</button>
+      <button class="btn-quiet" style="height: 28px; font-size: 12px;">Select all safe</button>
+      <button class="btn-quiet" style="height: 28px; font-size: 12px;">Claude's picks <span class="num">3</span></button>
+      <button class="btn-quiet" style="height: 28px; font-size: 12px;">Rescan</button>
+    </div>
+
+    <div style="flex: 1; overflow: hidden; padding: 0 28px; display: flex; flex-direction: column; gap: 16px;">
+      <!-- The one big thing: free space now, and after the selection goes. -->
+      <section aria-label="Disk" style="display: flex; align-items: flex-end; gap: 16px;">
+        <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;">
+          <span class="num" style="font-size: 40px; line-height: 42px;">38.2 GB</span><span style="font-size: 14px; color: var(--ink2);">free of 494 GB</span>
+          <span style="font-size: 18px; color: var(--ink3);">→</span>
+          <span class="num" style="font-size: 26px; color: var(--saffron-text);">61.7 GB</span><span style="font-size: 14px; color: var(--ink2);">after deleting</span>
+        </div>
+        <span style="flex: 1;"></span>
+        <span style="font-size: 12.5px; color: var(--ink2);"><span class="num" style="color: var(--ink);">84.1 GB</span> found to clear</span>
+      </section>
+      <!-- What can be cleared, by kind: grey shades (a kind is not a meaning), the selected part of each in saffron (yours). -->
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <div role="img" aria-label="What can be cleared, by kind" style="display: flex; gap: 3px; height: 14px;">
+          <sc-for list="{{kinds}}" as="k" hint-placeholder-count="6">
+            <span style="width: {{k.w}}; border-radius: 4px; background: {{k.shade}}; overflow: hidden; display: flex;"><span style="width: {{k.sel}}; background: var(--saffron);"></span></span>
+          </sc-for>
+        </div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <sc-for list="{{kinds}}" as="k" hint-placeholder-count="6">
+            <span class="st-chip" style="background: {{k.cbg}}; border: 1.5px solid {{k.cedge}}; color: {{k.cfg}}; font-weight: {{k.cfw}};"><span style="width: 8px; height: 8px; border-radius: 2px; background: {{k.shade}};"></span>{{k.name}}<span class="num" style="color: var(--ink2); font-size: 11.5px;">{{k.size}}</span></span>
+          </sc-for>
+        </div>
+      </div>
+
+      <section aria-label="Worktrees" style="background: var(--surface); border-radius: 14px; overflow: hidden;">
+        <header style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 0.5px solid var(--line);">
+          <span class="st-tick" style="background: var(--saffron); color: var(--on-saffron);"><svg width="10" height="2" viewBox="0 0 10 2" aria-hidden="true"><path d="M1 1h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg></span>
+          <svg width="10" height="7" viewBox="0 0 10 7" aria-hidden="true"><path d="m1.5 1.5 3.5 3.5 3.5-3.5" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          <span style="font-size: 13.5px; font-weight: 700;">Git worktrees</span>
+          <span class="num" style="font-size: 11.5px; color: var(--ink2);">7</span>
+          <span style="flex: 1;"></span>
+          <span style="font-size: 12.5px; color: var(--ink2);"><span class="num" style="color: var(--ink);">18.4 GB</span> of 31.2 GB</span>
+        </header>
+        <div class="st-row">
+          <span class="st-tick" style="background: var(--saffron); color: var(--on-saffron); margin-top: 1px;"><svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true"><path d="m1.5 4 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
+          <span class="st-main"><span class="st-name">lantern-wt/review-findings</span><span class="st-meta">merged 9 days ago · idle 9 days</span><span style="font-size: 12px; color: var(--ink);"><span style="font-weight: 700;">Claude:</span> its PR merged on 2 Dec and nothing in it is uncommitted.</span></span>
+          <span class="st-size"><span class="st-bar"><span style="width: 92%; background: var(--ink2);"></span></span><span class="num" style="font-size: 12.5px; width: 56px; text-align: right;">9.8 GB</span></span>
+        </div>
+        <div class="st-row">
+          <span class="st-tick" style="background: var(--saffron); color: var(--on-saffron); margin-top: 1px;"><svg width="10" height="8" viewBox="0 0 10 8" aria-hidden="true"><path d="m1.5 4 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
+          <span class="st-main"><span class="st-name">lantern-wt/hig-mobile-polish</span><span class="st-meta">merged 33 days ago · idle 33 days</span></span>
+          <span class="st-size"><span class="st-bar"><span style="width: 80%; background: var(--ink2);"></span></span><span class="num" style="font-size: 12.5px; width: 56px; text-align: right;">8.6 GB</span></span>
+        </div>
+        <div class="st-row">
+          <span class="st-tick" style="border: 1.5px solid var(--ink3); margin-top: 1px;"></span>
+          <span class="st-main"><span class="st-name">lantern-wt/phone-saffron-rules</span><span class="st-meta">not merged · idle 2 hours</span><span style="display: inline-flex; align-self: flex-start; height: 20px; padding: 0 8px; border-radius: 9999px; background: var(--notice-soft); color: var(--notice); font-size: 11px; font-weight: 600; align-items: center;">5 commits not pushed</span></span>
+          <span class="st-size"><span class="st-bar"><span style="width: 70%; background: var(--ink2);"></span></span><span class="num" style="font-size: 12.5px; width: 56px; text-align: right;">7.5 GB</span></span>
+        </div>
+        <div class="st-row" style="opacity: 0.55;">
+          <span class="st-tick" style="border: 1.5px dashed var(--ink3); margin-top: 1px;"></span>
+          <span class="st-main"><span class="st-name">lantern-wt/mac-facelift</span><span class="st-meta">Can't be deleted: a chat is working in it</span></span>
+          <span class="st-size"><span class="st-bar"><span style="width: 30%; background: var(--ink3);"></span></span><span class="num" style="font-size: 12.5px; width: 56px; text-align: right;">3.2 GB</span></span>
+        </div>
+      </section>
+      <sc-for list="{{folded}}" as="g" hint-placeholder-count="2">
+        <section aria-label="{{g.name}}" style="background: var(--surface); border-radius: 14px;">
+          <header style="display: flex; align-items: center; gap: 10px; padding: 10px 14px;">
+            <span class="st-tick" style="border: 1.5px solid var(--ink3);"></span>
+            <svg width="7" height="10" viewBox="0 0 7 10" aria-hidden="true"><path d="m1.5 1.5 3.5 3.5-3.5 3.5" fill="none" stroke="var(--ink2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            <span style="font-size: 13.5px; font-weight: 700;">{{g.name}}</span>
+            <span class="num" style="font-size: 11.5px; color: var(--ink2);">{{g.count}}</span>
+            <span style="flex: 1;"></span>
+            <span class="num" style="font-size: 12.5px;">{{g.size}}</span>
+          </header>
+        </section>
+      </sc-for>
+    </div>
+
+    <footer style="display: flex; align-items: center; gap: 10px; padding: 14px 24px 18px 28px; border-top: 0.5px solid var(--line);">
+      <span style="font-size: 12.5px;"><span class="num">2</span> selected · <span class="num">18.4 GB</span> <span style="color: var(--ink3);">· Shift-click selects a range</span></span>
+      <span style="flex: 1;"></span>
+      <button class="btn-saffron">Delete 18.4 GB…</button>
+    </footer>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const light = theme === 'light';
+const shades = light ? ['#5e5a52', '#8c877d', '#a9a496', '#c4c0b4', '#d6d2c7', '#e3e0d8'] : ['#9a9aa1', '#7c7c83', '#636368', '#4f4f54', '#414145', '#38383b'];
+const src = [['Git worktrees', '31.2 GB', 37, 59], ['Build output', '22.4 GB', 27, 0], ['Simulators', '14.0 GB', 17, 0], ['Caches', '9.1 GB', 11, 0], ['Left in /tmp', '5.3 GB', 6, 0], ['Trash', '2.1 GB', 2, 0]];
+const kinds = src.map(([name, size, w, sel], i) => {
+const on = i === 0;
+return { name, size, w: w + '%', sel: sel + '%', shade: shades[i], cbg: on ? 'var(--saffron-soft)' : 'var(--fill-tertiary)', cedge: on ? 'var(--saffron)' : 'transparent', cfg: on ? 'var(--lit-ink)' : 'var(--ink)', cfw: on ? '700' : '500' };
+});
+const folded = [{ name: 'Build output', count: '12', size: '22.4 GB' }, { name: 'Simulators', count: '4', size: '14.0 GB' }, { name: 'Caches', count: '9', size: '9.1 GB' }];
+return { theme, tc: light ? 'sai-light' : 'sai-dark', kinds, folded };
+}
+}
+</script>
+</body>
+</html>

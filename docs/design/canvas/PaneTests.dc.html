@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tests, a failing run</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:var(--saffron-text)}a:hover{color:var(--saffron)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="2 tests failed" status-kind="failed" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" hint-size="232px,852px"></dc-import>
+    </div>
+    <main style="flex: 999 1 440px; min-width: 0; display: flex; flex-direction: column; padding: 0 24px;">
+      <div style="flex: 1;"><dc-import name="PartChatMini" theme="{{theme}}" failing="{{yes}}" hint-size="100%,420px"></dc-import></div>
+      <dc-import name="PartComposer" theme="{{theme}}" working="{{no}}" hint-size="100%,136px"></dc-import>
+    </main>
+
+    <aside aria-label="Side pane" style="flex: 1 1 660px; max-width: 680px; min-width: 0; border-left: 0.5px solid var(--line); display: flex; flex-direction: column;">
+      <dc-import name="PartPaneTabs" theme="{{theme}}" active="Tests" hint-size="100%,52px"></dc-import>
+
+      <div style="padding: 6px 20px 18px; display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap;">
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <div style="display: flex; align-items: baseline; gap: 8px;">
+            <span class="num" style="font-size: 54px; line-height: 54px; color: var(--coral);">2</span><span style="font-size: 17px; font-weight: 600; color: var(--coral);">failed</span>
+          </div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <span class="pill" style="height: 26px; background: var(--green-soft); color: var(--green); font-weight: 600;"><span class="num">310</span> passed</span>
+            <span class="pill" style="height: 26px; background: var(--raised); color: var(--ink2);"><span class="num">4</span> skipped</span>
+            <span class="pill" style="height: 26px; background: var(--coral-soft); color: var(--coral); font-weight: 600;"><span class="num">1</span> new since last run</span>
+          </div>
+        </div>
+        <div style="flex: 1;"></div>
+        <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px;">
+          <button class="pill" style="background: var(--raised);">Run 3 · <span class="num">14</span>s
+            <svg width="9" height="6" viewBox="0 0 9 6" aria-hidden="true"><path d="m1 1 3.5 3.5L8 1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          </button>
+          <button class="btn-saffron">Ask Claude to fix</button>
+        </div>
+      </div>
+
+      <div style="padding: 0 12px; display: flex; flex-direction: column; gap: 8px;">
+        <div class="eyebrow" style="padding: 0 8px 2px;">Failed</div>
+        <article style="background: var(--surface); border-radius: 18px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--coral)"></circle><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round"></path></svg>
+            <span style="font-size: 14px; font-weight: 600;">reconnects after a long sleep</span>
+            <span style="font-size: 10px; line-height: 16px; font-weight: 700; letter-spacing: 0.04em; padding: 0 6px; border-radius: 9999px; background: var(--coral-soft); color: var(--coral);">NEW</span>
+            <div style="flex: 1;"></div>
+            <a href="PaneDiff.dc.html" class="chip" style="color: var(--ink);">link.test.ts:44</a>
+          </div>
+          <div class="mono" style="font-size: 12px; line-height: 19px; background: var(--code-bg); border-radius: 12px; padding: 10px 12px; color: var(--ink2);">Expected socket state <span style="color: var(--green);">OPEN</span>, got <span style="color: var(--coral);">CLOSED</span><br>  at reconnect (link.ts:84)</div>
+        </article>
+        <article style="background: var(--surface); border-radius: 18px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--coral)"></circle><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round"></path></svg>
+            <span style="font-size: 14px; font-weight: 600;">keeps the list honest offline</span>
+            <div style="flex: 1;"></div>
+            <a href="PaneDiff.dc.html" class="chip" style="color: var(--ink);">HomeScreen.test.tsx:212</a>
+          </div>
+          <div class="mono" style="font-size: 12px; line-height: 19px; background: var(--code-bg); border-radius: 12px; padding: 10px 12px; color: var(--ink2);">Unable to find text: “may be out of date”</div>
+        </article>
+
+        <div style="background: var(--surface); border-radius: 18px; overflow: hidden; margin-top: 6px;">
+          <button style="width: 100%; display: flex; align-items: center; gap: 8px; padding: 12px 16px; border: none; background: transparent; color: var(--ink); font-size: 13.5px;">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            Passed <span class="num" style="color: var(--ink2);">310</span><div style="flex: 1;"></div>
+            <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+          </button>
+          <button style="width: 100%; display: flex; align-items: center; gap: 8px; padding: 12px 16px; border: none; border-top: 0.5px solid var(--line); background: transparent; color: var(--ink); font-size: 13.5px;">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--ink3)" stroke-width="1.5"></circle><path d="M5 8h6" stroke="var(--ink3)" stroke-width="1.5" stroke-linecap="round"></path></svg>
+            Skipped <span class="num" style="color: var(--ink2);">4</span><div style="flex: 1;"></div>
+            <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+          </button>
+          <button style="width: 100%; display: flex; align-items: center; gap: 8px; padding: 12px 16px; border: none; border-top: 0.5px solid var(--line); background: transparent; color: var(--ink); font-size: 13.5px;">
+            <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><rect x="0.75" y="0.75" width="12.5" height="10.5" rx="2" fill="none" stroke="var(--ink3)" stroke-width="1.5"></rect><path d="m3.5 4 2 2-2 2M7 8h3" fill="none" stroke="var(--ink3)" stroke-width="1.5" stroke-linecap="round"></path></svg>
+            Output<div style="flex: 1;"></div>
+            <svg width="7" height="11" viewBox="0 0 7 11" aria-hidden="true"><path d="m1.5 1.5 4 4-4 4" fill="none" stroke="var(--ink3)" stroke-width="1.6" stroke-linecap="round"></path></svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme: theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', yes: true, no: false };
+}
+}
+</script>
+</body>
+</html>

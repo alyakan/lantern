@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sheets</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.sh-cap{font-size:13px;font-weight:600;color:var(--ink)}
+.sh-sub{font-size:12px;line-height:17px;color:var(--ink2)}
+.sh-box{position:relative;background:var(--surface);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);border-radius:20px;box-sizing:border-box}
+.sh-key{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;border-radius:6px;background:var(--raised);border:0.5px solid var(--line);font-size:12px;font-weight:600;color:var(--ink);box-sizing:border-box}
+.sh-row{display:flex;align-items:center;gap:10px;height:30px;font-size:13px}
+.sh-row span:first-child{flex:1}
+.focus{box-shadow:0 0 0 3px var(--saffron-soft);outline:1.5px solid var(--saffron);outline-offset:0}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="position: relative; width: 100%; min-height: 900px; box-sizing: border-box; padding: 28px 40px; display: flex; gap: 40px; align-items: flex-start; background: var(--ground); color: var(--ink);">
+  <div class="scrim"></div>
+
+  <div style="position: relative; display: flex; flex-direction: column; gap: 12px; width: 400px;">
+    <div><div class="sh-cap">Close a chat that would lose work</div><div class="sh-sub">Opens on Cancel, so Return never loses anything.</div></div>
+    <div class="sh-box" role="alertdialog" aria-label="Close Phone reconnect after sleep?" style="padding: 22px; display: flex; flex-direction: column; gap: 14px;">
+      <h2 style="margin: 0; font-size: 17px; line-height: 22px; font-weight: 700;">Close “Phone reconnect after sleep”?</h2>
+      <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 19px; color: var(--ink2);">
+        <span>Closing deletes its worktree and its branch, and with them:</span>
+        <span style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <span class="pill" style="height: 26px; background: var(--coral-soft); color: var(--coral); font-weight: 600; font-size: 12.5px;"><span class="num">2</span> uncommitted files</span>
+          <span class="pill" style="height: 26px; background: var(--coral-soft); color: var(--coral); font-weight: 600; font-size: 12.5px;"><span class="num">3</span> commits not merged</span>
+        </span>
+        <span class="mono" style="font-size: 11.5px; color: var(--ink3);">lantern-wt/phone-wake · fix/phone-wake</span>
+      </div>
+      <div style="display: flex; gap: 8px; justify-content: flex-end; padding-top: 4px;">
+        <button class="btn-quiet focus">Cancel</button>
+        <button class="btn-quiet">Keep the branch</button>
+        <button class="btn-danger">Close and delete</button>
+      </div>
+    </div>
+
+    <div style="margin-top: 22px;"><div class="sh-cap">Close a quiet chat</div><div class="sh-sub">Nothing to lose: a small question by the row, not a sheet.</div></div>
+    <div class="sh-box" role="group" aria-label="Close Storage scan misses /tmp" style="width: 260px; padding: 12px 14px; border-radius: 14px; display: flex; flex-direction: column; gap: 10px;">
+      <span style="font-size: 13px;">Close “Storage scan misses /tmp”?</span>
+      <span style="display: flex; gap: 6px;"><button class="btn-saffron focus" style="height: 28px; box-shadow: none;">Close</button><button class="btn-quiet" style="height: 28px;">Cancel</button></span>
+    </div>
+  </div>
+
+  <div style="position: relative; display: flex; flex-direction: column; gap: 12px; width: 440px;">
+    <div><div class="sh-cap">Project notes</div><div class="sh-sub">From a project's ⋯ in the sidebar.</div></div>
+    <div class="sh-box" role="dialog" aria-label="Lantern project notes" style="padding: 22px; display: flex; flex-direction: column; gap: 12px;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <h2 style="flex: 1; margin: 0; font-size: 17px; line-height: 22px; font-weight: 700;">Lantern · notes</h2>
+        <span class="mono" style="font-size: 11px; color: var(--ink3);">~/dev/Github/Personal/lantern</span>
+      </div>
+      <p style="margin: 0; font-size: 12.5px; line-height: 18px; color: var(--ink2);">Every new chat in this project starts knowing this. Kept on this Mac, not in the repository.</p>
+      <div style="height: 210px; border-radius: 12px; background: var(--ground); border: 1px solid var(--line); padding: 12px 14px; box-sizing: border-box; font-size: 13px; line-height: 20px; color: var(--ink);">
+        Work in a worktree under lantern-wt, never the main folder.<br>Run the phone's tests with Node 24 and two workers.<br>PR titles start with feat: or fix:.<span style="display: inline-block; width: 1.5px; height: 16px; background: var(--saffron); vertical-align: -3px; margin-left: 1px;"></span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <span class="num" style="flex: 1; font-size: 11.5px; color: var(--ink3); font-weight: 600;">142 / 4000</span>
+        <button class="btn-quiet">Cancel</button>
+        <button class="btn-saffron" style="box-shadow: none;">Save notes</button>
+      </div>
+    </div>
+  </div>
+
+  <div style="position: relative; display: flex; flex-direction: column; gap: 12px; width: 420px;">
+    <div><div class="sh-cap">Keyboard shortcuts</div><div class="sh-sub">⌘/ · what can't run now is dimmed.</div></div>
+    <div class="sh-box" role="dialog" aria-label="Keyboard Shortcuts" style="padding: 22px 22px 16px; display: flex; flex-direction: column; gap: 14px;">
+      <h2 style="margin: 0; font-size: 17px; line-height: 22px; font-weight: 700;">Keyboard Shortcuts</h2>
+      <section>
+        <div class="eyebrow" style="padding-bottom: 4px;">File</div>
+        <div class="sh-row"><span>New chat</span><span class="sh-key">⌘</span><span class="sh-key">N</span></div>
+        <div class="sh-row"><span>New team</span><span class="sh-key">⇧</span><span class="sh-key">⌘</span><span class="sh-key">N</span></div>
+        <div class="sh-row"><span>Close chat</span><span class="sh-key">⌘</span><span class="sh-key">W</span></div>
+      </section>
+      <section>
+        <div class="eyebrow" style="padding-bottom: 4px;">View</div>
+        <div class="sh-row"><span>Show or hide the sidebar</span><span class="sh-key">⌘</span><span class="sh-key">0</span></div>
+        <div class="sh-row"><span>Changes</span><span class="sh-key">⌘</span><span class="sh-key">1</span></div>
+        <div class="sh-row" style="opacity: 0.4;"><span>Tests</span><span class="sh-key">⌘</span><span class="sh-key">4</span></div>
+      </section>
+      <section>
+        <div class="eyebrow" style="padding-bottom: 4px;">Search</div>
+        <div class="sh-row"><span>History</span><span class="sh-key">⌘</span><span class="sh-key">K</span></div>
+        <div class="sh-row"><span>Find in chat</span><span class="sh-key">⌘</span><span class="sh-key">F</span></div>
+      </section>
+      <div style="display: flex; justify-content: flex-end;"><button class="btn-quiet">Close</button></div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark' };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step by step, done</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.sp-col{width:100%;max-width:700px;display:flex;flex-direction:column;gap:18px}
+.sp-col > *{flex-shrink:0}
+.sp-title{margin:0;font-size:28px;line-height:34px;font-weight:700;letter-spacing:-0.01em;text-wrap:balance}
+.sp-p{margin:0;font-size:15px;line-height:24px}
+.sp-code{margin:0;border-radius:14px;background:var(--code-bg);overflow:hidden;font-family:var(--mono);font-size:12.5px;line-height:20px}
+.sp-code-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:0.5px solid var(--line);font-size:12px;color:var(--ink2)}
+.sp-line{display:block;padding:0 12px;white-space:pre}
+.sp-card{background:var(--surface);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.sp-cmd{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12.5px}
+.sp-cmd + .sp-cmd{border-top:0.5px solid var(--line)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Done" status-kind="done" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" phone-state="done" hint-size="232px,852px"></dc-import>
+    </div>
+    <dc-import name="PartStepRoute" theme="{{theme}}" route="done" hint-size="248px,852px"></dc-import>
+
+    <!-- The page: one readable column on ink. The dock floats over its foot; the page scrolls under it. -->
+    <main aria-label="Summary" style="position: relative; flex: 1; min-width: 0; height: 852px; overflow: hidden;">
+      <div style="height: 100%; display: flex; justify-content: center; padding: 36px 48px 220px; box-sizing: border-box;">
+        <article class="sp-col">
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <span class="eyebrow" style="color: var(--green);">Done · Build</span>
+            <h1 class="sp-title">The phone reconnects on its own after sleep</h1>
+          </div>
+
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <span class="pill" style="height: 28px;"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="8" fill="var(--green)"></circle><path d="m4.5 8.2 2.3 2.3 4.7-4.9" fill="none" stroke="var(--ground)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="num">6</span> of 6 steps</span>
+            <span class="pill" style="height: 28px;"><span class="num">6</span> commits</span>
+            <span class="pill" style="height: 28px;">Edited <span class="num">11</span> files <span class="num" style="color: var(--green);">+312</span><span class="num" style="color: var(--coral);">−88</span></span>
+            <span class="pill" style="height: 28px;">Tests <span class="num" style="color: var(--green);">42</span> passed</span>
+          </div>
+
+          <p class="sp-p">When the phone wakes, it pings the Mac over the socket it had. If iOS closed it while the phone slept, the phone opens a new one with the same pairing and tells the Mac, which sends what the phone missed. The old keep-alive timer is gone.</p>
+
+          <section aria-label="Commits" style="display: flex; flex-direction: column; gap: 8px;">
+            <span class="eyebrow">Commits on fix/phone-wake</span>
+            <div class="group" style="border-radius: 14px;">
+              <sc-for list="{{commits}}" as="c" hint-placeholder-count="6">
+                <div class="set-row" style="min-height: 34px; padding: 6px 14px;"><span class="mono" style="font-size: 12px; color: var(--ink2);">{{c.hash}}</span><span class="grow" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block;">{{c.title}}</span></div>
+              </sc-for>
+            </div>
+          </section>
+
+          <section aria-label="What next" class="sp-card" style="gap: 10px; padding: 14px;">
+            <span style="font-size: 14.5px; font-weight: 700;">What next?</span>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button class="btn-saffron">Open a pull request</button>
+              <button class="btn-quiet">Review it first</button>
+              <button class="btn-quiet">Keep going in Chat</button>
+            </div>
+          </section>
+        </article>
+      </div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 200px; background: linear-gradient(to top, var(--ground) 55%, transparent); pointer-events: none;"></div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; padding: 0 32px;">
+        <div style="width: 100%; max-width: 760px;"><dc-import name="PartStepDock" theme="{{theme}}" placeholder="Ask about the work, or start something new" primary="" hint-size="100%,136px"></dc-import></div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const commits = [
+  ['a41c9e2', 'fix: a reopened socket keeps the phone\'s pairing'],
+  ['7d02b18', 'fix: reconnects back off from 1 to 30 seconds'],
+  ['c93f5a0', 'fix: the phone checks its link when it wakes'],
+  ['1be7d44', 'fix: the phone says hello again after sleep'],
+  ['58e0c3f', 'test: sleep and wake with a socket iOS closed'],
+  ['e2a9171', 'chore: drop the 20-second keep-alive'],
+].map(([hash, title]) => ({ hash, title }));
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false, commits };
+}
+}
+</script>
+</body>
+</html>

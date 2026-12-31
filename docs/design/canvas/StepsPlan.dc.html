@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step by step, the plan to lock</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./sai.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.sp-col{width:100%;max-width:700px;display:flex;flex-direction:column;gap:18px}
+.sp-col > *{flex-shrink:0}
+.sp-title{margin:0;font-size:28px;line-height:34px;font-weight:700;letter-spacing:-0.01em;text-wrap:balance}
+.sp-p{margin:0;font-size:15px;line-height:24px}
+.sp-code{margin:0;border-radius:14px;background:var(--code-bg);overflow:hidden;font-family:var(--mono);font-size:12.5px;line-height:20px}
+.sp-code-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:0.5px solid var(--line);font-size:12px;color:var(--ink2)}
+.sp-line{display:block;padding:0 12px;white-space:pre}
+.sp-card{background:var(--surface);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.sp-cmd{display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:12.5px}
+.sp-cmd + .sp-cmd{border-top:0.5px solid var(--line)}
+</style>
+</helmet>
+<div class="sai {{tc}}" style="width: 100%; min-height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);">
+  <dc-import name="PartTopBar" theme="{{theme}}" title="Phone reconnect after sleep" place="lantern · fix/phone-wake" status="Plan ready · needs you" status-kind="needs" pane-open="{{no}}" hint-size="100%,48px"></dc-import>
+  <div style="flex: 1; display: flex; min-height: 852px;">
+    <div style="flex: 0 0 232px; border-right: 0.5px solid var(--line);">
+      <dc-import name="PartSidebar" theme="{{theme}}" phone-state="needs" hint-size="232px,852px"></dc-import>
+    </div>
+    <dc-import name="PartStepRoute" theme="{{theme}}" route="plan" hint-size="248px,852px"></dc-import>
+
+    <!-- The page: one readable column on ink. The dock floats over its foot; the page scrolls under it. -->
+    <main aria-label="Plan complete" style="position: relative; flex: 1; min-width: 0; height: 852px; overflow: hidden;">
+      <div style="height: 100%; display: flex; justify-content: center; padding: 36px 48px 220px; box-sizing: border-box;">
+        <article class="sp-col">
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <span class="eyebrow" style="color: var(--saffron-text);">Plan complete · Build</span>
+            <h1 class="sp-title">Six steps to a phone that reconnects on its own</h1>
+          </div>
+
+          <div class="sp-card" style="flex-direction: row; gap: 10px; align-items: flex-start; background: transparent; border: 1px solid var(--line);">
+            <span style="width: 24px; height: 24px; border-radius: 9999px; background: var(--raised); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0;">A</span>
+            <span style="display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 21px;"><span style="font-size: 12px; color: var(--ink2);"><b style="color: var(--ink);">You</b> · Task</span>When the phone wakes up, it should reconnect on its own. Can you fix that?</span>
+          </div>
+
+          <ol aria-label="The steps" class="group" style="list-style: none; margin: 0; padding: 0; border-radius: 14px;">
+            <sc-for list="{{steps}}" as="s" hint-placeholder-count="6">
+              <li class="set-row" style="align-items: flex-start; padding: 11px 14px; gap: 12px;">
+                <span class="num" style="width: 22px; height: 22px; border-radius: 9999px; border: 1.5px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--ink2); flex-shrink: 0; box-sizing: border-box;">{{s.n}}</span>
+                <span class="grow" style="gap: 3px;">
+                  <span style="font-size: 14px; font-weight: 600;">{{s.title}}</span>
+                  <span class="hint" style="font-size: 13px; line-height: 19px;">{{s.what}}</span>
+                </span>
+                <span class="chip" style="flex-shrink: 0;">{{s.file}}</span>
+              </li>
+            </sc-for>
+          </ol>
+
+          <p class="sp-p" style="font-size: 14px; color: var(--ink2);"><b style="color: var(--ink);">Left out:</b> the Mac waking from its own sleep. It's a different bug, so it gets its own chat.</p>
+        </article>
+      </div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 200px; background: linear-gradient(to top, var(--ground) 55%, transparent); pointer-events: none;"></div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; padding: 0 32px;">
+        <div style="width: 100%; max-width: 760px;"><dc-import name="PartStepDock" theme="{{theme}}" placeholder="Change a step, add one, or ask why" hint="Claude asks before changing a locked step" primary="Lock plan" hint-size="100%,136px"></dc-import></div>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const theme = this.props.theme ?? 'dark';
+const steps = [
+  ['Socket keeps its pairing', 'A reopened socket reuses the pairing instead of asking for a new one.', 'link/socket.ts'],
+  ['Retry with a backoff', 'Failed reconnects wait 1, 2, then 4 seconds, up to 30.', 'link/retry.ts'],
+  ['Check the link on wake', 'Ping on wake; reopen when the ping gets no answer.', 'link/wake.ts'],
+  ['Tell the Mac it woke', 'The phone says hello again, so the Mac sends what it missed.', 'gateway/hello.rs'],
+  ['Tests for sleep and wake', 'A fake socket that iOS closes, and one that stays open.', 'link/wake.test.ts'],
+  ['Drop the old keep-alive timer', 'The 20-second ping is no longer needed.', 'link/keepalive.ts'],
+].map(([title, what, file], i) => ({ n: String(i + 1), title, what, file }));
+return { theme, tc: theme === 'light' ? 'sai-light' : 'sai-dark', no: false, steps };
+}
+}
+</script>
+</body>
+</html>
