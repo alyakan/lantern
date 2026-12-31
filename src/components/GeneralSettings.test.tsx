@@ -149,10 +149,12 @@ describe("Settings' General page", () => {
     Object.assign(general, { palette: "paper", onPalette: vi.fn() });
     const first = view("appearance");
     const group = within(screen.getByRole("group", { name: "Colors" }));
-    expect(group.getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["Paper & Clay", "Claude"]);
+    expect(group.getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["Paper & Clay", "Claude (warm)", "Claude (neutral)"]);
     expect(group.getByLabelText("Paper & Clay")).toBeChecked();
-    fireEvent.click(group.getByLabelText("Claude"));
-    expect(general.onPalette).toHaveBeenCalledWith("claude");
+    fireEvent.click(group.getByLabelText("Claude (warm)"));
+    expect(general.onPalette).toHaveBeenLastCalledWith("claude");
+    fireEvent.click(group.getByLabelText("Claude (neutral)"));
+    expect(general.onPalette).toHaveBeenLastCalledWith("neutral");
     first.unmount();
     Object.assign(general, { palette: "claude" });
     view("appearance");

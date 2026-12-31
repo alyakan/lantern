@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { contrast, isDark, mix, parseHex } from "./lib/color";
 import { syntaxFor } from "./lib/monacoTheme";
 import { PROJECT_COLORS } from "./lib/projectColors";
-import { CLAUDE_DARK_PICKS, CLAUDE_LIGHT_PICKS, DEEP_PICKS, THEMES, type Picks } from "./lib/themes";
+import { CLAUDE_DARK_PICKS, CLAUDE_LIGHT_PICKS, DEEP_PICKS, NEUTRAL_DARK_PICKS, NEUTRAL_LIGHT_PICKS, THEMES, type Picks } from "./lib/themes";
 // @ts-expect-error type error without @types/node package
 import { readFileSync } from "node:fs";
 
@@ -184,6 +184,8 @@ describe("colours", () => {
   // The Claude colours' two darks, the same way.
   const claudeSystem = css.match(/:root\[data-palette="claude"\]\[data-theme="system"\] \{([^}]*)\}/)?.[1] ?? "";
   const claudeForced = css.match(/:root\[data-palette="claude"\]\[data-theme="dark"\] \{([^}]*)\}/)?.[1] ?? "";
+  const neutralSystem = css.match(/:root\[data-palette="neutral"\]\[data-theme="system"\] \{([^}]*)\}/)?.[1] ?? "";
+  const neutralForced = css.match(/:root\[data-palette="neutral"\]\[data-theme="dark"\] \{([^}]*)\}/)?.[1] ?? "";
   const light = css.match(/:root \{([^}]*)\}/)?.[1] ?? "";
   const tokenIn = (block: string, name: string) => block.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})\\b`, "i"))?.[1] ?? "";
   const luminance = (hex: string) => {
@@ -227,6 +229,8 @@ describe("colours", () => {
     expect(declarations(deepForced)).toEqual(declarations(deepSystem));
     expect(claudeSystem).not.toBe("");
     expect(declarations(claudeForced)).toEqual(declarations(claudeSystem));
+    expect(neutralSystem).not.toBe("");
+    expect(declarations(neutralForced)).toEqual(declarations(neutralSystem));
   });
 
   it("keeps macOS's dark colours to \"system\", so no theme picks them up by accident", () => {
@@ -235,13 +239,13 @@ describe("colours", () => {
     expect(guarded.length).toBeGreaterThan(0);
     // Deep ink, Dark's other shade, is guarded the same way.
     const DEEP = ':root[data-dark="deep"]:not([data-theme]), :root[data-dark="deep"][data-theme="system"]';
-    // So is Claude's dark.
-    const CLAUDE = ':root[data-palette="claude"]:not([data-theme]), :root[data-palette="claude"][data-theme="system"]';
-    expect(guarded.sort()).toEqual([SYSTEM, DEEP, CLAUDE].sort());
+    // So are the Claude app's two.
+    const CLAUDE = ["claude", "neutral"].map((p) => `:root[data-palette="${p}"]:not([data-theme]), :root[data-palette="${p}"][data-theme="system"]`);
+    expect(guarded.sort()).toEqual([SYSTEM, DEEP, ...CLAUDE].sort());
   });
 
   it("never sets Dark's words in pure white or its surfaces in pure black, which glares", () => {
-    for (const block of [system, forced, deepSystem, deepForced, claudeSystem, claudeForced]) {
+    for (const block of [system, forced, deepSystem, deepForced, claudeSystem, claudeForced, neutralSystem, neutralForced]) {
       for (const name of ["text", "text-2", "lit-ink"]) expect(tokenIn(block, name), name).not.toMatch(/^(#ffffff)?$/i);
       for (const name of ["bg", "pane", "sidebar", "field", "code-bg"]) expect(tokenIn(block, name), name).not.toMatch(/^(#000000)?$/);
       expect(contrast(tokenIn(block, "text"), tokenIn(block, "bg"))).toBeLessThan(16);
@@ -299,14 +303,16 @@ describe("themes", () => {
   const deepBlock = css.match(/:root\[data-dark="deep"\]\[data-theme="dark"\] \{([^}]*)\}/)?.[1] ?? "";
   const claudeLight = css.match(/:root\[data-palette="claude"\] \{([^}]*)\}/)?.[1] ?? "";
   const claudeDark = css.match(/:root\[data-palette="claude"\]\[data-theme="dark"\] \{([^}]*)\}/)?.[1] ?? "";
+  const neutralLight = css.match(/:root\[data-palette="neutral"\] \{([^}]*)\}/)?.[1] ?? "";
+  const neutralDark = css.match(/:root\[data-palette="neutral"\]\[data-theme="dark"\] \{([^}]*)\}/)?.[1] ?? "";
   // Deep ink is Dark with its own neutrals over it, so its block reads first; Claude's dark stands on its light block, then on Dark.
   const block = (id: string) =>
-    id === "deep" ? deepBlock + themeBlock("dark") : id === "claude-light" ? claudeLight : id === "claude-dark" ? claudeDark + claudeLight + themeBlock("dark") : themeBlock(id);
+    id === "deep" ? deepBlock + themeBlock("dark") : id === "claude-light" ? claudeLight : id === "claude-dark" ? claudeDark + claudeLight + themeBlock("dark") : id === "neutral-light" ? neutralLight : id === "neutral-dark" ? neutralDark + neutralLight + themeBlock("dark") : themeBlock(id);
   const token = (b: string, name: string) => b.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? "";
   const names = (b: string) => [...b.matchAll(/--([\w-]+):/g)].map((m) => m[1]);
   // Paper & Clay's two themes, its other dark, and the Claude app's two. Light's tokens are `:root` (its own block only sets the colour scheme); Dark's block gives
   // its own colours and takes the rest (motion, radii, markdown) from `:root`.
-  const own: { id: string; picks: Picks | null }[] = [...THEMES.filter((t) => t.picks), { id: "deep", picks: DEEP_PICKS }, { id: "claude-light", picks: CLAUDE_LIGHT_PICKS }, { id: "claude-dark", picks: CLAUDE_DARK_PICKS }];
+  const own: { id: string; picks: Picks | null }[] = [...THEMES.filter((t) => t.picks), { id: "deep", picks: DEEP_PICKS }, { id: "claude-light", picks: CLAUDE_LIGHT_PICKS }, { id: "claude-dark", picks: CLAUDE_DARK_PICKS }, { id: "neutral-light", picks: NEUTRAL_LIGHT_PICKS }, { id: "neutral-dark", picks: NEUTRAL_DARK_PICKS }];
   const rootBlock = css.match(/:root \{([^}]*)\}/)![1];
 
   it("is Light and Dark only: no other theme has a block", () => {
@@ -314,14 +320,16 @@ describe("themes", () => {
     expect([...new Set([...css.matchAll(/data-dark="([\w-]+)"/g)].map((m) => m[1]))]).toEqual(["deep"]);
     const ids = [...css.matchAll(/data-theme="([\w-]+)"/g)].map((m) => m[1]);
     expect([...new Set(ids)].sort()).toEqual(["dark", "light", "system"]);
-    expect([...new Set([...css.matchAll(/data-palette="([\w-]+)"/g)].map((m) => m[1]))]).toEqual(["claude"]);
+    expect([...new Set([...css.matchAll(/data-palette="([\w-]+)"/g)].map((m) => m[1]))]).toEqual(["claude", "neutral"]);
   });
 
   it("has Claude's dark set all that Claude's light does, so none of the light shows through in the dark", () => {
-    expect(claudeLight).not.toBe("");
-    expect(names(claudeLight).filter((n) => !names(claudeDark).includes(n))).toEqual([]);
-    // And no token that Lantern hasn't got.
-    expect(names(claudeDark).filter((n) => !names(rootBlock).includes(n))).toEqual([]);
+    for (const [light, dark] of [[claudeLight, claudeDark], [neutralLight, neutralDark]]) {
+      expect(light).not.toBe("");
+      expect(names(light).filter((n) => !names(dark).includes(n))).toEqual([]);
+      // And no token that Lantern hasn't got.
+      expect(names(dark).filter((n) => !names(rootBlock).includes(n))).toEqual([]);
+    }
   });
 
   it("wears the Claude app's own values under Claude: its grounds, its words and its two clays", () => {
@@ -330,6 +338,15 @@ describe("themes", () => {
     for (const [id, want] of [["claude-light", app.light], ["claude-dark", app.dark]] as const) {
       expect(["bg", "field", "side", "text", "text-2"].map((n) => resolve(id, n)), id).toEqual(want);
       expect([resolve(id, "accent"), resolve(id, "accent-fill")], id).toEqual(["#c6613f", "#ba5b3c"]);
+    }
+  });
+
+  it("is greys and one blue under Claude (neutral), so nothing of Paper & Clay's warmth is left in its grounds and words", () => {
+    const grounds = { "neutral-light": ["#ffffff", "#fafafa"], "neutral-dark": ["#191919", "#1f1f1f"] };
+    for (const [id, want] of Object.entries(grounds)) {
+      expect(["bg", "side"].map((n) => resolve(id, n)), id).toEqual(want);
+      for (const n of ["bg", "pane", "sidebar", "side", "field", "panel", "bg-user", "code-bg", "line", "line-strong", "text", "text-2", "muted", "faint"]) expect(new Set(parseHex(resolve(id, n))).size, `${id}: ${n} is a grey`).toBe(1);
+      expect([resolve(id, "accent"), resolve(id, "accent-fill"), resolve(id, "attn")], id).toEqual(["#257de0", "#2370cd", "#2370cd"]);
     }
   });
 
@@ -359,13 +376,14 @@ describe("themes", () => {
     for (const t of own) expect(t.picks, t.id).toEqual(fromCss(t.id));
   });
 
-  it("has one accent, clay, for the action, the work and what waits for you; done, a heads-up and critical have their own", () => {
+  it("has one accent, clay (blue in Claude's neutral look), for the action, the work and what waits for you; done, a heads-up and critical have their own", () => {
     for (const { id } of own) {
       const t = (n: string) => resolve(id, n);
-      expect(t("accent"), id).toBe(id.startsWith("claude") ? "#c6613f" : "#bb5a38");
+      expect(t("accent"), id).toBe(id.startsWith("neutral") ? "#257de0" : id.startsWith("claude") ? "#c6613f" : "#bb5a38");
+      const [from, to] = id.startsWith("neutral") ? [205, 220] : [10, 25];
       for (const n of ["accent", "accent-fill", "accent-ink", "working", "attn", "attn-text"]) {
-        expect(hueOf(t(n)), `${id}: ${n} is clay`).toBeGreaterThan(10);
-        expect(hueOf(t(n)), `${id}: ${n} is clay`).toBeLessThan(25);
+        expect(hueOf(t(n)), `${id}: ${n} is the accent's hue`).toBeGreaterThan(from);
+        expect(hueOf(t(n)), `${id}: ${n} is the accent's hue`).toBeLessThan(to);
       }
       expect(t("unread"), `${id}: a finished chat is green, like an addition`).toBe(t("add"));
       expect(t("warn"), `${id}: a heads-up is ochre`).toBe(t("notice"));
@@ -594,7 +612,7 @@ describe("themes", () => {
 
     it("draws code in colours that read on the editor and on a code block (comments 4:1)", () => {
       each((id, t) => {
-        const syntax = syntaxFor(isDark(t("pane")));
+        const syntax = syntaxFor(isDark(t("pane")), id.split("-")[0]);
         for (const [role, raw] of Object.entries(syntax)) {
           const min = role === "comment" ? 4 : 4.5;
           at(id, `${role} on the editor`, raw, t("pane"), min);

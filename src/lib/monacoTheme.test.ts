@@ -46,6 +46,9 @@ describe("monacoTheme", () => {
     expect(syntaxFor(true)).not.toBe(syntaxFor(false));
     expect(syntaxFor(true).keyword).toBe("#e39a7b");
     expect(syntaxFor(false).keyword).toBe("#a2492a");
+    expect(syntaxFor(true, "claude")).toBe(syntaxFor(true));
+    // Claude's neutral look has no clay, in code either.
+    expect([syntaxFor(false, "neutral").keyword, syntaxFor(true, "neutral").keyword]).toEqual(["#1757ac", "#84b9f3"]);
   });
 
   it("falls back to Paper & Clay's own ground, warm charcoal in Dark and paper in Light", () => {

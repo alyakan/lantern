@@ -42,8 +42,11 @@ interface Syntax {
 // Warm inks that sit with the paper: clay keywords, olive strings, ochre numbers, a dusty blue for types.
 const PAPER_LIGHT: Syntax = { keyword: "#a2492a", string: "#44682f", number: "#7a5208", comment: "#716c61", type: "#2d5f86", tag: "#a2492a", attrName: "#7a5208", attrValue: "#44682f", regexp: "#97385a" };
 const PAPER_DARK: Syntax = { keyword: "#e39a7b", string: "#a9c68d", number: "#dfb36a", comment: "#969187", type: "#94bcdb", tag: "#e39a7b", attrName: "#dfb36a", attrValue: "#a9c68d", regexp: "#e59ab2" };
-/** The source colours, for Light or Dark. */
-export const syntaxFor = (dark: boolean): Syntax => (dark ? PAPER_DARK : PAPER_LIGHT);
+// Cool ones for Claude's neutral look, from the app's own ramps: blue keywords, green strings, violet types.
+const NEUTRAL_LIGHT: Syntax = { keyword: "#1757ac", string: "#006c10", number: "#794c02", comment: "#6b6b6b", type: "#5645a1", tag: "#1757ac", attrName: "#794c02", attrValue: "#006c10", regexp: "#a42528" };
+const NEUTRAL_DARK: Syntax = { keyword: "#84b9f3", string: "#90da8e", number: "#f2a600", comment: "#959595", type: "#b796ff", tag: "#84b9f3", attrName: "#f2a600", attrValue: "#90da8e", regexp: "#f49090" };
+/** The source colours, for Light or Dark, in the colours Lantern wears. */
+export const syntaxFor = (dark: boolean, palette?: string): Syntax => (palette === "neutral" ? (dark ? NEUTRAL_DARK : NEUTRAL_LIGHT) : dark ? PAPER_DARK : PAPER_LIGHT);
 
 /** Monaco's theme for these colours (the tokens in EDITOR_TOKENS, as hex): `dark` picks its base. */
 export function monacoTheme(c: Record<string, string>, dark: boolean, syntax: Syntax): MonacoThemeData {
@@ -102,7 +105,7 @@ export function monacoTheme(c: Record<string, string>, dark: boolean, syntax: Sy
       // Brackets take the plain text colour, like Xcode.
       ...brackets,
       focusBorder: none,
-      // Find (⌘F): matches in clay, what you are looking for.
+      // Find (⌘F): matches in the accent, what you are looking for.
       "editor.findMatchBackground": alpha(c.accent, 0.34),
       "editor.findMatchHighlightBackground": alpha(c.accent, 0.18),
       "editor.findMatchBorder": c.accent,

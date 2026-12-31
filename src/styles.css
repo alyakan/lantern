@@ -333,7 +333,7 @@
   --code-bg: #232220;
 }
 /*
-  Claude: the colours of the Claude app itself, to pick beside Paper & Clay (Settings > Appearance, data-palette on <html>).
+  Claude (warm): the colours of the Claude app's own warm theme, to pick beside Paper & Clay (Settings > Appearance, data-palette on <html>).
   They are its "claude" theme's own values, light and dark, and its two clays: the bright one where a fill holds an icon or
   nothing, and a deeper one where it holds words, on which white reads at 4.5:1. Two of its greys are too faint for the small words
   Lantern sets on its darker grounds, so those take the next step of the same ramp and the app's own grey is --faint. What isn't
@@ -465,6 +465,162 @@
   --code-bg: #1f1e1d;
   --on-attn: #141413;
   --on-status: #141413;
+}
+/*
+  Claude (neutral): the Claude app as it looks today, beside the warm one above. White, or near-black in the dark, plain greys,
+  and one blue where Paper & Clay has clay: the main action, what waits for you, Claude at work. The blue is the app's badge
+  where a fill holds an icon, and the next step of its ramp where it holds words or a number.
+*/
+:root[data-palette="neutral"] {
+  --bg: #ffffff;
+  --pane: #ffffff;
+  --sidebar: #ffffff;
+  --side: #fafafa;
+  --field: #f9f9f9;
+  --glass: #fffffff2;
+  --glass-line: #0000001f;
+  --seg-track: #0000000d;
+  --fill-tertiary: #0000000d;
+  --fill-hover: #0000001a;
+  --track: #e6e6e6;
+  --bg-subtle: #f6f6f6;
+  --panel: #f6f6f6;
+  --thumb-ground: #e6e6e6;
+  --bg-hover: #0000000d;
+  --bg-active: #0000001a;
+  --bg-user: #efefef;
+  --line: #ebebeb;
+  --line-strong: #c2c2c2;
+  --text: #191919;
+  --text-2: #444444;
+  --muted: #5e5e5e;
+  --faint: #767676;
+  --muted-text: #5e5e5e;
+  --lit-ink: #191919;
+  --accent: #257de0;
+  --accent-fill: #2370cd;
+  --accent-soft: #e7f2fc;
+  --accent-ink: #1757ac;
+  --working: #257de0;
+  --working-text: #5e5e5e;
+  --attn: #2370cd;
+  --attn-text: #1757ac;
+  --unread: #007b14;
+  --unread-text: #007b14;
+  --add: #007b14;
+  --add-soft: #e0f3df;
+  --del: #b62e30;
+  --del-soft: #fceaea;
+  --error-bg: #fceaea;
+  --auth-bg: #e7f2fc;
+  --notice: #895902;
+  --notice-soft: #f9f2e4;
+  --info-bg: #f6f6f6;
+  --code-bg: #f3f3f3;
+  --on-attn: #ffffff;
+  --on-status: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="neutral"]:not([data-theme]), :root[data-palette="neutral"][data-theme="system"] {
+    --bg: #191919;
+    --pane: #191919;
+    --sidebar: #191919;
+    --side: #1f1f1f;
+    --field: #1f1f1f;
+    --glass: #303030f2;
+    --glass-line: #ffffff1f;
+    --seg-track: #ffffff13;
+    --seg-thumb: #444444;
+    --fill-tertiary: #ffffff13;
+    --fill-hover: #ffffff26;
+    --track: #383838;
+    --bg-subtle: #1f1f1f;
+    --panel: #1f1f1f;
+    --thumb-ground: #312360;
+    --bg-hover: #ffffff13;
+    --bg-active: #ffffff1f;
+    --bg-user: #2c2c2c;
+    --line: #303030;
+    --line-strong: #515151;
+    --text: #eeeeee;
+    --text-2: #d1d1d1;
+    --muted: #a4a4a4;
+    --faint: #828282;
+    --muted-text: #a4a4a4;
+    --lit-ink: #eeeeee;
+    --accent: #257de0;
+    --accent-fill: #2370cd;
+    --accent-soft: #022248;
+    --accent-ink: #84b9f3;
+    --working: #338ced;
+    --working-text: #a4a4a4;
+    --attn: #2370cd;
+    --attn-text: #84b9f3;
+    --unread: #32d74b;
+    --unread-text: #32d74b;
+    --add: #32d74b;
+    --add-soft: #142a13;
+    --del: #fa8080;
+    --del-soft: #470f10;
+    --error-bg: #470f10;
+    --auth-bg: #022248;
+    --notice: #e49c06;
+    --notice-soft: #331d00;
+    --info-bg: #1f1f1f;
+    --code-bg: #252525;
+    --on-attn: #ffffff;
+    --on-status: #191919;
+  }
+}
+:root[data-palette="neutral"][data-theme="dark"] {
+  --bg: #191919;
+  --pane: #191919;
+  --sidebar: #191919;
+  --side: #1f1f1f;
+  --field: #1f1f1f;
+  --glass: #303030f2;
+  --glass-line: #ffffff1f;
+  --seg-track: #ffffff13;
+  --seg-thumb: #444444;
+  --fill-tertiary: #ffffff13;
+  --fill-hover: #ffffff26;
+  --track: #383838;
+  --bg-subtle: #1f1f1f;
+  --panel: #1f1f1f;
+  --thumb-ground: #312360;
+  --bg-hover: #ffffff13;
+  --bg-active: #ffffff1f;
+  --bg-user: #2c2c2c;
+  --line: #303030;
+  --line-strong: #515151;
+  --text: #eeeeee;
+  --text-2: #d1d1d1;
+  --muted: #a4a4a4;
+  --faint: #828282;
+  --muted-text: #a4a4a4;
+  --lit-ink: #eeeeee;
+  --accent: #257de0;
+  --accent-fill: #2370cd;
+  --accent-soft: #022248;
+  --accent-ink: #84b9f3;
+  --working: #338ced;
+  --working-text: #a4a4a4;
+  --attn: #2370cd;
+  --attn-text: #84b9f3;
+  --unread: #32d74b;
+  --unread-text: #32d74b;
+  --add: #32d74b;
+  --add-soft: #142a13;
+  --del: #fa8080;
+  --del-soft: #470f10;
+  --error-bg: #470f10;
+  --auth-bg: #022248;
+  --notice: #e49c06;
+  --notice-soft: #331d00;
+  --info-bg: #1f1f1f;
+  --code-bg: #252525;
+  --on-attn: #ffffff;
+  --on-status: #191919;
 }
 :root[data-theme="light"] {
   color-scheme: light;

@@ -115,7 +115,7 @@ function defineEditorTheme(apply: boolean): void {
   const colors = { ...FALLBACK_TOKENS[dark ? "dark" : "light"], ...readColors(EDITOR_TOKENS) };
   // The other one from its own values, so either name is always defined.
   monaco.editor.defineTheme(dark ? LIGHT_THEME : DARK_THEME, monacoTheme(FALLBACK_TOKENS[dark ? "light" : "dark"], !dark, syntaxFor(!dark)));
-  monaco.editor.defineTheme(name, monacoTheme(colors, dark, syntaxFor(dark)));
+  monaco.editor.defineTheme(name, monacoTheme(colors, dark, syntaxFor(dark, document.documentElement.dataset.palette)));
   // An editor already showing another theme's name has to be told to look again.
   if (apply) monaco.editor.setTheme(name);
 }

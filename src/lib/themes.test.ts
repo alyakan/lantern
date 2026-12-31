@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isHex } from "./color";
-import { CLAUDE_DARK_PICKS, CLAUDE_LIGHT_PICKS, DARK_PICKS, DARK_SHADES, DEEP_PICKS, LIGHT_PICKS, PALETTES, THEMES, isDarkShade, isPalette, isThemeId, schemeOf } from "./themes";
+import { CLAUDE_DARK_PICKS, CLAUDE_LIGHT_PICKS, DARK_PICKS, DARK_SHADES, DEEP_PICKS, LIGHT_PICKS, NEUTRAL_DARK_PICKS, NEUTRAL_LIGHT_PICKS, PALETTES, THEMES, isDarkShade, isPalette, isThemeId, schemeOf } from "./themes";
 
 describe("the themes", () => {
   it("lists Follow macOS, Light and Dark, and nothing else", () => {
@@ -24,8 +24,8 @@ describe("the themes", () => {
     for (const no of ["black", "dark", null, 3]) expect(isDarkShade(no), String(no)).toBe(false);
   });
 
-  it("has two sets of colours, Lantern's own first", () => {
-    expect(PALETTES.map((p) => p.label)).toEqual(["Paper & Clay", "Claude"]);
+  it("has three sets of colours, Lantern's own first", () => {
+    expect(PALETTES.map((p) => p.label)).toEqual(["Paper & Clay", "Claude (warm)", "Claude (neutral)"]);
     expect(isPalette("claude")).toBe(true);
     for (const no of ["nord", "deep", null, 3]) expect(isPalette(no), String(no)).toBe(false);
   });
@@ -46,6 +46,11 @@ describe("the themes", () => {
     for (const picks of [CLAUDE_LIGHT_PICKS, CLAUDE_DARK_PICKS]) {
       for (const [name, value] of Object.entries(picks)) expect(isHex(value), name).toBe(true);
       expect(picks.accent).toBe("#c6613f");
+    }
+    // Its neutral look has the blue of its badges instead.
+    for (const picks of [NEUTRAL_LIGHT_PICKS, NEUTRAL_DARK_PICKS]) {
+      for (const [name, value] of Object.entries(picks)) expect(isHex(value), name).toBe(true);
+      expect(picks.accent).toBe("#257de0");
     }
   });
 });
