@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MenuBarPanel } from "./components/MenuBarPanel";
 import { guardWindowClose } from "./lib/editStash";
 import { holdBackBrowserMenu } from "./lib/nativeMenu";
+import { startLiveViews } from "./lib/liveViews";
 import { applySaved } from "./lib/theme";
 import { migratePinnedTabs } from "./lib/reviewTabs";
 
@@ -39,6 +40,8 @@ async function boot() {
   // Once for the app, not per component: closing the window asks about unsaved edits in any file. Not the panel's: it holds no
   // edits, and closing it is only hiding it.
   if (!panel) guardWindowClose();
+  // A reload forgets the live views the page had drawn; the app is told to as well.
+  if (!panel) startLiveViews();
   // Right-click shows the app's own menus or nothing, not the webview's Reload (a dev build's devtools are still on ⌘⌥I).
   holdBackBrowserMenu();
   // Before the first paint, so a forced theme or a bigger text size doesn't flash the default.

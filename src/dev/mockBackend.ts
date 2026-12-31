@@ -2829,6 +2829,27 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
           if (SHELVED !== null) return shelfText(String(a.name));
           if (a.name === "docs-audit.md") return "# API docs audit\n\nFour of eleven routes have no docs.\n\n| Route | Docs |\n| --- | --- |\n| /signup | missing |\n| /login | missing |\n| /sessions | missing |\n| /webhooks | missing |\n| /users | complete |\n\nThe webhooks page matters most: partners call it.";
           return a.name === "auth-flow.mmd" ? "flowchart LR\n  App --> Gateway --> Auth\n  Auth --> DB[(Users)]" : "# Weekly report\n\n- 12 pull requests merged\n- 2 releases";
+        // A browser has no sealed web view: a drawn picture stands for one, so the card round it can be looked at.
+        case "live_view_draw": {
+          const scale = 2;
+          const canvas = Object.assign(document.createElement("canvas"), { width: Number(a.width) * scale, height: 190 * scale });
+          const ink = canvas.getContext("2d")!;
+          const read = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+          ink.scale(scale, scale);
+          ink.fillStyle = read("--field");
+          ink.fillRect(0, 0, Number(a.width), 190);
+          [60, 95, 72, 120, 140].forEach((h, i) => {
+            ink.fillStyle = read(i === 4 ? "--accent" : "--line-strong");
+            ink.fillRect(14 + i * 52, 170 - h, 38, h);
+          });
+          (a.onEvent as { onmessage: (e: unknown) => void }).onmessage({ kind: "picture", png: canvas.toDataURL("image/png").split(",")[1], width: Number(a.width), height: 190 });
+          return null;
+        }
+        case "live_view_place":
+          return true;
+        case "live_view_away":
+        case "live_view_drop":
+          return null;
         case "artifacts_theme":
           shelfTheme(a.vars as Record<string, string>);
           return null;

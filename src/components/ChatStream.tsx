@@ -18,6 +18,7 @@ import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
 import { StartedLine } from "./StartedLine";
 import { UpdateCard } from "./UpdateCard";
+import { ReplyViews } from "./LiveView";
 import { TurnNote } from "./TurnNote";
 import { ChatDeck, isDeckMessage, type ChatDecks } from "./ChatDeck";
 import { askedAbout, isDeckAnswers } from "../lib/deck";
@@ -403,11 +404,15 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
         <>
           <div className={`msg assistant${streaming ? " streaming" : ""}`}>
             {handlers.coordinator && row.card ? (
-              <UpdateCard card={row.card} find={handlers.threadNamed} onOpen={handlers.onOpenThread}>
-                {row.text.trim() ? <MdStream>{row.text}</MdStream> : null}
-              </UpdateCard>
+              <>
+                <UpdateCard card={row.card} find={handlers.threadNamed} onOpen={handlers.onOpenThread}>
+                  {row.text.trim() ? <MdStream>{row.text}</MdStream> : null}
+                </UpdateCard>
+                {/* Its views stand under the card; their words are with the rest, under Details. */}
+                <ReplyViews row={row} streaming={!!streaming} viewsOnly />
+              </>
             ) : (
-              <MdStream>{row.text}</MdStream>
+              <ReplyViews row={row} streaming={!!streaming} />
             )}
           </div>
           {!streaming && <MessageActions text={row.text} align="start" actions={actions} at={row.at} />}

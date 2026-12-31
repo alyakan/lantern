@@ -564,7 +564,7 @@ pub fn draw_as(main: *mut c_void, id: String, source: String, style: String, wid
         let view = list.and_then(|list| make(main.as_deref(), &id, width, zoom, list, &how, tell.clone(), mtm));
         let Some(view) = view else {
             eprintln!("[live view] a seal couldn't be put on: the view is shown as words");
-            return tell(LiveViewEvent::Stopped);
+            return tell(LiveViewEvent::Unsealed);
         };
         if let Some(parent) = main.as_deref().and_then(|m| unsafe { m.superview() }) {
             view.clip.setFrameOrigin(NSPoint::new(OUT_OF_SIGHT, 0.0));
@@ -635,6 +635,8 @@ pub fn place(main: *mut c_void, id: &str, at: Place) -> bool {
 pub fn away(id: &str) {
     with(id, |view| {
         if view.keeper.ivars().placed.replace(false) {
+            // As it is left: what moves by itself was never pressed, so no picture of it was asked for.
+            view.keeper.picture();
             view.clip.removeFromSuperview();
         }
     });

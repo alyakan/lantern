@@ -32,6 +32,8 @@ pub enum LiveViewEvent {
     Failed,
     /// It never drew, stopped answering, or its process died. Its web view is gone.
     Stopped,
+    /// It can't be sealed on this Mac (one before macOS 14 can't be given the proxy), so there is none: its words are shown.
+    Unsealed,
     /// Its web view was let go to make room. Its picture still stands.
     Gone,
 }
@@ -203,8 +205,8 @@ pub async fn live_view_draw(window: tauri::WebviewWindow, id: String, source: St
     })));
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = on_event.send(LiveViewEvent::Stopped);
-        Ok(())
+        let _ = (source, style, on_event);
+        Err("Views aren't drawn here.".into())
     }
 }
 

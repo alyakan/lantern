@@ -445,7 +445,7 @@ mod mac {
         let to = events.clone();
         view::draw_as(std::ptr::null_mut(), "unruled".into(), "<p>x</p>".into(), "".into(), 320.0, Rc::new(move |e| to.borrow_mut().push(e)), view::Make { rules: "not rules", ..Default::default() });
         until(Duration::from_secs(5), || !events.borrow().is_empty());
-        if *events.borrow() != [LiveViewEvent::Stopped] || view::web_of("unruled").is_some() {
+        if *events.borrow() != [LiveViewEvent::Unsealed] || view::web_of("unruled").is_some() {
             failures.push("a view was made without its rules".into());
         }
     }
@@ -517,8 +517,10 @@ mod mac {
             // Its own process.
             let pid = |w: &WKWebView| { let pid: i32 = msg_send![w, _webProcessIdentifier]; pid };
             check(pid(&web) > 0 && pid(&web) != pid(&main), &format!("it runs in a process of its own ({} beside {})", pid(&web), pid(&main)));
+            let before = pictures(&events);
             view::away("used");
             check(web.window().is_none(), "it is taken away");
+            check(until(Duration::from_secs(3), || pictures(&events) > before), "and its picture is taken as it was left");
             check(ask("used", "b.textContent") == "1" && view::place(under, "used", place), "and comes back as it was left");
             view::let_go(Some("used"));
             check(!view::place(under, "used", place), "once let go it is said to be gone");

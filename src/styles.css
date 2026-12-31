@@ -4492,6 +4492,25 @@ button.report-head:hover .report-more { color: var(--text); }
 .report-body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 0 16px 14px 39px; font-size: calc(13.5px * var(--font-scale)); line-height: 1.55; color: var(--text-2); overflow-wrap: anywhere; }
 .report-body > .msg.assistant { width: 100%; font-size: calc(15px * var(--font-scale)); }
 
+/* A live view in a reply: a card like the chat's others, with Lantern's own line over it and a rail down its side, so nothing a
+   view draws can pass for a card of Lantern's. The stage stands clear of the rounded corners: the view itself, put over its
+   picture to be used, is square. */
+.msg.assistant .live-view { position: relative; margin: 0 0 14px; padding: 0 6px 6px 9px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--field); overflow: hidden; font-family: var(--ui); }
+.live-view::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--line-strong); }
+.live-view-head { display: flex; align-items: center; gap: 7px; min-height: 34px; padding: 3px 0 1px 10px; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); line-height: 1.35; }
+.live-view-head > svg { flex: none; }
+.live-view-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-view-title b { font-weight: 550; }
+.live-view-actions { display: flex; flex: none; margin-left: auto; opacity: 0; transition: opacity 0.12s; }
+.live-view:hover .live-view-actions, .live-view-actions:focus-within { opacity: 1; }
+.live-view-stage { min-height: 24px; cursor: default; }
+.live-view-stage > img { display: block; width: 100%; height: auto; }
+.live-view-wait { display: grid; place-items: center; min-height: 120px; color: var(--muted-text); font-size: calc(12.5px * var(--font-scale)); }
+.live-view-words { padding: 2px 10px 6px; }
+.live-view-words > :last-child { margin-bottom: 0; }
+.msg.assistant .live-view-note { margin: 0 0 6px; color: var(--muted-text); font-size: calc(12.5px * var(--font-scale)); }
+.update + .live-view { margin-top: 14px; }
+
 /* A coordinator's update: a sentence, what is done, what needs you, and all it wrote folded under them. */
 .update { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .msg.assistant .update-headline { margin: 0 0 2px; font-size: calc(18px * var(--font-scale)); font-weight: 500; line-height: 1.35; color: var(--text); text-wrap: pretty; }
