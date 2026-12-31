@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from "react";
 import Markdown from "react-markdown";
+import { useThreadTitles } from "../lib/threadLinks";
 
 /** Only what marks up words. Anything else is taken off and its words kept: a link is its text, a picture is dropped. */
 const MARKS = ["p", "strong", "em", "code", "br"];
@@ -43,9 +44,12 @@ const READ = 20_000;
  * and HTML shows as typed.
  */
 export const AgentText = memo(function AgentText({ children }: { children: string }) {
+  // A thread's id reads as its title here, not as a link: these words are often a button's.
+  const titled = useThreadTitles();
+  const text = children.length > READ ? `${children.slice(0, READ).trimEnd()}…` : children;
   return (
     <Markdown remarkPlugins={plugins} allowedElements={MARKS} unwrapDisallowed components={components}>
-      {children.length > READ ? `${children.slice(0, READ).trimEnd()}…` : children}
+      {titled(text)}
     </Markdown>
   );
 });

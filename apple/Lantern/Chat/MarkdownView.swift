@@ -18,6 +18,27 @@ enum FileLink {
     }
 }
 
+/// The address a thread's title is given in the text (see linkThreads): a tap on it opens the thread.
+enum ThreadLink {
+    static let scheme = "lantern-thread"
+
+    static func url(slot: String) -> URL? {
+        var c = URLComponents()
+        c.scheme = scheme
+        c.path = slot
+        return c.url
+    }
+
+    static func slot(of url: URL) -> String? {
+        url.scheme == scheme ? url.path(percentEncoded: false) : nil
+    }
+}
+
+extension EnvironmentValues {
+    /// What the ids in this chat's messages mean: drawn as their threads' titles.
+    @Entry var threadIds: ThreadIds = [:]
+}
+
 /// What Claude wrote, drawn: its blocks one under another. Parsed only when the words change.
 struct MarkdownView: View, Equatable {
     let text: String
@@ -26,10 +47,12 @@ struct MarkdownView: View, Equatable {
     /// copies this, the message as it was written. Drawn in the reply's own size (`font` is for the rest).
     var message: String?
 
+    @Environment(\.threadIds) private var threadIds
+
     static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.message == b.message }
 
     var body: some View {
-        let blocks = parseMarkdown(text)
+        let blocks = linkThreads(parseMarkdown(text), threadIds)
         Group {
             if let message {
                 SelectableMarkdown(blocks: blocks, message: message)
@@ -338,6 +361,15 @@ struct ProseStyle {
                 // A file reads as code, in grey.
                 m.color = UIColor(theme.ink2)
                 nest(t, inner, font: font, color: color, to: out, marks: m)
+            case let .thread(name, slot):
+                m.link = ThreadLink.url(slot: slot)
+                // Its title on a quiet tint, a little stronger than the words around it.
+                var attrs = attributes(font: medium(font), color: UIColor(theme.ink), marks: m)
+                attrs[.backgroundColor] = UIColor(theme.raised)
+                let title = NSMutableAttributedString(string: "\u{2009}\(name)\u{2009}", attributes: attrs)
+                title.addAttribute(.copyAs, value: "", range: NSRange(location: 0, length: 1))
+                title.addAttribute(.copyAs, value: "", range: NSRange(location: title.length - 1, length: 1))
+                out.append(title)
             }
         }
     }
@@ -365,6 +397,11 @@ struct ProseStyle {
         if marks.underline { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if let link = marks.link { attrs[.link] = link }
         return attrs
+    }
+
+    private func medium(_ font: UIFont) -> UIFont {
+        let bold = font.fontDescriptor.symbolicTraits.contains(.traitBold)
+        return bold ? font : UIFont.systemFont(ofSize: font.pointSize, weight: .medium)
     }
 
     private func bold(_ font: UIFont) -> UIFont {
@@ -477,6 +514,12 @@ private func piece(_ span: Span, _ theme: Theme) -> AttributedString {
         a.link = FileLink.url(path: path, line: line)
         // A file reads as code, in grey.
         a.foregroundColor = theme.ink2
+        return a
+    case let .thread(name, slot):
+        var a = AttributedString("\u{2009}\(name)\u{2009}")
+        a.link = ThreadLink.url(slot: slot)
+        a.backgroundColor = theme.raised
+        a.foregroundColor = theme.ink
         return a
     }
 }

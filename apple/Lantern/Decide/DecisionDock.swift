@@ -18,6 +18,7 @@ struct DecisionDock: View {
     var from: (title: String, open: () -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Kept to its one line, with no way to open it: another ask is being answered under it.
     var folded = false
@@ -130,7 +131,7 @@ struct DecisionDock: View {
             // One question is asked once: by the form under the header, and here only while the dock is small.
             if !(single(view) && !small) {
                 let title = view.kind == .question ? (view.questions.count > 1 ? "Claude has questions" : view.questions.first?.question ?? view.title) : action ?? view.title
-                Text(title)
+                Text(view.kind == .question ? withThreadTitles(title, threadIds) : title)
                     .font(.lantern(.body).weight(.semibold))
                     .foregroundStyle(theme.ink)
                     .lineLimit(small ? 1 : 3)

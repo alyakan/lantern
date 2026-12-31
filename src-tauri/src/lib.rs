@@ -7137,6 +7137,9 @@ pub fn run() {
             let folder_rules = permission::rules::FolderRules::load(app.path().app_data_dir().ok().map(|d| d.join("permission_rules.json")));
             let relocations = relocate::Relocations::load(app.path().app_data_dir().ok().map(|d| d.join("relocations.json")));
             let orchestra = orchestra::Orchestra::new(Arc::new(AppHost { app: app.handle().clone() }));
+            if let Ok(dir) = app.path().app_data_dir() {
+                orchestra.count_from(dir.join("last-thread-id"));
+            }
             let capture = Arc::new(capture::Capture::new(app.path().app_data_dir().ok().map(|d| d.join("capture"))));
             let network = Arc::new(network::Monitor::new(
                 network::Store::load(app.path().app_data_dir().ok().map(|d| d.join("network.json"))),

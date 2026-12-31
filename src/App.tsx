@@ -152,6 +152,8 @@ import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { openFolders, useThreadSpace } from "./lib/threadSpace";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
+import { keepSlot, lastSlot } from "./lib/threadIds";
+import { ThreadLinksProvider, useThreadIds } from "./lib/threadLinks";
 import { hasThreads, parentOf, parkedToSeed, restKey, threadsOf, visibleProposals } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
@@ -436,7 +438,14 @@ export default function App() {
   }, []);
   // The offered agents whose worktrees are gone have been left out (nothing to check counts as checked).
   const [goneChecked, setGoneChecked] = useState(false);
-  const slotSeq = useRef(1);
+  // Counted on from the last launch's, so no chat ever gets an id an old message means another by (a dev build starts again).
+  const slotSeq = useRef(0);
+  if (!slotSeq.current) slotSeq.current = import.meta.env.DEV ? 1 : lastSlot();
+  const newSlot = () => {
+    const n = ++slotSeq.current;
+    if (!import.meta.env.DEV) keepSlot(n);
+    return `s${n}`;
+  };
   // Each chat's unsent text, so switching away and back doesn't lose it. A ref: typing needn't re-render the app.
   const drafts = useRef<Record<string, string>>({});
   // And the pictures pasted into it, by their `[Image #n]`: in memory only (a draft saved for a restart keeps its text).
@@ -843,7 +852,7 @@ export default function App() {
     const released = asked.filter((slot) => chats.agents[slot]?.adopted && asked.includes(chats.agents[slot].parent));
     const slots = asked.filter((slot) => !released.includes(slot));
     if (released.length) dispatchChats({ type: "release", slots: released });
-    dispatchChats({ type: "close", slots, fresh: `s${++slotSeq.current}` });
+    dispatchChats({ type: "close", slots, fresh: newSlot() });
     for (const slot of slots) {
       delete drafts.current[slot];
       delete draftImages.current[slot];
@@ -875,7 +884,7 @@ export default function App() {
    */
   const takeSlot = (): string => {
     if (state.items.length === 0 && !isBusy(state) && state.status !== "starting" && state.status !== "asleep") return active;
-    const slot = `s${++slotSeq.current}`;
+    const slot = newSlot();
     dispatchChats({ type: "add", slot });
     dispatchChats({ type: "activate", slot });
     leave(active);
@@ -1024,7 +1033,7 @@ export default function App() {
       draft: (slot) => !!drafts.current[slot]?.trim(),
       title: (slot) => chatTitle(chats.slots[slot], titles),
     });
-    const slot = `s${++slotSeq.current}`;
+    const slot = newSlot();
     dispatchChats({ type: "add", slot });
     if (show) dispatchChats({ type: "activate", slot });
     // A blank chat has nothing to keep: closed, not left beside the coordinator (the one on screen when a phone asked stays: it is
@@ -1544,7 +1553,7 @@ export default function App() {
         // Web Claude's work runs where a chat the user starts on the Mac would: on the project's own Claude account (a phone's chat
         // stays on the default login unless it named one).
         const account = r.web === true && providerId === CLAUDE ? (accountByFolder[r.folder] ?? null) : (r.account ?? null);
-        const slot = `s${++slotSeq.current}`;
+        const slot = newSlot();
         dispatchChats({ type: "add", slot });
         // (With pictures, the backend sends the first message itself once the chat is ready: they never come through here.)
         startIn(slot, r.folder, false, false, r.hold_first ? undefined : r.text, undefined, undefined, { permissions: r.permissions === "auto" ? "auto" : "ask", preset: r.preset ?? null, workflow: r.workflow === "steps" ? "steps" : "chat", model: r.model ?? null, effort: r.effort ?? null }, providerId, account);
@@ -1880,7 +1889,7 @@ export default function App() {
     if (c.sessionId) {
       const opened = { [c.sessionId]: { slot, ready } };
       for (const w of team) {
-        const own = `s${++slotSeq.current}`;
+        const own = newSlot();
         dispatchChats({ type: "add", slot: own });
         void restoreInto(own, { ...w, folder: here(w.folder) }, opened);
       }
@@ -1916,7 +1925,7 @@ export default function App() {
         slot = already;
       } else {
         // The first goes into the empty chat on screen, if there is one; the rest into chats of their own.
-        slot = i === 0 ? takeSlot() : `s${++slotSeq.current}`;
+        slot = i === 0 ? takeSlot() : newSlot();
         if (i !== 0) dispatchChats({ type: "add", slot });
         if (i !== 0 && lazy(c) && c.sessionId) {
           restoreDraft(slot, c);
@@ -2145,7 +2154,7 @@ export default function App() {
       const gone = await api.foldersGone([folder]).catch(() => [] as string[]);
       if (gone.length > 0) throw new Error("its project folder isn't there any more");
       if (!agentReady) throw new Error("No agent provider is ready");
-      const slot = `s${++slotSeq.current}`;
+      const slot = newSlot();
       dispatchChats({ type: "add", slot });
       routineSlots.current[slot] = { name: r.name, model: r.model };
       // Its model is one of Claude's, so it runs on Claude wherever the project's last chat was (on the project's own when there is no Claude).
@@ -3452,6 +3461,8 @@ export default function App() {
     const key = windowKey(state.provider?.id, state.model);
     if (windows[key] !== state.contextWindow) setWindows({ ...windows, [key]: state.contextWindow });
   }, [lastTurn?.id]);
+  // The threads the messages on screen name by id; one open beside its chat names the same ones.
+  const threadIds = useThreadIds(chats, active);
   // What the chat (and Step-by-step pages) can do: answer prompts, open files, show test runs. Steady (lib/steady.ts), so
   // while a reply streams the rows that haven't changed aren't drawn again.
   const steadyHandlers = useSteady({
@@ -3920,7 +3931,7 @@ export default function App() {
     send: (slot, text, byUser) => sendIn(slot, text, undefined, true, undefined, undefined, false, !!byUser),
     start: (folder, text) => {
       if (!agentReady) return null;
-      const slot = `s${++slotSeq.current}`;
+      const slot = newSlot();
       dispatchChats({ type: "add", slot });
       // Its first message is CI's output, which is untrusted: it runs on Ask, like a chat a phone step starts.
       startIn(slot, folder, false, false, { click: text }, undefined, undefined, { permissions: "ask", preset: null, workflow: "chat" });
@@ -4001,7 +4012,7 @@ export default function App() {
       markStepSent(item.key, item.sig, `"${target.title}"`);
       return void api.remoteWorkStepDone(r.id, "sent", target.title, null).catch(() => {});
     }
-    const slot = `s${++slotSeq.current}`;
+    const slot = newSlot();
     dispatchChats({ type: "add", slot });
     const own = providerFor(target.folder);
     const providerId = capabilitiesOf(infoOf(own)).phone_approvals ? own : CLAUDE;
@@ -4410,6 +4421,7 @@ export default function App() {
       }}
     />
   ) : paneThread && paneState ? (
+    <ThreadLinksProvider ids={threadIds} open={(slot) => openThread(slot)}>
     <ThreadPane
       key={paneThread}
       slot={paneThread}
@@ -4447,6 +4459,7 @@ export default function App() {
         return wanted;
       }}
     />
+    </ThreadLinksProvider>
   ) : undefined;
   // Back on the list: the keys go to where the thread was opened from, its line in the chat or its row.
   useLayoutEffect(() => {
@@ -4576,6 +4589,7 @@ export default function App() {
               ) : (
                 <>
                   {/* Keyed by chat: a crash in one chat's stream doesn't stay on screen when another chat is shown. */}
+                  <ThreadLinksProvider ids={threadIds} open={(slot) => openThread(slot, "line")}>
                   <ErrorBoundary key={active} name="chat">
                     <DockedPrompt.Provider value={docked?.id ?? null}>
                     <ArchitecturePane.Provider value={state.folder ? openArchitecture : null}>
@@ -4617,6 +4631,7 @@ export default function App() {
                   ) : (
                     composer
                   )}
+                  </ThreadLinksProvider>
                 </>
               )}
             </section>

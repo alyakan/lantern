@@ -70,7 +70,7 @@ describe("noteParts", () => {
     expect(noteParts([report, failed, stopped].join("\n\n"))).toEqual([
       { kind: "report", name: "Login form", message: "Built it, 6 tests pass.", error: false },
       { kind: "report", name: "API", message: "Tests fail.", error: true },
-      { kind: "line", text: "API stopped unexpectedly" },
+      { kind: "line", text: "API stopped unexpectedly", about: { id: "w3", name: "API" } },
     ]);
   });
 

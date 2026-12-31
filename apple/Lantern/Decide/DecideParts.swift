@@ -134,6 +134,7 @@ struct QuestionForm: View {
     var typing: ((TypedField?) -> Void)?
     let onSend: ([(String, String)]) -> Void
     @Environment(\.theme) private var theme
+    @Environment(\.threadIds) private var threadIds
     @State private var picks: [String: [String]] = [:]
     @State private var typed: [String: String] = [:]
     @FocusState private var focused: String?
@@ -158,7 +159,7 @@ struct QuestionForm: View {
                     if headers, !q.header.isEmpty {
                         Text(q.header.uppercased()).font(.lantern(.caption).weight(.bold)).tracking(0.6).foregroundStyle(theme.accentInk)
                     }
-                    CardWords(text: q.question, weight: .semibold, card: card)
+                    CardWords(text: withThreadTitles(q.question, threadIds), weight: .semibold, card: card)
                     let isFolded = folded.contains(q.question)
                     let chosen = picks[q.question, default: []]
                     ForEach(q.options.filter { !isFolded || chosen.contains($0.label) }, id: \.label) { option in
@@ -244,9 +245,9 @@ struct QuestionForm: View {
                 Image(systemName: picked ? (q.multiSelect ? "checkmark.square.fill" : "checkmark.circle.fill") : (q.multiSelect ? "square" : "circle"))
                     .foregroundStyle(picked ? theme.accent : theme.faint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(option.label).font(.lantern(.callout).weight(.semibold)).foregroundStyle(theme.ink)
+                    Text(withThreadTitles(option.label, threadIds)).font(.lantern(.callout).weight(.semibold)).foregroundStyle(theme.ink)
                     if !option.description.isEmpty {
-                        Text(option.description).font(.lantern(.footnote)).foregroundStyle(theme.muted)
+                        Text(withThreadTitles(option.description, threadIds)).font(.lantern(.footnote)).foregroundStyle(theme.muted)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
