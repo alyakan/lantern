@@ -84,15 +84,22 @@ const project = (name: string) => screen.getByRole("region", { name });
 const regions = () => screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"));
 const toggleOf = (name: string) => within(project(name)).getByRole("button", { name: new RegExp(`^${name}`) });
 const rowOf = (name: RegExp | string) => {
-  // Not the × at the row's end, whose name has the title in it too.
-  const rows = screen.getAllByRole("button", { name }).filter((b) => !b.classList.contains("sb-close"));
+  // Not the buttons at the row's end, whose names have the title in them too.
+  const rows = screen.getAllByRole("button", { name }).filter((b) => b.classList.contains("sb-row"));
   expect(rows).toHaveLength(1);
   return rows[0];
 };
-/** The line under a chat that opens the list of its threads (they are folded until it is pressed). */
-const showAgents = (team = "audit sweep") => fireEvent.click(screen.getByRole("button", { name: new RegExp(`threads? in ${team}`) }));
-/** The × at the end of an open chat's row. */
-const closeOf = (title: string) => screen.getByRole("button", { name: `Close ${title}` });
+/** The button on a chat's row that shows the list of its threads (they are folded until it is pressed). */
+const showAgents = (team = "audit sweep") => fireEvent.click(screen.getByRole("button", { name: `Show the threads of ${team}` }));
+/** The ⋯ on an open chat's row, its menu opened. */
+const menuFor = (title: string) => {
+  fireEvent.click(screen.getByRole("button", { name: `More for ${title}` }));
+  return screen.getByRole("menu", { name: "Chat" });
+};
+/** Close, in that menu. */
+const closeOf = (title: string) => within(menuFor(title)).getByRole("menuitem", { name: /^Close (chat|thread)$/ });
+/** What a row shows at its end. */
+const markOf = (name: RegExp | string) => rowOf(name).querySelector(".sb-sign")?.className ?? null;
 
 // jsdom has no PointerEvent, so pointer events would carry no coordinates: one on top of MouseEvent, for these tests.
 const had = window.PointerEvent;
@@ -112,15 +119,54 @@ afterAll(() => {
 beforeEach(() => localStorage.clear());
 
 describe("the card", () => {
-  it("has one head row: History and Projects, with New on its own row under it, and no button that hides it (the window has that)", () => {
-    setup();
+  it("has the app's name and the Chats | Timeline switch in its head, which moves the window, and no button that hides it (the window has that)", () => {
+    setup({ timeline: () => [] });
     const card = screen.getByRole("complementary", { name: "Projects" });
     expect(within(card).queryByRole("button", { name: /sidebar/i })).toBeNull();
-    const head = card.querySelector(".sb-head")!;
+    const head = card.querySelector<HTMLElement>(".sb-head")!;
     expect(head).toHaveAttribute("data-tauri-drag-region");
-    expect(within(head as HTMLElement).getByRole("button", { name: "History" })).toBeInTheDocument();
-    expect(within(head as HTMLElement).getByRole("button", { name: "Projects" })).toBeInTheDocument();
-    expect(card.querySelector(".sb-new-row")).toContainElement(screen.getByRole("button", { name: "New" }));
+    expect(within(head).getByText("Lantern")).toHaveAttribute("data-tauri-drag-region");
+    const both = within(within(head).getByRole("group", { name: "Show" }));
+    expect(both.getByRole("button", { name: "Chats" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(both.getByRole("button", { name: "Timeline" }));
+    expect(both.getByRole("button", { name: "Timeline" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("region", { name: "lantern" })).toBeNull();
+  });
+
+  it("lists the app's places as rows of an icon and a name", () => {
+    const [insights, storage, go] = [vi.fn(), vi.fn(), vi.fn()];
+    setup({
+      inbox: { items: [], onGo: go, onDecide: vi.fn() },
+      insights: { onOpen: insights },
+      storage: { onOpen: storage, suggested: 0 },
+    });
+    const rows = [...document.querySelectorAll<HTMLElement>(".sb-places .sb-nav")];
+    expect(rows.map((r) => r.querySelector(".sb-label")!.textContent)).toEqual(["New", "Search", "Projects", "What needs you", "Insights", "Storage"]);
+    expect(rows.every((r) => r.querySelector(".sb-icon svg"))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Insights" }));
+    expect(insights).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Storage" }));
+    expect(storage).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks Storage while Claude suggests deletions", () => {
+    setup({ storage: { onOpen: vi.fn(), suggested: 2 } });
+    expect(screen.getByRole("button", { name: "Storage, Claude suggested 2 deletions" }).querySelector(".sb-sign.waiting")).not.toBeNull();
+  });
+
+  it("has the account, the connected phone and Settings at its foot", () => {
+    const [account, phones, settings] = [vi.fn(), vi.fn(), vi.fn()];
+    const first = setup({ account: { name: "Work", onOpen: account }, phones: ["iPhone"], onPhones: phones, settings: { onOpen: settings, issues: ["sentry needs you to log in"] } });
+    fireEvent.click(screen.getByRole("button", { name: "Account: Work. Accounts in Settings" }));
+    expect(account).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "iPhone connected. Remote control" }));
+    expect(phones).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Settings, sentry needs you to log in" }));
+    expect(settings).toHaveBeenCalledTimes(1);
+    first.unmount();
+    setup({ settings: { onOpen: settings, issues: [] } });
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /connected/ })).toBeNull();
   });
 });
 
@@ -156,8 +202,8 @@ describe("the open sidebar's projects", () => {
     setup({ open: { [LANTERN]: lanternOpen, [IOS]: iosOpen } });
     await waitFor(() => expect(regions()).toEqual(["lantern", "lumiform-ios"]));
     expect(toggleOf("lantern")).toHaveAttribute("aria-expanded", "true");
-    // The project on screen shows its branch.
-    expect(within(project("lantern")).getByText("main")).toBeInTheDocument();
+    // The project on screen names its branch in its tooltip, with its folder.
+    expect(toggleOf("lantern").title).toBe("/work/lantern\nOn main\n1 needs you");
     expect(screen.queryByRole("region", { name: "network-monitor" })).toBeNull();
   });
 
@@ -177,21 +223,24 @@ describe("the open sidebar's projects", () => {
       const { h } = setup({ open: { [LANTERN]: coordinated() } });
       await waitFor(() => expect(regions()).toEqual(["lantern"]));
       // Folded, it still says how many threads it has and how many need you; the routine's chat stays beside it.
-      expect(rowOf(/^Coordinator/)).toHaveTextContent("2 threads · 1 needs you");
+      expect(rowOf(/^Coordinator/)).toHaveAccessibleName(/2 threads, 1 needs you$/);
+      expect(rowOf(/^Coordinator/).title).toContain("2 threads, 1 needs you");
+      expect(markOf(/^Coordinator/)).toBe("sb-sign waiting");
       expect(rowOf(/^Routine: nightly/)).toBeInTheDocument();
       expect(chevron()).toHaveAttribute("aria-expanded", "false");
       expect(screen.queryByRole("list", { name: "Threads in Coordinator" })).toBeNull();
       expect(screen.queryByText("Fix login")).toBeNull();
       // The chevron is drawn, not a character, and only folds: it doesn't open the chat.
       expect(chevron().querySelector("svg")).not.toBeNull();
-      expect(chevron()).toHaveTextContent("");
+      expect(chevron()).toHaveTextContent(/^2$/);
       fireEvent.click(chevron());
       expect(h.onChat).not.toHaveBeenCalled();
       expect(chevron()).toHaveAttribute("aria-expanded", "true");
       // Each thread says what it needs; the resolved one folds away.
       const threads = screen.getByRole("list", { name: "Threads in Coordinator" });
-      expect(within(threads).getByRole("button", { name: /^Fix login/ })).toHaveTextContent("Waiting on you");
-      expect(within(threads).getByRole("button", { name: /^API docs/ })).toHaveTextContent("Ready to merge");
+      expect(within(threads).getByRole("button", { name: /^Fix login/ })).toHaveAttribute("title", expect.stringContaining("Needs you"));
+      expect(within(threads).getByRole("button", { name: /^API docs/ })).toHaveAttribute("title", expect.stringContaining("Ready to merge"));
+      expect(markOf(/^API docs/)).toBe("sb-sign ready");
       expect(screen.queryByText("Old spike")).toBeNull();
       fireEvent.click(within(threads).getByRole("button", { name: /Resolved · 1/ }));
       expect(screen.getByText("Old spike")).toBeInTheDocument();
@@ -245,7 +294,6 @@ describe("the open sidebar's projects", () => {
     it("has no chevron without threads", async () => {
       setup({ open: { [LANTERN]: coordinated([]) } });
       await waitFor(() => expect(regions()).toEqual(["lantern"]));
-      expect(rowOf(/^Coordinator/)).toHaveTextContent("No threads yet");
       expect(screen.queryByRole("button", { name: /the threads of/ })).toBeNull();
     });
   });
@@ -257,37 +305,33 @@ describe("the open sidebar's projects", () => {
     expect(project("lantern").querySelector(".sb-past-list")).toBeNull();
   });
 
-  it("heads each project with a chevron and its name, in a colour of its own", async () => {
-    setup({ open: ALL_OPEN, colors: { [LANTERN]: 2, [MONITOR]: 5 } });
+  it("heads each project with its name, then a chevron", async () => {
+    setup({ open: ALL_OPEN });
     await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(3));
     const toggle = project("lantern").querySelector(".sb-header-toggle")!;
-    expect([...toggle.children].slice(0, 2).map((c) => c.className.split(" ")[0])).toEqual(["sb-fold", "sb-name"]);
-    expect(toggle.querySelector(".sb-project-initials")).toBeNull();
-    expect(project("lantern").style.getPropertyValue("--pc")).toBe(PROJECT_COLORS[2]);
-    expect(project("network-monitor").style.getPropertyValue("--pc")).toBe(PROJECT_COLORS[5]);
+    expect([...toggle.children].slice(0, 2).map((c) => c.className.split(" ")[0])).toEqual(["sb-name", "sb-fold"]);
   });
 
-  it("lists open chats with their state, a dot in its colour and no initials", () => {
+  it("gives an open chat one line: its title, and at most one mark at the end", () => {
     setup();
-    expect(rowOf("Fix restore mode, Claude, lantern, Needs you")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /, lantern, Working$/ }).length).toBeGreaterThanOrEqual(2);
+    expect(rowOf("Fix restore mode, Claude, lantern, Needs you")).toHaveTextContent(/^Fix restore mode$/);
     const row = rowOf(/Network tab polish/);
     expect(row).toHaveAttribute("aria-current", "true");
     expect(row).toHaveClass("current");
-    expect(row.querySelector(".sb-dot")).toHaveClass("running");
-    expect(row.querySelector(".sb-status")).toHaveTextContent("Working");
+    expect([...row.children].map((c) => c.className)).toEqual(["sb-title", "sb-sign running"]);
+    expect(row.title).toBe("Network tab polish\nWorking");
   });
 
-  it("shows each chat's provider beside its title", () => {
+  it("says the provider in the row's name and tooltip", () => {
     const open = { [LANTERN]: { ...lanternOpen, items: [{ kind: "chat" as const, ...chat("cx", "Code review", { provider: "Codex" }) }] } };
     setup({ open });
     const row = rowOf("Code review, Codex, lantern, Done");
-    expect(row.querySelector(".sb-provider")).toHaveTextContent("Codex");
+    expect(row.title).toContain("Codex");
   });
 
-  it("names the provider only when it isn't Claude", () => {
+  it("names the provider in the tooltip only when it isn't Claude", () => {
     setup();
-    expect(rowOf("Fix restore mode, Claude, lantern, Needs you").querySelector(".sb-provider")).toBeNull();
+    expect(rowOf("Fix restore mode, Claude, lantern, Needs you").title).not.toContain("Claude");
   });
 
   it("says since when a chat works or finished, and only the day once that is more than a day back", () => {
@@ -298,9 +342,9 @@ describe("the open sidebar's projects", () => {
       { kind: "chat" as const, ...chat("o1", "Old one", { at: now - 3 * 86_400_000 }) },
     ] } };
     setup({ open });
-    expect(rowOf(/^Working one/).querySelector(".sb-status")).toHaveTextContent("Working · 2m");
-    expect(rowOf(/^Done one/).querySelector(".sb-status")).toHaveTextContent("Done · 1h");
-    expect(rowOf(/^Old one/).querySelector(".sb-status")?.textContent).toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/);
+    expect(rowOf(/^Working one/).title).toBe("Working one\nWorking · 2m");
+    expect(rowOf(/^Done one/).title).toBe("Done one\nDone · 1h");
+    expect(rowOf(/^Old one/).title).toMatch(/^Old one\n(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/);
   });
 
   it("says when a chat is pinned or has tasks in the background", () => {
@@ -308,38 +352,49 @@ describe("the open sidebar's projects", () => {
     setup({ open });
     const row = rowOf(/Long task/);
     expect(row).toHaveAccessibleName("Long task, Claude, lantern, Done, pinned, 2 running in the background");
-    expect(row.querySelector(".sb-pin")).not.toBeNull();
-    expect(row.querySelector(".spinner")).not.toBeNull();
+    expect(row.title).toBe("Long task\nDone · Pinned\n2 running in the background");
+    // One mark at a time: the work comes before the pin.
+    expect(markOf(/Long task/)).toBe("sb-sign running");
   });
 
-  it("folds a chat's threads under a line that says how many and what they do, and opens them on a press", () => {
+  it("folds a chat's threads until the button on its row, which counts them, is pressed", () => {
     setup();
     expect(screen.queryByRole("list", { name: "Threads in audit sweep" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^ui pass/ })).toBeNull();
-    const line = screen.getByRole("button", { name: "2 threads in audit sweep, 1 working" });
-    expect(line).toHaveAttribute("aria-expanded", "false");
-    expect(line).toHaveTextContent("2 threads");
-    expect(line).toHaveTextContent("1 working");
-    fireEvent.click(line);
-    expect(line).toHaveAttribute("aria-expanded", "true");
+    const button = screen.getByRole("button", { name: "Show the threads of audit sweep" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).toHaveAttribute("title", "Show the threads (2 threads, 1 working)");
+    expect(button).toHaveTextContent(/^2$/);
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("list", { name: "Threads in audit sweep" })).toBeInTheDocument();
-    fireEvent.click(line);
+    fireEvent.click(button);
     expect(screen.queryByRole("list", { name: "Threads in audit sweep" })).toBeNull();
+  });
+
+  it("shows and folds them from the row's menu too", () => {
+    setup();
+    fireEvent.click(within(menuFor("audit sweep")).getByRole("menuitem", { name: "Show threads" }));
+    expect(screen.getByRole("list", { name: "Threads in audit sweep" })).toBeInTheDocument();
+    fireEvent.click(within(menuFor("audit sweep")).getByRole("menuitem", { name: "Fold threads" }));
+    expect(screen.queryByRole("list", { name: "Threads in audit sweep" })).toBeNull();
+    // A chat without threads has neither.
+    expect(within(menuFor("Done chat")).queryByRole("menuitem", { name: /threads/ })).toBeNull();
   });
 
   it("names a thread by its name in its row and to VoiceOver, with no role", () => {
     const team = { kind: "team" as const, ...chat("lead", "audit sweep", { state: "running" }), agents: [chat("a1", "Login form", { state: "running" }), chat("a2", "ui pass")] };
     setup({ open: { [LANTERN]: { ...lanternOpen, items: [team] } } });
     showAgents();
-    expect(screen.getByRole("button", { name: "Login form, Claude, lantern, Working" }).querySelector(".sb-status")?.textContent).toBe("Working");
-    expect(screen.getByRole("button", { name: "ui pass, Claude, lantern, Done" }).querySelector(".sb-status")?.textContent).toBe("Done");
+    expect(screen.getByRole("button", { name: "Login form, Claude, lantern, Working" }).title).toBe("Login form\nWorking");
+    expect(screen.getByRole("button", { name: "ui pass, Claude, lantern, Done" }).title).toBe("ui pass\nDone");
   });
 
-  it("says who needs you on the line that folds a chat's threads", () => {
+  it("says which threads need you in the chat's name and tooltip, and marks the chat", () => {
     const team = { kind: "team" as const, ...chat("lead", "audit sweep", { state: "waiting" }), agents: [chat("a1", "security pass", { state: "waiting" }), chat("a2", "ui pass", { state: "waiting" })] };
     setup({ open: { [LANTERN]: { ...lanternOpen, items: [team] } } });
-    const line = screen.getByRole("button", { name: "2 threads in audit sweep, 2 need you" });
-    expect(line.querySelector(".sb-agents-sum")).toHaveClass("waiting");
+    expect(rowOf(/^audit sweep/)).toHaveAccessibleName(/2 threads, 2 need you$/);
+    expect(markOf(/^audit sweep/)).toBe("sb-sign waiting");
   });
 
   it("keeps a chat's threads open while one of them is the chat on screen", () => {
@@ -352,22 +407,19 @@ describe("the open sidebar's projects", () => {
     setup();
     showAgents();
     const agents = screen.getByRole("list", { name: "Threads in audit sweep" });
-    expect(within(agents).getAllByRole("button", { name: /, lantern,/ }).map((b) => b.getAttribute("title"))).toEqual(["security pass", "ui pass"]);
+    expect(within(agents).getAllByRole("button", { name: /, lantern,/ }).map((b) => b.textContent)).toEqual(["security pass", "ui pass"]);
     expect(within(agents).getByRole("button", { name: "ui pass, Claude, lantern, Unread" })).toBeInTheDocument();
     // The chat's own row is a chat's: its title, no badge.
-    const lead = rowOf(/^audit sweep/);
-    expect(lead.querySelector(".sb-title")).toHaveTextContent(/^audit sweep$/);
-    expect(lead.querySelector(".sb-team")).toBeNull();
+    expect(rowOf(/^audit sweep/)).toHaveTextContent(/^audit sweep$/);
   });
 
   it("marks what works, what needs you and what finished unread; a plain finished chat has no mark", () => {
     setup();
     showAgents();
-    const marks = (name: RegExp) => Array.from(rowOf(name).querySelectorAll(".sb-dot:not(.done):not(.draft)")).map((m) => m.className);
-    expect(marks(/Network tab polish/)).toEqual(["sb-dot running"]);
-    expect(marks(/Fix restore mode/)).toEqual(["sb-dot waiting"]);
-    expect(marks(/ui pass/)).toEqual(["sb-dot unread"]);
-    expect(marks(/^Done chat/)).toEqual([]);
+    expect(markOf(/Network tab polish/)).toBe("sb-sign running");
+    expect(markOf(/Fix restore mode/)).toBe("sb-sign waiting");
+    expect(markOf(/ui pass/)).toBe("sb-sign unread");
+    expect(markOf(/^Done chat/)).toBeNull();
   });
 
   it("remembers a project you folded by hand", () => {
@@ -380,11 +432,11 @@ describe("the open sidebar's projects", () => {
     expect(toggleOf("lantern")).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("shows what needs you as a badge on a folded project, and lists it again when expanded", () => {
+  it("shows that something needs you as a dot on a folded project, and lists it again when expanded", () => {
     setup({ open: { [LANTERN]: lanternOpen, [MONITOR]: monitorOpen } });
     fireEvent.click(toggleOf("network-monitor"));
     expect(toggleOf("network-monitor")).toHaveAttribute("aria-expanded", "false");
-    expect(within(project("network-monitor")).getByRole("img", { name: "2 need you" })).toHaveTextContent("2");
+    expect(within(project("network-monitor")).getByRole("img", { name: "2 need you" })).toHaveClass("waiting");
     fireEvent.click(toggleOf("network-monitor"));
     expect(within(project("network-monitor")).queryByRole("img", { name: "2 need you" })).toBeNull();
     expect(within(project("network-monitor")).getByText("Retry the proxy")).toBeInTheDocument();
@@ -392,12 +444,18 @@ describe("the open sidebar's projects", () => {
 
   it("says where to go when nothing is open", async () => {
     setup({ open: {}, loadRecent: async () => [] });
-    expect(await screen.findByText("Nothing open. Start a chat with New, or find an old one in History.")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing open. Start a chat with New, or find an old one with Search.")).toBeInTheDocument();
   });
 
   it("gives each project a colour of its own: a saved one stays, a new project gets one no other has, to save", async () => {
     const onColors = vi.fn();
-    const color = (name: string) => project(name).style.getPropertyValue("--pc");
+    // (The colours are in the Projects menu, beside each name.)
+    const color = (name: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+      const found = screen.getByRole("menuitemradio", { name }).querySelector<HTMLElement>(".sb-swatch")!.style.getPropertyValue("--pc");
+      fireEvent.keyDown(document, { key: "Escape" });
+      return found;
+    };
     const { rerender, props } = setup({ open: { [LANTERN]: lanternOpen, [MONITOR]: monitorOpen }, colors: { [MONITOR]: 0 }, onColors });
     await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(2));
     expect(color("network-monitor")).toBe(PROJECT_COLORS[0]);
@@ -479,36 +537,69 @@ describe("clicking in the open sidebar", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("opens a folder from the foot of the list", () => {
+  it("opens a folder from the Projects menu", () => {
     const { h } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Open folder…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Open folder…/ }));
     expect(h.onOpenFolder).toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 
-describe("the History button", () => {
-  it("says History, and opens History", () => {
-    const first = setup();
-    const button = screen.getByRole("button", { name: "History" });
-    expect(button).toHaveAttribute("title", "History");
+describe("Search", () => {
+  it("opens History, with its shortcut in the tooltip", () => {
+    const { h } = setup();
+    const button = screen.getByRole("button", { name: "Search" });
+    expect(button).toHaveAttribute("title", "Search your past chats (⌘K)");
     expect(button).toHaveAttribute("data-history-toggle");
     fireEvent.click(button);
-    expect(first.h.onHistory).toHaveBeenCalledTimes(1);
+    expect(h.onHistory).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a chat's ⋯ menu", () => {
+  it("opens from its button and a second press closes it; Escape gives the button the focus back", () => {
+    setup();
+    const more = screen.getByRole("button", { name: "More for Done chat" });
+    const menu = menuFor("Done chat");
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Rename chat", "Close chat"]);
+    expect(within(menu).getAllByRole("menuitem")[0]).toHaveFocus();
+    // It is drawn at the end of the page, so the scrolled list never clips it.
+    expect(menu.parentElement).toBe(document.body);
+    fireEvent.mouseDown(more);
+    fireEvent.click(more);
+    expect(screen.queryByRole("menu")).toBeNull();
+    menuFor("Done chat");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(more).toHaveFocus();
+  });
+
+  it("goes from one chat's to another's, and closes on a press elsewhere", () => {
+    setup();
+    menuFor("Done chat");
+    fireEvent.click(screen.getByRole("button", { name: "More for Fix restore mode" }));
+    expect(screen.getByRole("button", { name: "More for Done chat" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "More for Fix restore mode" })).toHaveAttribute("aria-expanded", "true");
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 
 describe("closing from the sidebar", () => {
-  it("closes a finished chat at once from its ×, with no question", () => {
+  it("closes a finished chat at once from its menu, with no question", () => {
     const { h } = setup();
     fireEvent.click(closeOf("Done chat"));
     expect(h.onCloseChats).toHaveBeenCalledWith(["s3"]);
     expect(screen.queryByRole("group", { name: /^Close / })).toBeNull();
   });
 
-  it("closes a chat with only a draft at once too (the × says it discards the text)", () => {
+  it("closes a chat with only a draft at once too (the menu says it discards the text)", () => {
     const { h } = setup();
-    expect(closeOf("Typing a draft")).toHaveAttribute("title", "Close (discards the unsent text)");
-    fireEvent.click(closeOf("Typing a draft"));
+    const close = closeOf("Typing a draft");
+    expect(close).toHaveAttribute("title", "Discards the unsent text");
+    fireEvent.click(close);
     expect(h.onCloseChats).toHaveBeenCalledWith(["s5"]);
   });
 
@@ -711,7 +802,7 @@ describe("New ▾", () => {
 });
 
 describe("one project", () => {
-  it("picks a project from the button, lists only it under a banner in its colour, and shows every project again", async () => {
+  it("picks a project from the Projects row, which then is that project's in its colour, lists only it, and shows every project again", async () => {
     setup({ open: ALL_OPEN, colors: { [LANTERN]: 2, [MONITOR]: 1, [IOS]: 0 } });
     await waitFor(() => expect(regions()).toHaveLength(3));
     fireEvent.click(screen.getByRole("button", { name: "Projects" }));
@@ -734,7 +825,7 @@ describe("one project", () => {
     expect(screen.getByRole("status", { name: "Only lumiform-ios" })).toBeInTheDocument();
   });
 
-  it("starts from a project's ⋯ menu, and the banner's + starts a chat there", async () => {
+  it("starts from a project's ⋯ menu, and the row's + starts a chat there", async () => {
     const { h } = setup({ open: ALL_OPEN });
     await waitFor(() => expect(regions()).toHaveLength(3));
     fireEvent.click(within(project("lantern")).getByRole("button", { name: "More for lantern" }));
@@ -744,7 +835,7 @@ describe("one project", () => {
     expect(h.onNewChatIn).toHaveBeenCalledWith(LANTERN);
   });
 
-  it("offers recent projects with nothing open, and picking one leaves only its banner", async () => {
+  it("offers recent projects with nothing open, and picking one leaves only its row", async () => {
     setup({ open: { [LANTERN]: lanternOpen } });
     await waitFor(() => expect(regions()).toEqual(["lantern"]));
     fireEvent.click(screen.getByRole("button", { name: "Projects" }));
@@ -755,7 +846,7 @@ describe("one project", () => {
     expect(screen.queryAllByRole("region")).toHaveLength(0);
   });
 
-  it("keeps the banner when the chosen project has nothing open", async () => {
+  it("stays when the chosen project has nothing open", async () => {
     localStorage.setItem("sidebar.single", JSON.stringify(IOS));
     setup({ open: { [LANTERN]: lanternOpen } });
     await waitFor(() => expect(screen.getByText(/Nothing open in lumiform-ios/)).toBeInTheDocument());

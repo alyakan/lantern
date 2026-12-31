@@ -4120,7 +4120,22 @@ export default function App() {
   };
   // The inbox's Go: the same place the sidebar's row for it goes to.
   const goToInbox = (item: InboxItem) => sidebarHandlers.onChat(item.slot);
-  const sidebarHandlers = sidebarBase;
+  // What needs you, Insights, Storage, the account and Settings: rows of the sidebar, or the title bar's buttons while it is hidden.
+  const inboxProps = { items: inbox, onGo: goToInbox, onDecide: answerFromInbox, onContinue: (it: InboxItem) => continueTurns(it.slot), paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox };
+  const insightsProps = { onOpen: () => setInsightsOpen(true), open: insightsOpen };
+  const storageProps = { onOpen: () => setStorageOpen(true), suggested: suggestedCount(storage), open: storageOpen };
+  const issueWords = (mcpIssues[active] ?? []).map((i) => `${i.name} ${i.problem}`);
+  // Whose login the chat on screen is on: an account of Claude's, or the provider that signs in on its own.
+  const accountInUse = activeProvider !== CLAUDE ? agentName(state.provider) : (accounts.find((a) => a.id === accountOf(active))?.name ?? "Default login");
+  const sidebarHandlers = {
+    ...sidebarBase,
+    inbox: inboxProps,
+    insights: insightsProps,
+    storage: storageProps,
+    account: { name: accountInUse, onOpen: () => setSettingsAt("accounts") },
+    settings: { onOpen: () => setSettingsAt("general"), issues: issueWords },
+    onPhones: () => setSettingsAt("remote"),
+  };
   // Picking something in the peeked sidebar takes you there and puts it away.
   const then = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
     sidebarPeek.close();
@@ -4138,6 +4153,12 @@ export default function App() {
     onOpenFolder: then(sidebarHandlers.onOpenFolder),
     onNewChat: then(sidebarHandlers.onNewChat),
     onReviewPr: then(sidebarHandlers.onReviewPr),
+    inbox: { ...inboxProps, onGo: then(goToInbox) },
+    insights: { ...insightsProps, onOpen: then(insightsProps.onOpen) },
+    storage: { ...storageProps, onOpen: then(storageProps.onOpen) },
+    account: { ...sidebarHandlers.account, onOpen: then(sidebarHandlers.account.onOpen) },
+    settings: { ...sidebarHandlers.settings, onOpen: then(sidebarHandlers.settings.onOpen) },
+    onPhones: then(sidebarHandlers.onPhones),
   };
   const sidebarProps = {
     memory: sidebarMemoryRef.current,
@@ -4161,7 +4182,6 @@ export default function App() {
     noted: notedFolders(notesBy),
     timeline: () => timelineEvents(chats, openByProject, inbox),
     phones: phonesOn,
-    onPhones: () => setSettingsAt("remote"),
   };
 
   const restartToUpdate = () => {
@@ -4475,10 +4495,11 @@ export default function App() {
           reviewCollapsed={reviewCollapsed}
           onOpenFolder={openFolder}
           onToggleReview={state.folder ? () => setReviewCollapsed(!reviewCollapsed) : undefined}
-          onOpenSettings={() => setSettingsAt("general")}
-          storage={{ onOpen: () => setStorageOpen(true), suggested: suggestedCount(storage), open: storageOpen }}
-          insights={{ onOpen: () => setInsightsOpen(true), open: insightsOpen }}
-          mcpIssues={(mcpIssues[active] ?? []).map((i) => `${i.name} ${i.problem}`)}
+          // The sidebar has these as rows; the bar has them only while it is hidden.
+          onOpenSettings={sidebarHidden ? () => setSettingsAt("general") : undefined}
+          storage={sidebarHidden ? storageProps : undefined}
+          insights={sidebarHidden ? insightsProps : undefined}
+          mcpIssues={issueWords}
           onBringOld={bringHere}
           branch={branch}
           activity={activityStatus(state, finishedAt[active] ?? null)}
@@ -4490,9 +4511,9 @@ export default function App() {
           onShowFailure={showFailure}
           usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountOf(active) ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
           back={goBack && { run: goBack, label: "Back to the previous chat" }}
-          inbox={{ items: inbox, onGo: goToInbox, onDecide: answerFromInbox, onContinue: (it) => continueTurns(it.slot), paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox }}
+          inbox={sidebarHidden ? inboxProps : undefined}
           run={topRun ? { command: topRun, running: state.run?.status === "running", onRun: () => doing.run(active) } : undefined}
-          phones={phonesOn.length ? { names: phonesOn, onOpen: () => setSettingsAt("remote") } : undefined}
+          phones={sidebarHidden && phonesOn.length ? { names: phonesOn, onOpen: () => setSettingsAt("remote") } : undefined}
         />
         <Hud event={hud} onOpenChat={switchTo} />
         <div className="app-body">

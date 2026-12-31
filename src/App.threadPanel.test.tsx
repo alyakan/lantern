@@ -554,7 +554,8 @@ describe("the edges of a thread open beside its chat", () => {
 
     // Closed from the sidebar while it is open beside the chat.
     fireEvent.click(screen.getByRole("button", { name: "Show the threads of Coordinator" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Close Login form" }));
+    fireEvent.click(await screen.findByRole("button", { name: "More for Login form" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Close thread" }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard work and close" }));
     expect(await screen.findByText("This thread was closed.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Login form" })).toBeInTheDocument();

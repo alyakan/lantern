@@ -409,3 +409,51 @@ export const DisclosureIcon = () => (
     <path d="m2 2 4 4-4 4" />
   </svg>
 );
+
+// A magnifying glass: Search.
+export const SearchIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 15 15" {...base}>
+    <circle cx="6.6" cy="6.6" r="5.2" />
+    <path d="m10.5 10.5 3.6 3.6" />
+  </svg>
+);
+
+// Two speech bubbles: the sidebar's list of chats.
+export const ChatsIcon = () => (
+  <svg width="16" height="15" viewBox="0 0 16 15" {...base}>
+    <path d="M7 10.2H5.4L2.6 12.2V9.6A4.5 4.5 0 0 1 1 6.2C1 3.3 3.4 1 6.6 1c2.7 0 4.9 1.7 5.4 4.1" />
+    <path d="M15 10.3a3.2 3.2 0 1 0-1.4 2.6l1.3.8-.4-1.7c.3-.5.5-1.1.5-1.7z" />
+  </svg>
+);
+
+// A line with an entry at each stop: the sidebar's Timeline.
+export const TimelineIcon = () => (
+  <svg width="15" height="14" viewBox="0 0 15 14" {...base}>
+    <circle cx="2.6" cy="2.6" r="1.5" />
+    <circle cx="2.6" cy="11.4" r="1.5" />
+    <path d="M2.6 4.1v5.8M7 2.6h7M7 7h4.6M7 11.4h7" />
+  </svg>
+);
+
+// A box with its lid and sheets above it: Projects.
+export const BoxIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" {...base}>
+    <path d="M4.4 1.2h7.2M2.8 4.1h10.4M1.8 7h12.4l-.9 6.3c-.1.9-.8 1.5-1.7 1.5H4.4c-.9 0-1.6-.6-1.7-1.5z" />
+  </svg>
+);
+
+// Three dots: what else a row can do.
+export const MoreIcon = () => (
+  <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden>
+    <circle cx="2" cy="2" r="1.25" fill="currentColor" />
+    <circle cx="7" cy="2" r="1.25" fill="currentColor" />
+    <circle cx="12" cy="2" r="1.25" fill="currentColor" />
+  </svg>
+);
+
+// A cross, sized to a row: put away.
+export const CrossIcon = () => (
+  <svg width="11" height="11" viewBox="0 0 11 11" {...base}>
+    <path d="m2 2 7 7M9 2 2 9" />
+  </svg>
+);

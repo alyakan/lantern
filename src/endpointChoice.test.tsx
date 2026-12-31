@@ -163,7 +163,7 @@ describe("with an endpoint set up", () => {
   it("reopens a session on its endpoint, from History", async () => {
     localStorage.setItem("settings.providerBySession", JSON.stringify({ "3f1c2a": "gateway:ollama" }));
     await launch();
-    fireEvent.click(screen.getByRole("button", { name: /Continue a session|Sessions|History/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByText("Fix the login redirect after OAuth callback"));
     await waitFor(() => expect(opened()).toHaveLength(1));
     expect(opened()[0].claudePath).toBe(CLAUDE);
@@ -174,7 +174,7 @@ describe("with an endpoint set up", () => {
   it("will not reopen a session on Claude when its endpoint has been deleted, and says so", async () => {
     localStorage.setItem("settings.providerBySession", JSON.stringify({ "3f1c2a": "gateway:deleted" }));
     await launch();
-    fireEvent.click(screen.getByRole("button", { name: /Continue a session|Sessions|History/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByText("Fix the login redirect after OAuth callback"));
     await screen.findByText(/isn't set up any more, so this chat can't be reopened/);
     expect(opened()).toEqual([]);
