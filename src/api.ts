@@ -438,7 +438,7 @@ export const api = {
   sidebarMenu: (hidden: boolean, compact: boolean) => invoke<void>("sidebar_menu", { hidden, compact }),
   /** Anything is working (and the user allows it): the Mac is kept from idle sleep until it isn't. */
   /** Posts a macOS notification, in place of the one with the same id. `picture`: a waiting Variations card, whose first picture it carries. */
-  bannerPost: (banner: Banner & { token: string; buttons: boolean }, picture?: { slot: string; requestId: string }) => invoke<void>("banner_post", { banner, picture: picture ?? null }),
+  bannerPost: (banner: Banner & { token: string; buttons: "decide" | "deny" | null }, picture?: { slot: string; requestId: string }) => invoke<void>("banner_post", { banner, picture: picture ?? null }),
   /** The user clicked a notification, or a button on it: which one (`id`), and which posting of it (`token`). */
   onBannerAction: (cb: (e: { id: string; token: string; action: BannerAction }) => void): Promise<UnlistenFn> => listen<{ id: string; token: string; action: BannerAction }>("banner-action", (e) => cb(e.payload)),
   /** Takes down the notifications with these ids. */

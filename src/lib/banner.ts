@@ -4,6 +4,7 @@ import { attentionFor, type Attention } from "./attention";
 import { nodeStatus } from "./orchestraView";
 import { basename } from "./diff";
 import { outsideHooks } from "./hookItems";
+import { wholeRequest } from "./inbox";
 import { QUESTION_TOOL, readQuestions } from "./questions";
 import type { Todo } from "./todos";
 
@@ -81,30 +82,32 @@ type PermissionItem = Extract<ChatItem, { type: "permission" }>;
 
 /** The cards with something to choose, read or do: never answered from a banner. */
 const READ_FIRST = ["ExitPlanMode", "Approval", "Variations", "Knobs", "Reproduce", QUESTION_TOOL];
-export const CLIP_LINES = 12;
-export const CLIP_CHARS = 1500;
+/**
+ * The longest text sure to show whole in a banner, a wide letter counting as two. macOS shows three lines of about 270 points at
+ * least, and a letter takes up to about 8: this is under two full lines, which can't wrap into more than three.
+ */
+export const SIGHT_MAX = 64;
+const WIDE = /[A-Zmw@%&#+=<>~^]/g;
 
 /**
- * Whether another agent's request may be allowed at sight on its card: it says what it would do, and all of that is shown
- * (`clipped`: it is long, so the card shows it cut until the user asks for the rest).
+ * What a waiting request would do, when a banner can show the whole of it: a short command, or a tool that only reads. Null for
+ * anything else, which can't be allowed from a banner: Allow never approves what the banner doesn't say. (See wholeRequest: an
+ * edit shows only its path, so it is never whole.) Plain characters only: others may be wider than they count, or look like these.
  */
-export function providerRequest(input: unknown): { main: string; action: string; clipped: boolean; unreadable: boolean; warnings: string[] } {
-  const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  const field = (key: string) => (typeof o[key] === "string" ? (o[key] as string) : "");
-  const main = field("command") || field("file_path") || field("permissions");
-  const action = field("action");
-  return { main, action, clipped: main.split("\n").length > CLIP_LINES || main.length > CLIP_CHARS, unreadable: !main && !action, warnings: Array.isArray(o.warnings) ? o.warnings.filter((w): w is string => typeof w === "string") : [] };
+export function atSight(item: PermissionItem): string | null {
+  const whole = wholeRequest(item.toolName, item.input);
+  if (whole === null) return null;
+  const said = `${item.toolName === "Bash" ? "Run" : item.toolName}: ${whole}`;
+  return said.length + (said.replace(/^\w+/, "").match(WIDE)?.length ?? 0) <= SIGHT_MAX && /^[ -~]+$/.test(said) ? said : null;
 }
 
 /**
- * Whether a waiting request's banner has Allow and Deny: a command, an edit or a tool, as on the phone. Not one of Lantern's own
- * tools (their cards have something to read), nor another agent's request that its card warns of or won't let be allowed at sight.
+ * The buttons on a waiting request's banner: Allow and Deny when it says all of what it would do, else only Deny. None on a card
+ * with something to choose or read, nor for Lantern's own tools.
  */
-export function hasButtons(item: PermissionItem): boolean {
-  if (item.decision !== null || READ_FIRST.includes(item.toolName) || item.toolName.startsWith("mcp__lantern__")) return false;
-  if (!item.provider || item.provider === "claude") return true;
-  const { clipped, unreadable, warnings } = providerRequest(item.input);
-  return !clipped && !unreadable && warnings.length === 0;
+export function buttonsFor(item: PermissionItem): "decide" | "deny" | null {
+  if (item.decision !== null || READ_FIRST.includes(item.toolName) || item.toolName.startsWith("mcp__lantern__")) return null;
+  return atSight(item) === null ? "deny" : "decide";
 }
 
 /** What a banner that is up is about, by its id: what a click or a button on it does. Forgotten once it is taken down. */
@@ -160,12 +163,14 @@ export function bannerDoes(up: BannerUp | undefined, token: string, action: Bann
   if (!up || up.token !== token || !up.slot || !chats.slots[up.slot]) return null;
   if (action === "open") return { open: up.slot };
   const item = chats.slots[up.slot].items.find((it): it is PermissionItem => it.type === "permission" && it.id === up.ask);
-  if (!up.ask || !item || !hasButtons(item) || newsKey(chats, up.slot) !== up.key) return null;
+  if (!up.ask || !item || newsKey(chats, up.slot) !== up.key) return null;
+  const buttons = buttonsFor(item);
+  if (!buttons || (action === "allow" && buttons !== "decide")) return null;
   if (action === "allow" && now - up.at < ALLOW_SETTLE_MS) return { open: up.slot };
   return { answer: up.ask, slot: up.slot, allow: action === "allow" };
 }
 
-/** What a tool that waits for a yes is about to do, never its command or arguments. */
+/** What a tool that waits for a yes is about to do, when it is more than a banner can show whole. */
 function wants(tool: string, input: unknown): string {
   const path = (input as { file_path?: unknown } | null)?.file_path;
   if (tool === "Bash") return "Wants to run a command";
@@ -207,7 +212,7 @@ export function chatBanner(a: Attention, items: ChatItem[], chat: { slot: string
       return say(`${name} has a question`, questions.length ? calmLine(questions[0].question) : "");
     }
     default:
-      return say(`${name} needs you`, wants(last.toolName, last.input));
+      return say(`${name} needs you`, atSight(last) ?? wants(last.toolName, last.input));
   }
 }
 

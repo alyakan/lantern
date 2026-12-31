@@ -6,6 +6,14 @@
 
 use serde::{Deserialize, Serialize};
 
+/// `Decide`: Allow and Deny. `Deny`: only that, on a request the notification can't show all of.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Buttons {
+    Decide,
+    Deny,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Banner {
     pub id: String,
@@ -14,8 +22,7 @@ pub struct Banner {
     pub body: String,
     /// This posting of it, given back with a click or a button.
     pub token: String,
-    /// It has Allow and Deny.
-    pub buttons: bool,
+    pub buttons: Option<Buttons>,
 }
 
 /// The user clicked a notification ("open"), or its "allow" or "deny".
@@ -53,7 +60,7 @@ pub fn clear(ids: &[String]) {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{Banner, Pressed};
+    use super::{Banner, Buttons, Pressed};
     use block2::{DynBlock, RcBlock};
     use objc2::rc::Retained;
     use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
@@ -69,6 +76,7 @@ mod mac {
     use std::sync::OnceLock;
 
     const DECIDE: &str = "lantern_decide";
+    const REFUSE: &str = "lantern_refuse";
     const ALLOW: &str = "allow";
     const DENY: &str = "deny";
 
@@ -126,8 +134,10 @@ mod mac {
         let button = |id: &str, title: &str, options| UNNotificationAction::actionWithIdentifier_title_options(&NSString::from_str(id), &NSString::from_str(title), options);
         let allow = button(ALLOW, "Allow", UNNotificationActionOptions::AuthenticationRequired);
         let deny = button(DENY, "Deny", UNNotificationActionOptions::AuthenticationRequired);
-        let decide = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(&NSString::from_str(DECIDE), &NSArray::from_retained_slice(&[allow, deny]), &NSArray::new(), UNNotificationCategoryOptions::empty());
-        center.setNotificationCategories(&NSSet::from_retained_slice(&[decide]));
+        let category = |id: &str, actions: &[Retained<UNNotificationAction>]| {
+            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(&NSString::from_str(id), &NSArray::from_retained_slice(actions), &NSArray::new(), UNNotificationCategoryOptions::empty())
+        };
+        center.setNotificationCategories(&NSSet::from_retained_slice(&[category(REFUSE, &[deny.clone()]), category(DECIDE, &[allow, deny])]));
         let front: Retained<Front> = unsafe { msg_send![Front::alloc(), init] };
         center.setDelegate(Some(ProtocolObject::from_ref(&*front)));
         // The center holds its delegate weakly, and this one is for as long as the app runs.
@@ -144,8 +154,11 @@ mod mac {
         let info = NSDictionary::from_slices(&[ns_string!("token")], &[&*NSString::from_str(&banner.token)]);
         // SAFETY: a dictionary of strings, which is a property list.
         unsafe { content.setUserInfo(info.cast_unchecked()) };
-        if banner.buttons {
-            content.setCategoryIdentifier(&NSString::from_str(DECIDE));
+        if let Some(buttons) = banner.buttons {
+            content.setCategoryIdentifier(&NSString::from_str(match buttons {
+                Buttons::Decide => DECIDE,
+                Buttons::Deny => REFUSE,
+            }));
         }
         let mut file = None;
         if let Some((picture, path)) = jpeg.and_then(attachment) {
@@ -200,7 +213,7 @@ mod tests {
     #[test]
     fn outside_an_app_bundle_nothing_is_posted_and_nothing_throws() {
         init(|_| {});
-        post(&Banner { id: "chat:a".into(), group: "/p".into(), title: "Login form finished".into(), body: "Tests pass".into(), token: "t".into(), buttons: true }, Some(b"not a picture"));
+        post(&Banner { id: "chat:a".into(), group: "/p".into(), title: "Login form finished".into(), body: "Tests pass".into(), token: "t".into(), buttons: Some(Buttons::Decide) }, Some(b"not a picture"));
         clear(&["chat:a".into()]);
     }
 }

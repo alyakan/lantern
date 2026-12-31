@@ -3,7 +3,7 @@ import type { Chats } from "../sessions";
 import type { ChatItem } from "../store";
 import { attentionFor } from "./attention";
 import type { Todo } from "./todos";
-import { ALLOW_SETTLE_MS, bannerDoes, bannerName, calmLine, chatBanner, checksBanner, checksSettled, dueBanner, dueSettled, finishedBanner, hasButtons, newsKey, onlyTakingNote, quiet, type Banner } from "./banner";
+import { ALLOW_SETTLE_MS, atSight, bannerDoes, bannerName, buttonsFor, calmLine, chatBanner, checksBanner, checksSettled, dueBanner, dueSettled, finishedBanner, newsKey, onlyTakingNote, quiet, SIGHT_MAX, type Banner } from "./banner";
 
 const user: ChatItem = { type: "user", id: "u1", text: "fix it" };
 const says = (text: string): ChatItem => ({ type: "assistant", id: "m1", text });
@@ -67,8 +67,9 @@ describe("chatBanner", () => {
     expect(banner(user, turn({ stopped: true }))).toBeNull();
   });
 
-  it("says what is wanted, never the command or a tool's raw name", () => {
-    expect(words(user, ask("Bash", { command: "rm -rf build" }))).toEqual(["Login form needs you", "Wants to run a command"]);
+  it("shows a short command whole, and otherwise says what is wanted, never part of it or a tool's raw name", () => {
+    expect(words(user, ask("Bash", { command: "rm -rf build" }))).toEqual(["Login form needs you", "Run: rm -rf build"]);
+    expect(words(user, ask("Bash", { command: `rm -rf ${"build ".repeat(20)}` }))).toEqual(["Login form needs you", "Wants to run a command"]);
     expect(words(user, ask("Edit", { file_path: "/dev/acme/src/login.ts" }))).toEqual(["Login form needs you", "Wants to edit login.ts"]);
     expect(words(user, ask("mcp__linear__save_issue", { a: 1 }))).toEqual(["Login form needs you", "Wants to use a tool"]);
   });
@@ -126,20 +127,34 @@ describe("the other banners", () => {
   });
 });
 
-describe("hasButtons", () => {
+describe("buttonsFor", () => {
   const item = (toolName: string, input: unknown, extra = {}) => ({ ...ask(toolName, input), ...extra }) as Extract<ChatItem, { type: "permission" }>;
-  it("is for a command, an edit or a tool, never a card with something to choose or read", () => {
-    for (const tool of ["Bash", "Edit", "WebFetch", "mcp__linear__save_issue"]) expect(hasButtons(item(tool, {}))).toBe(true);
-    for (const tool of ["AskUserQuestion", "ExitPlanMode", "Approval", "Variations", "Knobs", "Reproduce", "mcp__lantern__start_thread"]) expect(hasButtons(item(tool, {}))).toBe(false);
-    expect(hasButtons(item("Bash", {}, { decision: "allowed" }))).toBe(false);
+  it("has Allow only when the banner says all of what it would do", () => {
+    const command = "npm test -- retry";
+    expect([buttonsFor(item("Bash", { command, description: "Runs the tests" })), atSight(item("Bash", { command }))]).toEqual(["decide", `Run: ${command}`]);
+    expect([buttonsFor(item("Read", { file_path: "/p/a.ts" })), atSight(item("Read", { file_path: "/p/a.ts" }))]).toEqual(["decide", "Read: /p/a.ts"]);
+    const longest = "x".repeat(SIGHT_MAX - "Run: ".length);
+    expect(buttonsFor(item("Bash", { command: longest }))).toBe("decide");
+    const partly: [string, unknown][] = [
+      ["Bash", { command: `${longest}x` }],
+      ["Bash", { command: "W".repeat(40) }],
+      ["Bash", { command: "ls\nrm -rf /" }],
+      ["Bash", { command: "echo \u202eevil" }],
+      ["Bash", { command: "cat pаth" }], // a Cyrillic а
+      ["Bash", { command: "ls", dangerouslyDisableSandbox: true }],
+      ["Bash", {}],
+      ["Edit", { file_path: "/p/a.ts", old_string: "a", new_string: "b" }],
+      ["WebFetch", { url: "https://x.test", prompt: "Read it" }],
+      ["mcp__linear__save_issue", {}],
+    ];
+    for (const [tool, input] of partly) expect([tool, input, buttonsFor(item(tool, input))]).toEqual([tool, input, "deny"]);
+    // Another agent's card also says where it runs, or warns.
+    expect(buttonsFor(item("Bash", { command: "ls", cwd: "/", warnings: ["Outside the folder"] }, { provider: "codex" }))).toBe("deny");
   });
 
-  it("isn't for another agent's request that its own card wouldn't allow at sight", () => {
-    const codex = { provider: "codex" };
-    expect(hasButtons(item("Bash", { command: "npm test" }, codex))).toBe(true);
-    expect(hasButtons(item("Bash", { command: "x\n".repeat(20) }, codex))).toBe(false);
-    expect(hasButtons(item("Bash", { command: "x", warnings: ["Runs outside the folder"] }, codex))).toBe(false);
-    expect(hasButtons(item("Other", {}, codex))).toBe(false);
+  it("has none on a card with something to choose or read, or an answered one", () => {
+    for (const tool of ["AskUserQuestion", "ExitPlanMode", "Approval", "Variations", "Knobs", "Reproduce", "mcp__lantern__start_thread"]) expect(buttonsFor(item(tool, {}))).toBeNull();
+    expect(buttonsFor(item("Bash", { command: "ls" }, { decision: "allowed" }))).toBeNull();
   });
 });
 
@@ -153,6 +168,12 @@ describe("bannerDoes", () => {
     expect(bannerDoes(up, "now", "allow", waiting, later)).toEqual({ answer: "p1", slot: "s1", allow: true });
     expect(bannerDoes(up, "now", "deny", waiting, 0)).toEqual({ answer: "p1", slot: "s1", allow: false });
     expect(bannerDoes(up, "now", "open", waiting, 0)).toEqual({ open: "s1" });
+  });
+
+  it("never allows what the banner couldn't show whole, but can deny it", () => {
+    const long = chats(ask("Bash", { command: "x ".repeat(60) }));
+    expect(bannerDoes(up, "now", "allow", long, later)).toBeNull();
+    expect(bannerDoes(up, "now", "deny", long, later)).toEqual({ answer: "p1", slot: "s1", allow: false });
   });
 
   it("does nothing for a banner that is down, replaced or from another launch", () => {

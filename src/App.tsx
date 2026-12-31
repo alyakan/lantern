@@ -62,7 +62,7 @@ import { NOTIFY_DEFAULTS, NOTIFY_KEY, shouldNotify, type NotifyPrefs } from "./l
 import { applyTheme, readDarkShade, readTheme, type TextSize } from "./lib/theme";
 import { DARK_SHADES, THEMES, isDarkShade, isThemeId, type DarkShade, type ThemeId } from "./lib/themes";
 import { notify, unnotify } from "./lib/notify";
-import { bannerDoes, bannerName, chatBanner, checksBanner, checksSettled, dueBanner, dueSettled, finishedBanner, hasButtons, newsKey, onlyTakingNote, TOGETHER, type Banner, type BannerAction, type BannerUp } from "./lib/banner";
+import { bannerDoes, bannerName, buttonsFor, chatBanner, checksBanner, checksSettled, dueBanner, dueSettled, finishedBanner, newsKey, onlyTakingNote, TOGETHER, type Banner, type BannerAction, type BannerUp } from "./lib/banner";
 import { useWebClaudeInbox } from "./lib/useWebClaude";
 import { parseTodoCommand, todoPrompt, useTodos, type Todo, type TodoReminder } from "./lib/todos";
 import { TodoDoneBar, type TodoChat } from "./components/TodosTab";
@@ -3255,8 +3255,8 @@ export default function App() {
   const bannerNameOf = (slot: string) => bannerName(chats.agents[slot]?.name ?? chatTitle(chats.slots[slot], titles), chats.slots[slot].folder);
   // The banners that may still be up, by id: what a click or a button on each does, and when it is to go.
   const bannersUp = useRef<Record<string, BannerUp>>({});
-  const tell = (banner: Banner, kind: "waiting" | "finished" | "failed" | "reminder", about: Pick<BannerUp, "slot" | "key" | "about"> & { ask?: string }, picture?: { slot: string; requestId: string }) => {
-    const token = notify(banner, kind, { picture, buttons: !!about.ask });
+  const tell = (banner: Banner, kind: "waiting" | "finished" | "failed" | "reminder", about: Pick<BannerUp, "slot" | "key" | "about"> & { ask?: string; buttons?: "decide" | "deny" | null }, picture?: { slot: string; requestId: string }) => {
+    const token = notify(banner, kind, { picture, buttons: about.buttons });
     if (token) bannersUp.current[banner.id] = { token, slot: about.slot, key: about.key, ask: about.ask ?? null, at: Date.now(), about: about.about };
   };
   // Finished turns wait a moment before the banner: a chat that goes on by itself (a hook, a queued message, a thread's note)
@@ -3294,8 +3294,9 @@ export default function App() {
       } else if (banner) {
         const last = s.items[s.items.length - 1];
         const asked = last.type === "permission" ? last : null;
+        const buttons = asked && buttonsFor(asked);
         // The versions to pick from: the first one shows in the banner.
-        tell(banner, a.kind === "failed" ? "failed" : "waiting", { slot, key, ask: asked && hasButtons(asked) ? asked.id : undefined }, asked?.toolName === VARIATIONS_TOOL ? { slot, requestId: asked.id } : undefined);
+        tell(banner, a.kind === "failed" ? "failed" : "waiting", { slot, key, ask: buttons ? asked.id : undefined, buttons }, asked?.toolName === VARIATIONS_TOOL ? { slot, requestId: asked.id } : undefined);
       }
       // A chat finished that isn't on screen: unread until it is opened.
       if (!onScreen(slot) && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));

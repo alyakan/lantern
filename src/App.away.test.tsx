@@ -111,7 +111,7 @@ describe("the needs-you inbox", () => {
 });
 
 describe("macOS notifications", () => {
-  type Posted = { banner: { id: string; title: string; body: string; token: string; buttons: boolean } };
+  type Posted = { banner: { id: string; title: string; body: string; token: string; buttons: string | null } };
   const posted = (calls: Call[]) => calledWith(calls, "banner_post").map((a) => (a as Posted).banner);
 
   it("replaces one banner per chat while the user is elsewhere, and takes it down when they are back", async () => {
@@ -123,7 +123,7 @@ describe("macOS notifications", () => {
     await waitFor(() => expect(posted(calls)).toHaveLength(1), { timeout: 20_000 });
     const [asked] = posted(calls);
     expect(asked.title).toMatch(/ needs you$/);
-    expect(asked.body).toBe("Wants to run a command");
+    expect(asked.body).toBe("Run: npm test -- retry");
     fireEvent.click(inboxButton());
     const row = within(await screen.findByRole("dialog", { name: "What needs you" })).getByRole("listitem");
     await waitFor(() => expect(within(row).getByRole("button", { name: /^Allow / })).toHaveAttribute("aria-disabled", "false"), { timeout: 10_000 });
@@ -145,7 +145,7 @@ describe("macOS notifications", () => {
     fireEvent.blur(window);
     await waitFor(() => expect(posted(calls)).toHaveLength(1), { timeout: 20_000 });
     const [{ id, token, buttons }] = posted(calls);
-    expect(buttons).toBe(true);
+    expect(buttons).toBe("decide");
     const press = (action: string, by = token) => act(() => emit("banner-action", { id, token: by, action }));
     await press("allow", "a banner from before");
     await press("deny", "a banner from before");
