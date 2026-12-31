@@ -191,7 +191,7 @@ export interface MergeProposal {
   uncommitted: number;
   /** The loose files' names: what approving commits on top of the branch before it is merged. */
   loose: string[];
-  /** What the coordinator's reviewer found, when the coordinator said (shown on the Ready to merge sheet). */
+  /** What the coordinator's reviewer found, when the coordinator said (shown on the Ready to merge card). */
   verdict?: string | null;
   status: "open" | "merged" | "declined";
   /** Why the last approval didn't merge (conflicting files, a dirty checkout); the proposal stays open to try again. */
@@ -200,6 +200,8 @@ export interface MergeProposal {
   attempts: number;
   /** When it arrived (ms): a card drawn soon after is one that just came, and says so. */
   at?: number;
+  /** The chat's last item then: the card stands after it, where the conversation was (see lib/inlineCards.ts). */
+  after?: string;
   /** Merged, and its agent was closed with its worktree and branch ("Tidy up"). */
   tidied?: boolean;
 }
@@ -212,6 +214,8 @@ export interface State {
   coordinator: boolean;
   /** The threads it suggested, waiting for the user to start or dismiss them. */
   suggestions: ThreadSuggestion[];
+  /** Where in the conversation the latest of them came: their card stands there. */
+  suggestedAt?: { at: number; after?: string };
   /** Notes from Lantern for the main agent (a worker finished, crashed or waits on the user), sent when it is idle. */
   wakes: string[];
   /** It has had its cap of automatic turns in a row: `wakes` wait until the user says Continue or writes to it (lib/autoTurns.ts). */
@@ -1027,7 +1031,7 @@ function applyEvent(state: State, ev: UiEvent): State {
     case "review_target":
       return { ...state, reviewTarget: { pr: ev.pr, base: ev.base } };
     case "merge_proposed": {
-      const proposal: MergeProposal = { worker: ev.worker, thread: ev.thread ?? null, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, verdict: ev.verdict ?? null, status: "open", problem: null, attempts: 0, at: Date.now() };
+      const proposal: MergeProposal = { worker: ev.worker, thread: ev.thread ?? null, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, verdict: ev.verdict ?? null, status: "open", problem: null, attempts: 0, at: Date.now(), after: state.items[state.items.length - 1]?.id };
       // One card per thread, and per branch: a name is free again only once the thread that had it is gone, so an earlier merge of
       // the same branch is a closed thread's, and its card would only repeat this one.
       return { ...state, proposals: [...state.proposals.filter((p) => p.worker !== ev.worker && p.branch !== ev.branch && (!p.thread || p.thread !== ev.thread)), proposal] };
@@ -1035,7 +1039,7 @@ function applyEvent(state: State, ev: UiEvent): State {
     case "thread_closed":
       return { ...state, proposals: state.proposals.map((p) => (p.status === "merged" && p.thread === ev.thread ? { ...p, tidied: true } : p)) };
     case "thread_suggestions":
-      return { ...state, suggestions: ev.suggestions };
+      return { ...state, suggestions: ev.suggestions, ...(ev.suggestions.some((s) => !state.suggestions.some((old) => old.id === s.id)) ? { suggestedAt: { at: Date.now(), after: state.items[state.items.length - 1]?.id } } : {}) };
     case "merge_resolved":
       return {
         ...state,

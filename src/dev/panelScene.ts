@@ -10,7 +10,7 @@ import type { UiEvent } from "../types";
  * thread that waits for a pick between pictures, and an artifact the docs audit made. `&reports` has two threads report back.
  * It has two providers and two accounts (`&several` in mockBackend.ts), so the message box is always photographed with them;
  * `&single` has one of each. `&reading` gives the chat long replies, one under a short message of yours and one under a long
- * one (the chat's two ends, scrolled); `&checklist` adds its checklist and `&asking` ends it on a question, docked.
+ * one (the chat's two ends, scrolled); `&proposing` has a thread's branch proposed in it (`=late`: at its end); `&checklist` adds its checklist and `&asking` ends it on a question, docked.
  */
 
 type Send = (slot: string) => (event: UiEvent) => Promise<unknown>;
@@ -86,6 +86,9 @@ const LONG: Thread[] = [
   { id: "w10", name: "Crash on launch", minutes: 6 * 24 * 60, state: "resolved", said: "Fixed: the app no longer crashes when the saved window size is zero." },
 ];
 
+/** The threads `&merges` says were merged. */
+const MERGED = ["Sidebar like Claude's", "Artifacts tab", "Settings panel polish", "Message box layout", "Sign in with a passkey", "Uploads come back after a flight", "Translations for German and Dutch", "Crash on launch"];
+
 export async function seedPanelScene(main: string, send: Send, folder: string, scene: string): Promise<void> {
   const to = send(main);
   // `&plan=96`: how full this account's session is, in percent; its week stands at 73%.
@@ -142,7 +145,17 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
   }
   // `&space`: two of them sleep, and their rows say what became of their build files and worktrees (see `thread_space`).
   if (new URLSearchParams(location.search).has("space")) for (const id of ["w1", "w2"]) await send(id)({ kind: "agent_asleep", asleep: true });
+  // `&merges=8`: how many threads were merged; `&untidy=2`: how many of those still have their worktree (all others are tidied up).
+  const merges = flags.has("merges") ? Number(flags.get("merges")) : null;
+  if (merges !== null) {
+    merged.splice(0);
+    for (const [i, name] of MERGED.slice(0, merges).entries()) {
+      merged.push(`m${i + 1}`);
+      await to({ kind: "merge_proposed", thread: `thread-m${i + 1}`, worker: `m${i + 1}`, name, branch: `lantern/m${i + 1}`, into: "main", summary: "Done.", verdict: null, commits: 1, files: [], uncommitted: 0, loose: [] });
+    }
+  }
   for (const worker of merged) await to({ kind: "merge_resolved", worker, outcome: "merged", detail: "main" });
+  if (merges !== null) for (const worker of merged.slice(0, merges - Number(flags.get("untidy") ?? 0))) await to({ kind: "thread_closed", thread: `thread-${worker}` });
   if (scene === "one") return seedReading(to, folder);
   await to({
     kind: "thread_suggestions",
@@ -185,6 +198,15 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
     await to({ kind: "assistant_text", parent: null, block_id: "p-update", text: "Everything for the release is in, except one thing I could not check here.\n\n- **Login form:** merged, and its tests pass.\n- **API docs audit:** three pages fixed.\n- **Settings tabs:** ready to merge.\n\nI have not tried the update on a real phone. Do you want me to publish version 2.4?" });
   }
   await seedReading(to, folder);
+  // `&proposing`: a thread's branch is proposed in the conversation, with more said after it; `&proposing=late` ends on it.
+  if (flags.has("proposing")) {
+    await to({ kind: "user_text", text: "How far is the login work?", at: Date.now() });
+    await to({ kind: "tool_started", parent: null, tool_use_id: "p-propose", name: "mcp__lantern__propose_merge", summary: "Login form" });
+    await to({ kind: "merge_proposed", thread: "thread-w1", worker: "w1", name: "Login form", branch: "lantern/w1", into: "main", summary: "The login form checks each field as you type, keeps what you wrote after a failed try and says **which field** is wrong. Its six new tests pass, and nothing else in the app uses the old form any more, so that one is gone too.", verdict: "Looks right. One name could be clearer, not worth holding it for.", commits: 3, files: [{ path: "src/auth/LoginForm.tsx", added: 84, removed: 21 }, { path: "src/auth/LoginForm.test.tsx", added: 63, removed: 0 }], uncommitted: 0, loose: [] });
+    await to({ kind: "tool_finished", parent: null, tool_use_id: "p-propose", is_error: false, output: "ok" });
+    await to({ kind: "assistant_text", parent: null, block_id: "p-proposed", text: "It is done and ready for you to merge. Search is still being worked on." });
+    if (flags.get("proposing") !== "late") await to({ kind: "assistant_text", parent: null, block_id: "p-proposed2", text: PARAGRAPHS.join("\n\n") });
+  }
   // `&rest`: the coordinator's own turn is over, so its box can change the account.
   if (new URLSearchParams(location.search).has("rest")) await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
 }

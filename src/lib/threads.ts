@@ -370,15 +370,13 @@ export interface AskCard {
   slot: string;
   name: string;
   text: string;
-  /** The card's button: Answer opens the question, Merge… the Ready to merge sheet, Look the thread's chat. */
-  action: "Answer" | "Merge…" | "Look";
-  /** Merge: the lead's open proposal for the thread's branch. */
-  proposal: MergeProposal | null;
+  /** The card's button: Answer opens the question, Look the thread's chat. */
+  action: "Answer" | "Look";
 }
 
 /** The card for a branch that waits on the user's merge. */
 export function mergeAskOf(proposal: MergeProposal, name: string = proposal.name): AskCard {
-  return { key: `merge:${proposal.worker}`, kind: "merge", slot: proposal.worker, name, text: proposal.summary || "Its branch is ready to merge.", action: "Merge…", proposal };
+  return { key: `merge:${proposal.worker}`, kind: "merge", slot: proposal.worker, name, text: proposal.summary || "Its branch is ready to merge.", action: "Look" };
 }
 
 /**
@@ -392,7 +390,7 @@ export function askCardsOf(view: ThreadsView | null, open?: MergeProposal[]): As
   const proposals = open ?? rows.flatMap((r) => (r.proposal ? [r.proposal] : []));
   const merging = new Set(proposals.map((p) => p.worker));
   const nameOf = (slot: string, fallback: string) => rows.find((r) => r.slot === slot)?.name ?? fallback;
-  const card = (r: ThreadRow, kind: AskKind, text: string, action: AskCard["action"]): AskCard => ({ key: `${kind}:${r.slot}`, kind, slot: r.slot, name: r.name, text, action, proposal: r.proposal });
+  const card = (r: ThreadRow, kind: AskKind, text: string, action: AskCard["action"]): AskCard => ({ key: `${kind}:${r.slot}`, kind, slot: r.slot, name: r.name, text, action });
   return [
     ...rows.filter((r) => r.status === "waiting" && r.askKind).map((r) => (r.askKind === "question" ? card(r, "question", r.asks ?? "", "Answer") : card(r, "approval", r.asks ?? "", "Look"))),
     ...proposals.filter((p) => !rows.some((r) => r.slot === p.worker && r.status === "waiting")).map((p) => mergeAskOf(p, nameOf(p.worker, p.name))),
@@ -438,7 +436,7 @@ export function parentOf(chats: Chats, slot: string, title: (slot: string) => st
 }
 
 /**
- * The merges to show over a chat's box: open ones, and the latest answered one for each thread as a quiet line (a merged one
+ * The merges to show in a chat, each where it was proposed (ChatView): open ones, and the latest answered one for each thread as a quiet line (a merged one
  * with its clear-the-worktree button, one the user said "not yet" to until the lead proposes again). A proposal that was
  * dropped because the branch changed leaves nothing, nor does an old merge in a reopened chat that has nothing left to tidy.
  * A chat shows every one of its threads'; a thread shows its own.

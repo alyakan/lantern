@@ -4,7 +4,10 @@ import { useSlot } from "../lib/slot";
 import { recallScroll, rememberScroll } from "../lib/scrollMemory";
 import { isGliding, isScrollKey, useGlide } from "../lib/glide";
 import { anchorOf, kept, scrollToAnchor, type ChatAnchor } from "../lib/scrollAnchor";
-import { hasPendingPrompt, type State } from "../store";
+import { hasPendingPrompt, type MergeProposal, type State } from "../store";
+import { REVEAL_CARD, type InlineCard } from "../lib/inlineCards";
+import { ReadyToMergeHost } from "./ReadyToMerge";
+import { SuggestedThreads } from "./SuggestedThreads";
 import { workingVerb } from "../lib/verbs";
 import { agentName } from "../lib/provider";
 import { ChatStream, type ResendHandlers, type StreamHandlers } from "./ChatStream";
@@ -55,7 +58,7 @@ export type LoadEarlier = () => Promise<void>;
  * `front`: the chat in front of the window (not a card on the canvas): Escape answers its waiting card. `onSendDeck`: how a
  * deck Claude wrote in this chat is answered (its marks, a question about a card); without it a deck stays markdown.
  */
-export function ChatView({ state, resend, restore, stopFor, loadEarlier, front = false, outOfSight = false, onSendDeck, top, foldRaw = false, ...handlers }: { state: State; resend?: ResendHandlers; restore?: RestoreEvents; stopFor?: { id: string; onStop: () => void }; loadEarlier?: LoadEarlier; front?: boolean; /** Behind the side panel at full width, or a picture open from its box. */ outOfSight?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
+export function ChatView({ state, resend, restore, stopFor, loadEarlier, front = false, outOfSight = false, onSendDeck, top, foldRaw = false, merges, ...handlers }: { state: State; /** The merges to answer in this chat, and the answered ones (see `visibleProposals`): the lead's, or a thread's own. */ merges?: MergeProposal[]; resend?: ResendHandlers; restore?: RestoreEvents; stopFor?: { id: string; onStop: () => void }; loadEarlier?: LoadEarlier; front?: boolean; /** Behind the side panel at full width, or a picture open from its box. */ outOfSight?: boolean; onSendDeck?: (text: string) => void; top?: ReactNode; foldRaw?: boolean } & StreamHandlers) {
   const scroller = useRef<HTMLDivElement>(null);
   // Back in this chat: where you left it; at the end if you were there (or it's new). Kept as a place in the chat, not
   // pixels, since the same chat shows at other widths (its card on the canvas, the chat itself, a resized pane).
@@ -316,6 +319,20 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     arrivals.observe(el, { childList: true, subtree: true });
     return () => arrivals.disconnect();
   }, []);
+  // A merge asked for from elsewhere (the thread's header, its menu) comes to the middle, and the chat stays there.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const reveal = (e: Event) => {
+      following.current = false;
+      (e.target as HTMLElement).scrollIntoView?.({ block: "center" });
+      lastTop.current = el.scrollTop;
+      hold(el);
+      showPill(el);
+    };
+    el.addEventListener(REVEAL_CARD, reveal);
+    return () => el.removeEventListener(REVEAL_CARD, reveal);
+  }, []);
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     const fromEnd = fromEndOf(el);
@@ -386,6 +403,8 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
+  const cards: InlineCard[] = (merges ?? []).map((p) => ({ key: `merge:${p.worker}:${p.branch}`, at: p.at, after: p.after, node: <ReadyToMergeHost proposal={p} /> }));
+  if (state.suggestedAt) cards.push({ key: "suggested", ...state.suggestedAt, node: <SuggestedThreads lead={slot} suggestions={state.suggestions} /> });
   return (
     <div className={`chat-wrap${waiting ? " waiting" : ""}`} ref={wrap}>
       {state.restoreUndo && (
@@ -430,7 +449,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
           </button>
         )}
         {state.items.length === 0 && !state.thinking && <div className="empty">{`What should ${agentName(state.provider)} work on?`}</div>}
-        <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} hideWork={folded} resend={resend} restore={restoreRows} stopFor={stopFor} decks={decks} {...handlers} />
+        <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} hideWork={folded} resend={resend} restore={restoreRows} stopFor={stopFor} decks={decks} cards={cards} {...handlers} />
         {beside && !folded && <PlanCard todos={state.todos} />}
         {waiting ? (
           <div className="activity waiting-line" role="status">

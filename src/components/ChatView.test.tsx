@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { initialState, type ChatItem } from "../store";
+import { initialState, reducer, type ChatItem } from "../store";
+import { NodeActionsContext, type NodeActions } from "../lib/canvasContext";
+import { visibleProposals } from "../lib/threads";
 import { recallScroll } from "../lib/scrollMemory";
 import { ChatView } from "./ChatView";
 import { ALLOW_ARRIVE_MS } from "./PermissionCard";
@@ -539,6 +541,40 @@ describe("ChatView", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("has a branch to merge in the conversation where it was proposed, and keeps it there as the chat goes on", () => {
+    const merge = { worker: "w1", name: "Login form", branch: "lantern/w1", into: "main", summary: "It is done.", commits: 1, files: [], uncommitted: 0, loose: [], verdict: null };
+    let state = reducer({ ...initialState, status: "idle", folder: "/p", items }, { type: "ui_event", event: { kind: "merge_proposed", thread: "t1", ...merge } });
+    const view = () => (
+      <NodeActionsContext.Provider value={{} as NodeActions}>
+        <ChatView state={state} merges={state.proposals} onDecide={() => {}} onOpenFile={() => {}} />
+      </NodeActionsContext.Provider>
+    );
+    const { container, rerender } = render(view());
+    const card = screen.getByRole("region", { name: "Ready to merge: Login form" });
+    expect(container.querySelector(".chat")).toContainElement(card);
+    state = { ...state, items: [...state.items, { type: "user", id: "later", text: "And the next thing?" }, { type: "assistant", id: "later-r", text: "On it." }] };
+    rerender(view());
+    expect(card.compareDocumentPosition(screen.getByText("And the next thing?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The thread works again, or its branch moved: nothing is left of it.
+    const open = state;
+    state = reducer(state, { type: "ui_event", event: { kind: "merge_resolved", worker: "w1", outcome: "changed", detail: "It started working again." } });
+    state = { ...state, proposals: visibleProposals(state.proposals, null) };
+    rerender(view());
+    expect(screen.queryByRole("region", { name: /Login form/ })).toBeNull();
+    state = open;
+    // Merged: a line in the same place.
+    state = reducer(state, { type: "ui_event", event: { kind: "merge_resolved", worker: "w1", outcome: "merged", detail: "main" } });
+    rerender(view());
+    const line = screen.getByRole("region", { name: "Merged: Login form" });
+    expect(line.compareDocumentPosition(screen.getByText("And the next thing?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("has the threads Claude suggested where it suggested them", () => {
+    const state = reducer({ ...initialState, status: "idle", folder: "/p", items }, { type: "ui_event", event: { kind: "thread_suggestions", suggestions: [{ id: "s1", name: "Lockout tests", why: "Nothing covers it.", brief: "" }] } });
+    const { container } = render(<ChatView state={state} onDecide={() => {}} onOpenFile={() => {}} />);
+    expect(container.querySelector(".chat")).toContainElement(screen.getByRole("region", { name: "Suggested threads" }));
   });
 
   it("announces that Claude is thinking while it runs", () => {

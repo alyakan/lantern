@@ -220,11 +220,11 @@ Switch on **Review a thread's work before merging** (the **Review: On / Off** bu
 
 ### Merging
 
-An agent works on its own branch, and only you can approve merging it. When the Lead asks, a merge card appears on its window and the agent's:
+A thread works on its own branch, and only you can approve merging it. When its chat asks, a card appears in the conversation, where it was asked, and scrolls with it. It says what the thread did and how much it changes, with **Merge**, **Send back…** (writes to the thread), **Later** (folds it to a line) and **Details** (the files, the tests, the pictures and the review). Once merged it is a line there, with **Tidy up**. The threads a chat suggests are a card in the conversation too.
 
-![A merge card on the Lead and on the Login form agent: Review diff, Approve merge, Not yet](images/team-merge.png)
+The card goes by itself when it no longer holds: the thread starts working again, its branch gets new commits, or the branch was merged some other way (Claude's own git, a pull request, your terminal). The chat is told, and asks again when there is something to merge. A card you hadn't answered when Lantern quit is not shown again: ask the chat to propose the merge anew.
 
-- **Show files** lists the files with their line counts. The arrow before a file opens its changes right on the card; its name opens it in the side panel.
+- **Details** lists the files with their line counts; a file's name opens its changes in the side panel.
 - **Run tests** runs the project's tests in that agent's worktree, only when you press it. Lantern finds the command itself (a `test` script in package.json, Cargo.toml, pytest settings or a Makefile `test` target) and shows it next to the button; **Change** lets you type another, and it is remembered for the project. If Lantern can't tell, it says so and asks you to type one. What you type is shown back as the words it will run, and nothing goes through a shell (so `&&` and pipes are refused with a reason). While it runs you see the clock and the line it is on, with **Cancel**; a run stops by itself after 10 minutes. Afterwards the card says it plainly ("Tests passed: 214", "3 tests failed"), how long it took, and the end of the output on request. The result stays on the card, and says **Out of date** once the branch or its loose work has changed since. A run that leaves new files in the worktree says so, because they would no longer match what was proposed.
 - **Approve merge** merges the branch into your folder. If the tests failed on this very branch, or are still running, the card asks once more (**Tests failed: merge anyway?**); with passing tests, no tests, or an out-of-date result it merges as before. If your folder has uncommitted changes, it says so and offers to try again.
 - **Review diff** opens the side panel (which stays beside the canvas and remembers whether it was open) on that branch against its base, and each file listed opens its diff.

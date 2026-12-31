@@ -11,7 +11,7 @@ import { AgentText } from "./AgentText";
 import { ArtifactStrip, ThreadThumb } from "./ArtifactThumb";
 import { FoldHead } from "./FoldHead";
 import { MERGE_ASK, useMergeApproval } from "./MergeCard";
-import { ReadyToMergeHost } from "./ThreadHeader";
+import { ReadyToMergeHost } from "./ReadyToMerge";
 import { ThreadSpace } from "./ThreadSpace";
 import { ApprovalsSwitch } from "./ApprovalsSwitch";
 import { ReviewMenu } from "./ReviewMenu";

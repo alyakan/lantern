@@ -152,7 +152,7 @@ import { followsLead, lineOf, useThreadAccounts } from "./lib/threadAccounts";
 import { openFolders, useThreadSpace } from "./lib/threadSpace";
 import { PAUSED_REFUSAL } from "./lib/autoTurns";
 import { AutoPausedBar } from "./components/AutoPausedBar";
-import { hasThreads, parentOf, parkedToSeed, restKey, threadsOf } from "./lib/threads";
+import { hasThreads, parentOf, parkedToSeed, restKey, threadsOf, visibleProposals } from "./lib/threads";
 import { coordinatorMoves, type CoordinatorMove } from "./lib/coordinatorMoves";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "./lib/canvasContext";
 import { windowKey, windowOf, withEndpointWindows } from "./lib/contextShare";
@@ -4333,7 +4333,7 @@ export default function App() {
       update={side ? undefined : updateOffer}
     />
     );
-    return side ? input : <OverBox.Provider value={<ThreadsBar openSlot={paneShown} slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={openThread} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} onAnswer={openThread} todos={planInBar ? state.todos : undefined} />}>{input}</OverBox.Provider>;
+    return side ? input : <OverBox.Provider value={<ThreadsBar openSlot={paneShown} slot={active} view={threads} parent={threadParent} canStart={canThread} onOpen={openThread} newOpen={newThreadFor === active} onNewOpen={(open) => setNewThreadFor(open ? active : null)} onResolve={(slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved })} onRetryAccount={threadAccounts.retry} onShowPane={coordinator ? showThreads : undefined} inChat={!stepsView && !hero} onAnswer={openThread} todos={planInBar ? state.todos : undefined} />}>{input}</OverBox.Provider>;
   };
   const composer = composerFor(active);
 
@@ -4598,6 +4598,7 @@ export default function App() {
                           // A thread opens on its story: what it is for and how far it has got, with the raw work below.
                           top={threadParent ? <ThreadHeader slot={active} parent={threadParent} onOpenParent={switchTo} proposal={threadProposal} refreshKey={storyKey} /> : undefined}
                           foldRaw={!!threadParent}
+                          merges={visibleProposals(chats.slots[threadParent?.slot ?? active]?.proposals ?? [], threadParent ? active : null)}
                         />
                       )}
                     </FileLinksProvider>

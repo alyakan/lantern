@@ -1100,7 +1100,6 @@ button.edit-toggle:hover:not(:disabled) { color: var(--text); }
 .agent-plan-step.completed .agent-plan-text { text-decoration: line-through; text-decoration-color: var(--faint); }
 @media (prefers-reduced-motion: reduce) { .agent-plan-details, .agent-plan-fill, .agent-plan-chevron { transition: opacity 0.2s; transform: none; } .agent-plan-step { transform: none; transition: opacity 0.2s; transition-delay: 0s; } }
 .threads { display: flex; flex-direction: column; margin: 0 10px 6px; }
-.threads-merges { display: flex; flex-direction: column; gap: 4px; max-height: min(320px, 40vh); overflow-y: auto; overscroll-behavior: contain; margin-bottom: 6px; }
 .threads-tools { position: relative; display: flex; align-items: center; gap: 6px; }
 .threads-handle, .threads-back { display: flex; align-items: center; gap: 8px; border: 0; border-radius: var(--radius); padding: 4px 6px; background: transparent; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); cursor: pointer; transition: color 0.15s, background-color 0.15s; }
 .threads-handle { flex: none; max-width: 100%; border: none; border-radius: var(--radius-pill); padding: 4px 8px 4px 6px; }
@@ -1151,6 +1150,8 @@ button.threads-fold { width: 100%; border: none; background: none; cursor: point
 .threads-suggested ul { margin: 0; padding: 0; list-style: none; }
 /* In a low window the rows scroll, so the message box under them never leaves the window. */
 .threads-suggested > ul { max-height: max(120px, calc(100vh - 500px)); overflow-y: auto; }
+/* In the conversation it is as long as it is, and nothing there grows over the box. */
+.chat .threads-suggested > ul { max-height: none; }
 .threads-suggested-title { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 4px 8px 2px; font-size: calc(11px * var(--font-scale)); font-weight: 600; letter-spacing: 0.02em; color: var(--accent-ink); }
 .threads-suggestion { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius); }
 .threads-suggestion-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -3372,8 +3373,6 @@ a.pulls-title:hover { color: var(--accent-ink); }
 @media (prefers-reduced-motion: reduce) { .node-dot.working, .node-dot.waiting { animation: none; } }
 .merge-card { display: flex; flex-direction: column; gap: 9px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-float); background: var(--field); font-size: calc(12.5px * var(--font-scale)); }
 .merge-card.arrive { animation: flavour-in 600ms ease-out 2; }
-.merge-card.quiet { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 3px 8px; border: none; border-radius: 0; background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); }
-.merge-card.quiet button { height: var(--pill-s); padding: 0 9px; border: none; border-radius: var(--radius-btn); background: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
 .merge-check { color: var(--add); font-weight: 700; }
 .merge-title { font-weight: 600; font-size: calc(13px * var(--font-scale)); line-height: 1.35; }
 .merge-title code { font: calc(12px * var(--font-scale)) var(--mono); padding: 0 4px; border-radius: var(--radius-chip); background: var(--code-bg); }
@@ -4639,7 +4638,7 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 @keyframes sugg-in { from { grid-template-rows: 0fr; opacity: 0; } }
 /* The bar's own margin goes and comes with a card that is all it holds. */
 .threads { transition: margin var(--dur-3) cubic-bezier(0.4, 0, 0.2, 1); }
-.threads:has(> .sugg-card.leaving:only-child) { margin-bottom: 0; }
+:is(.threads:has(> .suggested-threads:only-child > .sugg-card.leaving), .threads.suggested-threads:has(> .sugg-card.leaving)) { margin-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   .sugg-fold { transition: opacity 0.2s ease; }
   .sugg-fold.entering { animation: sugg-fade 0.2s ease-out; }
@@ -4647,25 +4646,39 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
   .sugg-fold > div { transition: none; }
   .sugg-fold.to-line > div { transform: none; }
   .threads { transition: none; }
-  .threads:has(> .sugg-card.leaving:only-child) { margin-bottom: 6px; }
+  :is(.threads:has(> .suggested-threads:only-child > .sugg-card.leaving), .threads.suggested-threads:has(> .sugg-card.leaving)) { margin-bottom: 6px; }
   @keyframes sugg-fade { from { opacity: 0; } }
 }
 .threads-suggestion-dismiss { height: 30px; border: none; background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); }
 /* The panels over the box for what needs the user: one at a time, "1 of 2" and arrows when there are more. */
-.asks { margin: 0 0 6px; }
-.ask { display: flex; align-items: center; gap: 12px; padding: 13px 10px 13px 16px; border-radius: var(--radius-float); background: var(--panel); color: var(--text); animation: ask-rise 0.38s var(--ease-spring) both; }
+.asks { margin: 0 0 6px; container: asks / inline-size; }
+.ask { display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 14px; border-radius: var(--radius-float); background: var(--panel); color: var(--text); animation: ask-rise 0.38s var(--ease-spring) both; }
 .asks.failed .ask::before { background: var(--del); }
 /* A card arrives from below and settles; going through the stack, the next one slides in from the right, the previous from the left. */
-.ask::before { content: ""; flex: none; align-self: flex-start; width: 7px; height: 7px; margin-top: calc(6px * var(--font-scale)); border-radius: 50%; background: var(--attn); }
+.ask::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--attn); }
 .ask-text.next { animation: ask-next 0.34s var(--ease-spring) both; }
 .ask-text.prev { animation: ask-prev 0.34s var(--ease-spring) both; }
 @keyframes ask-rise { from { opacity: 0; transform: translateY(12px) scale(0.97); } }
 @keyframes ask-next { from { opacity: 0; transform: translateX(18px) scale(0.98); } }
 @keyframes ask-prev { from { opacity: 0; transform: translateX(-18px) scale(0.98); } }
 @media (prefers-reduced-motion: reduce) { .ask, .ask-text.next, .ask-text.prev { animation: ask-fade 0.2s ease-out both; } @keyframes ask-fade { from { opacity: 0; } } }
-.ask-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.ask-kicker { font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ask-words { font-size: calc(14px * var(--font-scale)); line-height: 1.35; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* One line at rest: who, then what, cut short. Pressed, or by its chevron, all of it. */
+.ask-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.ask-text.long { cursor: pointer; }
+.ask-kicker { flex: none; max-width: 50%; font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--muted-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask-words { flex: 1; min-width: 0; font-size: calc(13px * var(--font-scale)); line-height: 1.4; color: var(--text); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+@container asks (max-width: 560px) {
+  .ask-text { flex-direction: column; align-items: stretch; gap: 0; }
+  .ask-kicker { max-width: 100%; }
+}
+.ask.open { align-items: flex-start; }
+.ask.open::before { margin-top: calc(11px * var(--font-scale)); }
+.ask.open .ask-text { flex-direction: column; gap: 2px; padding: 5px 0; }
+.ask.open .ask-kicker { max-width: 100%; }
+.ask.open .ask-words { display: block; width: 100%; max-height: max(60px, calc(100vh - 560px)); overflow-y: auto; }
+.ask.open :is(.ask-more, .ask-pager) { margin-top: calc(3px * var(--font-scale)); }
+.ask-more .ask-chev { transform: translateY(-1.5px) rotate(-45deg); }
+.ask-more[aria-expanded="true"] .ask-chev { transform: translateY(1.5px) rotate(135deg); }
 .ask-pager { flex: none; display: inline-flex; align-items: center; gap: 2px; }
 .ask-count { min-width: 38px; text-align: center; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
 button.ask-arrow { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; min-height: 0; padding: 0; border: none; border-radius: var(--radius-btn); background: none; color: var(--text-2); }
@@ -4721,14 +4734,18 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 .story-fold:hover { background: var(--fill-hover); }
 .story-fold-count { margin-left: 6px; color: var(--muted-text); }
 
-.rtm-overlay { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: var(--overlay); }
-.rtm { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 48px); overflow-y: auto; padding: 22px; border-radius: var(--radius-dock); background: var(--field); box-shadow: 0 0 0 1px var(--glass-line), var(--shadow); color: var(--text); display: flex; flex-direction: column; gap: 12px; outline: none; }
-.rtm h2 { margin: 0; font: 500 calc(20px * var(--font-scale)) var(--serif); letter-spacing: -0.01em; }
-.rtm-name { font: 650 calc(15px * var(--font-scale)) var(--ui); }
-.rtm-summary { margin: 0; font-size: calc(13.5px * var(--font-scale)); line-height: 1.5; color: var(--text-2); }
-.rtm-card { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--pane); display: flex; flex-direction: column; gap: 6px; }
-.rtm-card h3 { margin: 0; font: 600 calc(12.5px * var(--font-scale)) var(--ui); color: var(--text-2); }
-.rtm-facts { font: 500 calc(13px * var(--font-scale)) var(--ui); font-variant-numeric: tabular-nums; }
+/* A branch that waits on the user, where it was proposed in the conversation: the same soft shade as a thread's report. */
+.rtm { display: flex; flex-direction: column; gap: 8px; margin: 4px 2px; padding: 12px 14px 12px 16px; border-radius: var(--radius-float); background: var(--panel); color: var(--text); outline: none; }
+.rtm:focus-visible, .rtm-line:focus-visible { box-shadow: 0 0 0 1.5px var(--muted-text); }
+.rtm-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: calc(14px * var(--font-scale)); }
+.rtm-dot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--attn); }
+.rtm-name { min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
+.rtm-says { color: var(--muted-text); }
+.rtm-facts { margin-left: auto; font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rtm-summary { font-size: calc(13.5px * var(--font-scale)); line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+.rtm:not(.full) .rtm-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rtm-details { display: flex; flex-direction: column; gap: 12px; padding: 10px 0 4px; border-top: 1px solid var(--line); }
+.rtm-details h3 { margin: 0 0 4px; font: 600 calc(12.5px * var(--font-scale)) var(--ui); color: var(--text-2); }
 .rtm-files { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font: calc(12px * var(--font-scale)) var(--mono); }
 .rtm-files li { display: flex; gap: 8px; align-items: baseline; }
 .rtm-file { flex: 1; min-width: 0; padding: 0; border: none; background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
@@ -4739,12 +4756,16 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 .rtm-tests .bad { color: var(--del); }
 .rtm-mark { display: inline-block; width: 1.4em; }
 .rtm-verdict { margin: 0; font-size: calc(13px * var(--font-scale)); line-height: 1.5; }
-.rtm-actions { padding-top: 4px; }
+.rtm-actions { flex-wrap: wrap; }
+button.rtm-link { height: auto; min-height: 0; padding: 2px 6px; border: none; border-radius: var(--radius-btn); background: none; color: var(--text-2); font-size: calc(12.5px * var(--font-scale)); font-weight: 550; cursor: pointer; }
+button.rtm-link:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+button.rtm-more-link { margin-left: auto; font-weight: 400; color: var(--muted-text); }
 .rtm-back { display: flex; flex-direction: column; gap: 6px; }
 .rtm-back label { font: 600 calc(12.5px * var(--font-scale)) var(--ui); }
 .rtm-back textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-card); background: var(--pane); color: var(--text); font: calc(13px * var(--font-scale)) var(--ui); }
-.rtm-done p { margin: 4px 0 8px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
-.rtm-merged { font: 600 calc(13.5px * var(--font-scale)) var(--ui); color: var(--add); }
+/* Answered, or put off: a line of the conversation in the same place. */
+.rtm-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 2px; padding: 1px 0; border-radius: var(--radius-chip); color: var(--muted-text); font-size: calc(13px * var(--font-scale)); line-height: 1.5; overflow-wrap: anywhere; outline: none; }
+.rtm-line > .tp-confirm, .rtm-line > .merge-problem { flex: 1 1 100%; }
 @media (prefers-reduced-motion: reduce) { .story-step.current .story-step-mark { animation: none; } }
 
 /* Shape it live: the Variations card. */
