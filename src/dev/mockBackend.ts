@@ -2018,11 +2018,10 @@ const mockResponse = (id: string): NetworkDetail => {
 };
 
 /**
- * `&stress` (with `?mock=ready`): as busy as a real day's work, for measuring the sidebar and the canvas. About 20 open chats
- * in 4 projects (3 of them a team's Lead with 6 agents), transcripts of hundreds of messages, and the agents streaming
- * events all the time. `&stress=N` streams N events a second (default 25; 0 sets it up and leaves it still).
- * `&agents=K` streams from the first team's first K agents only, N events a second each (for measuring the canvas with
- * 1, 3 or 6 agents at work); the rest still show as working.
+ * `&stress` (with `?mock=ready`): as busy as a real day's work, for measuring the sidebar. 17 open chats in 4 projects
+ * (`&chats=K` starts K more in each instead of 3), transcripts of hundreds of messages, and three chats streaming events all
+ * the time. `&stress=N` streams N events a second (default 25; 0 sets it up and leaves it still). `&working=K` streams from
+ * the first K of them only, N events a second each; the rest still show as working.
  * `window.__stress` says when it is set up. Every other scene is untouched.
  */
 const STRESS_PARAM = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("stress");
@@ -2072,14 +2071,15 @@ async function stressDrive() {
     await sleep(120);
   };
   const label = (folder: string) => folder.split("/").pop() ?? folder;
-  // Four projects, from the Open folder button (the dialog hands them out in turn), then chats in each, then a team in three.
+  // Four projects, from the Open folder button (the dialog hands them out in turn), then chats in each.
   click(await until(() => document.querySelector(".welcome-open")));
   await started(1);
   for (let p = 1; p < STRESS_FOLDERS.length; p++) {
     click(await until(() => document.querySelector(".sb-foot")));
     await started(p + 1);
   }
-  const chatsIn = [4, 3, 3, 3];
+  const each = Number(new URLSearchParams(location.search).get("chats") ?? 3);
+  const chatsIn = [each + 1, each, each, each];
   for (const [p, extra] of chatsIn.entries()) {
     for (let k = 0; k < extra; k++) {
       const had = stressStarted.length;
@@ -2087,35 +2087,15 @@ async function stressDrive() {
       await started(had + 1);
     }
   }
-  for (let p = 0; p < 3; p++) {
-    const had = stressStarted.length;
-    click(await until(() => document.querySelector(`button[aria-label="More for ${label(STRESS_FOLDERS[p])}"]`)));
-    click(await until(() => [...document.querySelectorAll('[role="menuitem"]')].find((e) => e.textContent?.trim() === "New team")));
-    await started(had + 1);
-  }
   await sleep(300);
-  const leads = stressStarted.filter((s) => s.team);
-  const agents: string[] = [];
-  for (const lead of leads) {
-    const send = sendTo(lead.slot);
-    for (let k = 1; k <= 6; k++) {
-      const worker = `${lead.slot}-a${k}`;
-      agents.push(worker);
-      await send({ kind: "agent_spawned", worker, name: `Agent ${k} of ${label(lead.folder)}`, brief: "Work through your part of the task and report back.", folder: lead.folder, branch: null, base: null, isolation: "shared", mode: "ask" });
-    }
-  }
-  await sleep(300);
-  for (const s of stressStarted) await stressHistory(s.slot, s.team ? 300 : 60);
-  for (const worker of agents) await stressHistory(worker, 120);
-  // A few chats working, a few waiting, the rest done: the Leads and agents work all the time.
-  const plain = stressStarted.filter((s) => !s.team);
-  for (const s of plain.slice(0, 3)) await sendTo(s.slot)({ kind: "thinking", parent: null });
-  for (const s of plain.slice(3, 5)) await sendTo(s.slot)({ kind: "permission_requested", request_id: `stress-${s.slot}`, tool_name: "Bash", input: { command: "npm test" } });
-  for (const s of plain.slice(5)) await sendTo(s.slot)({ kind: "turn_done", is_error: false, result: "ok", cost_usd: 0.1, duration_ms: 4000, auth_hint: false, denied: 0, context_window: 200_000 });
-  const working = [...leads.map((l) => l.slot), ...agents];
+  for (const [i, s] of stressStarted.entries()) await stressHistory(s.slot, i < 3 ? 300 : 60);
+  // A few chats working all the time, a few waiting, the rest done.
+  const working = stressStarted.slice(0, 3).map((s) => s.slot);
+  for (const s of stressStarted.slice(3, 5)) await sendTo(s.slot)({ kind: "permission_requested", request_id: `stress-${s.slot}`, tool_name: "Bash", input: { command: "npm test" } });
+  for (const s of stressStarted.slice(5)) await sendTo(s.slot)({ kind: "turn_done", is_error: false, result: "ok", cost_usd: 0.1, duration_ms: 4000, auth_hint: false, denied: 0, context_window: 200_000 });
   for (const slot of working) await sendTo(slot)({ kind: "thinking", parent: null });
-  const only = new URLSearchParams(location.search).get("agents");
-  const streaming = only === null ? working : agents.slice(0, Number(only));
+  const only = new URLSearchParams(location.search).get("working");
+  const streaming = only === null ? working : working.slice(0, Number(only));
   const rate = (STRESS_PARAM === "" ? 25 : Number(STRESS_PARAM)) * (only === null ? 1 : streaming.length);
   let n = 0;
   if (rate > 0 && streaming.length > 0) {
@@ -2132,7 +2112,7 @@ async function stressDrive() {
       }
     }, 40);
   }
-  (window as unknown as { __stress: unknown }).__stress = { chats: stressStarted.length, agents: agents.length };
+  (window as unknown as { __stress: unknown }).__stress = { chats: stressStarted.length };
 }
 
 /** `providers`: installs the second, fake provider whatever the address says (the address's `&providers` otherwise). */

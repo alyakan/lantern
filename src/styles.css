@@ -677,12 +677,13 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 
 /* Title bar. No native title bar: the left gutter holds the traffic lights and the whole bar drags the window.
    Controls sit in translucent capsules, like Xcode's toolbar. */
-.app { position: relative; display: flex; height: 100%; --toggle-x: 84px; --side-slide: 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
-/* Full screen has no traffic lights, so the sidebar's button moves to where they were. */
+.app { position: relative; display: flex; height: 100%; --toggle-x: 88px; --side-slide: 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
+/* --toggle-x: the traffic lights end at 80px (tauri.conf.json puts them at 20, with their middle on the bar's), so the button's
+   icon stands about as far from them as from the next button's. Full screen has no lights, so the button moves to where they were. */
 .app.fullscreen { --toggle-x: 20px; }
 .topbar { display: grid; grid-template-columns: 1fr minmax(300px, 600px) 1fr; align-items: center; gap: 12px; height: 48px; flex: none; padding: 0 10px 0 var(--edge); transition: padding-left var(--side-slide); }
 /* The sidebar away: the bar's left end is the traffic lights' and the sidebar button's. */
-.sidebar-away .topbar { padding-left: calc(var(--toggle-x) + 36px); }
+.sidebar-away .topbar { padding-left: calc(var(--toggle-x) + 30px); }
 @media (prefers-reduced-motion: reduce) { .topbar { transition: none; } }
 .topbar-side { display: flex; align-items: center; height: 100%; }
 .topbar-side.end { justify-content: flex-end; }
@@ -3642,20 +3643,28 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .app-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
 /* Sidebar: a card floating --edge in from the window's left, top and bottom, up to the top of the window: the traffic
-   lights and the sidebar's button sit over its head. Hidden it is gone: no strip, no width. Showing and hiding it is one
-   movement, the slot's margin: the card goes out past the window's edge at its own width while the chat glides into the
-   room, and a change of mind half way turns it round. */
-.sidebar-slot { position: relative; z-index: 15; flex: none; display: flex; padding: var(--edge) 0 var(--edge) var(--edge); transition: margin-left var(--side-slide); }
-.sidebar-slot.away { margin-left: calc(-1 * (min(var(--sidebar-w), max(200px, 100vw - 840px)) + var(--edge))); }
+   lights and the sidebar's button sit over its head. Hidden it takes no width: it is past the window's edge, whole, with
+   everything drawn. Showing and hiding it is one movement, the slot's margin: the card goes out at its own width while the
+   chat glides into the room. Peeking moves the card alone, back into the window by the same distance, over the chat; pinned
+   from there, the margin gives what the card's place gives up, so the card stands still while the chat moves aside.
+   All of it is layout, never a transform: WebKit then draws the card and its list together in every frame, and each move
+   goes on from where the last one was. */
+.sidebar-slot { --out: calc(min(var(--sidebar-w), max(200px, 100vw - 840px)) + var(--edge)); position: relative; z-index: 15; flex: none; display: flex; padding: var(--edge) 0 var(--edge) var(--edge); transition: margin-left var(--side-slide); }
+.sidebar-slot.away { z-index: 20; margin-left: calc(-1 * var(--out)); }
+.sidebar-slot.gone { visibility: hidden; transition: margin-left var(--side-slide), visibility 0s 0.28s; }
+.sidebar-slot > .sidebar { left: 0; transition: left var(--side-slide); }
+.sidebar-slot.away > .sidebar { transition: left 0.22s cubic-bezier(0.32, 0.72, 0, 1); }
+.sidebar-slot.peek > .sidebar { left: var(--out); }
+.sidebar-slot .sb-card { transition: box-shadow 0.22s; }
+.sidebar-slot.peek .sb-card { box-shadow: var(--shadow); }
 .sidebar { position: relative; flex: none; min-width: 200px; max-width: max(200px, calc(100vw - 840px)); display: flex; }
 .sidebar.dragging { user-select: none; cursor: col-resize; }
 .sb-card { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; box-sizing: border-box; padding: 0 8px 8px; background: var(--side); border: 1px solid var(--line); border-radius: var(--radius-float); box-shadow: var(--box-shadow); }
 /* The one button that shows and hides it, at the same place whether the card is there or not. */
 .sidebar-toggle { position: absolute; z-index: 21; top: 10px; left: var(--toggle-x); width: 28px; height: 28px; }
 button.icon.sidebar-toggle { width: 28px; height: 28px; border-radius: var(--radius); color: var(--muted); }
-/* With the card gone the button is alone on the page, so it has a backing of its own; over a card, shown or slid in, the card is that. */
-button.icon.sidebar-toggle.away { background: var(--glass); border: 0.5px solid var(--glass-line); box-shadow: var(--box-shadow); }
-button.icon.sidebar-toggle.away:hover:not(:disabled) { background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--glass); }
+/* Filled while the sidebar is there to stay, like any toolbar button that is pressed in; else plain, with only its hover. */
+button.icon.sidebar-toggle.on { background: var(--bg-active); color: var(--text); }
 button.icon.sidebar-toggle:hover:not(:disabled) { color: var(--text); }
 /* Its head: room on the left for the traffic lights and that button, History and Projects on the right. */
 .sb-head { flex: none; height: 30px; display: flex; align-items: center; gap: 2px; }
@@ -3784,7 +3793,7 @@ nav > .sb-note { padding-left: 10px; }
 .sb-rename-save { height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-btn); background: var(--field); color: var(--text); font-size: calc(11.5px * var(--font-scale)); }
 .sb-rename-save:hover:not(:disabled) { background: var(--bg-hover); }
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-slot { transition: none; }
+  .sidebar-slot, .sidebar-slot.gone, .sidebar-slot > .sidebar, .sidebar-slot.away > .sidebar, .sidebar-slot .sb-card { transition: none; }
   .sb-section { transition: none; }
   .sb-section.lifted { scale: none; }
 }
@@ -3824,15 +3833,6 @@ nav > .sb-note { padding-left: 10px; }
 .web-address { padding: 4px 8px; border-radius: var(--radius-inner); background: var(--bg); font: calc(12px * var(--font-scale)) var(--mono); overflow-wrap: anywhere; user-select: all; }
 .inbox-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .inbox-actions button { height: 24px; padding: 0 10px; font-size: calc(12px * var(--font-scale)); }
-/* Hidden, a strip at the window's edge: resting the pointer on it slides the same card in over the chat. */
-.sidebar-edge { position: absolute; z-index: 19; left: 0; top: 0; bottom: 0; width: 8px; }
-.sidebar-peek { position: absolute; z-index: 20; left: var(--edge); top: var(--edge); bottom: var(--edge); display: flex; animation: peek-in 160ms var(--ease-out) backwards; }
-.sidebar-peek .sb-card { box-shadow: var(--shadow); }
-.sidebar-peek[data-phase="out"] { pointer-events: none; animation: peek-out 160ms var(--ease-out) forwards; }
-@keyframes peek-in { from { transform: translateX(calc(-100% - var(--edge))); } }
-@keyframes peek-out { to { transform: translateX(calc(-100% - var(--edge))); } }
-@media (prefers-reduced-motion: reduce) { .sidebar-peek, .sidebar-peek[data-phase="out"] { animation: none; } }
-
 /* History: one project's past chats, under the title bar. */
 
 .history-popover { position: fixed; z-index: 30; top: 52px; left: 50%; width: min(560px, calc(100vw - 48px)); transform: translateX(-50%); display: flex; }

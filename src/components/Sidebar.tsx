@@ -82,6 +82,8 @@ export type SidebarMode = "pinned" | "peek";
 
 interface Props extends SidebarHandlers {
   mode: SidebarMode;
+  /** Out of sight past the window's edge, still mounted: what floats from it closes. */
+  away?: boolean;
   /** How wide the card is. */
   width: number;
   onWidth: (width: number) => void;
@@ -119,8 +121,14 @@ interface Props extends SidebarHandlers {
   onPhones?: () => void;
 }
 
-/** Closes a popover on a press outside it or Escape; Escape puts focus back on `opener`, the button that opened it. */
+const AwayContext = createContext(false);
+
+/** Closes a popover on a press outside it, when the sidebar slides away, or on Escape; Escape puts focus back on `opener`, the button that opened it. */
 function useDismiss(open: boolean, root: RefObject<HTMLElement | null>, close: () => void, opener?: () => HTMLElement | null | undefined) {
+  const away = useContext(AwayContext);
+  useEffect(() => {
+    if (open && away) close();
+  }, [away]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => !root.current?.contains(e.target as Node) && close();
@@ -781,7 +789,7 @@ const lostIn = (checks: CloseCheck[]) => lostText({ worktree: true, branch: null
  * the menu of a right click, and "Close finished chats" in a project's ⋯.
  */
 export function Sidebar(props: Props) {
-  const { mode, width, onWidth, open, currentFolder, branch, canNew, loadRecent, hidden, moved, onRelocate, onDismissMoved, memory, order = [], onOrder, colors: savedColors, onColors, noted = [], single, onSingle: setSingle, timeline, phones = [], onPhones, ...h } = props;
+  const { mode, away = false, width, onWidth, open, currentFolder, branch, canNew, loadRecent, hidden, moved, onRelocate, onDismissMoved, memory, order = [], onOrder, colors: savedColors, onColors, noted = [], single, onSingle: setSingle, timeline, phones = [], onPhones, ...h } = props;
   // The list it shows: the chats by project, or the timeline of what happened in them.
   const [view, setView] = usePersistentState<"chats" | "timeline">("sidebar.view", "chats");
   const [recent, setRecent] = useState<RecentFolder[]>(() => memory?.recent ?? []);
@@ -917,6 +925,13 @@ export function Sidebar(props: Props) {
   };
   const closer: Closer = { closing, ask, menu: (target, at) => setMenu({ target, at }), confirm, cancel: () => setClosing(null) };
   const menuRoot = useRef<HTMLDivElement>(null);
+  // Slid away, it asks nothing and shows nothing of its own over the chat.
+  useEffect(() => {
+    if (!away) return;
+    setMenu(null);
+    setRenaming(null);
+    setClosing(null);
+  }, [away]);
   useDismiss(menu !== null, menuRoot, () => setMenu(null));
   // A chat can be named once it has had a conversation (a draft has nothing to name yet); a thread keeps its own name.
   const canRename = !!h.onRename && !!menu && menu.target.kind !== "agent" && menu.target.state !== "draft";
@@ -956,6 +971,7 @@ export function Sidebar(props: Props) {
 
   return (
     <NowContext.Provider value={Date.now()}>
+    <AwayContext.Provider value={away}>
     <CoordFold.Provider value={coordFold}>
     <aside className={`sidebar ${mode}${dragWidth !== null ? " dragging" : ""}${reorder.drag ? " reordering" : ""}`} aria-label="Projects" style={{ width: shownWidth }}>
       <div className="sb-card">
@@ -1066,6 +1082,7 @@ export function Sidebar(props: Props) {
       {mode === "pinned" && <div className="sb-resize" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={shownWidth} tabIndex={0} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onKeyDown={onResizeKey} />}
     </aside>
     </CoordFold.Provider>
+    </AwayContext.Provider>
     </NowContext.Provider>
   );
 }

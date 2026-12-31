@@ -1,3 +1,4 @@
+import { PEEK_SLIDE_MS } from "./lib/peek";
 import { describe, expect, it } from "vitest";
 import { contrast, isDark, mix, parseHex } from "./lib/color";
 import { syntaxFor } from "./lib/monacoTheme";
@@ -42,12 +43,20 @@ describe("the sidebar's card", () => {
 
   it("leaves by its margin alone, so it slides out whole and the chat glides into the room", () => {
     expect(rule(".sidebar-slot")).toMatch(/transition: margin-left var\(--side-slide\);/);
-    expect(rule(".sidebar-slot.away")).toMatch(/margin-left: calc\(-1 \*/);
-    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.sidebar-slot \{ transition: none; \}/);
+    expect(rule(".sidebar-slot.away")).toMatch(/margin-left: calc\(-1 \* var\(--out\)\)/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.sidebar-slot, [^{]*\{ transition: none; \}/);
   });
 
-  it("gives its button a backing while the card is gone, so it still looks like one alone on the page", () => {
-    expect(rule("button.icon.sidebar-toggle.away")).toMatch(/background: var\(--glass\); border: 0\.5px solid var\(--glass-line\)/);
+  it("peeks by the same distance it is away by, as layout and not a transform, so the card stands still when it is pinned", () => {
+    expect(rule(".sidebar-slot.peek > .sidebar")).toMatch(/left: var\(--out\)/);
+    expect(rule(".sidebar-slot > .sidebar")).toMatch(/transition: left var\(--side-slide\)/);
+    expect(rule(".sidebar-slot.away > .sidebar")).toMatch(new RegExp(`left ${PEEK_SLIDE_MS / 1000}s`));
+    expect(css).not.toMatch(/\.sidebar-(slot|peek)[^{]*\{[^}]*(transform|animation):/);
+  });
+
+  it("fills its button only while the card is there to stay", () => {
+    expect(rule("button.icon.sidebar-toggle.on")).toMatch(/background: var\(--bg-active\)/);
+    expect(rule("button.icon.sidebar-toggle")).not.toMatch(/background/);
   });
 
   it("has nothing left of the minimized rail", () => {

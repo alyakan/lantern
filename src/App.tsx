@@ -102,7 +102,6 @@ import { Hud, type HudEvent } from "./components/Hud";
 import { HistoryPopover, type HistoryProject } from "./components/HistoryPopover";
 import { Sidebar, SIDEBAR_DEFAULT, sidebarMemory } from "./components/Sidebar";
 import { SidebarToggle } from "./components/SidebarToggle";
-import { useSlide } from "./lib/slide";
 import { useFullScreen } from "./lib/fullScreen";
 import { needsYou, openProjects, sidebarProjects } from "./lib/sidebar";
 import { windowDesk } from "./lib/desk";
@@ -4068,15 +4067,15 @@ export default function App() {
   useEffect(() => {
     api.sidebarMenu(sidebarHidden).catch(() => {});
   }, [sidebarHidden]);
-  // Hidden, it slides in over the chat when the pointer rests on the window's left edge.
+  // Hidden, it slides in over the chat when the pointer rests on its button.
   const sidebarPeek = usePeek(sidebarHidden);
-  const sidebarSlide = useSlide(!sidebarHidden);
+  const sidebarAway = sidebarHidden && sidebarPeek.phase !== "in";
   const fullScreen = useFullScreen();
-  const peekRef = useRef<HTMLDivElement>(null);
+  const slotRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   // The button belongs to the peeked card: going from one to the other keeps it.
   const leavePeek = (to: EventTarget | null) => {
-    if (to instanceof Node && (peekRef.current?.contains(to) || toggleRef.current?.contains(to))) return;
+    if (to instanceof Node && (slotRef.current?.contains(to) || toggleRef.current?.contains(to))) return;
     sidebarPeek.close();
   };
   // History: the past chats of every project, from the sidebar's History button or ⌘K (a project's, filtered to it, from
@@ -4121,10 +4120,11 @@ export default function App() {
   // The inbox's Go: the same place the sidebar's row for it goes to.
   const goToInbox = (item: InboxItem) => sidebarHandlers.onChat(item.slot);
   const sidebarHandlers = sidebarBase;
-  // Picking something in the peeked sidebar takes you there and puts it away.
+  // Picking something in the peeked sidebar takes you there and puts it away. Folding a project, or choosing the one project
+  // it lists, only changes the list, so it stays for the next click.
   const then = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
-    sidebarPeek.close();
     run(...args);
+    sidebarPeek.closeAfterPick();
   };
   const peekHandlers = {
     ...sidebarHandlers,
@@ -4449,24 +4449,25 @@ export default function App() {
           state={!sidebarHidden ? "shown" : sidebarPeek.phase === "in" ? "peek" : "hidden"}
           needs={needsYou(openByProject)}
           onToggle={() => setSidebarHidden(!sidebarHidden)}
-          onPointerLeave={sidebarPeek.phase === "in" ? (e) => leavePeek(e.relatedTarget) : undefined}
+          onPointerOver={sidebarPeek.hover}
+          onPointerLeave={(e) => {
+            sidebarPeek.unhover();
+            if (sidebarPeek.phase === "in") leavePeek(e.relatedTarget);
+          }}
         />
-        {sidebarSlide.mounted && (
-          // Sliding out it is only a picture on its way: the button and the chat are already in charge.
-          <div className={`sidebar-slot${sidebarSlide.open ? "" : " away"}`} ref={sidebarSlide.ref} inert={!sidebarSlide.open || undefined} aria-hidden={!sidebarSlide.open || undefined} style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}>
-            <Sidebar {...sidebarHandlers} {...sidebarProps} mode="pinned" />
-          </div>
-        )}
-        {sidebarHidden && (
-          <>
-            {sidebarPeek.phase !== "in" && <div className="sidebar-edge" aria-hidden onPointerEnter={(e) => !e.buttons && sidebarPeek.hover()} onPointerMove={(e) => !e.buttons && sidebarPeek.hover()} onPointerLeave={sidebarPeek.unhover} />}
-            {sidebarPeek.phase !== "off" && (
-              <div className="sidebar-peek" ref={peekRef} data-phase={sidebarPeek.phase} onPointerLeave={(e) => leavePeek(e.relatedTarget)}>
-                <Sidebar {...peekHandlers} {...sidebarProps} mode="peek" />
-              </div>
-            )}
-          </>
-        )}
+        {/* One sidebar, beside the chat, over it for now, or away past the window's edge. It is never taken down and built again,
+            so what slides in is the finished card. Away it can't be reached, by pointer, keyboard or screen reader. */}
+        <div
+          className={`sidebar-slot${sidebarHidden ? " away" : ""}${sidebarPeek.phase === "in" ? " peek" : ""}${sidebarHidden && sidebarPeek.phase === "off" ? " gone" : ""}`}
+          ref={slotRef}
+          inert={(sidebarHidden && sidebarPeek.phase === "off") || undefined}
+          aria-hidden={sidebarAway || undefined}
+          style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
+          onPointerEnter={sidebarHidden ? sidebarPeek.enter : undefined}
+          onPointerLeave={sidebarHidden ? (e) => leavePeek(e.relatedTarget) : undefined}
+        >
+          <Sidebar {...(sidebarHidden ? peekHandlers : sidebarHandlers)} {...sidebarProps} mode={sidebarHidden ? "peek" : "pinned"} away={sidebarAway} />
+        </div>
         <div className="app-column">
         <TopBar
           folder={titleFolder}
