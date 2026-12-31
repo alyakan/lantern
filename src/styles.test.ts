@@ -23,6 +23,12 @@ describe("the History menu", () => {
     expect(rule).toMatch(/flex:\s*none/);
     expect(rule).toMatch(/max-height:/);
   });
+
+  it("scrolls every project's chats inside the popover, so no row is drawn past its solid box over the chat", () => {
+    const rule = css.match(/^\.history-groups \{([^}]*)\}/m)?.[1] ?? "";
+    expect(rule).toMatch(/min-height:\s*0/);
+    expect(rule).toMatch(/overflow-y:\s*auto/);
+  });
 });
 
 describe("the message box", () => {

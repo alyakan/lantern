@@ -57,6 +57,14 @@ describe("History", () => {
     expect(p.onOpen).toHaveBeenLastCalledWith("b", ACME);
   });
 
+  it("keeps every project in the one part that scrolls, under the search box", async () => {
+    setup();
+    await screen.findByText("Fix the login redirect");
+    const scroller = document.querySelector(".history-menu > .history-groups")!;
+    for (const region of screen.getAllByRole("region")) expect(scroller).toContainElement(region);
+    expect(scroller).not.toContainElement(screen.getByRole("textbox", { name: "Search chats" }));
+  });
+
   it("lists a project's chats newest first, its pinned ones before them", async () => {
     const actionsFor = (folder: string): SessionActions | null => (folder === ACME ? { folder, pinned: ["c"], onTogglePin: () => {}, onRename: async () => {}, onExport: () => {} } : null);
     setup({ actionsFor });
