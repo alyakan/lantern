@@ -448,6 +448,8 @@ The **disk button** in the title bar, just before the Settings gear, opens **Sto
 
 Lantern wears Paper & Clay. Settings ▸ Appearance ▸ Theme picks **Follow macOS**, **Light** or **Dark**, each with a small swatch, and Dark comes as **Warm charcoal** or **Deep ink**.
 
+**Colors**, above it, picks whose: **Paper & Clay**, or **Claude**, the Claude app's own warm colours, light and dark (its paper and charcoal, its brighter clay, its greens and reds). Claude has one dark.
+
 - The chat and the side panel sit on warm paper (warm charcoal in Dark), split by hairlines; the sidebar is a step darker. A card is white with a hairline round it. Text is never pure black or white.
 - Claude's words are set in a serif with room between the lines; your messages and everything around the conversation are in the system font. The conversation is one centred column.
 - There is one accent, clay: the main button, a switch that is on, Claude working, and a chat that waits for you. What you picked has a plain grey fill. Green is passed, done or added, and a chat that finished while you were away. Red is only for what is critical: a failure, a removed line, a delete that loses work. Ochre is a heads-up, in words, never a button.

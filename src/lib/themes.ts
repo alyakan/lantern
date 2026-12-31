@@ -7,6 +7,8 @@ export type ThemeId = "system" | "light" | "dark";
 export type Scheme = "light" | "dark";
 /** Which dark the page wears when it is dark: warm charcoal, or deep ink (data-dark on <html>). */
 export type DarkShade = "warm" | "deep";
+/** Whose colours the page wears, light and dark: Lantern's own Paper & Clay, or the Claude app's (data-palette on <html>). */
+export type PaletteId = "paper" | "claude";
 
 /** A theme's main colours, for its swatch in Settings. */
 export interface Picks {
@@ -47,6 +49,17 @@ export const DARK_SHADES: { id: DarkShade; label: string; picks: Picks }[] = [
   { id: "warm", label: "Warm charcoal", picks: DARK_PICKS },
   { id: "deep", label: "Deep ink", picks: DEEP_PICKS },
 ];
+
+export const CLAUDE_LIGHT_PICKS = pick("#faf9f5", "#ffffff", "#141413", "#3d3d3a", "#c6613f", "#e8e6dc");
+export const CLAUDE_DARK_PICKS = pick("#262624", "#30302e", "#faf9f5", "#c2c0b6", "#c6613f", "#3d3d3a");
+
+/** The colours Settings offers, Lantern's own first. Only Paper & Clay comes in two darks. */
+export const PALETTES: { id: PaletteId; label: string; light: Picks; dark: Picks }[] = [
+  { id: "paper", label: "Paper & Clay", light: LIGHT_PICKS, dark: DARK_PICKS },
+  { id: "claude", label: "Claude", light: CLAUDE_LIGHT_PICKS, dark: CLAUDE_DARK_PICKS },
+];
+
+export const isPalette = (value: unknown): value is PaletteId => PALETTES.some((p) => p.id === value);
 
 export const isDarkShade = (value: unknown): value is DarkShade => DARK_SHADES.some((s) => s.id === value);
 

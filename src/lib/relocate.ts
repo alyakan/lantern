@@ -79,6 +79,7 @@ export const NOT_FOLDER_KEYED = [
   "settings.chatHooks",
   "settings.theme",
   "settings.darkShade",
+  "settings.palette",
   "settings.textSize",
   // Whether the sidebar orders a project's chats by recent activity.
   "settings.sortChatsByActivity",

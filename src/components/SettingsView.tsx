@@ -10,8 +10,8 @@ import { setRestorePoints, useRestorePoints } from "../lib/restorePointsSetting"
 import { SLEEP_MINUTES, setSleepMinutes, useSleepMinutes } from "../lib/idleSleep";
 import { PAUSE_MS, type NotifyPrefs } from "../lib/notifyPrefs";
 import type { TextSize } from "../lib/theme";
-import type { DarkShade, ThemeId } from "../lib/themes";
-import { DarkShadePicker, ThemePicker } from "./ThemePicker";
+import type { DarkShade, PaletteId, ThemeId } from "../lib/themes";
+import { DarkShadePicker, PalettePicker, ThemePicker } from "./ThemePicker";
 import { Md } from "./Md";
 import { NewSkillForm } from "./SkillForm";
 import { PresetSettings, type PresetSettingsProps } from "./PresetSettings";
@@ -346,6 +346,9 @@ export interface GeneralSettingsProps {
   theme: ThemeId;
   onTheme: (theme: ThemeId) => void;
   /** Which dark the app wears when it is dark. */
+  /** Paper & Clay, or the Claude app's colours. */
+  palette?: PaletteId;
+  onPalette?: (palette: PaletteId) => void;
   darkShade?: DarkShade;
   onDarkShade?: (shade: DarkShade) => void;
   textSize: TextSize;
@@ -484,7 +487,7 @@ function GeneralPage({ keepAwake, onKeepAwake, heavyTurns = true, onHeavyTurns, 
 }
 
 /** Appearance: how Lantern looks (theme, text size) and what sits in the Mac's menu bar. */
-function AppearancePage({ theme, onTheme, darkShade = "warm", onDarkShade, textSize, onTextSize }: GeneralSettingsProps) {
+function AppearancePage({ theme, onTheme, palette = "paper", onPalette, darkShade = "warm", onDarkShade, textSize, onTextSize }: GeneralSettingsProps) {
   const menuBar = useMenuBar();
   return (
     <>
@@ -498,8 +501,10 @@ function AppearancePage({ theme, onTheme, darkShade = "warm", onDarkShade, textS
         <h3 id="appearance-look" className="general-title">
           Look
         </h3>
-        <ThemePicker theme={theme} onTheme={onTheme} />
-        {onDarkShade && <DarkShadePicker shade={darkShade} onShade={onDarkShade} />}
+        {onPalette && <PalettePicker palette={palette} onPalette={onPalette} />}
+        <ThemePicker palette={palette} theme={theme} onTheme={onTheme} />
+        {/* Claude has one dark. */}
+        {onDarkShade && palette === "paper" && <DarkShadePicker shade={darkShade} onShade={onDarkShade} />}
         <Choices<TextSize>
           legend="Text size"
           name="text-size"

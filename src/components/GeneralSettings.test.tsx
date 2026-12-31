@@ -145,6 +145,21 @@ describe("Settings' General page", () => {
     expect(general.onDarkShade).toHaveBeenCalledWith("deep");
   });
 
+  it("offers Lantern's colours and the Claude app's, which have one dark", () => {
+    Object.assign(general, { palette: "paper", onPalette: vi.fn() });
+    const first = view("appearance");
+    const group = within(screen.getByRole("group", { name: "Colors" }));
+    expect(group.getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["Paper & Clay", "Claude"]);
+    expect(group.getByLabelText("Paper & Clay")).toBeChecked();
+    fireEvent.click(group.getByLabelText("Claude"));
+    expect(general.onPalette).toHaveBeenCalledWith("claude");
+    first.unmount();
+    Object.assign(general, { palette: "claude" });
+    view("appearance");
+    expect(screen.queryByRole("group", { name: "Dark theme" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
+  });
+
   it("offers Follow macOS, Light and Dark, and no Customize…", () => {
     view("appearance");
     const names = within(screen.getByRole("group", { name: "Theme" })).getAllByRole("radio").map((r) => r.closest("label")?.textContent);
