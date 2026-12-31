@@ -1,4 +1,4 @@
-import { memo, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FromLead, LeadContext, leadWords } from "./FromLead";
 import { MdStream } from "./Md";
 import { MessageActions, type MessageAction } from "./MessageActions";
@@ -11,7 +11,9 @@ import { noteParts, startedThread } from "../lib/wakeNote";
 import { breakDay, clockTime, messageTime } from "../lib/time";
 import { timeBreaks } from "../lib/timeBreaks";
 import { useToday } from "../lib/today";
+import { leadOf } from "../lib/calm";
 import { ActivityGroup } from "./ActivityGroup";
+import { FailIcon, HudCheckIcon } from "./icons";
 import { PermissionCard } from "./PermissionCard";
 import { ShellBlock } from "./ShellBlock";
 import { StartedLine } from "./StartedLine";
@@ -66,28 +68,43 @@ function TimeBreak({ at }: { at: number }) {
   );
 }
 
-/** A thread's report, once it finishes a turn: what it said, and the way to it. Its full work stays in the thread. */
+/** A thread's report, once it finishes a turn: one line saying so and its first sentence. All it said, and the way to it, is
+ * under "Details"; its full work stays in the thread. */
 function ReportCard({ name, message, error, at, slot, onOpen }: { name: string; message: string; error: boolean; at?: number; slot: string | null; onOpen?: (slot: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
   useToday();
+  const lead = leadOf(message);
   return (
     <article className={`report-card${error ? " error" : ""}`} aria-label={`Report from ${name}`}>
-      <div className="report-head">
-        <span className="report-dot" aria-hidden />
-        <span className="report-eyebrow">{error ? "Thread hit an error" : "Thread finished"}</span>
+      <button type="button" className="report-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <span className="report-mark" aria-hidden>
+          {error ? <FailIcon /> : <HudCheckIcon />}
+        </span>
         <span className="report-name">{name}</span>
+        <span className="report-says">{error ? "hit an error" : "finished"}</span>
         <span className="report-spacer" />
         {at && <span className="report-at">{messageTime(at)}</span>}
+        <span className="report-more">
+          Details
+          <span className={`chev${open ? " open" : ""}`} aria-hidden />
+        </span>
+      </button>
+      {!open && lead && <p className="report-lead">{lead}</p>}
+      <div id={id} hidden={!open}>
+        {open && (
+          <div className="report-body">
+            <div className="msg assistant">
+              <MdStream>{message}</MdStream>
+            </div>
+            {slot && onOpen && (
+              <button type="button" className="tp-quiet" onClick={() => onOpen(slot)}>
+                Open thread
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      <div className="report-body">
-        <NoteLine text={message} />
-      </div>
-      {slot && onOpen && (
-        <div className="tp-actions">
-          <button type="button" className="tp-quiet" onClick={() => onOpen(slot)}>
-            Open thread
-          </button>
-        </div>
-      )}
     </article>
   );
 }
@@ -171,6 +188,8 @@ interface Props extends StreamHandlers {
   sections?: boolean;
   /** The stream is still running, so its last turn's work shows live. */
   live?: boolean;
+  /** Leaves out the raw work (see `rawWork`): the messages, the replies and how each turn ended still show. */
+  hideWork?: boolean;
   /** Edit, Retry and Regenerate, where the chat can send again (not while a turn runs, not in Step by step). */
   resend?: ResendHandlers;
   restore?: RestoreHandlers;
@@ -180,11 +199,14 @@ interface Props extends StreamHandlers {
   decks?: ChatDecks;
 }
 
+/** What a thread's fold tucks away: tool steps, hook cards and requests already answered. The agent's short notes between steps are in the work's row (lib/activity.ts); its replies aren't. */
+const rawWork = (row: Row) => row.type === "activity" || row.type === "hook" || (row.type === "permission" && row.decision !== null);
+
 // Resending runs the work again, so the tooltip says so.
 const RESTORE_TITLE = "Put the project's files back to how they were just before this message";
 const REGENERATE_TITLE = "Sends the last prompt again. Files it changes and commands it runs happen again.";
 
-export function ChatStream({ items, folder, sections, live = false, resend, restore, stopFor, decks, ...handlers }: Props) {
+export function ChatStream({ items, folder, sections, live = false, hideWork = false, resend, restore, stopFor, decks, ...handlers }: Props) {
   const turns = useRef<TurnCache>(new WeakMap());
   const rows = groupTurns(items, live, turns.current);
   // Each turn's word ("Pondering…") comes from its prompt, so the live line and the thinking line agree.
@@ -236,7 +258,7 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
   const unwritten = new Set<string>();
   if (live) for (let i = items.length - 1; i >= 0 && items[i].type !== "turn"; i--) unwritten.add(items[i].id);
   // Each row gets what it shows, not closures made here, so one that hasn't changed isn't drawn again while another streams.
-  const render = (row: Row, picturesAbove = false): ReactNode => (
+  const render = (row: Row, picturesAbove = false): ReactNode => hideWork && rawWork(row) ? null : (
     <RowView key={row.id} picturesAbove={picturesAbove} waiting={unwritten.has(row.id)} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} onStopAndSend={stopFor?.id === row.id ? stopFor.onStop : undefined} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
   );
 

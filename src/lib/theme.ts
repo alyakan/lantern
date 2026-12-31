@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { toHex } from "./color";
-import { THEMES, isDarkShade, isThemeId, type DarkShade, type ThemeId } from "./themes";
+import { THEMES, isDarkShade, isPalette, isThemeId, type DarkShade, type PaletteId, type ThemeId } from "./themes";
 import { readStored } from "./layout";
 
 export type TextSize = "small" | "default" | "large";
@@ -68,11 +68,13 @@ export function useThemeVersion(): number {
   return useSyncExternalStore(onThemeChange, () => version);
 }
 
-/** Puts the theme and text size on the page: data-theme and data-dark for the colours (styles.css), --font-scale for the text. */
-export function applyTheme(theme: ThemeId, size: TextSize, shade: DarkShade = "warm"): void {
+/** Puts the theme and text size on the page: data-theme, data-dark and data-palette for the colours (styles.css), --font-scale for the text. */
+export function applyTheme(theme: ThemeId, size: TextSize, shade: DarkShade = "warm", palette: PaletteId = "paper"): void {
   const root = document.documentElement;
   root.dataset.theme = theme;
-  root.dataset.dark = shade;
+  // Claude has one dark; the shade you chose for Paper & Clay is kept for when you go back to it.
+  root.dataset.dark = palette === "paper" ? shade : "warm";
+  root.dataset.palette = palette;
   root.style.setProperty("--font-scale", String(TEXT_SCALE[size]));
   changed();
 }
@@ -89,9 +91,15 @@ export function readDarkShade(): DarkShade {
   return isDarkShade(saved) ? saved : "warm";
 }
 
+/** The saved colours (settings.palette): Paper & Clay until Claude's are chosen. */
+export function readPalette(): PaletteId {
+  const saved = readStored<unknown>("settings.palette", "paper");
+  return isPalette(saved) ? saved : "paper";
+}
+
 /** Applies what's saved; main.tsx calls it before the first paint, so a chosen theme doesn't flash the default. */
 export function applySaved(): void {
-  applyTheme(readTheme(), readStored<TextSize>("settings.textSize", "default"), readDarkShade());
+  applyTheme(readTheme(), readStored<TextSize>("settings.textSize", "default"), readDarkShade(), readPalette());
 }
 
 let probe: HTMLElement | null = null;

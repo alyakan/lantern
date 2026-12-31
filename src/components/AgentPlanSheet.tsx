@@ -1,7 +1,7 @@
 import { useId, useState, type CSSProperties } from "react";
 import type { AgentTodo } from "../types";
 
-/** The current chat's checklist: one slim line over the composer (a saffron progress bar, the step now and the count),
+/** The current chat's checklist: one slim line over the composer (a clay progress bar, the step now and the count),
  * which opens upward into a card sized to its steps. */
 export function AgentPlanSheet({ todos }: { todos: AgentTodo[] }) {
   const id = useId();

@@ -3,11 +3,13 @@ import { createPortal } from "react-dom";
 import { plainWords } from "../lib/gist";
 import { shortAgo } from "../lib/time";
 import { testsHeadline } from "../lib/mergeTests";
-import { hasProblem, isLive, threadDot, threadsHeadline, type ThreadGroupKey, type ThreadRow, type ThreadsView } from "../lib/threads";
+import { hasProblem, matchesThread, SECTION_TITLES, sectionOf, threadDot, type ThreadGroupKey, type ThreadRow, type ThreadSection, type ThreadsView } from "../lib/threads";
 import { useSuggestionShelf } from "../lib/useSuggestionShelf";
 import type { ThreadSuggestion } from "../types";
 import { AgentMenu, type AgentMenuItem } from "./AgentMenu";
 import { AgentText } from "./AgentText";
+import { ArtifactStrip, ThreadThumb } from "./ArtifactThumb";
+import { FoldHead } from "./FoldHead";
 import { MERGE_ASK, useMergeApproval } from "./MergeCard";
 import { ReadyToMergeHost } from "./ThreadHeader";
 import { ThreadSpace } from "./ThreadSpace";
@@ -19,15 +21,29 @@ const MENU_WIDTH = 180;
 /** How many finished threads show before "Show more". */
 const FINISHED = 5;
 
-/** What was open in each chat's list when a thread was opened from it: coming back finds the same rows, and the one it came from. */
-const leftOpen = new Map<string, { all: boolean; resolved: boolean }>();
+/** Which threads the list is narrowed to. */
+type Filter = "all" | "unread" | ThreadSection;
+const FILTERS: [Filter, string][] = [["all", "All threads"], ["unread", "Unread"], ["waiting", "Waiting on you"], ["working", "Working"], ["finished", "Finished"], ["resolved", "Resolved"]];
+const SECTIONS: ThreadSection[] = ["waiting", "working", "finished", "resolved"];
+
+/** How a chat's list is set: Show more, the folded sections, what is searched for and the filter. */
+interface Look {
+  all: boolean;
+  folded: ThreadSection[];
+  query: string;
+  filter: Filter;
+}
+const FRESH: Look = { all: false, folded: ["resolved"], query: "", filter: "all" };
+
+/** How each chat's list was when a thread was opened from it: coming back finds the same rows, and the one it came from. */
+const leftOpen = new Map<string, Look>();
 
 /** What every thread's row needs from the tab. */
 interface RowProps {
   row: ThreadRow;
   group: ThreadGroupKey;
-  look: "card" | "line";
   now: number;
+  unread: boolean;
   /** It has just changed group: it fades in where it landed. */
   moved: boolean;
   onSettled: () => void;
@@ -37,17 +53,17 @@ interface RowProps {
 }
 
 /**
- * A coordinator's Threads tab. A headline says where things stand; under it, a card for each thread that needs the person or
- * is at work (a question large, with Answer; a branch with Merge; a ring that fills with the checklist), then the finished
- * ones as one quiet line each, newest first, and the resolved ones folded. The chat's two thread settings sit at the foot.
+ * A coordinator's Threads tab, laid out as the Claude app's: a search over it, the chat's artifacts as a strip of small
+ * pictures, then the threads in sections that fold (what waits on the user, what is at work, the finished ones newest first,
+ * and the resolved ones, folded). A thread is a mark, its name, its latest words, and what it made, if it made something to
+ * look at. The chat's two thread settings sit at the foot.
  */
-export function ThreadsTab({ lead, view, popped, onSettled, onOpen, onResolve, onRetryAccount, onAnswer }: { /** Just come back to, from a thread: it slides back in. */ popped?: boolean; onSettled?: () => void; lead: string; view: ThreadsView | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void }) {
-  const [before] = useState(() => (popped ? leftOpen.get(lead) : undefined));
-  const [resolvedOpen, setResolvedOpen] = useState(!!before?.resolved);
-  const [all, setAll] = useState(!!before?.all);
+export function ThreadsTab({ lead, view, popped, unread = {}, folder = null, refreshKey = 0, onArtifact, onSettled, onOpen, onResolve, onRetryAccount, onAnswer }: { /** Just come back to, from a thread: it slides back in. */ popped?: boolean; /** The threads that finished and weren't looked at since. */ unread?: Record<string, unknown>; /** The chat's folder, whose artifacts are shown; `refreshKey` changes when Claude edits a file. */ folder?: string | null; refreshKey?: number; /** Opens an artifact, or all of them (null); without it they aren't shown. */ onArtifact?: (name: string | null) => void; onSettled?: () => void; lead: string; view: ThreadsView | null; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void }) {
+  const [look, setLook] = useState<Look>(() => (popped ? leftOpen.get(lead) : undefined) ?? FRESH);
+  const change = (to: Partial<Look>) => setLook((l) => ({ ...l, ...to }));
   useEffect(() => {
-    leftOpen.set(lead, { all, resolved: resolvedOpen });
-  }, [lead, all, resolvedOpen]);
+    leftOpen.set(lead, look);
+  }, [lead, look]);
   // Where each row was last drawn, to tell which one has changed group.
   const places = useRef(new Map<string, { group: ThreadGroupKey; moved: boolean }>());
   // At the foot with threads or without: an approvals switch left on must stay in sight.
@@ -69,77 +85,77 @@ export function ThreadsTab({ lead, view, popped, onSettled, onOpen, onResolve, o
         {settings}
       </div>
     );
-  for (const g of view.groups)
-    for (const r of g.rows) {
-      const at = places.current.get(r.slot);
-      if (!at) places.current.set(r.slot, { group: g.key, moved: false });
-      else if (at.group !== g.key) places.current.set(r.slot, { group: g.key, moved: g.key !== "resolved" || resolvedOpen });
-    }
+  const query = look.query.trim();
+  // Looking for something: what is found shows wherever it is, folded away or not.
+  const seeking = !!query || look.filter !== "all";
   const now = Date.now();
-  const placed = view.groups.flatMap((g) => g.rows.map((row) => ({ row, group: g.key })));
-  const live = placed.filter((p) => isLive(p.row, p.group));
-  // What stopped is seen before what is at work.
-  const rank = (p: (typeof placed)[number]) => (p.group === "waiting" ? 0 : hasProblem(p.row) ? 1 : p.group === "ready" ? 2 : 3);
-  live.sort((x, y) => rank(x) - rank(y));
+  const placed = view.groups.flatMap((g) => g.rows.map((row) => ({ row, group: g.key, section: sectionOf(row, g.key) })));
+  const isOpen = (s: ThreadSection) => seeking || !look.folded.includes(s);
+  for (const { row, group, section } of placed) {
+    const at = places.current.get(row.slot);
+    if (!at) places.current.set(row.slot, { group, moved: false });
+    else if (at.group !== group) places.current.set(row.slot, { group, moved: isOpen(section) });
+  }
+  const found = placed.filter(({ row, section }) => (look.filter === "all" || (look.filter === "unread" ? row.slot in unread : section === look.filter)) && (!query || matchesThread(row, query)));
+  // What stopped is seen before what can be merged.
+  const rank = (p: (typeof placed)[number]) => (p.group === "waiting" ? 0 : hasProblem(p.row) ? 1 : 2);
   const newest = (x: { row: ThreadRow }, y: { row: ThreadRow }) => (y.row.active ?? y.row.since ?? 0) - (x.row.active ?? x.row.since ?? 0);
-  const finished = placed.filter((p) => p.group === "idle" && !isLive(p.row, p.group)).sort(newest);
-  const resolved = placed.filter((p) => p.group === "resolved").sort(newest);
-  // One more is a row, not a button that shows one row.
-  const shown = all || finished.length <= FINISHED + 1 ? finished : finished.slice(0, FINISHED);
-  const headline = threadsHeadline(view);
-  const rowsOf = (list: typeof placed, look: "card" | "line") => (
-    <ul className={`tp-rows ${look}s`}>
-      {list.map(({ row: r, group }) => {
-        const props: RowProps = {
-          row: r,
-          group,
-          look,
-          now,
-          moved: !!places.current.get(r.slot)?.moved,
-          onSettled: () => {
-            const at = places.current.get(r.slot);
-            if (at) at.moved = false;
-          },
-          onOpen,
-          onResolve,
-          onRetryAccount,
-        };
-        return group === "ready" && r.proposal ? <ReadyRow key={r.slot} {...props} proposal={r.proposal} /> : <ThreadListRow key={r.slot} {...props} onAnswer={onAnswer} />;
-      })}
-    </ul>
-  );
+  const rowsIn = (section: ThreadSection) => {
+    const rows = found.filter((p) => p.section === section);
+    return section === "waiting" ? rows.sort((x, y) => rank(x) - rank(y)) : section === "working" ? rows : rows.sort(newest);
+  };
   return (
     <div className={`tp${popped ? " popped" : ""}`} onAnimationEnd={popped ? (e) => e.target === e.currentTarget && onSettled?.() : undefined}>
+      <SearchBar query={look.query} filter={look.filter} onQuery={(q) => change({ query: q })} onFilter={(filter) => change({ filter })} />
       <div className="tp-list">
-        <h2 className="tp-headline">
-          {headline.first}
-          {headline.rest && <span className="tp-headline-rest">, {headline.rest}</span>}
-        </h2>
-        {live.length > 0 && rowsOf(live, "card")}
-        {finished.length > 0 && (
-          <section className="tp-group" aria-label="Finished">
-            <h3 className="tp-group-title">Finished</h3>
-            {rowsOf(shown, "line")}
-            {finished.length > FINISHED + 1 && (
-              <button type="button" className="tp-show" aria-expanded={all} onClick={() => setAll((v) => !v)}>
-                {all ? "Show fewer" : `Show ${finished.length - FINISHED} more`}
-              </button>
-            )}
-          </section>
-        )}
-        {resolved.length > 0 && (
-          <section className="tp-group" aria-label="Resolved">
-            <h3 className="tp-group-title">
-              <button type="button" className="tp-fold-head" aria-expanded={resolvedOpen} onClick={() => setResolvedOpen((v) => !v)}>
-                Resolved
-                <span className="tp-count">{resolved.length}</span>
-                <svg className="tp-fold" width="7" height="11" viewBox="0 0 7 11" aria-hidden="true">
-                  <path d="m1.5 1.5 4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-            </h3>
-            {resolvedOpen && rowsOf(resolved, "line")}
-          </section>
+        {folder && onArtifact && !seeking && <ArtifactStrip folder={folder} refreshKey={refreshKey} now={now} onOpen={onArtifact} />}
+        {SECTIONS.map((section) => {
+          const rows = rowsIn(section);
+          if (!rows.length) return null;
+          const open = isOpen(section);
+          // One more is a row, not a button that shows one row.
+          const folds = section === "finished" && !seeking && rows.length > FINISHED + 1;
+          return (
+            <section key={section} className="tp-group" aria-label={SECTION_TITLES[section]}>
+              <FoldHead open={open} count={rows.length} onToggle={() => !seeking && change({ folded: open ? [...look.folded, section] : look.folded.filter((s) => s !== section) })}>
+                {SECTION_TITLES[section]}
+              </FoldHead>
+              {open && (
+                <ul className="tp-rows">
+                  {(folds && !look.all ? rows.slice(0, FINISHED) : rows).map(({ row: r, group }) => {
+                    const props: RowProps = {
+                      row: r,
+                      group,
+                      now,
+                      unread: r.slot in unread,
+                      moved: !!places.current.get(r.slot)?.moved,
+                      onSettled: () => {
+                        const at = places.current.get(r.slot);
+                        if (at) at.moved = false;
+                      },
+                      onOpen,
+                      onResolve,
+                      onRetryAccount,
+                    };
+                    return group === "ready" && r.proposal ? <ReadyRow key={r.slot} {...props} proposal={r.proposal} /> : <ThreadListRow key={r.slot} {...props} onAnswer={onAnswer} />;
+                  })}
+                </ul>
+              )}
+              {open && folds && (
+                <button type="button" className="tp-show" aria-expanded={look.all} onClick={() => change({ all: !look.all })}>
+                  {look.all ? "Show fewer" : `Show ${rows.length - FINISHED} more`}
+                </button>
+              )}
+            </section>
+          );
+        })}
+        {!found.length && (
+          <div className="tp-empty" role="status">
+            <p>{query ? `No threads match “${query}”.` : "No threads here."}</p>
+            <button type="button" className="tp-show" onClick={() => change({ query: "", filter: "all" })}>
+              Show all threads
+            </button>
+          </div>
         )}
       </div>
       {settings}
@@ -147,36 +163,110 @@ export function ThreadsTab({ lead, view, popped, onSettled, onOpen, onResolve, o
   );
 }
 
-/** A thread at work: a ring that fills as its checklist does, or turns when it has none. */
-function WorkRing({ row }: { row: ThreadRow }) {
-  const p = row.status === "starting" ? null : row.progress;
-  const parked = row.dot === "parked";
+/** Over the list: words to look for among the threads, and which of them to show. */
+function SearchBar({ query, filter, onQuery, onFilter }: { query: string; filter: Filter; onQuery: (q: string) => void; onFilter: (f: Filter) => void }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const on = filter !== "all";
+  const label = on ? `Filter threads: ${FILTERS.find(([f]) => f === filter)![1]}` : "Filter threads";
+  return (
+    <div className="tp-search">
+      <label className="tp-search-box">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <path d="M9.4 9.4 12.7 12.7M10.6 6A4.6 4.6 0 1 1 1.4 6a4.6 4.6 0 0 1 9.2 0Z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+        <input
+          type="search"
+          aria-label="Search threads"
+          placeholder="Search threads"
+          value={query}
+          onChange={(e) => onQuery(e.target.value)}
+          onKeyDown={(e) => {
+            // Escape empties it first, and only then is anyone else's.
+            if (e.key !== "Escape" || !query) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onQuery("");
+          }}
+        />
+      </label>
+      <button
+        type="button"
+        className={`tp-filter${on ? " on" : ""}`}
+        aria-label={label}
+        title={label}
+        aria-haspopup="menu"
+        aria-expanded={!!at}
+        onPointerDown={at ? (e) => e.stopPropagation() : undefined}
+        onClick={(e) => {
+          if (at) return setAt(null);
+          const box = e.currentTarget.getBoundingClientRect();
+          setAt({ x: box.right - MENU_WIDTH, y: box.bottom + 2 });
+        }}
+      >
+        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+          <path d="M1 1.5h14M3.5 6h9M6 10.5h4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      </button>
+      {at &&
+        createPortal(
+          <AgentMenu name="Filter" className="tp-menu" fit x={at.x} y={at.y} items={FILTERS.map(([key, text]) => ({ key, label: text, checked: key === filter, run: () => (setAt(null), onFilter(key)) }))} onDismiss={() => setAt(null)} />,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+/**
+ * A thread's mark: half full while it waits on the user, a ring that fills as its checklist does (or turns when it has none)
+ * while it is at work, a tick once it has finished.
+ */
+function StatusRing({ row, group }: { row: ThreadRow; group: ThreadGroupKey }) {
+  const section = sectionOf(row, group);
+  const parked = section === "working" && row.dot === "parked";
+  const p = section === "working" && row.status !== "starting" ? row.progress : null;
   // The step it is on counts for half: a ring that has begun is never empty.
   const part = p ? Math.min(1, (p.done + (p.done < p.total ? 0.5 : 0)) / p.total) : parked ? 0 : 0.28;
+  const turning = section === "working" && !p && !parked;
+  const kind = section === "waiting" ? (hasProblem(row) && group !== "waiting" ? "problem" : "needs") : section === "working" ? "work" : "done";
   return (
-    <svg className={`tp-ring${p || parked ? "" : " turning"}${parked ? " parked" : ""}`} width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-      <circle className="track" cx="13" cy="13" r="11" />
-      {part > 0 && <circle className="part" cx="13" cy="13" r="11" pathLength="1" strokeDasharray={`${part} 1`} transform="rotate(-90 13 13)" />}
+    <svg className={`tp-ring ${kind}${turning ? " turning" : ""}`} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <circle className="track" cx="8" cy="8" r="6.75" />
+      {kind === "needs" && <path className="fill" d="M8 4.5a3.5 3.5 0 0 1 0 7Z" />}
+      {kind === "problem" && <path className="mark" d="M8 4.75v3.75M8 11v.1" />}
+      {kind === "done" && <path className="mark" d="m5.4 8.2 1.8 1.8 3.4-3.7" />}
+      {kind === "work" && part > 0 && <circle className="part" cx="8" cy="8" r="6.75" pathLength="1" strokeDasharray={`${part} 1`} transform="rotate(-90 8 8)" />}
     </svg>
   );
 }
 
-/** A row's one line under its name, and whether it is lit (waiting in your box) or red (it failed). */
-function lineOf(row: ThreadRow, group: ThreadGroupKey): { text: string; tone?: "lit" | "bad" } {
+/** Where a thread works, after its name: on a branch of its own, or in the chat's folder. A dot on it while it waits on the user. */
+function PlaceMark({ row, needs }: { row: ThreadRow; needs: boolean }) {
+  const said = row.branch ? `On its own branch, ${row.branch}` : "In the chat's folder";
+  return (
+    <span className={`tp-place${needs ? " needs" : ""}`} title={said}>
+      <svg width="13" height="12" viewBox="0 0 13 12" aria-hidden="true">
+        <path d={row.branch ? "M3 3.6v4.8M3 3.6a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6Zm0 7.4a1.3 1.3 0 1 0 0-2.6A1.3 1.3 0 0 0 3 11Zm6-6.4A1.3 1.3 0 1 0 9 2a1.3 1.3 0 0 0 0 2.6Zm0 0c0 2.2-2.2 2.4-4.6 3.6" : "M2.5 7.5v-5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v5M1 7.5h11v1.75a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V7.5Z"} fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
+/** What a row says under its name: the thread's words, and in fewer of ours where it stands. */
+function linesOf(row: ThreadRow, group: ThreadGroupKey): { words?: string; status?: string; bad?: boolean } {
   const said = row.said ?? "";
-  if (group === "waiting") {
-    return { text: plainWords(row.asks ?? "") || (row.askKind === "question" ? "Has a question for you" : "Needs you") };
-  }
+  if (group === "waiting") return { words: plainWords(row.asks ?? "") || (row.askKind === "question" ? "Has a question for you" : "Needs you") };
   if (group === "working") {
-    if (row.status === "starting") return { text: "Starting" };
+    if (row.status === "starting") return { status: "Starting" };
     const p = row.progress;
-    const place = p && p.done < p.total ? ` · ${p.done + 1} of ${p.total}` : "";
-    return { text: `${row.step?.text || said || "Working"}${place}` };
+    const place = p && p.done < p.total ? `${p.done + 1} of ${p.total}` : "";
+    // Its own words already say it is at work.
+    const doing = row.step?.text || (said ? "" : "Working");
+    return { words: said, status: [doing, place].filter(Boolean).join(" · ") };
   }
-  if (row.status === "failed") return { text: "Stopped on an error", tone: "bad" };
-  if (row.dot === "parked") return { text: "Waiting on a background job" };
-  if (said) return { text: said };
-  return { text: row.status === "ended" ? "Stopped" : "" };
+  if (row.status === "failed") return { status: "Stopped on an error", bad: true };
+  if (row.dot === "parked") return { status: "Waiting on a background job" };
+  if (said) return { words: said };
+  return { status: row.status === "ended" ? "Stopped" : "" };
 }
 
 /** The row's mark, as the sidebar and the phone mean them. Green is only a branch waiting to be merged: idle is quiet. */
@@ -186,13 +276,13 @@ function glyphOf(row: ThreadRow, group: ThreadGroupKey) {
 }
 
 /** A thread waiting, working, idle or resolved. */
-function ThreadListRow({ row, group, look, now, moved, onSettled, onOpen, onResolve, onRetryAccount, onAnswer }: RowProps & { onAnswer?: (slot: string) => void }) {
+function ThreadListRow({ row, group, now, unread, moved, onSettled, onOpen, onResolve, onRetryAccount, onAnswer }: RowProps & { onAnswer?: (slot: string) => void }) {
   const open = () => onOpen(row.slot);
   // Which account a thread is on takes the line of a row with nothing else to say; any state keeps it, the account under it.
   const accountIsLine = !!row.account && (group === "idle" || group === "resolved") && row.status !== "failed" && row.dot !== "parked";
-  const line = accountIsLine ? null : lineOf(row, group);
-  // A finished thread says when it finished; one at work, how long ago it was asked.
-  const when = look === "line" ? (row.active ?? row.since) : row.since;
+  const lines = accountIsLine ? {} : linesOf(row, group);
+  // A thread at work says how long ago it was asked; any other, when it last did something.
+  const when = group === "working" ? row.since : (row.active ?? row.since);
   const menu: AgentMenuItem[] = [{ key: "open", label: "Open", run: open }];
   if (group === "idle") menu.push({ key: "resolve", label: "Resolve", title: `Done with it: fold it away under Resolved. ${RESOLVED_LINE}`, run: () => onResolve(row.slot, true) });
   if (group === "resolved") menu.push({ key: "reopen", label: "Reopen", run: () => onResolve(row.slot, false) });
@@ -204,19 +294,21 @@ function ThreadListRow({ row, group, look, now, moved, onSettled, onOpen, onReso
       thread={row.slot}
       name={row.name}
       group={group}
-      look={look}
-      glyph={look === "card" && !asks && !hasProblem(row) ? <WorkRing row={row} /> : null}
-      age={when && !asks ? shortAgo(when, now) : null}
+      glyph={<StatusRing row={row} group={group} />}
+      place={<PlaceMark row={row} needs={asks || hasProblem(row)} />}
+      age={when ? shortAgo(when, now) : null}
+      unread={unread}
+      words={lines.words}
       line={
-        line?.text ? (
+        lines.status ? (
           <>
             {/* What the ring says, for someone who doesn't see it. */}
-            {group === "working" && !line.text.startsWith("Working") && !line.text.startsWith("Starting") && <span className="sr-only">Working: </span>}
-            {line.text}
+            {group === "working" && !/^(Working|Starting)/.test(lines.status) && <span className="sr-only">Working: </span>}
+            {lines.status}
           </>
         ) : null
       }
-      tone={line?.tone}
+      tone={lines.bad ? "bad" : undefined}
       account={
         <>
           <ThreadAccount row={row} onRetry={onRetryAccount} />
@@ -230,6 +322,7 @@ function ThreadListRow({ row, group, look, now, moved, onSettled, onOpen, onReso
           </button>
         ) : null
       }
+      thumb={<ThreadThumb row={row} />}
       menu={menu}
       onOpen={open}
       moved={moved}
@@ -261,7 +354,7 @@ export function threadState(view: ThreadsView | null, slot: string, own: { statu
 }
 
 /** A branch waiting on the user's merge: what it adds, and Merge (the same test checks as the merge card). */
-function ReadyRow({ row, group, look, moved, onSettled, onOpen, onResolve, onRetryAccount, proposal }: RowProps & { proposal: NonNullable<ThreadRow["proposal"]> }) {
+function ReadyRow({ row, group, now, unread, moved, onSettled, onOpen, onResolve, onRetryAccount, proposal }: RowProps & { proposal: NonNullable<ThreadRow["proposal"]> }) {
   const m = useMergeApproval(proposal);
   const [details, setDetails] = useState(false);
   const added = proposal.files.reduce((n, f) => n + f.added, 0);
@@ -283,7 +376,11 @@ function ReadyRow({ row, group, look, moved, onSettled, onOpen, onResolve, onRet
       thread={row.slot}
       name={row.name}
       group={group}
-      look={look}
+      glyph={<StatusRing row={row} group={group} />}
+      place={<PlaceMark row={row} needs />}
+      age={(row.active ?? row.since) ? shortAgo((row.active ?? row.since)!, now) : null}
+      unread={unread}
+      words={row.said}
       line={
         <>
           {row.status === "failed" && <span className="tp-del">Stopped on an error · </span>}
@@ -304,6 +401,7 @@ function ReadyRow({ row, group, look, moved, onSettled, onOpen, onResolve, onRet
           </button>
         )
       }
+      thumb={<ThreadThumb row={row} />}
       extras={
         <>
           {proposal.problem && (
@@ -349,11 +447,11 @@ function Folding({ fold, children }: { fold: boolean; children: ReactNode }) {
 }
 
 /**
- * One row of the list, as a card (the name, its line and at most one button) or as a single quiet line (the name, its result
- * beside it, the age). The whole row opens it (`onOpen`); the rest of what can be done is in its menu, from the "…" that shows on hover or focus, or a
- * right click.
+ * One row of the list: its mark, its name (with at most one button and its age beside it), its words under it, and a picture
+ * of what it made. The whole row opens it (`onOpen`); the rest of what can be done is in its menu, from the "…" that shows
+ * on hover or focus, or a right click.
  */
-function Row({ thread, name, group, look = "card", glyph, age, line, tone, account, action, extras, after, menu, onOpen, moved, onSettled, fold }: { /** The thread the row is for: where the focus goes back to from it. */ thread?: string; name: string; group: string; look?: "card" | "line"; glyph?: ReactNode; age?: string | null; line?: ReactNode; tone?: "lit" | "bad" | "why"; account?: ReactNode; action?: ReactNode; extras?: ReactNode; after?: ReactNode; menu: AgentMenuItem[]; onOpen?: () => void; moved?: boolean; onSettled?: () => void; /** A suggestion's row, which comes and goes by its height. */ fold?: { id: string; going: boolean; className: string } }) {
+function Row({ thread, name, group, glyph, place, age, unread, words, line, tone, account, action, thumb, extras, after, menu, onOpen, moved, onSettled, fold }: { /** The thread the row is for: where the focus goes back to from it. */ thread?: string; name: string; group: string; glyph?: ReactNode; place?: ReactNode; age?: string | null; unread?: boolean; /** Its latest words: two lines of them, or one with `line` under it. */ words?: string; line?: ReactNode; tone?: "bad" | "why"; account?: ReactNode; action?: ReactNode; thumb?: ReactNode; extras?: ReactNode; after?: ReactNode; menu: AgentMenuItem[]; onOpen?: () => void; moved?: boolean; onSettled?: () => void; /** A suggestion's row, which comes and goes by its height. */ fold?: { id: string; going: boolean; className: string } }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const lineId = useId();
   const item = useRef<HTMLLIElement>(null);
@@ -369,7 +467,7 @@ function Row({ thread, name, group, look = "card", glyph, age, line, tone, accou
     <li className={`tp-item${fold ? ` ${fold.className}` : ""}`} ref={item} data-suggestion={fold?.id} data-going={fold?.going || undefined}>
       <Folding fold={!!fold}>
         <article
-          className={`tp-row ${look} ${group}${moved ? " moved" : ""}${at ? " menu-open" : ""}`}
+          className={`tp-row ${group}${moved ? " moved" : ""}${at ? " menu-open" : ""}`}
           aria-label={name}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -377,19 +475,19 @@ function Row({ thread, name, group, look = "card", glyph, age, line, tone, accou
           }}
           onAnimationEnd={(e) => e.target === e.currentTarget && onSettled?.()}
         >
-          {onOpen && <button type="button" className="tp-row-open" data-thread={thread} aria-label={`Open ${name}`} aria-describedby={line ? lineId : undefined} title={name} onClick={onOpen} />}
+          {onOpen && <button type="button" className="tp-row-open" data-thread={thread} aria-label={`Open ${name}`} aria-describedby={words || line ? lineId : undefined} title={name} onClick={onOpen} />}
           {glyph && (
             <span className="tp-glyph" aria-hidden>
               {glyph}
             </span>
           )}
           <div className="tp-main">
-            <div className="tp-top">
-              <div className="tp-text">
-                <div className="tp-title">
+            <div className="tp-title">
               <span className="tp-name">{name}</span>
+              {place}
+              {action}
               <span className="tp-trail">
-                {age && <span className="tp-age">{age}</span>}
+                {unread ? <span className="tp-unread" role="img" aria-label="Unread" title={age ? `Unread, ${age}` : "Unread"} /> : age && <span className="tp-age">{age}</span>}
                 <button
                   type="button"
                   className="tp-more"
@@ -412,17 +510,16 @@ function Row({ thread, name, group, look = "card", glyph, age, line, tone, accou
                   </svg>
                 </button>
               </span>
-                </div>
-                {line && (
-                  <span id={lineId} className={`tp-line${tone ? ` ${tone}` : ""}`}>
-                    {line}
-                  </span>
-                )}
-              </div>
-              {action}
             </div>
+            {(words || line) && (
+              <div id={lineId}>
+                {words && <span className={`tp-line${line ? " one" : ""}`}>{words}</span>}
+                {line && <span className={`tp-line${tone ? ` ${tone}` : words ? " state" : ""}`}>{line}</span>}
+              </div>
+            )}
             {account}
             {extras}
+            {thumb}
           </div>
         </article>
         {after}
@@ -469,7 +566,7 @@ export function SuggestedTab({ lead, suggestions }: { lead: string; suggestions:
     <div className="tp" ref={root}>
       <div className="tp-list">
         <p className={`tp-lede${going ? " going" : ""}`}>Start the ones you want; nothing runs until you do.</p>
-        <ul className="tp-rows cards">
+        <ul className="tp-rows">
           {rows.map(({ suggestion: s, phase, choice, arrived }) => {
             const off = busy || phase !== "resting";
             const starting = choice === "start" && phase === "pressed";

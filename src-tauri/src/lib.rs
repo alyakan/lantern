@@ -3,6 +3,7 @@ pub mod auto_turns;
 pub mod conversations;
 pub mod aside;
 pub mod awake;
+pub mod banner;
 pub mod changes;
 pub mod checks;
 pub mod clip;
@@ -174,10 +175,10 @@ pub(crate) fn scratch_dir() -> std::path::PathBuf {
 const DEFAULT_AGENT_LIMIT: usize = 3;
 const AGENT_LIMITS: std::ops::RangeInclusive<usize> = 1..=orchestra::MAX_WORKERS;
 
-/// The sidebar was hidden, shown, collapsed or expanded: View's two sidebar items now say what choosing them does.
+/// The sidebar was hidden or shown: View's sidebar item now says what choosing it does.
 #[tauri::command]
-fn sidebar_menu(app: tauri::AppHandle, hidden: bool, compact: bool) -> Result<(), String> {
-    menu::sidebar_changed(&app, hidden, compact).map_err(|e| e.to_string())
+fn sidebar_menu(app: tauri::AppHandle, hidden: bool) -> Result<(), String> {
+    menu::sidebar_changed(&app, hidden).map_err(|e| e.to_string())
 }
 
 /// The window says whether any chat or agent is working, and whether the user wants the Mac kept awake meanwhile.
@@ -5680,6 +5681,34 @@ fn permission_image(state: State<'_, AppState>, slot: String, request_id: String
     Ok(remote::protocol::RemoteImage { media_type: "image/jpeg".into(), data: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &picture.jpeg) })
 }
 
+/// The waiting card whose first picture a notification carries.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BannerPicture {
+    slot: String,
+    request_id: String,
+}
+
+/// Posts a macOS notification, in place of the one with the same id.
+#[tauri::command]
+async fn banner_post(state: State<'_, AppState>, banner: banner::Banner, picture: Option<BannerPicture>) -> Result<(), String> {
+    let jpeg = picture.and_then(|p| Some(state.slots.get(&p.slot).ok()?.bridge.pending_image(&p.request_id, 0)?.jpeg.clone()));
+    // Off the main thread: a picture goes through a file.
+    tauri::async_runtime::spawn_blocking(move || banner::post(&banner, jpeg.as_deref().map(|j| &j[..]))).await.map_err(|e| e.to_string())
+}
+
+/// Takes down the notifications with these ids.
+#[tauri::command]
+fn banner_clear(ids: Vec<String>) {
+    banner::clear(&ids);
+}
+
+/// Brings the window to the front, for a notification's button that turned out to need it.
+#[tauri::command]
+fn banner_show_window(app: AppHandle) {
+    menu_bar::show_main(&app);
+}
+
 /// The running app a waiting Knobs card holds, or why there is none (the card was answered, withdrawn or never a Knobs card).
 fn knob_link(state: &AppState, slot: &str, request_id: &str) -> Result<std::sync::Arc<tweaks::KnobLink>, String> {
     state.slots.get(slot)?.bridge.knobs(request_id).ok_or_else(|| "That card is closed.".to_string())
@@ -7090,7 +7119,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(navigation::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Artifacts' HTML and SVG, for the Artifacts tab's sandboxed frame (see artifacts.rs).
         .register_asynchronous_uri_scheme_protocol(artifacts::SCHEME, |ctx, request, responder| match ctx.app_handle().try_state::<AppState>() {
@@ -7103,6 +7131,14 @@ pub fn run() {
             None => responder.respond(tauri::http::Response::builder().status(tauri::http::StatusCode::SERVICE_UNAVAILABLE).body(Vec::new()).unwrap()),
         })
         .setup(|app| {
+            // A click on a notification, or a button: the window knows what it was about (App.tsx's onBanner).
+            let handle = app.handle().clone();
+            banner::init(move |pressed| {
+                if pressed.action == "open" {
+                    menu_bar::show_main(&handle);
+                }
+                let _ = handle.emit("banner-action", pressed);
+            });
             let titles = titles::TitleStore::load(app.path().app_data_dir().ok().map(|d| d.join("titles.json")));
             let renames = titles::TitleStore::load(app.path().app_data_dir().ok().map(|d| d.join("renames.json")));
             let folder_rules = permission::rules::FolderRules::load(app.path().app_data_dir().ok().map(|d| d.join("permission_rules.json")));
@@ -7458,6 +7494,9 @@ pub fn run() {
             change_summary,
             respond_permission,
             permission_image,
+            banner_post,
+            banner_clear,
+            banner_show_window,
             tweak_set,
             tweak_replay,
             tweak_preview,

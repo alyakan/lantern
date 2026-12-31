@@ -17,6 +17,8 @@ interface Props {
   /** ▶: a new chat in this folder works on the item (absent: Claude isn't set up). */
   onStart?: (todo: Todo) => void;
   onOpenChat: (slot: string) => void;
+  /** The project whose list is shown (its key), or null once it no longer is. */
+  onShown?: (key: string | null) => void;
 }
 
 type SectionId = "overdue" | "today" | "upcoming" | "anytime";
@@ -39,8 +41,13 @@ function sectionOf(t: Todo, now: number): SectionId {
  * each item a round checkbox and a line, with ▶ and a menu on hover. A new one is typed into the last row. Claude can add and
  * tick items too (they say so); only the user rewords, reopens or deletes.
  */
-export function TodosTab({ folder, chats, onStart, onOpenChat }: Props) {
+export function TodosTab({ folder, chats, onStart, onOpenChat, onShown }: Props) {
   const { listing, edit } = useTodos(folder);
+  const shownKey = listing?.key ?? null;
+  useEffect(() => {
+    onShown?.(shownKey);
+    return () => onShown?.(null);
+  }, [shownKey, onShown]);
   const [error, setError] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
   // Items just ticked stay a moment, checked, before they leave the list.

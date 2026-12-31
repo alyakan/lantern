@@ -24,10 +24,10 @@ describe("monacoTheme", () => {
     expect(parseInt(t.colors["diffEditor.insertedLineBackground"].slice(7), 16)).toBeLessThan(64);
   });
 
-  it("makes the selection a wash of the text colour, and find saffron", () => {
+  it("makes the selection a wash of the text colour, and find clay", () => {
     const t = monacoTheme({ ...dark, text: "#abcdef" }, true, syntaxFor(true));
     expect(t.colors["editor.selectionBackground"]).toMatch(/^#abcdef/);
-    expect(t.colors["editor.findMatchBorder"]).toBe("#f2b705");
+    expect(t.colors["editor.findMatchBorder"]).toBe("#bb5a38");
   });
 
   it("puts the foreground on the page's text colour", () => {
@@ -42,14 +42,17 @@ describe("monacoTheme", () => {
     }
   });
 
-  it("draws code in Xcode's source colours for Light and for Dark", () => {
+  it("draws code in warm inks: clay keywords, a paler clay in Dark", () => {
     expect(syntaxFor(true)).not.toBe(syntaxFor(false));
-    expect(syntaxFor(true).keyword).toBe("#fc5fa3");
-    expect(syntaxFor(false).keyword).toBe("#9b2393");
+    expect(syntaxFor(true).keyword).toBe("#e39a7b");
+    expect(syntaxFor(false).keyword).toBe("#a2492a");
+    expect(syntaxFor(true, "claude")).toBe(syntaxFor(true));
+    // Claude's neutral look has no clay, in code either.
+    expect([syntaxFor(false, "neutral").keyword, syntaxFor(true, "neutral").keyword]).toEqual(["#1757ac", "#84b9f3"]);
   });
 
-  it("falls back to Saffron & Ink's own ground, near-black in Dark and white in Light", () => {
-    expect(monacoTheme(dark, true, syntaxFor(true)).colors["editor.background"]).toBe("#1c1c1e");
-    expect(monacoTheme(light, false, syntaxFor(false)).colors["editor.background"]).toBe("#ffffff");
+  it("falls back to Paper & Clay's own ground, warm charcoal in Dark and paper in Light", () => {
+    expect(monacoTheme(dark, true, syntaxFor(true)).colors["editor.background"]).toBe("#262624");
+    expect(monacoTheme(light, false, syntaxFor(false)).colors["editor.background"]).toBe("#faf9f5");
   });
 });

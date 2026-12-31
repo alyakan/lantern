@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { applySaved, applyTheme, cssToHex, onThemeChange, readDarkShade, readTheme, usePrefersDark, useThemeVersion } from "./theme";
+import { applySaved, applyTheme, cssToHex, onThemeChange, readDarkShade, readPalette, readTheme, usePrefersDark, useThemeVersion } from "./theme";
 
 const root = document.documentElement;
 const reset = () => {
@@ -80,6 +80,30 @@ describe("the shade of dark", () => {
     expect(root.dataset.dark).toBe("deep");
     applyTheme("dark", "default", "warm");
     expect(root.dataset.dark).toBe("warm");
+  });
+});
+
+describe("whose colours", () => {
+  afterEach(reset);
+
+  it("are Paper & Clay until Claude's are chosen, and for anything that isn't a set of colours", () => {
+    expect(readPalette()).toBe("paper");
+    applySaved();
+    expect(root.dataset.palette).toBe("paper");
+    for (const bad of ["nord", null, 5, {}]) {
+      localStorage.setItem("settings.palette", JSON.stringify(bad));
+      expect(readPalette(), JSON.stringify(bad)).toBe("paper");
+    }
+  });
+
+  it("are on <html> before the first paint; Claude has one dark, so the shade waits for Paper & Clay", () => {
+    localStorage.setItem("settings.palette", JSON.stringify("claude"));
+    localStorage.setItem("settings.darkShade", JSON.stringify("deep"));
+    applySaved();
+    expect(root.dataset.palette).toBe("claude");
+    expect(root.dataset.dark).toBe("warm");
+    applyTheme("dark", "default", readDarkShade(), "paper");
+    expect(root.dataset.dark).toBe("deep");
   });
 });
 

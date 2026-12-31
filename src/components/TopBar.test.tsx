@@ -14,14 +14,13 @@ describe("TopBar", () => {
     expect(onToggleReview).toHaveBeenCalled();
   });
 
-  it("shows the folder, branch and status like Xcode's activity viewer, with a progress bar while working", () => {
+  it("shows the folder, branch and status in plain words, with nothing moving in the bar while Claude works", () => {
     const { rerender } = render(<TopBar {...base} folder="/work/acme-api" branch="main" reviewCollapsed={false} onToggleReview={() => {}} activity={{ text: "Working", detail: null, working: true }} />);
     expect(screen.getByRole("button", { name: /acme-api/ })).toHaveTextContent("acme-apimain");
     expect(screen.getByRole("status")).toHaveTextContent("Working");
-    expect(document.querySelector(".viewer-progress")).not.toBeNull();
+    expect(document.querySelector(".viewer")!.querySelector(".spinner, [class*=progress]")).toBeNull();
     rerender(<TopBar {...base} folder="/work/acme-api" branch="main" reviewCollapsed={false} onToggleReview={() => {}} activity={{ text: "Done", detail: "Today at 7:22 PM", working: false }} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Done | Today at 7:22 PM");
-    expect(document.querySelector(".viewer-progress")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Done · Today at 7:22 PM");
   });
 
   it("puts a warning dot on the Settings gear while an MCP server is down, and says which", () => {
@@ -56,21 +55,6 @@ describe("TopBar", () => {
     expect(screen.getByRole("button", { name: /^p$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Hide side panel" })).toBeInTheDocument();
-  });
-
-  it("has a Show sidebar button only while the sidebar is hidden, badged with how many chats need you", () => {
-    const onShow = vi.fn();
-    const { rerender } = render(<TopBar {...base} folder="/p" reviewCollapsed={false} onToggleReview={() => {}} />);
-    expect(screen.queryByRole("button", { name: /^Show sidebar/ })).toBeNull();
-    rerender(<TopBar {...base} folder="/p" reviewCollapsed={false} onToggleReview={() => {}} sidebar={{ needs: 0, onShow }} />);
-    const plain = screen.getByRole("button", { name: "Show sidebar" });
-    expect(plain).toHaveTextContent("");
-    fireEvent.click(plain);
-    expect(onShow).toHaveBeenCalledTimes(1);
-    rerender(<TopBar {...base} folder="/p" reviewCollapsed={false} onToggleReview={() => {}} sidebar={{ needs: 1, onShow }} />);
-    expect(screen.getByRole("button", { name: "Show sidebar, 1 chat needs you" })).toHaveTextContent("1");
-    rerender(<TopBar {...base} folder="/p" reviewCollapsed={false} onToggleReview={() => {}} sidebar={{ needs: 2, onShow }} />);
-    expect(screen.getByRole("button", { name: "Show sidebar, 2 chats need you" })).toHaveTextContent("2");
   });
 
   it("opens a folder menu without the Recent list: Open folder… and Bring old chats here…", () => {

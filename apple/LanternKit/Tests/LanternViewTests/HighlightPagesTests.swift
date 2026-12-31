@@ -85,6 +85,13 @@ struct HighlightPagesTests {
         #expect(pages([you("u1", "Go"), claude("a1", " \n", streaming: true)]).isEmpty)
     }
 
+    /// Nor does a page show a question or a to-do that only says there is none, and the lines there is room for are real ones.
+    @Test func aPageShowsNoAskThatSaysNothing() {
+        let lines: [(HighlightKind, String)] = [(.ask, "none"), (.todo, "\u{2014}"), (.problem, "Docs not checked"), (.point, "Merged"), (.point, "Tested")]
+        let card = Highlights(headline: "Built.", lines: lines.map { HighlightLine(kind: $0.0, text: $0.1) }, more: 0)
+        #expect(pages([claude("a1", "All.", card: card), ended]).first?.lines.map(\.text) == ["Docs not checked", "Merged", "Tested"])
+    }
+
     @Test func withNoCardNothingIsGuessed() {
         let out = pages([claude("a1", "Which one do you want? The build failed: see the log.")])
         #expect(!out[0].written)

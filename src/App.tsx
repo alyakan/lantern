@@ -11,7 +11,7 @@ import { knownProject, menuBarChats, pushMenuBar, validChatText } from "./lib/me
 import { checkRemoteAccount, checkRemoteClose, checkRemoteModel, checkRemoteNewChat, checkRemoteSetAccount, checkRemoteSwitch, windowChats, windowModels, windowPresets, windowProviders, type RemoteContext, type RemoteNewChat, type RemoteSetAccount, type RemoteSetPermissions, type RemoteSetPreset, type RemoteSetWorkflow, type WindowAccount, type WindowPending, type WindowRun } from "./lib/remoteChats";
 import { changeOf, CONTINUE_TEXT, describe as describeChange, nextStep, queue as queueChange, ready as switchReady, wasStopped, type Change, type ConversationChange, type Current, type Pending, type When } from "./lib/pendingSwitch";
 import { connectedNames } from "./lib/remoteControl";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { api, type BranchReview, type ChangeScope, type CommitInfo, type RestoreResult, type RevertOutcome, type WorkView, type Worktree } from "./api";
 import { baseBranchOf, matchChanged, prNumberOf, reviewHints, reviewTargetOf, type PageFindings } from "./lib/review";
@@ -26,7 +26,7 @@ import { InsightsPanel } from "./components/InsightsPanel";
 import { StartScreen } from "./components/StartScreen";
 import { ReviewPrDialog } from "./components/ReviewPrDialog";
 import { usageRows } from "./lib/usage";
-import { windowFocused } from "./lib/windowFocus";
+import { onWindowFocus, windowFocused } from "./lib/windowFocus";
 import { answerFailed, hasPendingPrompt, initialState, reducer, RUN_PREFIX, type Action, type ChangedFile, type ChatItem, type MergeProposal, type State, type Status } from "./store";
 import { SessionActionsContext, exportFileName, sessionMarkdown, type SessionActions } from "./lib/sessionActions";
 import { chatsReducer, chatState, chatTitle, displayTitles, firstPrompt, initialChats, isBusy, queuesToSend, wakesToSend, type AgentMeta, type Chats } from "./sessions";
@@ -37,6 +37,7 @@ import { CLAUDE, CLAUDE_CAPABILITIES, ProvidersContext, agentName, capabilitiesO
 import { batchPerFrame } from "./lib/frameBatch";
 import { useSteady } from "./lib/steady";
 import { attentionFor } from "./lib/attention";
+import { VARIATIONS_TOOL } from "./lib/shape";
 import { basename } from "./lib/diff";
 import { isTyping } from "./lib/typing";
 import { takesShellContext, withShellContext } from "./lib/shell";
@@ -58,9 +59,10 @@ import { readStored, stepFile, usePersistentState } from "./lib/layout";
 import { fromKept, markRead, markUnread, toKeep, unreadBySlot, UNREAD_KEY, type Unread } from "./lib/unread";
 import { PROJECT_COLORS } from "./lib/projectColors";
 import { NOTIFY_DEFAULTS, NOTIFY_KEY, shouldNotify, type NotifyPrefs } from "./lib/notifyPrefs";
-import { applyTheme, readDarkShade, readTheme, type TextSize } from "./lib/theme";
-import { DARK_SHADES, THEMES, isDarkShade, isThemeId, type DarkShade, type ThemeId } from "./lib/themes";
-import { notify } from "./lib/notify";
+import { applyTheme, readDarkShade, readPalette, readTheme, type TextSize } from "./lib/theme";
+import { DARK_SHADES, PALETTES, THEMES, isDarkShade, isPalette, isThemeId, type DarkShade, type PaletteId, type ThemeId } from "./lib/themes";
+import { notify, unnotify } from "./lib/notify";
+import { bannerDoes, bannerName, buttonsFor, chatBanner, checksBanner, checksSettled, dueBanner, dueSettled, finishedBanner, newsKey, onlyTakingNote, TOGETHER, type Banner, type BannerAction, type BannerUp } from "./lib/banner";
 import { useWebClaudeInbox } from "./lib/useWebClaude";
 import { parseTodoCommand, todoPrompt, useTodos, type Todo, type TodoReminder } from "./lib/todos";
 import { TodoDoneBar, type TodoChat } from "./components/TodosTab";
@@ -98,7 +100,10 @@ import { parseLocation } from "./lib/testRuns";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Hud, type HudEvent } from "./components/Hud";
 import { HistoryPopover, type HistoryProject } from "./components/HistoryPopover";
-import { Sidebar, SIDEBAR_BAR, SIDEBAR_DEFAULT, sidebarMemory } from "./components/Sidebar";
+import { Sidebar, SIDEBAR_DEFAULT, sidebarMemory } from "./components/Sidebar";
+import { SidebarToggle } from "./components/SidebarToggle";
+import { useSlide } from "./lib/slide";
+import { useFullScreen } from "./lib/fullScreen";
 import { needsYou, openProjects, sidebarProjects } from "./lib/sidebar";
 import { windowDesk } from "./lib/desk";
 import { NO_DESKS, openOn } from "./lib/desks";
@@ -209,6 +214,9 @@ const AboveBox = () => <>{useContext(OverBox)}</>;
 
 /** A new chat's first message: what the user typed, or (`click`) words Lantern wrote or passes on, sent by their click. */
 type Opener = string | { click: string };
+
+/** How long a finished chat has to go on by itself, or others to finish with it, before its notification. */
+const FINISH_SETTLE_MS = 4000;
 
 export default function App() {
   // What older Lanterns saved per project (one mode, Step by step's own auto-approve, how a team ran) becomes the two
@@ -325,7 +333,9 @@ export default function App() {
   const [textSize, setTextSize] = usePersistentState<TextSize>("settings.textSize", "default");
   const [savedShade, setDarkShade] = usePersistentState<DarkShade>("settings.darkShade", readDarkShade());
   const darkShade = isDarkShade(savedShade) ? savedShade : "warm";
-  useEffect(() => applyTheme(theme, textSize, darkShade), [theme, textSize, darkShade]);
+  const [savedColors, setColors] = usePersistentState<PaletteId>("settings.palette", readPalette());
+  const colors = isPalette(savedColors) ? savedColors : "paper";
+  useEffect(() => applyTheme(theme, textSize, darkShade, colors), [theme, textSize, darkShade, colors]);
   // Each open chat's preset.
   const [presetBySlot, setPresetBySlot] = useState<Record<string, string>>({});
   // The Permissions a paired phone last put each chat on, so that they aren't taken for the project's own choice.
@@ -906,19 +916,6 @@ export default function App() {
     return true;
   };
   const todoList = useTodos(state.folder);
-  // A to-do's reminder went off (the backend pushes it to phones too): one notification per project.
-  useEffect(() => {
-    const unlisten = api
-      .onTodosRemind((due: TodoReminder[]) => {
-        const byProject = new Map<string, TodoReminder[]>();
-        for (const r of due) byProject.set(r.key, [...(byProject.get(r.key) ?? []), r]);
-        for (const [key, list] of byProject) notify(basename(key), list.length === 1 ? `Due: ${list[0].todo.title}` : `${list.length} to-dos are due`, "reminder");
-      })
-      .catch(() => null);
-    return () => {
-      unlisten.then((f) => f?.());
-    };
-  }, []);
 
   /**
    * `team`: the chat comes back with threads (a restored one): it stays a Chat, on Claude Code, whatever the project's Workflow
@@ -2130,7 +2127,8 @@ export default function App() {
     warn: (text) => setHud({ key: Date.now(), kind: "warning", body: text }),
     paused: (text) => {
       setHud({ key: Date.now(), kind: "warning", detail: "Paused", body: text });
-      if (!windowFocused()) void notify("Lantern", text, "waiting");
+      const why = text.replace(/^Paused: /, "");
+      if (!windowFocused()) void notify({ id: "paused", group: "paused", title: "Your threads are paused", body: why.charAt(0).toUpperCase() + why.slice(1) }, "waiting");
     },
   });
   const paused = guards.pause !== null;
@@ -3259,6 +3257,30 @@ export default function App() {
   }, [paneShown, shownStatus]);
   // At full width the panel covers the chat, which is then not on screen.
   const onScreen = (slot: string) => (slot === chats.active && !wide) || slot === paneShown;
+  const bannerNameOf = (slot: string) => bannerName(chats.agents[slot]?.name ?? chatTitle(chats.slots[slot], titles), chats.slots[slot].folder);
+  // The banners that may still be up, by id: what a click or a button on each does, and when it is to go.
+  const bannersUp = useRef<Record<string, BannerUp>>({});
+  const tell = (banner: Banner, kind: "waiting" | "finished" | "failed" | "reminder", about: Pick<BannerUp, "slot" | "key" | "about"> & { ask?: string; buttons?: "decide" | "deny" | null }, picture?: { slot: string; requestId: string }) => {
+    const token = notify(banner, kind, { picture, buttons: about.buttons });
+    if (token) bannersUp.current[banner.id] = { token, slot: about.slot, key: about.key, ask: about.ask ?? null, at: Date.now(), about: about.about };
+  };
+  // Finished turns wait a moment before the banner: a chat that goes on by itself (a hook, a queued message, a thread's note)
+  // hasn't finished, and chats that finish together share one banner.
+  const finishes = useRef<{ slot: string; key: string; name: string; banner: Banner }[]>([]);
+  const finishTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(finishTimer.current), []);
+  const tellFinished = () => {
+    if (windowFocused()) return void (finishes.current = []);
+    const due = finishes.current.splice(0).filter(({ slot, key }) => {
+      const s = chats.slots[slot];
+      return s && announced.current[slot] === key && s.status !== "running" && s.queued.length === 0 && (s.wakes.length === 0 || s.autoPaused) && !onlyTakingNote(chats, slot);
+    });
+    const banner = finishedBanner(due);
+    if (!banner) return;
+    tell(banner, "finished", due.length === 1 ? due[0] : { slot: null, key: null });
+  };
+  const tellFinishedNow = useRef(tellFinished);
+  tellFinishedNow.current = tellFinished;
   useEffect(() => {
     for (const [slot, s] of Object.entries(chats.slots)) {
       const a = attentionFor(s.items, s.folder, describeInput, agentName(s.provider));
@@ -3267,7 +3289,20 @@ export default function App() {
       announced.current[slot] = key;
       // Settings can have this kind of event off, or paused: then neither a notification nor a toast.
       const wanted = shouldNotify(notifyPrefs, a.kind);
-      if (wanted && (!windowFocused() || !onScreen(slot))) notify(a.title, a.body, a.kind);
+      // With the window in front, the toast below says it: a banner is for when the user is elsewhere.
+      const name = bannerNameOf(slot);
+      const banner = wanted && !windowFocused() ? chatBanner(a, s.items, { slot, name, folder: s.folder }) : null;
+      if (banner && a.kind === "finished") {
+        finishes.current = [...finishes.current.filter((f) => f.slot !== slot), { slot, key, name, banner }];
+        clearTimeout(finishTimer.current);
+        finishTimer.current = setTimeout(() => tellFinishedNow.current(), FINISH_SETTLE_MS);
+      } else if (banner) {
+        const last = s.items[s.items.length - 1];
+        const asked = last.type === "permission" ? last : null;
+        const buttons = asked && buttonsFor(asked);
+        // The versions to pick from: the first one shows in the banner.
+        tell(banner, a.kind === "failed" ? "failed" : "waiting", { slot, key, ask: buttons ? asked.id : undefined, buttons }, asked?.toolName === VARIATIONS_TOOL ? { slot, requestId: asked.id } : undefined);
+      }
       // A chat finished that isn't on screen: unread until it is opened.
       if (!onScreen(slot) && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
       // Another chat finished or needs an answer: say so in the window too, and let the toast take you there.
@@ -3277,6 +3312,70 @@ export default function App() {
       }
     }
   }, [chats.slots]);
+
+  const takeDown = (ids: string[]) => {
+    for (const id of ids) delete bannersUp.current[id];
+    if (ids.length) unnotify(ids);
+  };
+  // The project whose to-dos the side pane shows.
+  const todosShown = useRef<string | null>(null);
+  // A banner goes once the user has seen what it is about, or that has passed (answered on the phone, say). `opened`: the user
+  // has just come back to the window or opened the to-dos. A reminder only goes then: one may go off with its list in view.
+  const clearBanners = (opened = false) => {
+    const front = windowFocused();
+    takeDown(
+      Object.entries(bannersUp.current).flatMap(([id, { slot, key, about }]) => {
+        const passed = (slot !== null && key !== null && newsKey(chats, slot) !== key) || (!!about && "checks" in about && checksSettled(about.checks, Object.values(prChecks.views)));
+        const inView = slot !== null ? onScreen(slot) : !about ? id === TOGETHER : "checks" in about ? state.folder === about.checks.folder : opened && !reviewCollapsed && todosShown.current === about.due.project;
+        return passed || (front && inView) ? [id] : [];
+      }),
+    );
+  };
+  const clearBannersNow = useRef(clearBanners);
+  clearBannersNow.current = clearBanners;
+  useEffect(() => clearBannersNow.current(), [chats.slots, active, paneShown, wide]);
+  useEffect(() => onWindowFocus((front) => front && clearBannersNow.current(true)), []);
+  useEffect(() => clearBannersNow.current(true), [reviewCollapsed]);
+  const onTodosShown = useCallback((key: string | null) => {
+    todosShown.current = key;
+    if (key) clearBannersNow.current(true);
+  }, []);
+  // A to-do's reminder went off (the backend pushes it to phones too): one notification per project, up until they are dealt with.
+  useEffect(() => {
+    const reminds = api
+      .onTodosRemind((due: TodoReminder[]) => {
+        const byProject = new Map<string, Todo[]>();
+        for (const r of due) byProject.set(r.key, [...(byProject.get(r.key) ?? []), r.todo]);
+        for (const [project, todos] of byProject) tell(dueBanner(project, todos), "reminder", { slot: null, key: null, about: { due: { project, todos } } });
+      })
+      .catch(() => null);
+    const dueUp = (project: string) => Object.entries(bannersUp.current).flatMap(([id, { about }]) => (about && "due" in about && about.due.project === project ? [{ id, todos: about.due.todos }] : []));
+    const changes = api
+      .onTodosChanged((project) => {
+        if (dueUp(project).length === 0) return;
+        api.todosList(project).then(({ items }) => takeDown(dueUp(project).filter(({ todos }) => dueSettled(todos, items)).map(({ id }) => id)), () => {});
+      })
+      .catch(() => null);
+    return () => {
+      void reminds.then((f) => f?.());
+      void changes.then((f) => f?.());
+    };
+  }, []);
+  // A click on a banner opens its chat; its Allow and Deny answer the request it asked about, as the chat's card does.
+  const onBanner = ({ id, token, action }: { id: string; token: string; action: BannerAction }) => {
+    const does = bannerDoes(bannersUp.current[id], token, action, chats, Date.now());
+    if (!does) return;
+    delete bannersUp.current[id];
+    if ("answer" in does) return decideIn(does.slot, does.answer, does.allow);
+    if (action !== "open") api.bannerShowWindow().catch(() => {});
+    switchTo(does.open);
+  };
+  const onBannerNow = useRef(onBanner);
+  onBannerNow.current = onBanner;
+  useEffect(() => {
+    const unlisten = api.onBannerAction((e) => onBannerNow.current(e)).catch(() => null);
+    return () => void unlisten.then((f) => f?.());
+  }, []);
 
   // A toast about a chat goes once you're in that chat; "Needs you" also once it isn't waiting any more.
   useEffect(() => {
@@ -3525,13 +3624,14 @@ export default function App() {
       .map((t): PaletteEntry => ({ id: `settings:${t}`, title: `Settings: ${TAB_LABEL[t]}`, group: "Settings", shortcut: null, run: () => setSettingsAt(t) }));
     const routinesEntry: PaletteEntry = { id: "routines", title: "Routines…", group: "Routines", shortcut: null, run: () => setSettingsAt("routines") };
     const themes = THEMES.filter((t) => t.id !== theme).map((t): PaletteEntry => ({ id: `theme:${t.id}`, title: `Theme: ${t.label}`, group: "Theme", shortcut: null, run: () => setTheme(t.id) }));
-    const shades = DARK_SHADES.filter((s) => s.id !== darkShade).map((s): PaletteEntry => ({ id: `dark:${s.id}`, title: `Dark theme: ${s.label}`, group: "Theme", shortcut: null, run: () => setDarkShade(s.id) }));
+    const colorSets = PALETTES.filter((p) => p.id !== colors).map((p): PaletteEntry => ({ id: `palette:${p.id}`, title: `Colors: ${p.label}`, group: "Theme", shortcut: null, run: () => setColors(p.id) }));
+    const shades = (colors === "paper" ? DARK_SHADES : []).filter((s) => s.id !== darkShade).map((s): PaletteEntry => ({ id: `dark:${s.id}`, title: `Dark theme: ${s.label}`, group: "Theme", shortcut: null, run: () => setDarkShade(s.id) }));
     // History with its search box ready: what was said in any past chat.
     const storageEntry: PaletteEntry = { id: "storage", title: "Storage", group: "View", shortcut: null, run: () => setStorageOpen(true) };
     const insightsEntry: PaletteEntry = { id: "insights", title: "Insights", group: "View", shortcut: null, run: () => setInsightsOpen(true) };
     const searchChats: PaletteEntry = { id: "search-chats", title: "Search all chats…", group: "View", shortcut: null, run: () => void openHistory() };
     const project = state.folder ? [{ id: "project-notes", title: "Project notes…", group: "Project", shortcut: null, run: () => setEditingNotes(state.folder) } satisfies PaletteEntry] : [];
-    return [...availableActions(), searchChats, storageEntry, insightsEntry, ...project, ...permissions, ...workflows, ...presetes, routinesEntry, ...themes, ...shades, ...tabs];
+    return [...availableActions(), searchChats, storageEntry, insightsEntry, ...project, ...permissions, ...workflows, ...presetes, routinesEntry, ...colorSets, ...themes, ...shades, ...tabs];
   };
   // The Work menu: Build, Debug and Design are Step by step in that flavour; Review a PR lists the open pull requests and
   // starts a review on the one chosen; New Thread (its own action, beside the Threads line) starts a thread of this chat.
@@ -3686,12 +3786,11 @@ export default function App() {
   // component for readers of it, for each word an agent streamed.
   const sessionActions = useMemo(() => actionsFor(state.folder), [state.folder, pinnedBy, active]);
 
-  // The sidebar: every project, and the chats open in each. It is pinned open, collapsed (a slim column of the open chats that
-  // opens over the chat when the pointer rests on it) or hidden: whether it is hidden and whether it is collapsed ("compact")
-  // are saved apart (so showing it again returns to whichever it was), and so is its width. The first key is the one that
-  // once said "minimized to the rail": that is hidden now.
+  // The sidebar: every project, and the chats open in each, in a card beside the chat, or gone. Whether it is hidden and how
+  // wide it is are saved; the key's name is an old one.
   const [sidebarHidden, setSidebarHidden] = usePersistentState("sidebar.collapsed", false);
-  const [sidebarCompact, setSidebarCompact] = usePersistentState("sidebar.compact", false);
+  // There used to be a third state, a slim column ("compact"): those who had it get the card, and the setting goes.
+  useEffect(() => localStorage.removeItem("sidebar.compact"), []);
   const [projectColors, setProjectColors] = usePersistentState<Record<string, number>>("sidebar.projectColors", {});
   // The sidebar's One project: kept here, not in the sidebar (a peek mounts a new one, and a hidden one isn't there), so a phone
   // that picks one is heard whatever the sidebar is doing, and the phones that follow it are told each time it changes.
@@ -3826,13 +3925,16 @@ export default function App() {
       return slot;
     },
     onFailed: (folder, slot, snap) => {
-      const body = `${basename(folder)}: pull request #${snap.pr.number}`;
       const wanted = shouldNotify(notifyPrefs, "failed");
-      if (wanted && (!windowFocused() || !onScreen(slot))) notify(`Checks failed on ${snap.pr.branch}`, body, "failed");
       const s = chats.slots[slot];
+      const failed = snap.checks.filter((c) => c.bucket === "fail").map((c) => c.name);
+      if (wanted && !windowFocused()) tell(checksBanner(folder, snap.pr.number, s ? bannerNameOf(slot) : basename(folder), failed), "failed", { slot: s ? slot : null, key: null, about: { checks: { folder, number: snap.pr.number } } });
       if (wanted && s && !onScreen(slot)) setHud({ key: Date.now(), kind: "failed", body: `Checks failed on ${snap.pr.branch}`, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project: basename(folder) } });
     },
   });
+  // Checks that pass, or that something now deals with, take their banner down.
+  const checksKey = Object.values(prChecks.views).map((v) => `${v.place}:${v.snap?.pr.number}:${v.needsYou}`).join(",");
+  useEffect(() => clearBannersNow.current(), [checksKey]);
   // Settings → Pull requests lists every project: the open ones and the recents (read when Settings opens).
   const [prFolders, setPrFolders] = useState<string[]>([]);
   useEffect(() => {
@@ -3963,16 +4065,19 @@ export default function App() {
     return () => void off.then((f) => f?.());
   }, []);
   useAction("toggle-sidebar", () => setSidebarHidden(!sidebarHidden), true, sidebarHidden ? "Show Sidebar" : "Hide Sidebar");
-  useAction("toggle-compact", () => setSidebarCompact(!sidebarCompact), true, sidebarCompact ? "Expand Sidebar" : "Collapse Sidebar");
   useEffect(() => {
-    api.sidebarMenu(sidebarHidden, sidebarCompact).catch(() => {});
-  }, [sidebarHidden, sidebarCompact]);
+    api.sidebarMenu(sidebarHidden).catch(() => {});
+  }, [sidebarHidden]);
   // Hidden, it slides in over the chat when the pointer rests on the window's left edge.
   const sidebarPeek = usePeek(sidebarHidden);
-  // The peek's own button keeps the sidebar open: pinned.
-  const keepSidebarOpen = () => {
-    setSidebarHidden(false);
-    setSidebarCompact(false);
+  const sidebarSlide = useSlide(!sidebarHidden);
+  const fullScreen = useFullScreen();
+  const peekRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // The button belongs to the peeked card: going from one to the other keeps it.
+  const leavePeek = (to: EventTarget | null) => {
+    if (to instanceof Node && (peekRef.current?.contains(to) || toggleRef.current?.contains(to))) return;
+    sidebarPeek.close();
   };
   // History: the past chats of every project, from the sidebar's History button or ⌘K (a project's, filtered to it, from
   // "Bring old chats here"). The projects are read when it opens, so it lists the ones the sidebar knows now.
@@ -4338,7 +4443,31 @@ export default function App() {
 
   return (
     <ProvidersContext.Provider value={providers}><ProjectSetupContext.Provider value={setupBy}><SlotContext.Provider value={active}><ModeGuideContext.Provider value={setGuideAt}><SessionActionsContext.Provider value={sessionActions}><ChatStoreContext.Provider value={chatStore}><NodeActionsContext.Provider value={nodeActions}>
-      <div className="app">
+      <div className={`app${fullScreen ? " fullscreen" : ""}${sidebarHidden ? " sidebar-away" : ""}`}>
+        <SidebarToggle
+          ref={toggleRef}
+          state={!sidebarHidden ? "shown" : sidebarPeek.phase === "in" ? "peek" : "hidden"}
+          needs={needsYou(openByProject)}
+          onToggle={() => setSidebarHidden(!sidebarHidden)}
+          onPointerLeave={sidebarPeek.phase === "in" ? (e) => leavePeek(e.relatedTarget) : undefined}
+        />
+        {sidebarSlide.mounted && (
+          // Sliding out it is only a picture on its way: the button and the chat are already in charge.
+          <div className={`sidebar-slot${sidebarSlide.open ? "" : " away"}`} ref={sidebarSlide.ref} inert={!sidebarSlide.open || undefined} aria-hidden={!sidebarSlide.open || undefined} style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}>
+            <Sidebar {...sidebarHandlers} {...sidebarProps} mode="pinned" />
+          </div>
+        )}
+        {sidebarHidden && (
+          <>
+            {sidebarPeek.phase !== "in" && <div className="sidebar-edge" aria-hidden onPointerEnter={(e) => !e.buttons && sidebarPeek.hover()} onPointerMove={(e) => !e.buttons && sidebarPeek.hover()} onPointerLeave={sidebarPeek.unhover} />}
+            {sidebarPeek.phase !== "off" && (
+              <div className="sidebar-peek" ref={peekRef} data-phase={sidebarPeek.phase} onPointerLeave={(e) => leavePeek(e.relatedTarget)}>
+                <Sidebar {...peekHandlers} {...sidebarProps} mode="peek" />
+              </div>
+            )}
+          </>
+        )}
+        <div className="app-column">
         <TopBar
           folder={titleFolder}
           status={state.status}
@@ -4361,26 +4490,12 @@ export default function App() {
           onShowFailure={showFailure}
           usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountOf(active) ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
           back={goBack && { run: goBack, label: "Back to the previous chat" }}
-          inset={sidebarHidden ? 0 : sidebarCompact ? SIDEBAR_BAR : sidebarWidth}
-          sidebar={sidebarHidden ? { needs: needsYou(openByProject), onShow: () => setSidebarHidden(false) } : undefined}
           inbox={{ items: inbox, onGo: goToInbox, onDecide: answerFromInbox, onContinue: (it) => continueTurns(it.slot), paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox }}
           run={topRun ? { command: topRun, running: state.run?.status === "running", onRun: () => doing.run(active) } : undefined}
           phones={phonesOn.length ? { names: phonesOn, onOpen: () => setSettingsAt("remote") } : undefined}
         />
         <Hud event={hud} onOpenChat={switchTo} />
         <div className="app-body">
-        {sidebarHidden ? (
-          <>
-            {sidebarPeek.phase !== "in" && <div className="sidebar-edge" aria-hidden onPointerEnter={(e) => !e.buttons && sidebarPeek.hover()} onPointerMove={(e) => !e.buttons && sidebarPeek.hover()} onPointerLeave={sidebarPeek.unhover} />}
-            {sidebarPeek.phase !== "off" && (
-              <div className="sidebar-peek" data-phase={sidebarPeek.phase} onPointerLeave={sidebarPeek.close}>
-                <Sidebar {...peekHandlers} {...sidebarProps} mode="peek" onToggle={keepSidebarOpen} />
-              </div>
-            )}
-          </>
-        ) : (
-          <Sidebar {...sidebarHandlers} {...sidebarProps} mode={sidebarCompact ? "collapsed" : "pinned"} onToggle={() => setSidebarCompact(!sidebarCompact)} />
-        )}
         <div className="app-main">
         {guards.pause && <PlanPaused pause={guards.pause} onResume={guards.resume} onDismiss={guards.dismiss} />}
         {state.banner && <BannerView banner={state.banner} onRestart={() => (relaunch.current[active] ? relaunch.current[active]() : restart(active, state.mode))} onDismiss={() => dispatch({ type: "dismiss_banner" })} />}
@@ -4410,8 +4525,9 @@ export default function App() {
                       <RestoreCard chats={offeredTop} folder={state.folder} onRestoreAll={restoreAll} onRestore={restoreOne} onDismiss={() => setOffer([])} />
                     )}
                     {chatExtras}
-                    {state.folder && <StartScreen picked={stepsMode ? state.flavourPick : null} explain={explain} onExplain={(on) => state.flavourPick && pickFlavour(state.flavourPick, on)} onFlavour={pickFlavour} onReview={() => setPrPicker(true)} />}
+                    {state.folder && <h1 className="hero-title">What are we working on?</h1>}
                     {composer}
+                    {state.folder && <StartScreen picked={stepsMode ? state.flavourPick : null} explain={explain} onExplain={(on) => state.flavourPick && pickFlavour(state.flavourPick, on)} onFlavour={pickFlavour} onReview={() => setPrPicker(true)} />}
                   </div>
                 </div>
               ) : (
@@ -4500,7 +4616,7 @@ export default function App() {
                 follow={state.follow}
                 refreshKey={state.editCount}
                 lastEdit={{ slot: active, path: state.lastEdited, count: state.claudeEdits }}
-                todos={{ chats: todoChatList, onStart: agentReady && state.folder ? (todo) => startTodo(state.folder!, todo) : undefined, onOpenChat: switchTo, openKey: todosOpenKey || undefined }}
+                todos={{ chats: todoChatList, onStart: agentReady && state.folder ? (todo) => startTodo(state.folder!, todo) : undefined, onOpenChat: switchTo, openKey: todosOpenKey || undefined, onShown: onTodosShown }}
                 onSaved={() => syncChanges(active)}
                 onSummarizeRequest={state.status === "idle" || state.status === "running" ? (item) => clickOrHold(summarizeRequest(item)) : undefined}
                 // An artifact's Refresh data: asks Claude, when it is free.
@@ -4520,7 +4636,7 @@ export default function App() {
                 findings={reviewSteps && pageFindings?.slot === active ? pageFindings.findings : null}
                 coordinator={
                   threadsHere
-                    ? { lead: active, view: threads, popped: paneMotion === "pop", onSettled: () => setPaneMotion(null), suggestions: state.suggestions ?? [], onOpen: (slot) => openThread(slot, "row"), onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: (slot) => openThread(slot, "row"), openKey: threadsKey || undefined, thread: paneNode, lite: !coordinator }
+                    ? { lead: active, view: threads, unread, popped: paneMotion === "pop", onSettled: () => setPaneMotion(null), suggestions: state.suggestions ?? [], onOpen: (slot) => openThread(slot, "row"), onResolve: (slot, resolved) => dispatchChats({ type: "set_resolved", slot, resolved }), onRetryAccount: threadAccounts.retry, onAnswer: (slot) => openThread(slot, "row"), openKey: threadsKey || undefined, thread: paneNode, lite: !coordinator }
                     : undefined
                 }
                 wide={{ on: wide, toggle: () => setPaneWide((on) => !on) }}
@@ -4540,6 +4656,7 @@ export default function App() {
             </>
           }
         />
+        </div>
         </div>
         </div>
         <SettingsView
@@ -4611,7 +4728,7 @@ export default function App() {
               if (removed) setAccountByFolder(Object.fromEntries(Object.entries(accountByFolder).filter(([, id]) => id !== removed)));
             },
           }}
-          general={{ keepAwake, onKeepAwake: setKeepAwake, heavyTurns, onHeavyTurns: changeHeavyTurns, heavyTurnsError, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, darkShade, onDarkShade: setDarkShade, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
+          general={{ keepAwake, onKeepAwake: setKeepAwake, heavyTurns, onHeavyTurns: changeHeavyTurns, heavyTurnsError, notify: notifyPrefs, onNotify: setNotifyPrefs, theme, onTheme: setTheme, palette: colors, onPalette: setColors, darkShade, onDarkShade: setDarkShade, textSize, onTextSize: setTextSize, sortByActivity, onSortByActivity: setSortByActivity }}
           routines={{
             ...routines,
             loadProjects: () => api.recentFolders().then((recent) => sidebarProjects({ recent, hidden: hiddenFolders, open: openByProject, order: projectOrder }).map((p) => ({ folder: p.folder, label: p.label }))),

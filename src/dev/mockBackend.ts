@@ -712,7 +712,7 @@ async function playApprovalTurn(slot: string) {
 /** Three versions of Lantern's own chat list, drawn as pictures (what show_variations would be sent from the simulator). */
 const VARIATION_LABELS = ["Grouped by project", "Newest first", "Compact rows"];
 const VARIATION_NOTES = [
-  "Chats sit under their project, with a saffron dot on the ones waiting for you. Easiest to scan when several projects are busy at once.",
+  "Chats sit under their project, with a clay dot on the ones waiting for you. Easiest to scan when several projects are busy at once.",
   "One list, newest on top, with the project as a small tag on each row.",
   "",
 ];
@@ -929,6 +929,8 @@ async function playOrchestraTurn(slot: string) {
 const QUIET = typeof location !== "undefined" && new URLSearchParams(location.search).has("quiet");
 const NO_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("noask");
 const THREAD_ASK = typeof location !== "undefined" && new URLSearchParams(location.search).has("threadask");
+/** &panel&pick: a page among the folder's artifacts, and threads with something to look at (see panelScene.ts). */
+const PICK = typeof location !== "undefined" && new URLSearchParams(location.search).has("pick");
 const pendingInterrupt: Record<string, () => void> = {};
 /** The threads in the middle of a turn, which don't follow their coordinator to another account until it ends. */
 const mockBusy = new Set<string>(typeof location === "undefined" ? [] : new URLSearchParams(location.search).getAll("movebusy"));
@@ -2142,6 +2144,9 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
   // `&dark=warm|deep`: the shade of dark.
   const wantedDark = new URLSearchParams(location.search).get("dark");
   if (wantedDark) localStorage.setItem("settings.darkShade", JSON.stringify(wantedDark));
+  // `&palette=paper|claude`: whose colours.
+  const wantedPalette = new URLSearchParams(location.search).get("palette");
+  if (wantedPalette) localStorage.setItem("settings.palette", JSON.stringify(wantedPalette));
   mockEndpoints = (options.endpoints ?? new URLSearchParams(location.search).has("endpoints")) ? [{ id: "ollama", name: "Ollama", url: "http://localhost:11434", key_env: null, models: ["qwen3:8b", "llama3"] }] : [];
   // In the browser console: `mockEmit("check-for-updates")` fires a backend event, as the app menu's item does.
   (globalThis as unknown as { mockEmit: (event: string, payload?: unknown) => Promise<void> }).mockEmit = (event, payload) => emit(event, payload);
@@ -2727,6 +2732,9 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "set_subagents":
         case "set_agent_limit":
         case "keep_awake":
+        case "banner_post":
+        case "banner_clear":
+        case "banner_show_window":
         case "set_heavy_turns":
         case "sleep_log":
         case "sidebar_menu":
@@ -2798,11 +2806,14 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
             key: "mock",
             scripts: true,
             items: [
+              ...(PICK ? [{ name: "home.html", path: `${a.folder}/.lantern/artifacts/home.html`, kind: "html", modified: Date.now() - 40_000, size: 900 }] : []),
               { name: "auth-flow.mmd", path: `${a.folder}/.lantern/artifacts/auth-flow.mmd`, kind: "mermaid", modified: Date.now() - 60_000, size: 80 },
               { name: "report.md", path: `${a.folder}/.lantern/artifacts/report.md`, kind: "markdown", modified: Date.now() - 3_600_000, size: 60 },
+              ...(PICK ? [{ name: "docs-audit.md", path: `${a.folder}/.lantern/artifacts/docs-audit.md`, kind: "markdown", modified: Date.now() - 9 * 3_600_000, size: 400 }] : []),
             ],
           };
         case "artifacts_read":
+          if (a.name === "docs-audit.md") return "# API docs audit\n\nFour of eleven routes have no docs.\n\n| Route | Docs |\n| --- | --- |\n| /signup | missing |\n| /login | missing |\n| /sessions | missing |\n| /webhooks | missing |\n| /users | complete |\n\nThe webhooks page matters most: partners call it.";
           return a.name === "auth-flow.mmd" ? "flowchart LR\n  App --> Gateway --> Auth\n  Auth --> DB[(Users)]" : "# Weekly report\n\n- 12 pull requests merged\n- 2 releases";
         case "artifacts_theme":
           return null;

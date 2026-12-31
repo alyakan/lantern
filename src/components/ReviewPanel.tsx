@@ -120,7 +120,7 @@ interface Props {
   /** The file the chat's latest edit was to, in which chat (`slot`), and its count of edits: an artifact Claude writes opens in Artifacts. */
   lastEdit?: { slot: string; path: string | null; count: number };
   /** The Todos tab: the chats open now (an item's linked chat), how to start a chat on an item, and how to open a chat. */
-  todos?: { chats: Record<string, TodoChat>; onStart?: (todo: Todo) => void; onOpenChat: (slot: string) => void; openKey?: number };
+  todos?: { chats: Record<string, TodoChat>; onStart?: (todo: Todo) => void; onOpenChat: (slot: string) => void; openKey?: number; onShown?: (key: string | null) => void };
   /** Claude is in the middle of a turn in this chat. */
   chatBusy?: boolean;
   /** The Pull requests tab's buttons: hand a step to a chat on its branch, and say where it went (absent: no chat to ask). */
@@ -140,7 +140,7 @@ interface Props {
    * with Changes and Pull requests after them. `openKey`
    * changes to bring Threads up (the threads line over the box was clicked).
    */
-  coordinator?: { lead: string; view: ThreadsView | null; suggestions: ThreadSuggestion[]; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void; openKey?: number; /** The thread open in place of the list. */ thread?: ReactNode; /** The list was just come back to. */ popped?: boolean; onSettled?: () => void; /** A chat that isn't a coordinator: it keeps its own tabs and has no Suggested one. */ lite?: boolean };
+  coordinator?: { lead: string; view: ThreadsView | null; /** Threads that finished and weren't looked at since, by slot. */ unread?: Record<string, number>; suggestions: ThreadSuggestion[]; onOpen: (slot: string) => void; onResolve: (slot: string, resolved: boolean) => void; onRetryAccount?: (slot: string) => void; onAnswer?: (slot: string) => void; openKey?: number; /** The thread open in place of the list. */ thread?: ReactNode; /** The list was just come back to. */ popped?: boolean; onSettled?: () => void; /** A chat that isn't a coordinator: it keeps its own tabs and has no Suggested one. */ lite?: boolean };
   /** The panel over the whole window, and the button that puts it there. */
   wide?: { on: boolean; toggle: () => void };
   selected: string | null;
@@ -254,7 +254,7 @@ export function ReviewPanel(props: Props) {
       setTab("files");
     }
   });
-  const artifactOpen = useArtifactEdits(props.lastEdit, props.folder, () => setTab("artifacts"));
+  const [artifactOpen, openArtifact] = useArtifactEdits(props.lastEdit, props.folder, () => setTab("artifacts"));
   useRequest("todos", props.todos?.openKey, () => setTab("todos"));
   const todoCount = useTodoCounts(props.folder ? [props.folder] : [])[props.folder ?? ""];
   const badges: Partial<Record<Tab, TabBadge>> = {};
@@ -411,7 +411,7 @@ export function ReviewPanel(props: Props) {
       )}
       {coord && coordTab === "threads" && (
         <div className="tab-body" role="tabpanel" aria-labelledby="review-threads-tab">
-          {coord.thread ?? <ThreadsTab popped={coord.popped} onSettled={coord.onSettled} lead={coord.lead} view={coord.view} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} onAnswer={coord.onAnswer} />}
+          {coord.thread ?? <ThreadsTab popped={coord.popped} onSettled={coord.onSettled} lead={coord.lead} view={coord.view} unread={coord.unread} folder={props.folder} refreshKey={props.refreshKey} onArtifact={(name) => (name && openArtifact(name), setTab("artifacts"))} onOpen={coord.onOpen} onResolve={coord.onResolve} onRetryAccount={coord.onRetryAccount} onAnswer={coord.onAnswer} />}
         </div>
       )}
       {coord && coordTab === "suggested" && (
@@ -479,7 +479,7 @@ export function ReviewPanel(props: Props) {
       )}
       {shownTab === "todos" && (
         <div className="tab-body" role="tabpanel" aria-labelledby={tabId("todos")}>
-          {props.folder ? <TodosTab folder={props.folder} chats={props.todos?.chats ?? {}} onStart={props.todos?.onStart} onOpenChat={props.todos?.onOpenChat ?? (() => {})} /> : <TabEmpty title="To-dos">Open a folder to see its project's to-dos.</TabEmpty>}
+          {props.folder ? <TodosTab folder={props.folder} chats={props.todos?.chats ?? {}} onStart={props.todos?.onStart} onOpenChat={props.todos?.onOpenChat ?? (() => {})} onShown={props.todos?.onShown} /> : <TabEmpty title="To-dos">Open a folder to see its project's to-dos.</TabEmpty>}
         </div>
       )}
       {/* Kept mounted while hidden so the tree keeps its expanded folders across tab switches. */}
@@ -554,7 +554,7 @@ function useArtifactEdits(edit: Props["lastEdit"], folder: string | null, show: 
     setOpen({ name, key: Date.now() });
     show();
   }, [edit?.slot, edit?.count]);
-  return open;
+  return [open, (name: string) => setOpen({ name, key: Date.now() })] as const;
 }
 
 /**
@@ -562,7 +562,7 @@ function useArtifactEdits(edit: Props["lastEdit"], folder: string | null, show: 
  * step chat, and a note about Step by step in a chat with neither.
  */
 function PlanTab({ summary, architecture, view, onView, revert }: Props & { view: "map" | "plan"; onView: (v: "map" | "plan") => void }) {
-  if (!summary && !architecture) return <TabEmpty title="Plan">Cards chats show their plan here: the decks Claude has dealt and where it is in them. Start one from the Workflow menu under the message box.</TabEmpty>;
+  if (!summary && !architecture) return <TabEmpty title="Plan">Cards chats show their plan here: the decks Claude has dealt and where it is in them. Start one from the Workflow menu in the message box.</TabEmpty>;
   const showMap = !!architecture && (view === "map" || !summary);
   return (
     <>

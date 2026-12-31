@@ -94,24 +94,24 @@ const CACHE_MAX = 40;
 const load = () => (loaded ??= import("mermaid").then((m) => m.default));
 
 /** The tokens a diagram takes its colours from. */
-export const DIAGRAM_TOKENS = ["pane", "sidebar", "bg-subtle", "text", "text-2", "line-strong"];
+export const DIAGRAM_TOKENS = ["pane", "field", "bg-subtle", "text", "text-2", "line-strong"];
 
 /**
- * Mermaid's colours for a theme's tokens (as hex): nodes in the chat card's colour with the theme's line round them,
+ * Mermaid's colours for a theme's tokens (as hex): nodes white (a card's colour) with the theme's line round them,
  * its text, and edges in the secondary text. Empty when the tokens couldn't be read: mermaid's own light or dark stays.
  */
 export function diagramVariables(c: Record<string, string>): Record<string, string> {
   if (!DIAGRAM_TOKENS.every((t) => c[t])) return {};
   return {
     background: c.pane,
-    primaryColor: c.sidebar,
+    primaryColor: c.field,
     primaryTextColor: c.text,
     primaryBorderColor: c["line-strong"],
     secondaryColor: c["bg-subtle"],
     tertiaryColor: c.pane,
     lineColor: c["text-2"],
     textColor: c.text,
-    mainBkg: c.sidebar,
+    mainBkg: c.field,
     nodeBorder: c["line-strong"],
     clusterBkg: c["bg-subtle"],
     clusterBorder: c["line-strong"],
@@ -122,9 +122,7 @@ export function diagramVariables(c: Record<string, string>): Record<string, stri
 
 /** The diagram as SVG markup; rejects with mermaid's message when the source isn't valid. */
 export function renderDiagram(source: string, dark: boolean): Promise<string> {
-  // Light and Dark (and macOS's own) keep mermaid's built-in looks; every other theme gets its own colours on mermaid's base.
-  const named = document.documentElement.dataset.theme;
-  const vars = named === "light" || named === "dark" || named === "system" || !named ? {} : diagramVariables(readColors(DIAGRAM_TOKENS));
+  const vars = diagramVariables(readColors(DIAGRAM_TOKENS));
   const themed = Object.keys(vars).length > 0;
   const key = `${dark ? "d" : "l"}:${themed ? JSON.stringify(vars) : ""}:${source}`;
   const hit = cache.get(key);
