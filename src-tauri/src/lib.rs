@@ -5694,7 +5694,7 @@ struct BannerPicture {
 async fn banner_post(state: State<'_, AppState>, banner: banner::Banner, picture: Option<BannerPicture>) -> Result<(), String> {
     let jpeg = picture.and_then(|p| Some(state.slots.get(&p.slot).ok()?.bridge.pending_image(&p.request_id, 0)?.jpeg.clone()));
     // Off the main thread: a picture goes through a file.
-    tauri::async_runtime::spawn_blocking(move || banner::post(&banner, jpeg.as_deref().map(|j| &j[..]))).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || banner::post(&banner, jpeg.as_deref())).await.map_err(|e| e.to_string())
 }
 
 /// Takes down the notifications with these ids.
