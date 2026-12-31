@@ -190,6 +190,11 @@ describe("what a thread made to look at", () => {
   it("is the artifact it changed last, in whichever folder it is, and nothing for any other file", () => {
     const items = [edit("/w/a/.lantern/artifacts/old.html"), edit("/w/a/.lantern/artifacts/maps/new.html"), edit("/w/a/src/x.ts")] as unknown as State["items"];
     expect(rowWith({ status: "idle", items }).artifact).toEqual({ folder: "/w/a", name: "maps/new.html" });
+    // Another edit of the same file is another change; a step that edits something else is not.
+    const change = (list: unknown[]) => rowWith({ status: "idle", items: list as State["items"] }).artifactEdit;
+    const again = { ...(items[1] as object), id: "again" };
+    expect(change(items.slice(0, 2))).toBe(change(items));
+    expect(change([...items, again])).not.toBe(change(items));
     expect(rowWith({ status: "idle", items: items.slice(2) }).artifact).toBeUndefined();
   });
 

@@ -1,61 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { artifactTitle, artifactUrl, BIG_TEXT, canAskAbout, plainParts, textParts, themeVars, type Artifact, type ArtifactListing, type TextPart } from "../lib/artifacts";
-import { usePrefersDark } from "../lib/theme";
+import { artifactTitle, artifactUrl, BIG_TEXT, canAskAbout, plainParts, textParts, type Artifact, type TextPart } from "../lib/artifacts";
+import { useArtifacts, useArtifactTheme } from "../lib/artifactFeed";
 import { relativeTime } from "../lib/time";
 import { Md } from "./Md";
 import { TabEmpty } from "./TabEmpty";
-
-/**
- * The folder's artifacts, read when the tab opens, when the window comes back to the front (a file may have been written
- * meanwhile) and when `refreshKey` changes (Claude edited a file).
- */
-export function useArtifacts(folder: string, refreshKey: number | string) {
-  const [data, setData] = useState<(ArtifactListing & { folder: string }) | null>(null);
-  const latest = useRef(0);
-  const load = useCallback(() => {
-    const mine = ++latest.current;
-    // A slower, older read never lands over a newer one.
-    api.artifactsList(folder).then(
-      (listing) => latest.current === mine && setData({ ...listing, folder }),
-      () => {},
-    );
-  }, [folder]);
-  useEffect(() => {
-    load();
-  }, [load, refreshKey]);
-  useEffect(() => {
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
-  }, [load]);
-  return { data: data?.folder === folder ? data : null, reload: load };
-}
-
-/**
- * Sends the app's theme to the backend for `lantern.css`, now and whenever it changes, and counts the changes so the frame
- * loads again with the new one.
- */
-export function useArtifactTheme(): number {
-  const dark = usePrefersDark();
-  const [stamp, setStamp] = useState(0);
-  const sent = useRef("");
-  useEffect(() => {
-    const send = () => {
-      const vars = themeVars(dark);
-      const text = JSON.stringify(vars);
-      // Only a real change loads the frame again (and loses what the page was showing).
-      if (text === sent.current) return;
-      sent.current = text;
-      api.artifactsTheme(vars).then(() => setStamp((n) => n + 1), () => {});
-    };
-    send();
-    // The theme is data-theme and data-dark on <html>, and the text size is in its style.
-    const watch = new MutationObserver(send);
-    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-dark"] });
-    return () => watch.disconnect();
-  }, [dark]);
-  return stamp;
-}
 
 /** Which artifact each folder was left on, kept while the tab is away. */
 const chosen = new Map<string, string>();

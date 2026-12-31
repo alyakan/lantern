@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { ARTIFACTS_DIR, artifactTitle, artifactUrl, type Artifact, type ArtifactListing } from "../lib/artifacts";
+import { useArtifacts, useArtifactTheme } from "../lib/artifactFeed";
 import { usePersistentState } from "../lib/layout";
 import { shortAgo } from "../lib/time";
 import type { ThreadRow } from "../lib/threads";
-import { useArtifacts, useArtifactTheme } from "./ArtifactsTab";
 import { Md } from "./Md";
 import { FoldHead } from "./FoldHead";
 
@@ -82,14 +82,17 @@ export function ArtifactStrip({ folder, refreshKey, now, onOpen }: { folder: str
 
 /**
  * Under a thread's row, what it made last: the first of the pictures it asks about, else its newest artifact. Nothing at all
- * when it made none, or when the file is gone.
+ * when it made none, or when the file is gone. The folder is read again when the thread changes an artifact, and when its turn
+ * begins or ends (a script it ran may have written one), not at each of its steps.
  */
 export function ThreadThumb({ row }: { row: ThreadRow }) {
   if (row.picture) return <PictureThumb slot={row.slot} id={row.picture} name={row.name} />;
-  return row.artifact ? <PageThumb folder={row.artifact.folder} name={row.artifact.name} refreshKey={row.active ?? 0} /> : null;
+  if (!row.artifact) return null;
+  const busy = row.status === "working" || row.status === "starting";
+  return <PageThumb folder={row.artifact.folder} name={row.artifact.name} refreshKey={`${row.artifactEdit ?? ""} ${busy}`} />;
 }
 
-function PageThumb({ folder, name, refreshKey }: { folder: string; name: string; refreshKey: number }) {
+function PageThumb({ folder, name, refreshKey }: { folder: string; name: string; refreshKey: string }) {
   const { data } = useArtifacts(folder, refreshKey);
   const theme = useArtifactTheme();
   const artifact = data?.items.find((a) => a.name === name);

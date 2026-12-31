@@ -67,6 +67,8 @@ export interface ThreadRow {
   space?: ThreadSpace;
   /** The artifact it wrote or changed last, for the preview under its row; absent when it made none. */
   artifact?: ArtifactPlace;
+  /** Which edit wrote it, and how that went: when it changes, the file may have. */
+  artifactEdit?: string;
   /** Waiting on a pick between pictures (show_variations): the card's id, whose first picture is the preview under its row. */
   picture?: string;
 }
@@ -149,7 +151,8 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
     const progress = progressOf(s.todos);
     const parked = status === "idle" && s.threadParked && s.backgroundTasks.length > 0 && !ready;
     const dot: ThreadDot = status === "waiting" ? "needs" : parked ? "parked" : status === "working" || status === "starting" ? "working" : "done";
-    const made = artifactAt(latestArtifact(s.items) ?? s.asleepSaved?.last?.artifact);
+    const wrote = latestArtifact(s.items);
+    const made = artifactAt(wrote?.path ?? s.asleepSaved?.last?.artifact);
     const picture = status === "waiting" ? openAsk(s.items)?.toolName === VARIATIONS_TOOL && openAsk(s.items)!.id : null;
     rows.get(groupOf(status, ready, resolved))!.push({
       slot,
@@ -172,6 +175,7 @@ export function threadsOf(chats: Chats, lead: string, accounts: Record<string, A
       ...(accounts[slot] ? { account: accounts[slot] } : {}),
       ...(status === "idle" && isAsleep(s) && space[slot] ? { space: space[slot] } : {}),
       ...(made ? { artifact: made } : {}),
+      ...(wrote ? { artifactEdit: wrote.edit } : {}),
       ...(picture ? { picture } : {}),
     });
   }
@@ -204,21 +208,27 @@ export interface LastWords {
 export function lastWords(items: ChatItem[]): LastWords | null {
   const said = latestWords(items);
   const at = lastActive(items);
-  const artifact = latestArtifact(items);
+  const artifact = latestArtifact(items)?.path;
   return said || at !== null || artifact ? { said, at, ...(artifact ? { artifact } : {}) } : null;
 }
 
 /** Looked for once in each list of messages: every thread's is looked through each time any chat changes. */
-const artifacts = new WeakMap<ChatItem[], string | null>();
+const artifacts = new WeakMap<ChatItem[], ArtifactEdit | null>();
 
-/** The path of the newest artifact these messages wrote or changed (an edit of a file under some folder's `.lantern/artifacts/`). */
-function latestArtifact(items: ChatItem[]): string | null {
+interface ArtifactEdit {
+  path: string;
+  /** The step that made the edit, and its state. */
+  edit: string;
+}
+
+/** The newest artifact these messages wrote or changed (an edit of a file under some folder's `.lantern/artifacts/`). */
+function latestArtifact(items: ChatItem[]): ArtifactEdit | null {
   const known = artifacts.get(items);
   if (known !== undefined) return known;
-  let found: string | null = null;
+  let found: ArtifactEdit | null = null;
   for (let i = items.length - 1; i >= 0 && !found; i--) {
     const it = items[i];
-    if (it.type === "tool") found = it.edit && artifactAt(it.edit.path) ? it.edit.path : latestArtifact(it.children);
+    if (it.type === "tool") found = it.edit && artifactAt(it.edit.path) ? { path: it.edit.path, edit: `${it.id}:${it.status}` } : latestArtifact(it.children);
   }
   artifacts.set(items, found);
   return found;

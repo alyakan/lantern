@@ -158,6 +158,61 @@ describe("the pictures of what was made", () => {
     await act(async () => {});
     expect(card("Insights tab").querySelector(".tp-thumb")).toBeNull();
   });
+
+  describe("many at once", () => {
+    const here = (slot: string, name: string, over = {}) => row(slot, name, { status: "working", dot: "working", artifact: { folder: "/p", name: "home.html" }, artifactEdit: "t1:done", active: 1, ...over });
+    const pane = (rows: ReturnType<typeof row>[]) => (
+      <NodeActionsContext.Provider value={actions()}>
+        <ThreadsTab lead="main" view={viewOf({ working: rows })} folder="/p" onArtifact={vi.fn()} onOpen={vi.fn()} onResolve={vi.fn()} />
+      </NodeActionsContext.Provider>
+    );
+    const settle = () => act(async () => {});
+
+    it("read a folder once for the strip and every thread in it, on opening and when the window comes back", async () => {
+      const list = listing([page("home.html")]);
+      const listens = vi.spyOn(window, "addEventListener");
+      const { unmount } = render(pane([here("w1", "One"), here("w2", "Two"), here("w3", "Three"), here("w4", "Other", { artifact: { folder: "/w/other", name: "home.html" } })]));
+      await waitFor(() => expect(screen.getAllByRole("img", { name: "Preview of home" })).toHaveLength(4));
+      expect(list.mock.calls.map(([f]) => f).sort()).toEqual(["/p", "/w/other"]);
+      expect(listens.mock.calls.filter(([type, fn]) => type === "focus" && (fn as () => void).name === "loadAll")).toHaveLength(1);
+      expect(api.artifactsTheme).toHaveBeenCalledTimes(1);
+      list.mockClear();
+      fireEvent.focus(window);
+      await settle();
+      expect(list).toHaveBeenCalledTimes(2);
+      // Nothing is left behind once the pane is gone.
+      unmount();
+      list.mockClear();
+      fireEvent.focus(window);
+      await settle();
+      expect(list).not.toHaveBeenCalled();
+    });
+
+    it("don't read it again at each step a thread takes, only when it changes an artifact or its turn ends", async () => {
+      const list = listing([page("home.html", { modified: 5 })]);
+      const { rerender } = render(pane([here("w1", "One")]));
+      await screen.findByRole("img", { name: "Preview of home" });
+      await settle();
+      const frame = card("One").querySelector("iframe");
+      const src = frame!.getAttribute("src");
+      list.mockClear();
+      for (const active of [2, 3, 4]) {
+        rerender(pane([here("w1", "One", { active })]));
+        await settle();
+      }
+      expect(list).not.toHaveBeenCalled();
+      expect(card("One").querySelector("iframe")).toBe(frame);
+      expect(frame).toHaveAttribute("src", src);
+      list.mockResolvedValue({ key: "k", scripts: true, items: [page("home.html", { modified: 6 })] });
+      rerender(pane([here("w1", "One", { active: 5, artifactEdit: "t2:done" })]));
+      await settle();
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(frame).not.toHaveAttribute("src", src);
+      rerender(pane([here("w1", "One", { active: 5, artifactEdit: "t2:done", status: "idle" })]));
+      await settle();
+      expect(list).toHaveBeenCalledTimes(2);
+    });
+  });
 });
 
 describe("a coordinator's Threads tab", () => {
@@ -435,6 +490,16 @@ describe("a coordinator's Threads tab", () => {
     show({ view: viewOf({ waiting: [login], ready: [docs], working: [sync, counted], idle: [insights] }) });
     for (const [name, mark] of [["Login form", "needs"], ["API docs", "needs"], ["Sync layer", "work"], ["Insights tab", "done"]]) expect(card(name).querySelector(".tp-ring")).toHaveClass(mark);
     expect(card("Search")).toHaveTextContent("Adding tests · 2 of 4");
+    cleanup();
+    // Its own words say it is at work; "Working" is for a thread that has said nothing yet.
+    const quiet = { ...counted, step: null };
+    show({ view: viewOf({ working: [{ ...quiet, said: "The index is built." }, { ...quiet, slot: "w9", name: "Silent", said: "" }] }) });
+    expect(card("Search")).toHaveTextContent("The index is built.");
+    expect(within(card("Search")).getByText("2 of 4")).toBeInTheDocument();
+    expect(card("Search")).not.toHaveTextContent("Working ·");
+    expect(card("Silent")).toHaveTextContent("Working · 2 of 4");
+    cleanup();
+    show({ view: viewOf({ waiting: [login], ready: [docs], working: [sync, counted], idle: [insights] }) });
     expect(card("Search").querySelector(".tp-ring .part")).toHaveAttribute("stroke-dasharray", "0.375 1");
     expect(card("Search").querySelector(".tp-ring")).not.toHaveClass("turning");
     expect(card("Sync layer").querySelector(".tp-ring")).toHaveClass("turning");

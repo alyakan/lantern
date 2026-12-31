@@ -258,9 +258,10 @@ function linesOf(row: ThreadRow, group: ThreadGroupKey): { words?: string; statu
   if (group === "working") {
     if (row.status === "starting") return { status: "Starting" };
     const p = row.progress;
-    const place = p && p.done < p.total ? ` · ${p.done + 1} of ${p.total}` : "";
-    const doing = row.step?.text || (said && !place ? "" : "Working");
-    return { words: said, status: `${doing}${place}` };
+    const place = p && p.done < p.total ? `${p.done + 1} of ${p.total}` : "";
+    // Its own words already say it is at work.
+    const doing = row.step?.text || (said ? "" : "Working");
+    return { words: said, status: [doing, place].filter(Boolean).join(" · ") };
   }
   if (row.status === "failed") return { status: "Stopped on an error", bad: true };
   if (row.dot === "parked") return { status: "Waiting on a background job" };
