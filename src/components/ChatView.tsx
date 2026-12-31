@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent, type WheelEvent } from "react";
 import { AWAY_FROM_END, JumpToLatest } from "./JumpToLatest";
 import { useSlot } from "../lib/slot";
 import { recallScroll, rememberScroll } from "../lib/scrollMemory";
@@ -17,8 +17,17 @@ import { escapeSpent, PaneContext, somethingOver, useInKeyPane } from "../lib/pa
 import { PlanCard, Since } from "./PlanCard";
 import { ALLOW_ARRIVE_MS } from "./PermissionCard";
 
+const fromEndOf = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight;
+/** A key that takes the chat up. */
+const isUpKey = (e: KeyboardEvent) => ["PageUp", "Home", "ArrowUp"].includes(e.key) || (e.key === " " && e.shiftKey);
 /** How long after the reader's last wheel, touch or key a scroll still counts as theirs (a trackpad's glide goes on after the fingers lift). */
 const READER_WINDOW_MS = 600;
+/** This near its end a chat is at it: a trackpad and a zoomed page leave a pixel or two. */
+const AT_END = 2;
+/** How long the place where the end was still counts as reaching it. */
+const END_MOVED_MS = 250;
+/** Between two events of one move of the trackpad there is less than this: until then the chat is in the reader's hand. */
+const IN_HAND_MS = 150;
 /** More than this many arriving at once is a load (history, earlier turns), not something happening: it doesn't animate. */
 const ENTER_AT_ONCE = 4;
 /** What a row opens to, anywhere in a turn: it settles in as a new row does. */
@@ -76,7 +85,21 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     );
   };
   const left = recallScroll<ChatAnchor | -1>(`${slot}:chat`);
-  const nearBottom = useRef(left === undefined || left === -1);
+  // Following the end: it stops at the reader's first step up, however small, and starts again only at the very end (or by the
+  // pill, or a message of theirs). A distance under which it goes on would snap a slow trackpad scroll back with every word
+  // that streams in, before it could get clear; only a flick would leave.
+  const following = useRef(left === undefined || left === -1);
+  // Where the last scroll left the chat, which says which way the next one goes; and where its end was last seen, with where it
+  // had been until a moment ago: the browser stops a scroll at the end it knows, which a reply being written has moved by then.
+  const lastTop = useRef(0);
+  const lastEnd = useRef(Infinity);
+  const pastEnds = useRef<{ end: number; until: number }[]>([]);
+  const seeEnd = (end: number) => {
+    if (end === lastEnd.current) return;
+    const now = performance.now();
+    pastEnds.current = [...pastEnds.current.filter((p) => now - p.until < END_MOVED_MS), { end: lastEnd.current, until: now }];
+    lastEnd.current = end;
+  };
   const anchor = useRef<ChatAnchor | null>(left === undefined || left === -1 ? null : { ...left });
   // While it is being put back, the scrolling that does it isn't the user's: it mustn't move the place.
   const restoring = useRef(anchor.current !== null);
@@ -98,17 +121,52 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   // reader's those scrolls said "you scrolled up" and made the middle of the chat the place to come back to. So a scroll
   // with no input of theirs just before it never changes what is meant.
   const lastInput = useRef(-Infinity);
+  const lastWheel = useRef(-Infinity);
   const dragging = useRef(false);
   const byHand = () => {
     restoring.current = false;
     lastInput.current = performance.now();
   };
+  // The reader starts up: what streams in from here on, even before the browser says the chat has moved, leaves it alone.
+  const settle = useRef<number | undefined>(undefined);
+  const stepUp = () => {
+    const el = scroller.current;
+    if (!el || el.scrollTop <= 0 || !following.current) return;
+    following.current = false;
+    window.clearTimeout(settle.current);
+    // The browser may have moved the chat before it said so here: then this is where they are.
+    if (el.scrollTop < lastEnd.current - AT_END) {
+      hold(el);
+      showPill(el);
+      return;
+    }
+    // Till a scroll says it has moved: when none comes (what is under the pointer scrolled instead) the end is still meant.
+    settle.current = window.setTimeout(() => {
+      if (following.current) return;
+      following.current = true;
+      anchor.current = null;
+      toEnd(el);
+    }, READER_WINDOW_MS);
+  };
+  /** The place the chat is at is the one to keep, now and for coming back (then without the page's elements, see `kept`). */
+  const hold = (el: HTMLElement) => {
+    anchor.current = anchorOf(el);
+    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? kept(anchor.current) : -1);
+  };
+  const onWheel = (e: WheelEvent) => {
+    byHand();
+    lastWheel.current = performance.now();
+    if (e.deltaY < 0) stepUp();
+  };
+  useEffect(() => () => window.clearTimeout(settle.current), []);
   useEffect(() => {
     const release = () => (dragging.current = false);
     // The keys that scroll the chat (Page Up, Home, the arrows) go to the page, not to the chat, which has no focus of its own:
     // heard here, so a reader paging up isn't pulled back down by the next word. Not while typing, where they move the caret.
     const keys = (e: KeyboardEvent) => {
-      if (isScrollKey(e)) byHand();
+      if (!isScrollKey(e)) return;
+      byHand();
+      if (isUpKey(e)) stepUp();
     };
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
@@ -123,27 +181,29 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   // Not while a glide is on its way there: it would be cut off by the next word.
   const toEnd = (el: HTMLElement) => {
     if (!isGliding(el)) el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+    seeEnd(el.scrollHeight - el.clientHeight);
     rememberScroll<ChatAnchor | -1>(`${slot}:chat`, -1);
   };
-  // Scrolled up from the end: the pill to get back.
+  // The pill to get back to the end: whenever the chat isn't following it, however near it is.
   const [away, setAway] = useState(false);
+  const showPill = (el: HTMLElement) => setAway(fromEndOf(el) > (following.current ? AWAY_FROM_END : AT_END));
   const glide = useGlide();
   // The pill: to the end in a short glide (lib/glide.ts), following from here on. The reader's hand on it stops it where
   // it is, and nothing follows from there.
   const jump = () => {
     const el = scroller.current;
     if (!el) return;
-    nearBottom.current = true;
+    following.current = true;
     anchor.current = null;
     restoring.current = false;
     // The glide's own scrolls are nobody's, however soon after a wheel it was asked for.
     lastInput.current = -Infinity;
     rememberScroll<ChatAnchor | -1>(`${slot}:chat`, -1);
     glide.to(el, () => {
-      if (el.scrollHeight - el.scrollTop - el.clientHeight <= 1) return;
-      nearBottom.current = false;
-      anchor.current = anchorOf(el);
-      rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? kept(anchor.current) : -1);
+      if (fromEndOf(el) <= 1) return;
+      following.current = false;
+      hold(el);
       setAway(true);
     });
   };
@@ -159,12 +219,12 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     // Sent from further up: down to it in a glide, as by the pill. At the end already, or a chat just loading: at once.
     let fromAbove = false;
     if (id !== sent.current) {
-      fromAbove = !nearBottom.current && !!id && !!sent.current;
+      fromAbove = !following.current && !!id && !!sent.current;
       sent.current = id;
-      nearBottom.current = true;
+      following.current = true;
     }
     if (fromAbove) jump();
-    else if (nearBottom.current && el) toEnd(el);
+    else if (following.current && el) toEnd(el);
   }, [state.items, state.thinking, state.todos]);
   // Older turns put in above what is on screen: the turn that was at the top stays there (the browser doesn't hold the
   // place by itself when content appears above it).
@@ -187,7 +247,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     if (!loadEarlier || !el || loadingEarlier) return;
     glide.stop();
     // Where it is now is what is kept, whether or not it was scrolled away from the end.
-    nearBottom.current = false;
+    following.current = false;
     anchor.current = anchorOf(el);
     fromEnd.current = el.scrollHeight - el.scrollTop;
     setLoadingEarlier(true);
@@ -202,10 +262,24 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   useEffect(() => {
     const el = scroller.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let resting: number | undefined;
+    let frame = 0;
+    // What is kept is put back where it was, and remembered again: what grew above the place has moved it down its row.
+    const putBack = () => {
+      window.clearTimeout(resting);
+      cancelAnimationFrame(frame);
+      if (following.current || !anchor.current) return;
+      // In the reader's hand the chat isn't put anywhere, which would end their move: once it rests. In a frame, which first
+      // tells of any scroll still to be heard here: before that, the place kept is an older one.
+      const left = IN_HAND_MS - (performance.now() - lastWheel.current);
+      if (left > 0) resting = window.setTimeout(() => (frame = requestAnimationFrame(putBack)), left);
+      else if (scrollToAnchor(el, anchor.current)) rememberScroll<ChatAnchor | -1>(`${slot}:chat`, kept(anchor.current));
+    };
     const observer = new ResizeObserver(() => {
-      if (nearBottom.current) toEnd(el);
-      // Remembered again: what grew above the place has moved it down its row.
-      else if (anchor.current && scrollToAnchor(el, anchor.current)) rememberScroll<ChatAnchor | -1>(`${slot}:chat`, kept(anchor.current));
+      seeEnd(el.scrollHeight - el.clientHeight);
+      if (following.current) return toEnd(el);
+      showPill(el);
+      putBack();
     });
     // Border box: any change in a turn's size counts, not only its content's.
     const watch = () => Array.from(el.children).forEach((child) => observer.observe(child, { box: "border-box" }));
@@ -215,6 +289,8 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
     const added = typeof MutationObserver === "undefined" ? null : new MutationObserver(watch);
     added?.observe(el, { childList: true });
     return () => {
+      window.clearTimeout(resting);
+      cancelAnimationFrame(frame);
       observer.disconnect();
       added?.disconnect();
     };
@@ -242,17 +318,27 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   }, []);
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    const fromEnd = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setAway(fromEnd > AWAY_FROM_END);
-    if (restoring.current || isGliding(el)) return;
+    const fromEnd = fromEndOf(el);
+    const by = el.scrollTop - lastTop.current;
+    // At the end, or where it was when the reader got there: a reply being written moves it on under them.
+    const now = performance.now();
+    const ends = [lastEnd.current, ...pastEnds.current.filter((p) => now - p.until < END_MOVED_MS).map((p) => p.end)];
+    const atEnd = fromEnd <= AT_END || ends.some((end) => Math.abs(el.scrollTop - end) <= AT_END);
+    lastTop.current = el.scrollTop;
+    seeEnd(el.scrollHeight - el.clientHeight);
     // Not the reader's (see byHand): the pill still tells how far from the end it is, and nothing else changes.
-    if (!dragging.current && performance.now() - lastInput.current > READER_WINDOW_MS) return;
-    // The same line as the pill's: following stops exactly where the way back shows, with no stretch where neither does.
-    nearBottom.current = fromEnd <= AWAY_FROM_END;
-    anchor.current = nearBottom.current ? null : anchorOf(el);
+    if (restoring.current || isGliding(el) || (!dragging.current && performance.now() - lastInput.current > READER_WINDOW_MS)) return showPill(el);
+    if (by > 0 && atEnd) following.current = true;
+    // (Going up and still at the end is the browser's: the bounce after a flick down, or a chat that got shorter.)
+    else if (by < 0 && fromEnd >= 1) {
+      following.current = false;
+      window.clearTimeout(settle.current);
+    }
+    showPill(el);
+    if (!following.current) return hold(el);
     // -1: at the end, so coming back follows the end even if it grew meanwhile.
-    // Kept for coming back, without the page's elements (they are gone by then, and held would keep the old page alive).
-    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, anchor.current ? kept(anchor.current) : -1);
+    anchor.current = null;
+    rememberScroll<ChatAnchor | -1>(`${slot}:chat`, -1);
   };
   // For the whole turn, until Claude is fully done: a line at the bottom with the turn's word, like Claude Code's
   // spinner under its output.
@@ -315,7 +401,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
         className="chat"
         ref={scroller}
         onScroll={onScroll}
-        onWheel={byHand}
+        onWheel={onWheel}
         onPointerDown={() => {
           // The scrollbar is dragged with the pointer down: those scrolls are the reader's however long it takes.
           dragging.current = true;
