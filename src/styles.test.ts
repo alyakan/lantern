@@ -83,6 +83,10 @@ describe("the sidebar (Paper & Clay)", () => {
     const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
     for (const sel of [".sb-nav", ".sb-row"]) expect(rule(sel), sel).toMatch(/height: 32px; padding: 0 8px;.*font-size: calc\(14px \* var\(--font-scale\)\); font-weight: 400/);
     expect(rule(".sb-header-toggle, .sb-resolved")).toMatch(/height: 32px; padding: 0 8px;.*color: var\(--muted-text\); font-size: calc\(13px/);
+    // A project's name is a heading over them: heavier and darker, with a line over it.
+    expect(rule(".sb-header-toggle")).toMatch(/color: var\(--text\); font-weight: 600/);
+    expect(rule(".sb-group .sb-row:not(.current)")).toMatch(/color: var\(--text-2\)/);
+    expect(rule(".sb-section + .sb-section::before")).toMatch(/height: 1px; background: var\(--line\)/);
     expect(rule(".sb-icon")).toMatch(/width: 20px; height: 20px/);
   });
 

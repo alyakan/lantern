@@ -3760,17 +3760,22 @@ button.icon.sidebar-toggle:active:not(:disabled) { background: var(--bg-active);
 .sb-item:is(:hover, .menu-open, :has(:focus-visible)) .sb-row { padding-right: 32px; }
 .sb-item.has-threads:is(:hover, .menu-open, :has(:focus-visible)) .sb-row { padding-right: 70px; }
 /* Each project: its heading (its name and a chevron; its notes, its to-dos, + and ⋯ under the pointer), then its rows. */
-.sb-section { border-radius: var(--radius); transition: box-shadow 0.16s, background 0.16s, scale 0.16s; }
-.sb-section + .sb-section { margin-top: 20px; }
+.sb-section { position: relative; border-radius: var(--radius); transition: box-shadow 0.16s, background 0.16s, scale 0.16s; }
+.sb-section + .sb-section { margin-top: 25px; }
 .sb-section.folded + .sb-section.folded { margin-top: 2px; }
+/* A hairline over each project but the first and one folded under another, which read as one list. */
+.sb-section + .sb-section::before { content: ""; position: absolute; top: -13px; left: 8px; right: 8px; height: 1px; background: var(--line); }
+.sb-section.folded + .sb-section.folded::before, .sidebar.reordering .sb-section::before { content: none; }
 .sidebar.reordering, .sidebar.reordering * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .sb-section.lifted { background: var(--side); box-shadow: var(--lift-shadow); scale: 1.015; }
 .sb-header { position: relative; height: 32px; }
 .sb-header-toggle, .sb-resolved { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border: none; border-radius: var(--radius); background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); font-weight: 400; text-align: left; white-space: nowrap; }
+/* A project's name is a heading: heavier and darker than the chats under it, which are in the quieter ink. */
+.sb-header-toggle { color: var(--text); font-weight: 600; }
+.sb-group .sb-row:not(.current) { color: var(--text-2); }
 .sb-header:is(:hover, .menu-open) .sb-header-toggle, .sb-resolved:hover:not(:disabled) { color: var(--text); }
 .sb-header-toggle:hover:not(:disabled), .sb-resolved:hover:not(:disabled) { background: none; }
 .sb-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sb-section.current.folded .sb-name { color: var(--text); }
 .sb-fold { flex: none; display: grid; place-items: center; transform: rotate(-90deg); transition: transform 0.16s var(--ease-out); }
 .sb-fold.open { transform: none; }
 .sb-fold svg { width: 10px; height: 10px; }
