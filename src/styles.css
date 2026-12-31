@@ -783,6 +783,21 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 /* Scrolled up, the words end over the way back down, which stands in the clear. */
 :has(> .jump-latest:not(.away)) :is(.chat, .step-page) { --clear-end: 38px; }
 @media (prefers-reduced-motion: reduce) { .chat, .step-page { transition: none; } }
+/*
+  The other lists fade only at an end with more past it, so nothing is dimmed at rest and a short list has no fade at all. A WebKit
+  without scroll-driven animations (before macOS 26) shows them cut, as they were.
+*/
+@property --fade-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll(self)) {
+  .sb-list, .tp-list, .menu-list, .threads-suggested > ul, .mode-guide-page, .aside-body, .slash-list, .palette-list, .tree, .text-results, .todos-scroll, .pulls-scroll, .insights-body, .tests-body, .skills-list, .summary, .network-detail {
+    -webkit-mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent); mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent);
+    animation: more-above linear both, more-below linear both;
+    animation-timeline: scroll(self), scroll(self);
+    animation-range: 0px 24px, calc(100% - 24px) 100%;
+  }
+}
+@keyframes more-above { from { --fade-top: 0px; } to { --fade-top: 18px; } }
+@keyframes more-below { from { --fade-end: 24px; } to { --fade-end: 0px; } }
 /* Each prompt and its reply is a section. The first thing in the chat has the chat's own padding over it. */
 .turn-section { display: flex; flex-direction: column; gap: 12px; }
 .chat > :first-child, .chat > .turn-section:first-child > :first-child { margin-top: 0; }
@@ -3241,6 +3256,9 @@ a.pulls-title:hover { color: var(--accent-ink); }
 .hook-field { display: flex; flex-direction: column; gap: 6px; }
 .hook-field .notes-field, .hook-project .notes-field { min-height: 64px; }
 .hook-project { display: flex; flex-direction: column; gap: 8px; padding: 9px 10px; }
+/* The dialog itself takes the focus when a press lands on none of its controls: it needs no ring. */
+.mode-guide:focus-visible { outline: none; }
+.hook-project-kind .pr-setting-tries > span:first-child { min-width: 42px; }
 .hook-project-kind { display: flex; flex-direction: column; gap: 6px; }
 .notes-foot { display: flex; justify-content: space-between; gap: 12px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 .notes-count { flex: none; font-variant-numeric: tabular-nums; }
@@ -4119,7 +4137,8 @@ button.code-block-copy { opacity: 0.7; height: 22px; border-radius: var(--radius
 .compact-line::before, .compact-line::after { height: 1px; background: var(--line); }
 /* The right-hand pane is a card like the chat's: rounded, on the window, not a flat sheet pressed to its edges. */
 .split-right { padding: 0 var(--edge) var(--edge) 0; }
-.review { border-radius: var(--radius-card); overflow: hidden; box-shadow: var(--card-shadow); }
+/* Clip, not hidden: a menu that takes the focus at its edge must not scroll the pane sideways. */
+.review { border-radius: var(--radius-card); overflow: clip; box-shadow: var(--card-shadow); }
 /* The bar beside added and removed lines is thin and soft, not a dark stripe. */
 .monaco-diff-editor .margin-view-overlays .gutter-insert { box-shadow: inset -2px 0 color-mix(in srgb, var(--add) 55%, transparent); }
 .monaco-diff-editor .margin-view-overlays .gutter-delete { box-shadow: inset -2px 0 color-mix(in srgb, var(--del) 55%, transparent); }
