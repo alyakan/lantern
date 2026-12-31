@@ -97,6 +97,9 @@
   --radius-btn: 9px;       /* buttons, and the fields beside them */
   --radius-md: 10px;       /* inputs, rows and tiles between a chip and a card */
   --radius-card: 14px;     /* cards */
+  --menu-radius: 12px;     /* every menu and popover: its corner, the room inside its edge, and the gap to what opened it */
+  --menu-pad: 5px;
+  --menu-gap: 6px;
   --radius-hud: 16px;      /* the toast that floats over the toolbar */
   --radius-pill: 999px;    /* capsules and round buttons (circles stay round) */
   --pill-s: 24px;          /* the two heights of a pill button: in a card or a banner, and in a bar or a dialog */
@@ -691,7 +694,6 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 .toolbar-group { display: flex; align-items: center; gap: 2px; flex: none; height: 32px; }
 .toolbar-group button.icon { width: 28px; height: 26px; border-radius: var(--radius-btn); }
 .toolbar-group button.icon.pressed { background: var(--bg-active); color: var(--text); }
-.title-center .folder-menu { left: 0; width: auto; min-width: 360px; right: 80px; }
 .pane-toggle { position: relative; }
 /* On (the side panel open), it is filled like any toolbar button that is pressed in, not only a shade darker. */
 .pane-toggle.active { background: none; color: var(--text); }
@@ -712,17 +714,22 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 .title-center .dot.unread { background: var(--unread); }
 /* Xcode's activity viewer: "acme-api › main" on the left, the status on the right, a progress bar underneath. */
 .viewer { position: relative; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 4px; height: 32px; }
-.viewer-scheme { display: inline-flex; align-items: center; gap: 6px; flex: 0 4 auto; min-width: 0; margin-right: 0; height: 26px; padding: 0 10px; border: none; border-radius: var(--radius-btn); background: none; color: var(--text); font-size: calc(13px * var(--font-scale)); font-weight: 500; }
+.viewer-scheme { display: inline-flex; align-items: center; gap: 6px; flex: 0 1000 auto; min-width: 64px; margin-right: 0; height: 26px; padding: 0 10px; border: none; border-radius: var(--radius-btn); background: none; color: var(--text); font-size: calc(13px * var(--font-scale)); font-weight: 500; }
 .viewer-scheme:hover:not(:disabled), .viewer-scheme.pressed { background: var(--bg-hover); }
 .viewer-scheme:disabled { opacity: 1; }
 .viewer-scheme svg { flex: none; color: var(--muted); }
 .viewer-name, .viewer-branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-branch { font-weight: 400; color: var(--text-2); }
 .viewer-crumb { flex: none; width: 5px; height: 5px; margin: 0 2px 0 0; border-right: 1.3px solid var(--faint); border-bottom: 1.3px solid var(--faint); transform: rotate(-45deg); }
-.viewer-status { flex: 0 0 auto; max-width: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; margin-left: 2px; }
+.viewer-status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; margin-left: 2px; }
 .viewer-status::before { content: "·"; margin: 0 8px 0 4px; color: var(--faint); }
 .viewer-status:empty { display: none; }
-.viewer-detail { color: inherit; }
+.viewer-on { display: inline-flex; align-items: center; gap: 6px; flex: 0 2 auto; min-width: 0; }
+/* What the title gives up as it runs out of room (useTitleFit): the end of its status, still read aloud, then the branch, then the end of a name. */
+.viewer[data-measuring] > *, .viewer[data-measuring] .viewer-scheme > * { flex: none; }
+.viewer[data-measuring] :is(.viewer-name, .viewer-branch) { max-width: 10ch; }
+.viewer:is([data-fit="1"], [data-fit="2"]) .viewer-rest { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.viewer[data-fit="2"] .viewer-on { display: none; }
 .viewer.working .viewer-status { color: var(--working-text); }
 .banner { display: flex; align-items: center; gap: 10px; padding: 6px 12px; margin: 0 var(--edge) var(--edge); font-size: calc(12.5px * var(--font-scale)); border: 1px solid var(--line-strong); border-radius: var(--radius-inner); }
 .banner span { flex: 1; }
@@ -1128,7 +1135,7 @@ button.threads-fold { width: 100%; border: none; background: none; cursor: point
 .threads-suggested-problem { margin: 4px 8px 2px; color: var(--del); font-size: calc(12px * var(--font-scale)); }
 @media (prefers-reduced-motion: reduce) { .threads-details, .threads-chevron { transition: opacity 0.2s; transform: none; } }
 /* Slash commands: opens above the chat box as you type "/". */
-.slash-menu { bottom: calc(100% + 6px); left: 0; right: 0; max-height: 300px; margin: 0; cursor: default; }
+.slash-menu { --menu-max: 100%; bottom: calc(100% + var(--menu-gap)); left: 0; right: 0; width: auto; max-height: 300px; margin: 0; cursor: default; }
 .slash-list, .slash-section-items { list-style: none; margin: 0; padding: 0; }
 .slash-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .slash-section { padding: 6px 8px 2px; font-size: calc(12px * var(--font-scale)); font-weight: 600; color: var(--faint); }
@@ -1186,8 +1193,7 @@ button.context-used { padding: 0; border: none; background: none; color: inherit
 .context-note { font-weight: 500; }
 /* Compact, Clear and Continue fresh are in a menu the meter opens upwards (the composer is at the bottom), not shown unasked. */
 .context-meter { position: relative; }
-.context-menu { right: 0; bottom: calc(100% + 8px); width: 320px; max-width: calc(100vw - 48px); white-space: normal; }
-.context-menu .menu-row { align-items: flex-start; padding: 7px 8px; }
+.context-menu { right: 0; bottom: calc(100% + var(--menu-gap)); width: 300px; white-space: normal; }
 button.context-used[aria-haspopup] { cursor: pointer; }
 button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .model-picker { position: relative; }
@@ -1199,17 +1205,15 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .model-hint { max-width: 12em; color: var(--muted-text); }
 .model-button .chev { flex: none; }
 /* The provider and the account, each folded into a row of the model menu with its options under it. */
-.menu .choice-row, .choice-options .menu-row { align-items: center; }
 .choice-row .chev { flex: none; }
 .choice-row[aria-disabled="true"] { color: var(--muted-text); cursor: default; }
 .choice-row[aria-disabled="true"] .chev { visibility: hidden; }
 .choice-options { padding-left: 12px; }
 /* The composer sits at the bottom, so the model menu opens upwards. */
-.model-menu { bottom: calc(100% + 10px); left: -6px; width: 400px; max-width: calc(100vw - 48px); max-height: 420px; overflow-y: auto; }
+.model-menu { --menu-max: 380px; bottom: calc(100% + var(--menu-gap)); left: 0; max-height: 420px; overflow-y: auto; }
 .model-menu .menu-row-title { flex: none; }
 /* The mode menu opens up from the row under the chat box. */
-.mode-menu { width: 420px; left: -6px; bottom: calc(100% + 10px); }
-.mode-menu .menu-row { align-items: flex-start; gap: 10px; padding: 7px 8px; }
+.mode-menu { --menu-max: 340px; width: 340px; }
 .mode-icon { flex: none; display: inline-flex; margin-top: 3px; color: var(--muted); }
 .mode-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .mode-hint { font-size: calc(11.5px * var(--font-scale)); line-height: 1.4; color: var(--muted); white-space: normal; }
@@ -1217,7 +1221,6 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .effort-bars { flex: none; }
 .chev.back { transform: rotate(135deg); }
 .menu-note { white-space: normal; padding: 4px 8px 6px; font-size: calc(11.5px * var(--font-scale)); line-height: 1.4; color: var(--muted); }
-.customize-menu .menu-row { align-items: center; }
 .model-menu .menu-row-meta { flex: 1 1 auto; min-width: 0; justify-content: flex-end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; text-align: right; }
 .send { width: 30px; height: 30px; flex: none; padding: 0; border-radius: 50%; border: none; background: var(--fill-tertiary); color: var(--faint); display: inline-flex; align-items: center; justify-content: center; }
 .send:not(:disabled) { background: var(--accent); color: var(--accent-text); }
@@ -1252,7 +1255,7 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .meta-item { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; margin: 0 -6px; border: none; background: none; font-size: calc(12px * var(--font-scale)); color: var(--muted); border-radius: var(--radius-chip); }
 .meta-item:hover:not(:disabled):not(.static) { background: var(--bg-hover); color: var(--text-2); }
 .meta-item:disabled { opacity: 0.6; }
-.update-menu { right: -6px; bottom: calc(100% + 6px); width: 300px; padding: 10px 12px; gap: 10px; }
+.update-menu { right: 0; bottom: calc(100% + var(--menu-gap)); width: 300px; padding: 12px; gap: 10px; }
 .update-question { margin: 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.45; color: var(--text); white-space: normal; }
 .update-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
@@ -1288,22 +1291,20 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .scope-label { min-width: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scope-button .tab-count, .scope-chevron { flex: none; }
 .scope-chevron { width: 6px; height: 6px; margin: -3px 0 0 1px; border-right: 1.3px solid var(--muted); border-bottom: 1.3px solid var(--muted); transform: rotate(45deg); }
-.scope-menu { top: calc(100% + 6px); left: 0; width: 300px; }
+.scope-menu { top: calc(100% + var(--menu-gap)); left: 0; width: 300px; }
 /* The ⋯ after the pinned tabs: always there (it never shrinks), carrying a count when a tab it holds needs eyes. The menu lists every
    tab: its name opens it, the pin puts it in the strip, the arrows order the pinned ones. */
 .pane-menu-anchor { position: relative; flex: none; }
 .pane-more { display: inline-flex; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 8px; justify-content: center; border: none; border-radius: var(--radius-btn); background: none; color: var(--muted-text); font-size: calc(13px * var(--font-scale)); line-height: 1; }
 .pane-more:hover:not(:disabled), .pane-more.pressed { background: var(--bg-hover); color: var(--text); }
-.pane-menu { top: calc(100% + 6px); left: 0; width: 260px; }
+.pane-menu { top: calc(100% + var(--menu-gap)); left: 0; }
 .pane-menu-row { display: flex; align-items: center; gap: 2px; }
-.pane-menu-row .menu-row { flex: 1; min-width: 0; align-items: center; }
+.pane-menu-row .menu-row { flex: 1; min-width: 0; }
 .pane-menu button.icon { flex: none; width: 24px; height: 24px; font-size: calc(13px * var(--font-scale)); }
 .pane-menu button.icon[aria-disabled="true"] { opacity: 0.35; cursor: default; }
 .pane-menu button.icon[aria-disabled="true"]:hover { background: none; color: var(--muted); }
 .pane-menu-pin.on { color: var(--text); }
 .pane-menu-pin.on svg { fill: currentColor; }
-.pane-menu .menu-row[aria-disabled="true"] { color: var(--muted-text); cursor: default; }
-.scope-option { align-items: flex-start; gap: 8px; padding: 7px 8px; }
 .scope-check { flex: none; width: 12px; font-size: calc(11px * var(--font-scale)); color: var(--text); line-height: 18px; }
 .scope-option-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .scope-option-title { display: inline-flex; align-items: center; gap: 6px; font-size: calc(12.5px * var(--font-scale)); color: var(--text); }
@@ -1340,23 +1341,29 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 @container (max-width: 560px) { .review-bar .jump-dir, .review-bar .jump-sep { display: none; } }
 .picker-button[aria-expanded="true"] { background: var(--bg-hover); }
 .picker-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-/* Dropdown menus (session history), styled like VS Code's folder menu. */
-.menu { position: absolute; z-index: 20; display: flex; flex-direction: column; padding: 4px; background: var(--field); border: 1px solid var(--line-strong); border-radius: var(--radius-md); box-shadow: var(--shadow); }
-.history-menu { top: calc(100% + 6px); left: 0; right: 0; min-width: 360px; max-height: 420px; }
+/*
+  Every menu and popover: as wide as what is in it, between a floor and `--menu-max` (a long name ends in an ellipsis), lined up with
+  the button that opened it, just off it. `--menu-room` is what the column it is in leaves it (menuShift.ts). It is solid, so
+  nothing reads through it. Its rows are inset, and their corner follows the menu's own.
+*/
+:where(.menu) { width: max-content; min-width: 200px; }
+.menu:focus-visible { outline: none; }
+.menu :is(.menu-row, .menu-toggle):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.menu { position: absolute; z-index: 20; box-sizing: border-box; display: flex; flex-direction: column; max-width: min(var(--menu-max, 320px), var(--menu-room, calc(100vw - 24px))); padding: var(--menu-pad); border: 1px solid var(--glass-line); border-radius: var(--menu-radius); background: var(--field); box-shadow: var(--glass-shadow); color: var(--text); font-size: calc(13px * var(--font-scale)); cursor: default; outline: none; }
+.history-menu { --menu-max: 100%; top: calc(100% + var(--menu-gap)); left: 0; right: 0; width: auto; min-width: 360px; max-height: 420px; }
 /* The open chats keep their room (up to about six, then they scroll); a long list of past sessions scrolls in what's left. */
 .history-menu .open-chats-list { flex: none; max-height: 190px; }
 /* Under a capsule above the composer, the menu opens from the capsule's left edge. */
 .pill-anchor { position: relative; }
-.pill-anchor .history-menu { right: auto; width: 440px; max-width: calc(100vw - 48px); }
-.folder-menu { top: calc(100% + 6px); left: 0; width: 380px; max-width: calc(100vw - 48px); max-height: 420px; overflow-y: auto; }
+.pill-anchor .history-menu { --menu-max: 440px; right: auto; width: 440px; }
+.folder-menu { --menu-max: 380px; top: calc(100% + var(--menu-gap)); left: 0; max-height: 420px; overflow-y: auto; }
 .folder-menu.has-moved { max-height: min(480px, calc(100vh - 24px)); }
 /* Capped to fit the window, the whole menu scrolls as one: no part of it is squeezed to nothing. */
 .folder-menu > * { flex-shrink: 0; }
-.folder-menu .menu-row { align-items: center; }
 .folder-menu .menu-row svg { flex: none; color: var(--muted); }
-.menu-heading { padding: 6px 8px 4px; font-size: calc(11px * var(--font-scale)); color: var(--muted); }
+.menu-heading { flex: none; padding: 6px 8px 4px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 /* A heading that folds its section: same look, plus a chevron. */
-.menu-toggle { display: flex; align-items: center; gap: 4px; width: 100%; border: none; background: none; text-align: left; border-radius: var(--radius-chip); }
+.menu-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 28px; border: none; background: none; text-align: left; border-radius: calc(var(--menu-radius) - var(--menu-pad)); }
 .menu-toggle:hover { color: var(--text-2); background: var(--bg-hover); }
 /* An open chat in the history menu, with a close button that shows on hover. */
 .open-chat { position: relative; display: flex; align-items: center; }
@@ -1391,13 +1398,20 @@ button.icon.open-chat-close { position: absolute; right: 4px; width: 22px; heigh
 .moved-folder button.ghost.moved-btn { color: var(--muted-text); }
 .moved-folder button.ghost.moved-btn:hover:not(:disabled) { color: var(--text); }
 button.moved-all { align-self: flex-start; margin: 2px 0 2px 10px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
-.menu-sep { flex: none; height: 1px; margin: 4px 6px; background: var(--line); }
+.menu-sep { flex: none; height: 1px; margin: var(--menu-pad) 8px; background: var(--line); }
 .menu-search { flex: none; height: 28px; margin: 2px 2px 4px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--bg); color: inherit; font: calc(12.5px * var(--font-scale)) var(--ui); outline: none; }
 .menu-search::placeholder { color: var(--muted-text); }
 .menu-search:focus { border-color: var(--muted); }
 .menu-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; }
-.menu-row { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 6px 8px; border: none; background: none; border-radius: var(--radius-chip); text-align: left; font-size: calc(12.5px * var(--font-scale)); }
+.menu-row { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 4px 8px; border: none; background: none; border-radius: calc(var(--menu-radius) - var(--menu-pad)); color: var(--text); text-align: left; font-size: calc(13px * var(--font-scale)); line-height: 1.4; }
 .menu-row:hover:not(:disabled) { background: var(--bg-hover); }
+.menu-row:disabled { opacity: 0.55; cursor: default; }
+.menu-row[aria-disabled="true"] { color: var(--muted-text); cursor: default; }
+.menu-row.danger { color: var(--del); }
+.menu-row.danger .menu-row-title { color: inherit; }
+/* A row with a line under its name: the icon or check stays by the name. */
+.menu-row:has(.mode-hint, .scope-option-about, .menu-hint, .team-line) { align-items: flex-start; padding: 6px 8px; }
+.menu-hint { display: block; font-size: calc(11.5px * var(--font-scale)); line-height: 1.4; color: var(--muted-text); white-space: normal; }
 .menu-row.current { background: var(--bg-active); }
 .menu-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .menu-row-meta { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
@@ -1444,8 +1458,8 @@ button.icon.session-more { flex: none; width: 24px; height: 24px; margin-right: 
 .whats-new-notes { font-size: calc(13px * var(--font-scale)); color: var(--text-2); user-select: text; }
 .whats-new-link { font-size: calc(12px * var(--font-scale)); color: var(--muted); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 2px; }
 /* The changed-file picker uses the shared dropdown (.menu); it opens under the button. */
-.file-menu { top: calc(100% + 4px); left: 0; width: 420px; max-width: calc(100vw - 48px); max-height: 360px; }
-.file-menu .menu-row { align-items: center; font-family: var(--mono); font-size: calc(12px * var(--font-scale)); }
+.file-menu { --menu-max: 420px; top: calc(100% + var(--menu-gap)); left: 0; width: 420px; max-height: 360px; }
+.file-menu .menu-row { font-family: var(--mono); font-size: calc(12px * var(--font-scale)); }
 .file-menu .menu-row-path { font-family: var(--ui); }
 .diff-body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .diff-note { position: absolute; top: 8px; right: 16px; z-index: 5; font-size: calc(11px * var(--font-scale)); padding: 2px 8px; border-radius: var(--radius-chip); background: var(--error-bg); color: var(--del); }
@@ -1575,7 +1589,7 @@ button.hud-sound:hover:not(:disabled) { background: var(--bg-hover); color: var(
 .viewer-issue.background { color: var(--working-text); }
 .viewer-issue.background .spinner { width: 9px; height: 9px; border-color: color-mix(in srgb, var(--working) 30%, transparent); border-top-color: var(--working); }
 .viewer-issue.pressed { background: var(--bg-active); }
-.background-menu { top: calc(100% + 6px); left: 0; right: 0; min-width: 360px; max-height: 320px; }
+.background-menu { --menu-max: 380px; top: calc(100% + var(--menu-gap)); left: 0; width: 380px; max-height: 320px; }
 .background-task { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; font-size: calc(12.5px * var(--font-scale)); }
 .background-task-kind { flex: none; padding: 0 6px; height: 17px; line-height: 17px; border-radius: var(--radius-pill); background: var(--bg-active); color: var(--muted); font-size: calc(10.5px * var(--font-scale)); font-weight: 500; }
 .background-task-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1625,8 +1639,7 @@ button.background-task-stop:hover:not(:disabled) { background: var(--bg-hover); 
 .test-duration { margin-left: auto; font-size: calc(11px * var(--font-scale)); color: var(--faint); font-variant-numeric: tabular-nums; }
 .run-number { flex: none; font-weight: 500; }
 .run-command { font-family: var(--mono); font-size: calc(11.5px * var(--font-scale)); color: var(--muted); }
-.run-menu { width: 480px; }
-.run-menu .menu-row { align-items: center; }
+.run-menu { --menu-max: 480px; width: 480px; }
 .run-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .run-dot.passed { background: var(--add); }
 .run-dot.failed { background: var(--del); }
@@ -1890,8 +1903,7 @@ button.network-row.current { background: var(--bg-active); color: var(--text); }
 .todo-act:hover { color: var(--text); background: var(--pane); }
 .todo-act svg { width: 13px; height: 13px; fill: currentColor; }
 .todo-menu-wrap { position: relative; display: inline-flex; }
-.todo-menu { right: 0; top: 28px; min-width: 190px; }
-.todo-menu .danger { color: var(--del); }
+.todo-menu { right: 0; top: calc(100% + var(--menu-gap)); }
 .todo-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0 8px 6px 36px; margin-top: -4px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 .todo-chat-gone { font-style: italic; }
 .todo-note-toggle { all: unset; display: block; cursor: pointer; padding: 0 8px 7px 36px; margin-top: -4px; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); white-space: pre-wrap; user-select: text; }
@@ -2605,8 +2617,7 @@ button.steps-intro-more { font-size: calc(12.5px * var(--font-scale)); color: va
 .flavour-badge svg { color: var(--text-2); }
 @keyframes flavour-in { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--text) 35%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
 @media (prefers-reduced-motion: reduce) { .flavour-badge { animation: none; } }
-.flavour-menu { top: calc(100% + 6px); right: 0; width: 320px; }
-.flavour-menu .menu-row { align-items: flex-start; gap: 10px; padding: 7px 8px; }
+.flavour-menu { top: calc(100% + var(--menu-gap)); right: 0; width: 320px; }
 /* A ring with a dot in it: WebKit draws a dashed border this small as a couple of dashes, so the circle looked cut off. */
 .steps-dot.switch:not(.current) { border-color: var(--muted); background: radial-gradient(circle, var(--muted) 1.25px, transparent 1.75px); }
 .steps-hint { font-size: calc(12px * var(--font-scale)); color: var(--muted); }
@@ -2968,7 +2979,7 @@ button.question-recap-row:hover .question-recap-change, button.question-recap-ro
 .summary-export-status.failed { color: var(--del); white-space: normal; }
 .summary-export-button { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: none; border-radius: var(--radius-chip); background: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
 .summary-export-button:hover, .summary-export-button[aria-expanded="true"] { background: var(--bg-hover); color: var(--text); }
-.summary-export-menu { top: calc(100% + 4px); right: 0; width: 240px; }
+.summary-export-menu { top: calc(100% + var(--menu-gap)); right: 0; }
 .summary-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .summary-row { display: flex; align-items: flex-start; gap: 4px; border-radius: var(--radius-md); }
 .summary-row:hover { background: var(--bg-hover); }
@@ -3015,7 +3026,7 @@ button.summary-main:hover:not(:disabled) { background: none; }
 @keyframes updates-slide { from { margin-left: 0; } to { margin-left: 65%; } }
 @media (prefers-reduced-motion: reduce) { .updates-bar-fill { transition: none; } .updates-bar-fill.unknown { animation: none; } }
 .updates-ready { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.updates-ready .update-menu { bottom: auto; top: calc(100% + 6px); left: 0; right: auto; }
+.updates-ready .update-menu { bottom: auto; top: calc(100% + var(--menu-gap)); left: 0; right: auto; }
 .updates-whats-new { display: flex; flex-wrap: wrap; gap: 14px; font-size: calc(12px * var(--font-scale)); }
 
 /* The window while Lantern replaces itself: over everything (a modal dialog), until it reopens. */
@@ -3231,7 +3242,6 @@ a.pulls-title:hover { color: var(--accent-ink); }
 .revert-undo-text { min-width: 0; }
 .revert-undo-note { flex: 1; color: var(--muted); font-size: calc(11.5px * var(--font-scale)); }
 .worktree-name { min-width: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.worktree-menu { min-width: 260px; }
 .worktree-picker { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 26px; padding: 0 8px; border-radius: var(--radius-btn); font-size: calc(11.5px * var(--font-scale)); }
 .worktree-picker svg { flex: none; }
 .worktree-picker.pressed { background: var(--bg-hover); }
@@ -3261,51 +3271,43 @@ a.pulls-title:hover { color: var(--accent-ink); }
 .node-dot.working.stuck { background: var(--warn); animation: none; }
 .node-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; margin: 0; padding: 0 7px; border: 0.5px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); color: var(--text-2); font-size: calc(11.5px * var(--font-scale)); font-weight: 500; white-space: nowrap; }
 .node-chip:hover:not(:disabled) { color: var(--text); }
-.subagents-list { display: flex; flex-direction: column; gap: 2px; width: 320px; }
-.subagents-list button { display: flex; width: 100%; padding: 8px 10px; border: none; border-radius: var(--radius); background: none; color: var(--text); text-align: left; }
-.subagents-list button:hover { background: var(--bg-hover); }
-.subagents-list button.current { background: var(--bg-active); }
 @keyframes body-in { from { opacity: 0; } }
 .canvas-zoom { min-width: 42px; text-align: center; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); font-variant-numeric: tabular-nums; }
 .canvas-fit { height: var(--pill-s); padding: 0 11px; border: none; border-radius: var(--radius-btn); background: none; color: var(--text-2); font-size: calc(12px * var(--font-scale)); }
 .canvas-fit:hover { background: var(--bg-hover); color: var(--text); }
-.canvas-menu button[aria-disabled="true"], .context-list button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+.context-list button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 /* A list that opens from the toolbar fits in a narrow canvas. */
-.canvas-team-list, .new-agent { max-width: calc(100cqw - 24px); white-space: normal; }
-/* The plan's five-hour window: quiet until it gets close. */
-.plan-meter { align-self: center; padding: 0 8px; color: var(--text-2); font-size: calc(12px * var(--font-scale)); white-space: nowrap; }
-.plan-meter.warn { color: var(--warn); }
-.plan-meter.stop { color: var(--del); font-weight: 600; }
-.plan-meter-box { position: relative; align-self: center; }
-button.plan-meter { display: inline-flex; align-items: center; gap: 12px; height: 28px; border: none; border-radius: var(--radius-btn); background: none; color: var(--text-2); font-family: var(--ui); cursor: pointer; }
-button.plan-meter:hover { background: var(--bg-hover); }
-button.plan-meter svg { width: 10px; height: 10px; opacity: 0.6; }
-/* A window in the title bar: its word and percentage over a thin bar, each window in its own colour. */
-.mini-meter { display: inline-flex; flex-direction: column; gap: 3px; min-width: 64px; color: var(--muted-text); font-weight: 400; font-size: calc(11.5px * var(--font-scale)); line-height: 1.1; font-variant-numeric: tabular-nums; }
-.mini-meter.warn { color: var(--warn); }
-.mini-meter.stop { color: var(--del); font-weight: 600; }
-.mini-meter-track { position: relative; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
-.mini-meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--faint); transition: width 300ms ease-out; }
-.mini-meter.warn .mini-meter-fill { background: var(--warn); }
-.mini-meter.stop .mini-meter-fill { background: var(--del); }
-/* A window in the pop-over: a full bar with a tick where an even pace has it at the end of each hour or day, and a marker for now. */
-.usage-bar { margin: 0 0 14px; padding: 0 4px; }
-.usage-bar-head { display: flex; justify-content: space-between; margin-bottom: 6px; font: 600 calc(13px * var(--font-scale)) var(--ui); font-variant-numeric: tabular-nums; }
-.usage-bar.warn .usage-bar-pct { color: var(--warn); }
-.usage-bar.stop .usage-bar-pct { color: var(--del); }
-.usage-bar-track { position: relative; height: 8px; border-radius: var(--radius-pill); background: var(--line); }
-.usage-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: var(--radius-pill); background: var(--accent); transition: width 300ms ease-out; }
-.usage-bar.warn .usage-bar-fill { background: var(--warn); }
+.new-agent { max-width: calc(100cqw - 24px); white-space: normal; }
+/* The plan's limits: a ring as quiet as the icons beside it. The number joins it when it gets high, the colour when it is nearly out. */
+.plan-meter-box { position: relative; }
+.toolbar-group button.icon.plan-meter { width: auto; min-width: 28px; gap: 5px; padding: 0 6px; }
+.plan-ring { flex: none; }
+.plan-ring circle { stroke: currentColor; stroke-width: 1.7; }
+.plan-ring-track { opacity: 0.3; }
+.plan-ring-fill { transition: stroke-dasharray 300ms ease-out; }
+.plan-meter-pct { font-size: calc(12px * var(--font-scale)); font-variant-numeric: tabular-nums; }
+.toolbar-group button.icon.plan-meter.stop { color: var(--del); }
+/* Its menu: each provider and account, a line for every limit, then what the open chats have used. */
+.usage-pop { --menu-max: 340px; top: calc(100% + var(--menu-gap)); right: 0; width: 340px; max-height: min(560px, calc(100vh - 80px)); overflow-y: auto; font-size: calc(12.5px * var(--font-scale)); }
+.usage-pop > * { flex: none; }
+.usage-plan { padding: 6px 8px 8px; }
+/* No reading: the name and that, on one line. */
+.usage-plan:has(> .usage-empty) { display: flex; justify-content: space-between; gap: 12px; padding-block: 5px; }
+.usage-plan:has(> .usage-empty) .usage-plan-name { min-width: 0; margin: 0; }
+.usage-plan > .usage-empty { flex: none; }
+.usage-plan-name { display: flex; align-items: baseline; gap: 8px; margin: 0 0 6px; font-weight: 600; }
+.usage-plan-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-plan-this, .usage-plan-at { flex: none; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); font-weight: 400; }
+.usage-plan-at { margin-left: auto; }
+.usage-bar + .usage-bar { margin-top: 10px; }
+.usage-bar-head { display: flex; justify-content: space-between; gap: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.usage-bar.stop .usage-bar-pct { color: var(--del); font-weight: 600; }
+.usage-bar-track { position: relative; height: 4px; margin-top: 5px; border-radius: var(--radius-pill); background: var(--line); }
+.usage-bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: var(--radius-pill); background: var(--muted); transition: width 300ms ease-out; }
 .usage-bar.stop .usage-bar-fill { background: var(--del); }
-.usage-bar-tick { position: absolute; top: -2px; bottom: -2px; width: 1px; margin-left: -0.5px; background: var(--text-2); opacity: 0.55; }
-.usage-bar-pace { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text); }
-.usage-bar-days { position: relative; height: 14px; margin-top: 4px; color: var(--text-2); font-size: calc(10.5px * var(--font-scale)); }
-.usage-bar-days span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-.usage-bar-sentence { margin: 6px 0 0; color: var(--text-2); line-height: 1.4; }
-.usage-heading { margin: 4px 0 4px; padding: 8px 4px 0; border-top: 1px solid var(--line); color: var(--text-2); font: 600 calc(12px * var(--font-scale)) var(--ui); }
-/* Where the plan's use went: every open chat and team, biggest first, under the title bar's meter. */
-.usage-pop { position: absolute; top: calc(100% + 10px); right: 0; z-index: 30; width: min(440px, calc(100vw - 24px)); max-height: min(560px, calc(100vh - 80px)); overflow-y: auto; padding: 12px 12px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-float); background: var(--field); box-shadow: var(--shadow); color: var(--text); font-size: calc(12.5px * var(--font-scale)); animation: guide-in 140ms ease-out; }
-.usage-plan { margin: 0 0 8px; padding: 0 4px; font: 600 calc(13px * var(--font-scale)) var(--ui); }
+.usage-bar-pace { position: absolute; top: -2px; bottom: -2px; width: 1.5px; margin-left: -0.75px; border-radius: 1px; background: var(--text-2); }
+.usage-bar-sentence { margin: 4px 0 0; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); line-height: 1.4; }
+.usage-plan button.soft { margin-top: 10px; }
 .usage-list, .usage-members { margin: 0; padding: 0; list-style: none; }
 .usage-members { margin-left: 22px; border-left: 1px solid var(--line); }
 .usage-row { display: grid; grid-template-columns: 22px 8px minmax(0, 1fr) auto; align-items: start; column-gap: 8px; padding: 7px 4px; border-radius: var(--radius); }
@@ -3322,8 +3324,9 @@ button.plan-meter svg { width: 10px; height: 10px; opacity: 0.6; }
 .usage-models .opus { color: var(--attn-text); font-weight: 600; }
 .usage-figures { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); white-space: nowrap; }
 .usage-spent { color: var(--text-2); font-variant-numeric: tabular-nums; }
-.usage-empty { margin: 4px; color: var(--muted-text); }
-.usage-note { margin: 8px 4px 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); line-height: 1.45; }
+.usage-empty { margin: 0; color: var(--muted-text); }
+.usage-pop > .usage-empty { padding: 2px 8px 6px; }
+.usage-note { margin: 0; padding: 6px 8px; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); line-height: 1.45; }
 /* The model an agent runs on: quiet, amber for Opus so one that has drifted there shows at a glance. */
 .model-chip { flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--muted-text); font: 500 calc(10.5px * var(--font-scale)) var(--ui); white-space: nowrap; }
 .model-chip.opus { border-color: var(--attn); background: color-mix(in srgb, var(--attn) 14%, transparent); color: var(--attn-text); font-weight: 600; }
@@ -3388,24 +3391,14 @@ button.plan-meter svg { width: 10px; height: 10px; opacity: 0.6; }
 .merge-actions button:disabled { opacity: 0.55; }
 
 .canvas-team { display: inline-flex; }
-.canvas-team-list { position: absolute; transform-origin: bottom left; animation: guide-in 140ms ease-out; left: 0; bottom: calc(100% + 12px); width: 360px; max-height: min(420px, 60vh); overflow-y: auto; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-float); background: var(--field); box-shadow: var(--shadow); }
-.canvas-team-list ul { margin: 0; padding: 0; list-style: none; }
-.canvas-team-list li button { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: none; border-radius: var(--radius); background: none; color: var(--text); text-align: left; }
-.canvas-team-list li button:hover { background: var(--bg-hover); }
-.canvas-team-list .node-dot { margin-top: 5px; }
+/* A setting at the foot of the threads list: its menu opens up, as wide as the list. */
+.review-menu { left: 0; right: 0; bottom: calc(100% + var(--menu-gap)); width: auto; }
 .team-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .team-name { font: 600 calc(13px * var(--font-scale)) var(--ui); }
 .team-line { font-size: calc(12px * var(--font-scale)); color: var(--muted-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .team-note { margin: 6px 10px 2px; color: var(--muted-text); font-size: calc(11.5px * var(--font-scale)); line-height: 1.4; }
 
 /* What opens over the canvas (the agent menu, the questions and forms): in the viewport, not in the world that zooms. */
-.canvas-menu { position: absolute; transform-origin: top left; animation: guide-in 140ms ease-out; z-index: 5; width: 260px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--radius-float); background: var(--field); box-shadow: var(--shadow); cursor: default; }
-.canvas-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 7px 10px; border: none; border-radius: var(--radius); background: none; color: var(--text); text-align: left; }
-.canvas-menu button:hover:not(:disabled), .canvas-menu button:focus-visible { background: var(--bg-hover); }
-.canvas-menu button:disabled { opacity: 0.55; }
-.canvas-menu .menu-label { font: 600 calc(13px * var(--font-scale)) var(--ui); }
-.canvas-menu .danger .menu-label { color: var(--del); }
-.canvas-menu .menu-hint { font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); line-height: 1.35; }
 .canvas-modal { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; background: var(--overlay); cursor: default; }
 .confirm-dialog { width: min(420px, calc(100% - 32px)); padding: 16px 18px; border: 1px solid var(--line-strong); border-radius: var(--radius-float); background: var(--field); box-shadow: var(--shadow); color: var(--text); }
 .confirm-dialog h2 { margin: 0 0 8px; font: 600 calc(14.5px * var(--font-scale)) var(--ui); }
@@ -3611,7 +3604,7 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 
 /* Batch of motion: none of it for someone who asked for less. The cards, the pill and the popovers just appear; the glow is a steady ring. */
 @media (prefers-reduced-motion: reduce) {
-  .canvas-team-list, .new-agent, .canvas-menu, .merge-card.arrive, button.network-row.fresh { animation: none; }
+  .new-agent, .merge-card.arrive, button.network-row.fresh { animation: none; }
   .node-dot { transition: none; }
   .pz-world.animating { transition: none; }
   .arch-box, .arch-edge, .arch-edge-tag, .arch-edge path.arch-edge-line { transition: none; }
@@ -3679,8 +3672,7 @@ button.icon.sidebar-toggle:hover:not(:disabled) { color: var(--text); }
 /* The plus in a saffron disc, as wide as a row's dot column: New is yours to press. */
 .sb-new-disc { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); }
 .sb-new-disc svg { width: 10px; height: 10px; stroke-width: 2.2; }
-.sb-menu { top: calc(100% + 4px); left: 0; min-width: 200px; }
-.sb-menu .menu-row { align-items: center; }
+.sb-menu { top: calc(100% + var(--menu-gap)); left: 0; }
 .sb-single-wrap .sb-menu, .project-menu { left: auto; right: 4px; }
 .sb-single-wrap { position: relative; }
 .sb-list { flex: 1; min-height: 0; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
@@ -3787,7 +3779,7 @@ nav > .sb-note { padding-left: 10px; }
 .sb-confirm-actions button { height: 24px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-btn); background: var(--field); color: var(--text); font-size: calc(11.5px * var(--font-scale)); }
 .sb-confirm-actions button:hover:not(:disabled) { background: var(--bg-hover); }
 .sb-confirm-actions .sb-confirm-yes { border-color: var(--del); color: var(--del); }
-.sb-context { position: fixed; z-index: 40; min-width: 150px; }
+.sb-context, .agent-menu, .picture-menu { position: fixed; z-index: 50; }
 .sb-rename { position: fixed; z-index: 40; display: flex; gap: 6px; width: 260px; padding: 7px; border: 1px solid var(--line-strong); border-radius: var(--radius-card); background: var(--field); box-shadow: var(--shadow); }
 .sb-rename input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; font-size: calc(12px * var(--font-scale)); }
 .sb-rename-save { height: 26px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-btn); background: var(--field); color: var(--text); font-size: calc(11.5px * var(--font-scale)); }
@@ -3803,8 +3795,8 @@ nav > .sb-note { padding-left: 10px; }
 .inbox-toggle { position: relative; color: var(--muted); }
 .inbox-toggle:hover, .inbox-toggle.pressed { color: var(--text); }
 .inbox-dot { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--unread); }
-.inbox-menu { top: calc(100% + 10px); right: 0; width: min(460px, calc(100vw - 24px)); max-height: min(520px, calc(100vh - 80px)); }
-.inbox-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: var(--radius-chip); }
+.inbox-menu { --menu-max: 420px; top: calc(100% + var(--menu-gap)); right: 0; width: 420px; max-height: min(520px, calc(100vh - 80px)); }
+.inbox-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: calc(var(--menu-radius) - var(--menu-pad)); }
 .inbox-row:hover { background: var(--bg-hover); }
 .inbox-row .node-dot { margin-top: 5px; }
 .node-dot.unread { background: var(--unread); }
@@ -3845,8 +3837,8 @@ nav > .sb-note { padding-left: 10px; }
 .history-new { flex: none; width: 22px; height: 22px; display: grid; place-items: center; margin-right: 2px; border-radius: var(--radius-chip); color: var(--muted); }
 .history-new:hover { background: var(--bg-hover); color: var(--text); }
 /* The two switches of the team's review setting: On and Off beside each row, the way a menu says what is chosen. */
-.subagents-list button .switch-state { flex: none; align-self: center; margin-left: 10px; padding: 1px 7px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--muted-text); font: 600 calc(11px * var(--font-scale)) var(--ui); }
-.subagents-list button.current .switch-state { border-color: transparent; background: var(--accent-fill); color: var(--accent-text); }
+.review-menu .switch-state { flex: none; align-self: center; margin-left: 10px; padding: 1px 7px; border: 0.5px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--muted-text); font: 600 calc(11px * var(--font-scale)) var(--ui); }
+.review-menu .current .switch-state { border-color: transparent; background: var(--accent-fill); color: var(--accent-text); }
 /* Full-text search in History: a chat that mentions the text, with the lines around the match. */
 .search-results { display: flex; flex-direction: column; min-height: 0; }
 .search-hit { flex-direction: column; align-items: stretch; gap: 3px; }
@@ -4075,12 +4067,12 @@ input[type="radio"] { accent-color: var(--accent); }
 /* A file opened in Files fades in, its editor with it (each file has one of its own, so it is a fresh mount). */
 .editable-editor { animation: fade-in var(--dur-2) var(--ease-out) backwards; }
 /* Menus and popovers open out of the control that asked for them; dialogs come up over a scrim that fades in first. */
-.menu, .mb-card, .usage-pop { animation: menu-in var(--dur-1) var(--ease-out) backwards; }
+.menu, .mb-card { animation: menu-in var(--dur-1) var(--ease-out) backwards; }
 .canvas-modal { animation: fade-in var(--dur-2) var(--ease-out) backwards; }
 .confirm-dialog { animation: sheet-in var(--dur-2) var(--ease-out) backwards; }
 /* What can be opened lifts a hair, and the ones safe to press answer the pointer; a tile lifts under the keyboard's focus too. */
 @media (prefers-reduced-motion: reduce) {
-  .chat-pane, .tab-body, .chat-wrap, .editable-editor, .menu, .mb-card, .usage-pop, .canvas-modal, .confirm-dialog, .chat .enter, .aside, .queue-item { animation: none; }
+  .chat-pane, .tab-body, .chat-wrap, .editable-editor, .menu, .mb-card, .canvas-modal, .confirm-dialog, .chat .enter, .aside, .queue-item { animation: none; }
   .chev, .msg-actions, .msg-time, .report-at, button.code-block-copy, .composer-box { transition: none; }
   .msg.assistant.streaming > :is(p, h1, h2, h3, h4):last-child::after { animation: none; }
   button { transition: none; }
@@ -4127,8 +4119,6 @@ button.code-block-copy { opacity: 0.7; height: 22px; border-radius: var(--radius
 .mode-guide-tab { border-radius: var(--radius-md); }
 .settings-search { border-color: transparent; border-radius: var(--radius-btn); background: var(--bg-subtle); padding: 0 12px; }
 .settings-search:focus { border-color: var(--line-strong); background: var(--field); }
-.menu { border-color: var(--line); border-radius: var(--radius-float); }
-.menu-row { border-radius: var(--radius-md); }
 /* The right pane's search and the chat's tables: soft pills and cards, hairlines only between rows. */
 .file-search .menu-search { border-color: transparent; border-radius: var(--radius-btn); background: var(--bg-subtle); padding-left: 14px; }
 .file-search .menu-search:focus { border-color: var(--line-strong); background: var(--field); }
@@ -4148,7 +4138,7 @@ textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
 .permission-detail { border-radius: var(--radius-md); }
 /*
   Shared looks, last so they hold over the older per-part rules: a switch is clay when on, a picked choice is a plain fill,
-  and what floats over the page (menus, the toast, the side chat) is a white card with a soft shadow.
+  and what floats over the page (the toast, the side chat) is a white card with a soft shadow, as the menus are.
 */
 input[type="checkbox"][role="switch"]:not(.dash-switch), .settings-page input[type="checkbox"]:not(.dash-switch) { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 32px; height: 19px; margin: 0; border-radius: var(--radius-pill); background: var(--track); transition: background-color var(--dur-1) var(--ease-out); }
 input[type="checkbox"][role="switch"]:not(.dash-switch)::after, .settings-page input[type="checkbox"]:not(.dash-switch)::after { content: ""; position: absolute; left: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: var(--on-color); box-shadow: var(--thumb-lift); transition: transform var(--dur-1) var(--ease-out); }
@@ -4160,8 +4150,8 @@ input[type="checkbox"][role="switch"]:not(.dash-switch):focus-visible, .settings
 .general-choice:has(input:checked) { border-color: transparent; background: var(--bg-active); color: var(--text); font-weight: 550; }
 .general-choice:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .general-choice-row { gap: 6px; }
-.menu, .hud, .aside { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border-color: var(--glass-line); }
-.menu, .aside { box-shadow: var(--glass-shadow); }
+.hud, .aside { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border-color: var(--glass-line); }
+.aside { box-shadow: var(--glass-shadow); }
 /*
   The chat. Claude's ask to use a tool reads as the board draws it: an eyebrow saying what Claude wants, the
   command in a code well, its own line on what it does, then Allow, Always allow, and the quiet Reply instead and Deny.
@@ -4329,8 +4319,6 @@ button.permission-quiet { color: var(--text-2); }
 .tp-filter:hover, .tp-filter[aria-expanded="true"] { background: var(--bg-hover); color: var(--text); }
 .tp-filter:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
 .tp-filter.on { background: var(--bg-active); color: var(--text); }
-.canvas-menu.tp-menu [role="menuitemradio"] { position: relative; }
-.canvas-menu.tp-menu [aria-checked="true"]::after { content: ""; position: absolute; right: 13px; top: calc(50% - 6px); width: 4px; height: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .tp-group { padding-top: 18px; }
 .tp-group-title, .tp-lede { margin: 0; padding: 0 20px 4px; font-size: calc(14px * var(--font-scale)); font-weight: 400; line-height: 1.45; color: var(--muted-text); }
 .tp-lede { padding-top: 18px; }
@@ -4450,9 +4438,6 @@ button.permission-quiet { color: var(--text-2); }
 .tp-row.moved { animation: tp-moved var(--dur-2) var(--ease-out) backwards; }
 @keyframes tp-moved { from { opacity: 0; transform: translateY(-6px); } }
 @media (prefers-reduced-motion: reduce) { .tp-row.moved, .tp-ring.turning { animation: none; } .tp-fold { transition: none; } }
-.canvas-menu.tp-menu { z-index: 50; width: 180px; }
-.canvas-menu.tp-menu button { padding: 5px 10px; }
-.canvas-menu.tp-menu .menu-label { font-weight: 400; }
 /* A thread that isn't on its coordinator's Claude account: which it is on, and Try again when the move failed. */
 .thread-account { display: flex; align-items: baseline; gap: 8px; font-size: calc(12px * var(--font-scale)); line-height: 1.45; color: var(--muted-text); }
 .thread-account.failed { color: var(--del); }
@@ -4563,7 +4548,7 @@ button.sb-coord-fold .sb-fold svg { width: 7px; height: 11px; }
 .tp-foot [aria-haspopup]::after { content: ""; flex: none; width: 5px; height: 5px; margin: 3px 3px 0 -2px; border: solid var(--muted-text); border-width: 1.5px 0 0 1.5px; transform: rotate(45deg); }
 .tp-foot [role="switch"]::after { content: ""; flex: none; width: 28px; height: 16px; border-radius: var(--radius-pill); background: radial-gradient(circle at 8px 50%, var(--on-color) 6px, transparent 6.5px) var(--fill-hover); }
 .tp-foot [role="switch"][aria-checked="true"]::after { background: radial-gradient(circle at 20px 50%, var(--on-color) 6px, transparent 6.5px) var(--accent); }
-.tp-foot .canvas-team-list .team-line { -webkit-line-clamp: unset; }
+.review-menu .team-line { -webkit-line-clamp: unset; }
 .tp-foot .canvas-team > .team-line { padding: 0 8px 4px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted-text); }
 
 /* The Suggested panel in the chat: a soft shade with no edge, its reasons in grey, Start as plain words. */
@@ -4853,9 +4838,6 @@ button.ask-action:focus-visible, button.ask-arrow:focus-visible { outline: 2px s
 .card-head > .permission-title { flex: 1; min-width: 0; }
 button.msg-action.card-copy { flex: none; align-self: center; margin: -3px -6px -3px 0; }
 .question-top > button.msg-action.card-copy { margin: -3px 0 -3px auto; }
-.canvas-menu.card-menu { position: fixed; z-index: 50; width: 180px; }
-.canvas-menu.card-menu button { padding: 5px 10px; }
-.canvas-menu.card-menu .menu-label { font-weight: 400; }
 
 /* A thread open in the side panel, beside the chat that started it: one quiet line over a whole chat with its own box. */
 .thread-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -4985,7 +4967,6 @@ button.picture-close { top: 14px; right: 14px; display: grid; place-items: cente
 .picture-nav button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: var(--radius-pill); background: none; color: inherit; }
 .picture-viewer.closing, .picture-viewer.closing::backdrop { background: transparent; transition: background var(--dur-2) var(--ease-out); }
 .picture-viewer.closing button.picture-close, .picture-viewer.closing .picture-nav, .picture-viewer.closing .picture-name { opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
-.menu.picture-menu { position: fixed; z-index: 40; min-width: 170px; }
 .picture-said { position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); margin: 0; padding: 6px 12px; border: 1px solid var(--glass-line); border-radius: var(--radius-pill); background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); color: var(--text); font-size: calc(12px * var(--font-scale)); }
 @media (prefers-reduced-motion: reduce) {
   .msg-picture.tile:not(.said), div.composer-picture.adding, .picture-coming { animation: none; }

@@ -62,7 +62,7 @@ export function useCardMenu(name: string, items: (on: Element) => [label: string
       setMenu({ x: e.clientX, y: e.clientY, items: items(on).map(([label, text]) => ({ key: label, label, run: () => (setMenu(null), void write(text()).catch(() => {})) })) });
     },
   };
-  const node = menu && createPortal(<AgentMenu name={name} className="card-menu" fit x={menu.x} y={menu.y} items={menu.items} onDismiss={() => setMenu(null)} />, document.body);
+  const node = menu && createPortal(<AgentMenu name={name} fit x={menu.x} y={menu.y} items={menu.items} onDismiss={() => setMenu(null)} />, document.body);
   return { handlers, node };
 }
 

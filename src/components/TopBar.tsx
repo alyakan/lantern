@@ -8,6 +8,8 @@ import { useAction } from "../lib/actions";
 import { FolderMenu } from "./FolderPill";
 import { Inbox, type InboxProps } from "./Inbox";
 import { useMenuKeys } from "./useMenuKeys";
+import { useMenuInside } from "../lib/useMenuInside";
+import { useTitleFit } from "../lib/useStepFit";
 import type { ActivityStatus } from "../lib/status";
 import { BackIcon, BranchIcon, ChartIcon, DiskIcon, FailIcon, FolderIcon, GearIcon, PaneIcon, PlayIcon } from "./icons";
 
@@ -44,8 +46,8 @@ interface Props {
   /** The folder menu's "Bring old chats here…" (the projects, their recents and moved notices are in the sidebar). */
   onBringOld?: () => void;
   /** Orchestras: a main agent and the workers it runs. `exists`: there is one, so the canvas can be shown. */
-  /** What the plan meter's popover lists: every open chat and team with what it has used (computed when it opens), and opening one. */
-  usage?: { rows: () => UsageRow[]; onOpen: (slot: string) => void; switchToCodex?: () => void; account?: string };
+  /** What the plan ring's menu lists: every open chat and team with what it has used (computed when it opens), and opening one. */
+  usage?: { rows: () => UsageRow[]; onOpen: (slot: string) => void; switchToCodex?: () => void; account?: string; provider?: string };
   /** What waits on you in every project and team (see Inbox): a button at the right with a popover. */
   inbox?: InboxProps;
   /** The project's Run command (saved in its setup): a Run button beside the folder. Disabled while a run goes. */
@@ -82,8 +84,16 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
   const [menu, setMenu] = useState<"folders" | "background" | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const close = () => setMenu(null);
+  // A menu lines up with the button it opens from.
+  const [left, setLeft] = useState(0);
+  const openAt = (button: HTMLElement | null, which: "folders" | "background") => {
+    setLeft((button?.getBoundingClientRect().left ?? 0) - (root.current?.getBoundingClientRect().left ?? 0));
+    setMenu(which);
+  };
   // The button that opened the menu: closing it (Escape, a pick) puts focus back there, not on the page.
   const opener = useRef<HTMLButtonElement | null>(null);
+  const title = useRef<HTMLDivElement>(null);
+  useTitleFit(title);
   const folderButton = useRef<HTMLButtonElement>(null);
   // The folder menu's arrow keys; the first button with a menu in the title is the folder one.
   const folderKeys = useMenuKeys(menu === "folders", root);
@@ -104,6 +114,7 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
     };
   }, [menu]);
 
+  const tasks = useMenuInside(menu === "background", [background.length]);
   useEffect(() => {
     if (busy) close();
   }, [busy]);
@@ -151,7 +162,7 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
     if (!folder) return onOpenFolder();
     if (menu === "folders") return close();
     opener.current = folderButton.current;
-    setMenu("folders");
+    openAt(folderButton.current, "folders");
   };
 
   return (
@@ -167,17 +178,17 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
         )}
       </div>
       <div className="title-center" ref={root}>
-        <div className={`viewer${activity?.working ? " working" : ""}${lead ? " lead" : ""}`}>
+        <div ref={title} className={`viewer${activity?.working ? " working" : ""}${lead ? " lead" : ""}`}>
           {lead && <span className="viewer-lead">{lead.title}</span>}
-          <button ref={folderButton} className={`viewer-scheme${menu === "folders" ? " pressed" : ""}`} aria-haspopup="menu" aria-expanded={menu === "folders"} onClick={toggleFolders} disabled={busy} title={folder ? folder : "Open a folder for Claude to work in (⌘O)"}>
+          <button ref={folderButton} className={`viewer-scheme${menu === "folders" ? " pressed" : ""}`} aria-haspopup="menu" aria-expanded={menu === "folders"} onClick={toggleFolders} disabled={busy} title={folder ? (branch ? `${folder}\nOn ${branch}` : folder) : "Open a folder for Claude to work in (⌘O)"}>
             <FolderIcon />
             <span className="viewer-name">{folder ? basename(folder) : "Open folder…"}</span>
             {folder && branch && (
-              <>
+              <span className="viewer-on">
                 <span className="viewer-crumb" aria-hidden />
                 <BranchIcon />
                 <span className="viewer-branch">{branch}</span>
-              </>
+              </span>
             )}
           </button>
           {background.length > 0 && (
@@ -189,7 +200,8 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
               title={`Still running in the background:\n${background.map((t) => t.description).join("\n")}`}
               onClick={(e) => {
                 opener.current = e.currentTarget;
-                setMenu(menu === "background" ? null : "background");
+                if (menu === "background") close();
+                else openAt(e.currentTarget, "background");
               }}
             >
               <span className="spinner" aria-hidden />
@@ -210,15 +222,18 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
             </span>
           )}
           {lead?.threads && !activity?.working && (
-            <span className="viewer-status viewer-threads">
+            <span className="viewer-status viewer-threads" title={lead.threads}>
               <span className="viewer-threads-dot" aria-hidden />
-              {lead.threads}
+              <span>
+                {lead.threads.split(" ")[0]}
+                <span className="viewer-rest"> {lead.threads.split(" ").slice(1).join(" ")}</span>
+              </span>
             </span>
           )}
           {activity && (lead?.threads ? activity.working : true) && (
-            <span className="viewer-status" role="status">
+            <span className="viewer-status" role="status" title={activity.detail ? `${activity.text} · ${activity.detail}` : undefined}>
               {activity.text}
-              {activity.detail && <span className="viewer-detail">{` · ${activity.detail}`}</span>}
+              {activity.detail && <span className="viewer-rest">{` · ${activity.detail}`}</span>}
             </span>
           )}
         </div>
@@ -231,7 +246,7 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
           </div>
         )}
         {menu === "background" && (
-          <div className="menu background-menu" role="dialog" aria-label="Background tasks">
+          <div className="menu background-menu" ref={tasks.ref} style={{ ...tasks.style, left }} role="dialog" aria-label="Background tasks">
             <div className="menu-heading">Running in the background</div>
             <ul className="menu-list">
               {background.map((t) => (
@@ -254,11 +269,11 @@ export function TopBar({ folder, status, changeCount, reviewCollapsed, onOpenFol
             <div className="background-note">Claude is told when each one ends, and may reply on its own then. Stop in the chat box ends the turn only; these keep running.</div>
           </div>
         )}
-        {menu === "folders" && <FolderMenu folder={folder} onBrowse={onOpenFolder} onClose={close} onKeyDown={folderKeys.onKeyDown} relocate={onBringOld ? { moved: [], onRelocate: () => onBringOld(), onDismiss: () => {} } : undefined} />}
+        {menu === "folders" && <FolderMenu left={left} folder={folder} onBrowse={onOpenFolder} onClose={close} onKeyDown={folderKeys.onKeyDown} relocate={onBringOld ? { moved: [], onRelocate: () => onBringOld(), onDismiss: () => {} } : undefined} />}
       </div>
       <div className="topbar-side end" data-tauri-drag-region>
-        <PlanMeter usage={usage} />
         <div className="toolbar-group">
+          <PlanMeter usage={usage} />
           {inbox && <Inbox {...inbox} />}
           {insights && (
             <button className="icon insights-button" aria-label="Insights" aria-haspopup="dialog" aria-expanded={!!insights.open} title="Insights" onClick={insights.onOpen}>

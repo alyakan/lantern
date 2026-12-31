@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach } from "vitest";
 
@@ -161,7 +161,7 @@ describe("with two providers", () => {
     await screen.findByPlaceholderText("Ask Codex…");
     await waitFor(() => expect(chip(/Runs on Codex/)).toBeInTheDocument());
     openProvider();
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Claude/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Provider" })).getByRole("menuitemradio", { name: /Claude/ }));
     await screen.findByPlaceholderText("Ask Claude…");
     await waitFor(() => expect(started()).toHaveLength(3));
     expect(started()[2].settings.provider).toBeUndefined();
@@ -198,7 +198,7 @@ describe("with two providers", () => {
     await launch(true, "Ask Codex…");
     expect(started()[0].settings).toMatchObject({ provider: "codex", model: "o3", effort: "low" });
     openProvider();
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Claude/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Provider" })).getByRole("menuitemradio", { name: /Claude/ }));
     await waitFor(() => expect(started()).toHaveLength(2));
     expect(started()[1].settings).toMatchObject({ model: "sonnet" });
     expect(started()[1].settings.provider).toBeUndefined();

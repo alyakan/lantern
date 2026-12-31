@@ -58,18 +58,6 @@ export function weekLine(w: WeekUsage, now = Date.now()): string {
   return f?.runsOutAt != null && w.used < 1 ? `${pct} · out ${whenText(f.runsOutAt, now)}` : w.used >= 1 ? `${pct} · limit reached` : pct;
 }
 
-/** The sentence for the pop-over and the tooltip: where the week stands and where the pace leads. */
-export function weekSentence(w: WeekUsage, now = Date.now()): string {
-  const pct = Math.round(w.used * 100);
-  const reset = w.resetsAt === null ? "" : ` It resets ${whenText(w.resetsAt, now)}.`;
-  if (w.used >= 1) return `Weekly limit reached.${reset}`;
-  const f = weekForecast(w, now);
-  const head = `Week: ${pct}% of the weekly limit used.`;
-  if (f === null) return w.resetsAt !== null && w.used > 0 && w.resetsAt * 1000 > now ? `${head}${reset} Too early in the week to tell where it is heading.` : `${head}${reset}`;
-  if (f.runsOutAt !== null) return `${head} At this pace it runs out ${whenText(f.runsOutAt, now)}, before it resets ${whenText(w.resetsAt ?? 0, now)}.`;
-  return `${head} At this pace about ${Math.round(f.byReset * 100)}% will be used by the reset (${whenText(w.resetsAt ?? 0, now)}).`;
-}
-
 /** "warn" when the pace runs it out before the reset or it is past 80%, "stop" at the limit. */
 export function weekLevel(w: WeekUsage, now = Date.now()): "ok" | "warn" | "stop" {
   if (w.used >= 1) return "stop";

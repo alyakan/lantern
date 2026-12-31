@@ -4489,7 +4489,7 @@ export default function App() {
           onStopTask={(id) => api.stopTask(active, id)}
           onClearFailures={() => setClearedFailures({ ...clearedFailures, [active]: failedKey })}
           onShowFailure={showFailure}
-          usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountOf(active) ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
+          usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, provider: activeProvider, account: accountOf(active) ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
           back={goBack && { run: goBack, label: "Back to the previous chat" }}
           inbox={{ items: inbox, onGo: goToInbox, onDecide: answerFromInbox, onContinue: (it) => continueTurns(it.slot), paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox }}
           run={topRun ? { command: topRun, running: state.run?.status === "running", onRun: () => doing.run(active) } : undefined}

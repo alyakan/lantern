@@ -412,8 +412,9 @@ describe("themes", () => {
     // A switch is clay when on; a picked choice has a plain fill.
     expect(css).toMatch(/input\[type="checkbox"\]\[role="switch"\][^{]*:checked \{ background: var\(--accent\); \}/);
     expect(rule(".general-choice:has(input:checked)")).toMatch(/background: var\(--bg-active\); color: var\(--text\); font-weight: 550/);
-    // Menus float, so they are glass.
-    expect(rule(".menu, .hud, .aside")).toMatch(/background: var\(--glass\)[^}]*backdrop-filter: blur/);
+    // The toast and the side chat are glass; a menu is solid, so nothing reads through its rows.
+    expect(rule(".hud, .aside")).toMatch(/background: var\(--glass\)[^}]*backdrop-filter: blur/);
+    expect(rule(".menu")).toMatch(/border-radius: var\(--menu-radius\); background: var\(--field\)/);
   });
 
   // Body text 4.5:1 and large or interface text 3:1 (WCAG AA), on the surfaces they sit on.

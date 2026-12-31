@@ -136,44 +136,31 @@ exports[`single provider: the chat box > the footer and meta line 1`] = `
       </div>
       <div
         class="composer-footer"
+        data-fit="0"
       >
         <div
-          class="model-picker"
+          class="composer-lead"
         >
-          <button
-            aria-expanded="false"
-            aria-haspopup="menu"
-            class="composer-item model-button"
-            title="Model: Default (Opus 5.5) · Effort High"
+          <div
+            class="model-picker"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              height="12"
-              stroke="currentColor"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="1.3"
-              viewBox="0 0 12 12"
-              width="12"
+            <button
+              aria-expanded="false"
+              aria-haspopup="menu"
+              class="composer-item model-button"
+              title="Model: Default (Opus 5.5) · Effort High"
             >
-              <path
-                d="M5.3 3Q5.9 6.7 9.8 7.3Q5.9 7.9 5.3 11.3Q4.7 7.9 0.8 7.3Q4.7 6.7 5.3 3Z"
+              <span
+                class="model-name"
+              >
+                Opus 5.5
+              </span>
+              <span
+                aria-hidden="true"
+                class="chev down"
               />
-              <path
-                d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
-              />
-            </svg>
-            Opus 5.5
-            <span
-              aria-hidden="true"
-              class="chev down"
-            />
-          </button>
-        </div>
-        <div
-          class="composer-meta"
-        >
+            </button>
+          </div>
           <div
             class="model-picker mode-menu-anchor"
           >
@@ -182,7 +169,7 @@ exports[`single provider: the chat box > the footer and meta line 1`] = `
               aria-haspopup="menu"
               aria-label="Permissions: Ask"
               class="meta-item mode-chip"
-              title="Permissions: Edits apply; commands and other actions ask you first"
+              title="Permissions: Ask. Edits apply; commands and other actions ask you first"
             >
               <svg
                 aria-hidden="true"
@@ -199,7 +186,11 @@ exports[`single provider: the chat box > the footer and meta line 1`] = `
                   d="M6 1 1.5 2.8v3.4c0 2.8 1.9 4.9 4.5 5.8 2.6-.9 4.5-3 4.5-5.8V2.8z"
                 />
               </svg>
-              Ask
+              <span
+                class="mode-chip-text"
+              >
+                Ask
+              </span>
               <span
                 aria-hidden="true"
                 class="chev down"
@@ -214,7 +205,7 @@ exports[`single provider: the chat box > the footer and meta line 1`] = `
               aria-haspopup="menu"
               aria-label="Workflow: Chat"
               class="meta-item mode-chip"
-              title="Workflow: A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
+              title="Workflow: Chat. A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
             >
               <svg
                 aria-hidden="true"
@@ -234,7 +225,11 @@ exports[`single provider: the chat box > the footer and meta line 1`] = `
                   d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
                 />
               </svg>
-              Chat
+              <span
+                class="mode-chip-text"
+              >
+                Chat
+              </span>
               <span
                 aria-hidden="true"
                 class="chev down"
@@ -415,25 +410,11 @@ exports[`single provider: the menus > models, with Claude's list and with the bu
       class="composer-item model-button"
       title="Model: Sonnet 5.5"
     >
-      <svg
-        aria-hidden="true"
-        fill="none"
-        height="12"
-        stroke="currentColor"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="1.3"
-        viewBox="0 0 12 12"
-        width="12"
+      <span
+        class="model-name"
       >
-        <path
-          d="M5.3 3Q5.9 6.7 9.8 7.3Q5.9 7.9 5.3 11.3Q4.7 7.9 0.8 7.3Q4.7 6.7 5.3 3Z"
-        />
-        <path
-          d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
-        />
-      </svg>
-      Sonnet 5.5
+        Sonnet 5.5
+      </span>
       <span
         aria-hidden="true"
         class="chev down"
@@ -443,7 +424,7 @@ exports[`single provider: the menus > models, with Claude's list and with the bu
       aria-label="Model"
       class="menu model-menu customize-menu"
       role="menu"
-      style="max-width: 0; transform: translateX(8px); top: calc(100% + 6px); bottom: auto; max-height: 750px;"
+      style="--menu-room: 0px; transform: translateX(8px); top: calc(100% + 6px); bottom: auto; max-height: 750px;"
     >
       <div
         class="menu-heading"
@@ -530,25 +511,11 @@ exports[`single provider: the menus > models, with Claude's list and with the bu
       class="composer-item model-button"
       title="Model: Default (Opus 5.5) · Effort High"
     >
-      <svg
-        aria-hidden="true"
-        fill="none"
-        height="12"
-        stroke="currentColor"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="1.3"
-        viewBox="0 0 12 12"
-        width="12"
+      <span
+        class="model-name"
       >
-        <path
-          d="M5.3 3Q5.9 6.7 9.8 7.3Q5.9 7.9 5.3 11.3Q4.7 7.9 0.8 7.3Q4.7 6.7 5.3 3Z"
-        />
-        <path
-          d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
-        />
-      </svg>
-      Opus 5.5
+        Opus 5.5
+      </span>
       <span
         aria-hidden="true"
         class="chev down"
@@ -569,25 +536,11 @@ exports[`single provider: the menus > models, with Claude's list and with the bu
       class="composer-item model-button"
       title="Model: Default (Opus 5.5) · Effort High"
     >
-      <svg
-        aria-hidden="true"
-        fill="none"
-        height="12"
-        stroke="currentColor"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        stroke-width="1.3"
-        viewBox="0 0 12 12"
-        width="12"
+      <span
+        class="model-name"
       >
-        <path
-          d="M5.3 3Q5.9 6.7 9.8 7.3Q5.9 7.9 5.3 11.3Q4.7 7.9 0.8 7.3Q4.7 6.7 5.3 3Z"
-        />
-        <path
-          d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
-        />
-      </svg>
-      Opus 5.5
+        Opus 5.5
+      </span>
       <span
         aria-hidden="true"
         class="chev down"
@@ -597,7 +550,7 @@ exports[`single provider: the menus > models, with Claude's list and with the bu
       aria-label="Model"
       class="menu model-menu customize-menu"
       role="menu"
-      style="max-width: 0; transform: translateX(8px); top: calc(100% + 6px); bottom: auto; max-height: 750px;"
+      style="--menu-room: 0px; transform: translateX(8px); top: calc(100% + 6px); bottom: auto; max-height: 750px;"
     >
       <div
         class="menu-heading"
@@ -948,7 +901,7 @@ exports[`single provider: the menus > permissions and workflow > closed 1`] = `
       aria-haspopup="menu"
       aria-label="Permissions: Ask"
       class="meta-item mode-chip"
-      title="Permissions: Edits apply; commands and other actions ask you first"
+      title="Permissions: Ask. Edits apply; commands and other actions ask you first"
     >
       <svg
         aria-hidden="true"
@@ -965,7 +918,11 @@ exports[`single provider: the menus > permissions and workflow > closed 1`] = `
           d="M6 1 1.5 2.8v3.4c0 2.8 1.9 4.9 4.5 5.8 2.6-.9 4.5-3 4.5-5.8V2.8z"
         />
       </svg>
-      Ask
+      <span
+        class="mode-chip-text"
+      >
+        Ask
+      </span>
       <span
         aria-hidden="true"
         class="chev down"
@@ -980,7 +937,7 @@ exports[`single provider: the menus > permissions and workflow > closed 1`] = `
       aria-haspopup="menu"
       aria-label="Workflow: Chat"
       class="meta-item mode-chip"
-      title="Workflow: A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
+      title="Workflow: Chat. A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
     >
       <svg
         aria-hidden="true"
@@ -1000,7 +957,11 @@ exports[`single provider: the menus > permissions and workflow > closed 1`] = `
           d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
         />
       </svg>
-      Chat
+      <span
+        class="mode-chip-text"
+      >
+        Chat
+      </span>
       <span
         aria-hidden="true"
         class="chev down"
@@ -1020,7 +981,7 @@ exports[`single provider: the menus > permissions and workflow > permissions ope
       aria-haspopup="menu"
       aria-label="Permissions: Ask"
       class="meta-item mode-chip"
-      title="Permissions: Edits apply; commands and other actions ask you first"
+      title="Permissions: Ask. Edits apply; commands and other actions ask you first"
     >
       <svg
         aria-hidden="true"
@@ -1037,7 +998,11 @@ exports[`single provider: the menus > permissions and workflow > permissions ope
           d="M6 1 1.5 2.8v3.4c0 2.8 1.9 4.9 4.5 5.8 2.6-.9 4.5-3 4.5-5.8V2.8z"
         />
       </svg>
-      Ask
+      <span
+        class="mode-chip-text"
+      >
+        Ask
+      </span>
       <span
         aria-hidden="true"
         class="chev down"
@@ -1047,7 +1012,7 @@ exports[`single provider: the menus > permissions and workflow > permissions ope
       aria-label="Permissions"
       class="menu model-menu mode-menu"
       role="menu"
-      style="max-width: 0; transform: translateX(8px); top: calc(100% + 6px); bottom: auto; max-height: 750px;"
+      style="--menu-room: 0px; transform: translateX(8px); top: calc(100% + 6px); bottom: auto; max-height: 750px;"
     >
       <button
         aria-checked="true"
@@ -1137,7 +1102,7 @@ exports[`single provider: the menus > permissions and workflow > permissions ope
       aria-haspopup="menu"
       aria-label="Workflow: Chat"
       class="meta-item mode-chip"
-      title="Workflow: A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
+      title="Workflow: Chat. A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
     >
       <svg
         aria-hidden="true"
@@ -1157,7 +1122,11 @@ exports[`single provider: the menus > permissions and workflow > permissions ope
           d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
         />
       </svg>
-      Chat
+      <span
+        class="mode-chip-text"
+      >
+        Chat
+      </span>
       <span
         aria-hidden="true"
         class="chev down"
@@ -1265,44 +1234,31 @@ exports[`single provider: the whole window > the empty chat's box, and what a tu
     </div>
     <div
       class="composer-footer"
+      data-fit="0"
     >
       <div
-        class="model-picker"
+        class="composer-lead"
       >
-        <button
-          aria-expanded="false"
-          aria-haspopup="menu"
-          class="composer-item model-button"
-          title="Model: Default (Opus 5.5) · Effort Default"
+        <div
+          class="model-picker"
         >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            height="12"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="1.3"
-            viewBox="0 0 12 12"
-            width="12"
+          <button
+            aria-expanded="false"
+            aria-haspopup="menu"
+            class="composer-item model-button"
+            title="Model: Default (Opus 5.5) · Effort Default"
           >
-            <path
-              d="M5.3 3Q5.9 6.7 9.8 7.3Q5.9 7.9 5.3 11.3Q4.7 7.9 0.8 7.3Q4.7 6.7 5.3 3Z"
+            <span
+              class="model-name"
+            >
+              Opus 5.5
+            </span>
+            <span
+              aria-hidden="true"
+              class="chev down"
             />
-            <path
-              d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
-            />
-          </svg>
-          Opus 5.5
-          <span
-            aria-hidden="true"
-            class="chev down"
-          />
-        </button>
-      </div>
-      <div
-        class="composer-meta"
-      >
+          </button>
+        </div>
         <div
           class="model-picker mode-menu-anchor"
         >
@@ -1311,7 +1267,7 @@ exports[`single provider: the whole window > the empty chat's box, and what a tu
             aria-haspopup="menu"
             aria-label="Permissions: Ask"
             class="meta-item mode-chip"
-            title="Permissions: Edits apply; commands and other actions ask you first"
+            title="Permissions: Ask. Edits apply; commands and other actions ask you first"
           >
             <svg
               aria-hidden="true"
@@ -1328,7 +1284,11 @@ exports[`single provider: the whole window > the empty chat's box, and what a tu
                 d="M6 1 1.5 2.8v3.4c0 2.8 1.9 4.9 4.5 5.8 2.6-.9 4.5-3 4.5-5.8V2.8z"
               />
             </svg>
-            Ask
+            <span
+              class="mode-chip-text"
+            >
+              Ask
+            </span>
             <span
               aria-hidden="true"
               class="chev down"
@@ -1343,7 +1303,7 @@ exports[`single provider: the whole window > the empty chat's box, and what a tu
             aria-haspopup="menu"
             aria-label="Workflow: Chat"
             class="meta-item mode-chip"
-            title="Workflow: A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
+            title="Workflow: Chat. A conversation: Claude works as you ask, and can start threads for parts that run in parallel"
           >
             <svg
               aria-hidden="true"
@@ -1363,7 +1323,11 @@ exports[`single provider: the whole window > the empty chat's box, and what a tu
                 d="M9.6 1Q9.8 2.1 11 2.3Q9.8 2.5 9.6 3.6Q9.4 2.5 8.2 2.3Q9.4 2.1 9.6 1Z"
               />
             </svg>
-            Chat
+            <span
+              class="mode-chip-text"
+            >
+              Chat
+            </span>
             <span
               aria-hidden="true"
               class="chev down"

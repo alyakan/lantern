@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { claudeKey, planLevel, planLine, planSentence, setAccountNames, setProviderUsage, setPlanUsage } from "../lib/planUsage";
 import type { UsageRow } from "../lib/usage";
 import { setWeekUsage } from "../lib/weekUsage";
-import { DAY_SECS, HOUR_SECS, SESSION_SECS, windowMarks } from "../lib/usageMarks";
+import { evenPace, SESSION_SECS } from "../lib/usageMarks";
 import { PlanMeter } from "./PlanMeter";
 
 const row = (over: Partial<UsageRow>): UsageRow => ({ slot: "s1", name: "Fix the login", project: "acme-api", state: "idle", cost: 0, tokens: 0, models: [], start: null, cached: null, ...over });
@@ -24,123 +24,112 @@ describe("the plan meter", () => {
     expect(planSentence({ used: 0.99, resetsAt: (now - 1000) / 1000 }, now)).toBe("Session: 99% of the 5-hour window, resetting now");
   });
 
-  it("names both providers and reports missing usage honestly", () => {
-    act(() => setPlanUsage({ used: .85, resetsAt: null }));
+  const meter = () => screen.getByRole("button", { name: /^Plan usage/ });
+  const use = (over = {}) => ({ rows: () => [], onOpen: vi.fn(), ...over });
+
+  it("is only a ring while there is plenty left, says the number from 80%, and takes the colour from 95%", () => {
+    act(() => setPlanUsage({ used: 0.42, resetsAt: null }));
     render(<PlanMeter />);
-    const button = screen.getByRole("button", { name: /^Usage by provider/ });
-    expect(button).toHaveTextContent("Claude 85%");
-    expect(button).toHaveTextContent("Codex —");
-    fireEvent.click(button);
-    expect(screen.getByText("Usage unavailable")).toBeInTheDocument();
+    expect(meter()).toHaveTextContent("");
+    expect(meter()).toHaveClass("ok");
+    expect(meter()).toHaveAccessibleName("Plan usage. Claude: this session 42% used");
+    expect(meter()).toHaveAttribute("title", "Plan usage. Claude: this session 42% used");
+    act(() => setPlanUsage({ used: 0.85, resetsAt: null }));
+    expect(meter()).toHaveTextContent(/^85%$/);
+    expect(meter()).toHaveClass("warn");
+    act(() => setPlanUsage({ used: 0.96, resetsAt: null }));
+    expect(meter()).toHaveTextContent(/^96%$/);
+    expect(meter()).toHaveClass("stop");
+  });
+
+  it("fills to the limit closest to full and tells every one apart in words", () => {
+    act(() => {
+      setPlanUsage({ used: 0.1, resetsAt: null });
+      setWeekUsage({ used: 0.85, resetsAt: null });
+    });
+    render(<PlanMeter />);
+    expect(meter()).toHaveTextContent(/^85%$/);
+    expect(meter()).toHaveAccessibleName("Plan usage. Claude: this session 10% used, this week 85% used");
+  });
+
+  it("says in the menu which provider has no reading, and keeps it out of the title bar", () => {
+    render(<PlanMeter />);
+    expect(meter()).not.toHaveAccessibleName(/Codex/);
+    fireEvent.click(meter());
+    expect(screen.getByRole("region", { name: "Codex usage" })).toHaveTextContent("No current reading");
+  });
+
+  it("follows the open chat's provider, with an empty ring when that one has no reading", () => {
+    render(<PlanMeter usage={use({ provider: "gemini" })} />);
+    expect(meter()).toHaveAccessibleName("Plan usage. Gemini: no current reading");
+    expect(meter()).toHaveTextContent("");
+    expect(meter().querySelector(".plan-ring-fill")).toBeNull();
+    fireEvent.click(meter());
+    expect(screen.getByRole("region", { name: "Gemini usage" })).toHaveTextContent("This chat");
+    expect(screen.getByRole("region", { name: "Claude usage" })).not.toHaveTextContent("This chat");
   });
 
   it("keeps provider readings separate and offers an explicit switch", () => {
     act(() => {
       setPlanUsage({ used: 1, resetsAt: null });
-      setProviderUsage({ provider: "codex", updated_at: Date.now() / 1000, windows: [{ label: "5 hours", used: .2, resets_at: null, minutes: 300 }] });
+      setProviderUsage({ provider: "codex", updated_at: Date.now() / 1000, windows: [{ label: "5 hours", used: 0.2, resets_at: null, minutes: 300 }] });
     });
     const switchToCodex = vi.fn();
-    render(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn(), switchToCodex }} />);
-    const button = screen.getByRole("button", { name: /^Usage by provider/ });
-    expect(button).toHaveTextContent("Claude 100%");
-    expect(button).toHaveTextContent("Codex 20%");
-    fireEvent.click(button);
+    const { rerender } = render(<PlanMeter usage={use({ provider: "codex" })} />);
+    expect(meter()).toHaveAccessibleName("Plan usage. Codex: this session 20% used");
+    rerender(<PlanMeter usage={use({ switchToCodex })} />);
+    expect(meter()).toHaveTextContent(/^100%$/);
+    fireEvent.click(meter());
     fireEvent.click(screen.getByRole("button", { name: "Switch this chat to Codex" }));
     expect(switchToCodex).toHaveBeenCalledOnce();
   });
 
   it("lists Antigravity once it has said, with each group of models' session and week by name", () => {
     act(() => {
-      setPlanUsage({ used: .1, resetsAt: null });
+      setPlanUsage({ used: 0.1, resetsAt: null });
       setProviderUsage({ provider: "antigravity", updated_at: Date.now() / 1000, windows: [
-        { label: "Gemini · Week", used: .41, resets_at: null, minutes: 10080 },
-        { label: "Gemini · 5 hours", used: .06, resets_at: null, minutes: 300 },
+        { label: "Gemini · Week", used: 0.41, resets_at: null, minutes: 10080 },
+        { label: "Gemini · 5 hours", used: 0.06, resets_at: null, minutes: 300 },
         { label: "Claude & GPT · Week", used: 0, resets_at: null, minutes: 10080 },
         { label: "Claude & GPT · 5 hours", used: 0, resets_at: null, minutes: 300 },
       ] });
     });
     render(<PlanMeter />);
-    const button = screen.getByRole("button", { name: /^Usage by provider/ });
-    expect(button).toHaveTextContent("Antigravity 41%");
-    fireEvent.click(button);
+    fireEvent.click(meter());
     const section = screen.getByRole("region", { name: "Antigravity usage" });
-    expect(within(section).getAllByRole("meter").map((m) => m.getAttribute("aria-label"))).toEqual(["Gemini · 5 hours used", "Gemini · Week used", "Claude & GPT · 5 hours used", "Claude & GPT · Week used"]);
+    expect(within(section).getAllByRole("meter").map((m) => m.getAttribute("aria-label"))).toEqual(["Gemini, this session used", "Gemini, this week used", "Claude & GPT, this session used", "Claude & GPT, this week used"]);
   });
 
-  it("keeps each Claude account's limits apart: the bar follows the open chat's account and the pop-over lists them all", () => {
+  it("keeps each Claude account's limits apart: the ring follows the open chat's account and the menu lists them all", () => {
     act(() => {
-      setAccountNames([{ id: "work", name: "Work" }]);
+      setAccountNames([{ id: "work", name: "Work (Acme)" }]);
       setPlanUsage({ used: 0.9, resetsAt: null }, claudeKey(null));
       setPlanUsage({ used: 0.1, resetsAt: null }, claudeKey("work"));
       setWeekUsage({ used: 0.3, resetsAt: null }, claudeKey("work"));
     });
-    const { rerender } = render(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn(), account: "work" }} />);
-    const button = screen.getByRole("button", { name: /^Usage by provider/ });
-    expect(button).toHaveTextContent("Claude (Work) 10% · wk 30%");
-    expect(button).not.toHaveTextContent("Claude (default)");
+    const { rerender } = render(<PlanMeter usage={use({ account: "work" })} />);
+    expect(meter()).toHaveAccessibleName("Plan usage. Claude · Work (Acme): this session 10% used, this week 30% used");
     // The same readings, for a chat on the default login: its own account's number leads.
-    rerender(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn(), account: "" }} />);
-    expect(screen.getByRole("button", { name: /^Usage by provider/ })).toHaveTextContent("Claude (default) 90%");
-    expect(screen.getByRole("button", { name: /^Usage by provider/ })).not.toHaveTextContent("Claude (Work)");
-    fireEvent.click(screen.getByRole("button", { name: /^Usage by provider/ }));
+    rerender(<PlanMeter usage={use({ account: "" })} />);
+    expect(meter()).toHaveTextContent(/^90%$/);
+    expect(meter()).not.toHaveAccessibleName(/Work/);
+    fireEvent.click(meter());
     const pop = screen.getByRole("dialog");
-    expect(within(pop).getByRole("region", { name: "Claude (default) usage" })).toHaveTextContent("90%");
-    const work = within(pop).getByRole("region", { name: "Claude (Work) usage" });
-    expect(within(work).getByRole("region", { name: "Session" })).toHaveTextContent("10%");
-    expect(within(work).getByRole("region", { name: "Week" })).toHaveTextContent("30%");
-    act(() => {
-      setAccountNames([]);
-      setPlanUsage({ used: 0, resetsAt: null }, claudeKey("work"));
-    });
-  });
-
-  it("stops listing an account's usage once the account is removed", () => {
-    act(() => {
-      setAccountNames([{ id: "home", name: "Home" }]);
-      setPlanUsage({ used: 0.4, resetsAt: null }, claudeKey("home"));
-    });
-    render(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn(), account: "home" }} />);
-    expect(screen.getByRole("button", { name: /^Usage by provider/ })).toHaveTextContent("Claude (Home) 40%");
+    expect(within(pop).getByRole("region", { name: "Claude · Default login usage" })).toHaveTextContent("90%");
+    const work = within(pop).getByRole("region", { name: "Claude · Work (Acme) usage" });
+    expect(within(work).getByRole("region", { name: "This session" })).toHaveTextContent("10%");
+    expect(within(work).getByRole("region", { name: "This week" })).toHaveTextContent("30%");
+    // Once the account is removed it is listed no more.
     act(() => setAccountNames([]));
-    expect(screen.getByRole("button", { name: /^Usage by provider/ })).not.toHaveTextContent("Home");
-  });
-
-  it("calls the login plain Claude when no account has been added", () => {
-    act(() => {
-      setAccountNames([]);
-      setPlanUsage({ used: 0.5, resetsAt: null });
-    });
-    render(<PlanMeter />);
-    expect(screen.getByRole("button", { name: /^Usage by provider/ })).toHaveTextContent("Claude 50%");
+    expect(within(pop).queryByRole("region", { name: /Work/ })).toBeNull();
+    expect(within(pop).getByRole("region", { name: "Claude usage" })).toBeInTheDocument();
   });
 
   it("does not reuse expired percentages", () => {
     act(() => setProviderUsage({ provider: "codex", updated_at: 1, windows: [{ label: "Session", used: 1, resets_at: 1, minutes: 300 }] }));
-    render(<PlanMeter />);
-    expect(screen.getByRole("button", { name: /^Usage by provider/ })).toHaveTextContent("Codex —");
+    render(<PlanMeter usage={use({ provider: "codex" })} />);
+    expect(meter()).toHaveAccessibleName("Plan usage. Codex: no current reading");
   });
-
-  it("names both windows on the bar, the session first, so the week cannot be mistaken for the session", () => {
-    act(() => {
-      setPlanUsage({ used: 0.1, resetsAt: null });
-      setWeekUsage({ used: 0.85, resetsAt: null });
-    });
-    render(<PlanMeter />);
-    const button = screen.getByRole("button", { name: /^Usage by provider/ });
-    expect(button).toHaveTextContent("Claude 10% · wk 85%");
-    expect(button).not.toHaveTextContent("Claude 85%");
-  });
-
-  it("labels the week when only the week is known", () => {
-    act(() => {
-      setAccountNames([{ id: "solo", name: "Solo" }]);
-      setWeekUsage({ used: 0.85, resetsAt: null }, claudeKey("solo"));
-    });
-    render(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn(), account: "solo" }} />);
-    expect(screen.getByRole("button", { name: /^Usage by provider/ })).toHaveTextContent("Claude (Solo) wk 85%");
-    act(() => setAccountNames([]));
-  });
-
 });
 
 describe("where the usage went", () => {
@@ -150,11 +139,11 @@ describe("where the usage went", () => {
   it("opens from the meter with the plan's line, every chat and team and what each used, and a line on what the numbers are", () => {
     act(() => setPlanUsage({ used: 0.62, resetsAt: Date.now() / 1000 + 100 * 60 }));
     render(<PlanMeter usage={{ rows: () => rows, onOpen: vi.fn() }} />);
-    const meter = screen.getByRole("button", { name: /^Usage by provider/ });
+    const meter = screen.getByRole("button", { name: /^Plan usage/ });
     expect(meter.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(meter);
-    const pop = screen.getByRole("dialog", { name: /^Usage by provider/ });
-    expect(within(pop).getByText(/^62% used · resets/)).toBeInTheDocument();
+    const pop = screen.getByRole("dialog", { name: /^Plan usage/ });
+    expect(within(pop).getByText(/^Resets (today|tomorrow) /)).toBeInTheDocument();
     const top = within(pop).getAllByRole("listitem")[0];
     expect(top.textContent).toContain("Team · acme-api");
     expect(top.textContent).toContain("Working");
@@ -172,7 +161,7 @@ describe("where the usage went", () => {
     act(() => setPlanUsage({ used: 0.3, resetsAt: null }));
     const onOpen = vi.fn();
     render(<PlanMeter usage={{ rows: () => rows, onOpen }} />);
-    const meter = screen.getByRole("button", { name: /^Usage by provider/ });
+    const meter = screen.getByRole("button", { name: /^Plan usage/ });
     fireEvent.click(meter);
     fireEvent.click(screen.getByRole("button", { name: "Fix the login" }));
     expect(onOpen).toHaveBeenCalledWith("s1");
@@ -186,45 +175,39 @@ describe("where the usage went", () => {
   it("says so when nothing open has used anything", () => {
     act(() => setPlanUsage({ used: 0.1, resetsAt: null }));
     render(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn() }} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Usage by provider/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Plan usage/ }));
     expect(screen.getByText("Nothing open has used any of it yet.")).toBeInTheDocument();
   });
 });
 
 describe("the session and week bars", () => {
-  it("shows both windows as bars, with a tick for each hour of the session and each day of the week, and the week's pace", () => {
+  it("shows each limit on its line with its reset, a mark for the even pace now, and where the week's pace leads", () => {
     const now = Date.now();
     act(() => setPlanUsage({ used: 0.42, resetsAt: now / 1000 + 2 * 3600 }));
     act(() => setWeekUsage({ used: 0.3, resetsAt: now / 1000 + 3.5 * 86_400 }));
     const { container } = render(<PlanMeter usage={{ rows: () => [], onOpen: vi.fn() }} />);
-    const meter = screen.getByRole("button", { name: /^Usage by provider/ });
-    fireEvent.click(meter);
-    const pop = screen.getByRole("dialog", { name: /^Usage by provider/ });
-    expect(within(pop).getByRole("meter", { name: "Session used" }).getAttribute("aria-valuenow")).toBe("42");
-    expect(within(pop).getByRole("meter", { name: "Week used" }).getAttribute("aria-valuenow")).toBe("30");
+    fireEvent.click(screen.getByRole("button", { name: /^Plan usage/ }));
+    const pop = screen.getByRole("dialog", { name: /^Plan usage/ });
+    expect(within(pop).getByRole("meter", { name: "This session used" }).getAttribute("aria-valuenow")).toBe("42");
+    expect(within(pop).getByRole("meter", { name: "This week used" }).getAttribute("aria-valuenow")).toBe("30");
     const [session, week] = Array.from(container.querySelectorAll(".usage-bar"));
-    expect(session.querySelectorAll(".usage-bar-tick")).toHaveLength(4);
-    expect(week.querySelectorAll(".usage-bar-tick")).toHaveLength(6);
-    expect(week.querySelectorAll(".usage-bar-days span")).toHaveLength(7);
     // Three of five hours gone, three and a half of seven days.
     expect(parseFloat((session.querySelector(".usage-bar-pace") as HTMLElement).style.left)).toBeCloseTo(60, 1);
     expect(parseFloat((week.querySelector(".usage-bar-pace") as HTMLElement).style.left)).toBeCloseTo(50, 1);
-    expect(within(pop).getByText(/At this pace about 60% will be used by the reset/)).toBeInTheDocument();
+    expect(session).toHaveTextContent(/Resets (today|tomorrow) /);
+    expect(week).toHaveTextContent(/about 60% used by then at this pace/);
+    act(() => setWeekUsage({ used: 0.7, resetsAt: now / 1000 + 3.5 * 86_400 }));
+    expect(week).toHaveTextContent(/At this pace it runs out .*\. Resets /);
+    act(() => setWeekUsage({ used: 1, resetsAt: now / 1000 + 3.5 * 86_400 }));
+    expect(week).toHaveTextContent(/Limit reached\. Resets /);
   });
 });
 
-describe("windowMarks", () => {
-  it("puts a mark at the end of each step inside the window and the even pace now, and nothing without a reset", () => {
+describe("evenPace", () => {
+  it("is how much of the window has gone, and nothing without a reset", () => {
     const reset = 1_800_000_000;
-    const { marks, pace } = windowMarks(reset, SESSION_SECS, HOUR_SECS, (reset - SESSION_SECS + 3600) * 1000);
-    expect(marks.map((m) => m.at)).toEqual([0.2, 0.4, 0.6, 0.8]);
-    expect(marks[0].when).toBe(reset - SESSION_SECS + 3600);
-    expect(pace).toBeCloseTo(0.2);
-    expect(windowMarks(reset, SESSION_SECS, HOUR_SECS, (reset + 10) * 1000).pace).toBe(1);
-    expect(windowMarks(null, SESSION_SECS, HOUR_SECS)).toEqual({ marks: [], pace: null, middles: [] });
-    // A week's days are named at their middles: seven, each a day after the last.
-    const days = windowMarks(reset, 7 * DAY_SECS, DAY_SECS).middles;
-    expect(days.map((d) => d.at)).toEqual([0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5].map((x) => x / 7));
-    expect(days[1].when - days[0].when).toBe(DAY_SECS);
+    expect(evenPace(reset, SESSION_SECS, (reset - SESSION_SECS + 3600) * 1000)).toBeCloseTo(0.2);
+    expect(evenPace(reset, SESSION_SECS, (reset + 10) * 1000)).toBe(1);
+    expect(evenPace(null, SESSION_SECS)).toBeNull();
   });
 });

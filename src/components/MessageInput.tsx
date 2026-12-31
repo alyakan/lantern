@@ -23,7 +23,7 @@ import { EFFORT_LEVELS } from "../lib/effort";
 import { FolderPill, type RelocateMenu } from "./FolderPill";
 import { PermissionsMenu, WorkflowMenu } from "./ModeMenu";
 import type { AccountChoice, ProviderChoice } from "../lib/runsOn";
-import { useFooterFit } from "../lib/useFooterFit";
+import { useFooterFit } from "../lib/useStepFit";
 import type { Flavour } from "../lib/flavour";
 import type { Permissions, Workflow } from "../lib/workflow";
 import { ModelsPicker } from "./ModelsPicker";

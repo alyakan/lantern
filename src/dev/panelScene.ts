@@ -88,6 +88,12 @@ const LONG: Thread[] = [
 
 export async function seedPanelScene(main: string, send: Send, folder: string, scene: string): Promise<void> {
   const to = send(main);
+  // `&plan=96`: how full this account's session is, in percent; its week stands at 73%.
+  const plan = Number(new URLSearchParams(location.search).get("plan"));
+  if (plan > 0) {
+    await to({ kind: "plan_usage", used: plan / 100, resets_at: Math.floor(Date.now() / 1000) + 100 * 60, status: "allowed" });
+    await to({ kind: "week_usage", used: 0.73, resets_at: Math.floor(Date.now() / 1000) + 1.5 * 24 * 3600 });
+  }
   if (scene === "empty") return seedReading(to, folder);
   const threads = [...(scene === "edge" ? [...BASE, ...EDGE] : scene === "one" ? BASE.slice(0, 1) : scene === "long" ? LONG : BASE)];
   const flags = new URLSearchParams(location.search);
