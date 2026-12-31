@@ -663,6 +663,38 @@ pub fn unmerged_commits(repo: &Path, from: &str, branch: &str, path_env: Option<
     })
 }
 
+/// How a proposed merge stands by now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Standing {
+    /// As it was proposed, or git can't tell.
+    Waits,
+    /// All of it is on the branch it was to go into, or on the remote's default branch.
+    Merged,
+    /// It isn't what was proposed any more, and why.
+    Moved(String),
+}
+
+/// Whether what the user was asked to merge (`seen`, of `branch`, into `into`) is still there to merge: it may have been merged by
+/// other means, or the branch may have new commits, or none.
+pub fn standing(repo: &Path, into: &str, root: &Path, branch: &str, seen: &Snapshot, path_env: Option<&str>) -> Standing {
+    let landed = |commit: &str| unmerged_commits(repo, into, commit, path_env) == Ok(0);
+    let asked = landed(&seen.tip);
+    if asked && seen.loose.is_empty() {
+        return Standing::Merged;
+    }
+    let Ok(tip) = tip_of(repo, branch, path_env) else { return Standing::Moved("its branch is gone".into()) };
+    // Loose work left in the worktree is still to be merged, whatever its commits are.
+    let nothing_left = landed(&tip) && verify_worktree(repo, root, path_env).and_then(|wt| loose_files(&wt, path_env)).is_ok_and(|l| l.is_empty());
+    match (tip != seen.tip, nothing_left) {
+        // The loose work was committed, and landed with the rest.
+        (true, true) if asked => Standing::Merged,
+        // Reset, say: whether the work landed in another shape or was thrown away can't be told, so it isn't called merged.
+        (_, true) => Standing::Moved("nothing is left to merge".into()),
+        (true, false) => Standing::Moved("its branch has moved on".into()),
+        (false, false) => Standing::Waits,
+    }
+}
+
 /// A builder's work as a reviewer that has no shell reads it: the files changed (a stat) and the diff, from where the builder
 /// started to its commit. `cut`: the diff is not all of it (it was too long to hand over whole).
 #[derive(Debug, Clone, PartialEq)]

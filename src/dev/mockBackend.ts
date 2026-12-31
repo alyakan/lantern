@@ -2430,7 +2430,11 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         }
         case "orchestra_approve_merge":
           if (mockStory[String(a.worker)]) mockStory[String(a.worker)].merged = true;
-          if (mockMain) void sendTo(mockMain)({ kind: "merge_resolved", worker: String(a.worker), outcome: "merged", detail: "main" });
+          {
+            // The panel scene's coordinator (panelScene.ts) is never sent a first message, which is what makes a chat the mock's main one.
+            const main = mockMain ?? (new URLSearchParams(location.search).has("panel") ? "s2" : null);
+            if (main) void sendTo(main)({ kind: "merge_resolved", worker: String(a.worker), outcome: "merged", detail: "main" });
+          }
           return null;
         // ?mock&space: the first thread's build files were cleared as it slept, and the second's branch is merged.
         case "thread_space": {

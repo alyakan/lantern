@@ -2729,7 +2729,7 @@ mod tests {
 
     #[test]
     fn what_only_the_desktop_can_answer_is_said_so_and_lanterns_bookkeeping_stays_home() {
-        let merge = UiEvent::MergeProposed { thread: None, worker: "w".into(), name: "Builder".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None };
+        let merge = UiEvent::MergeProposed { thread: None, worker: "w".into(), name: "Builder".into(), branch: "b".into(), into: "main".into(), summary: "s".into(), commits: 1, files: vec![], uncommitted: 0, loose: vec![], verdict: None, tip: None, restored: false };
         assert_eq!(to_remote(&merge), Some(RemoteEvent::NeedsDesktop { what: "Builder wants to merge its branch.".into() }));
         assert_eq!(to_remote_for(&UiEvent::ContextUsed { tokens: 5 }, false), None, "to a phone that can't read it");
         assert_eq!(to_remote(&UiEvent::ShellOutput { id: "s".into(), text: "secret".into() }), None);

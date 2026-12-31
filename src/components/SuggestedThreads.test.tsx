@@ -2,11 +2,10 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { ChatStoreContext, createChatStore, NodeActionsContext, type NodeActions } from "../lib/canvasContext";
-import { threadsOf } from "../lib/threads";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
 import { initialState, type State } from "../store";
 import type { ThreadSuggestion } from "../types";
-import { ThreadsBar } from "./ThreadsBar";
+import { SuggestedThreads } from "./SuggestedThreads";
 
 vi.mock("../api", async (importActual) => {
   const real = await importActual<typeof import("../api")>();
@@ -27,7 +26,7 @@ const docs: ThreadSuggestion = { id: "s2", name: "Docs sweep", why: "Three links
 const withThread = (c: Chats): Chats => chatsReducer(c, { type: "in", slot: "s1", action: { type: "ui_event", event: { kind: "agent_spawned", worker: "w1", name: "Flaky test", brief: "do it", folder: "/wt/w1", branch: "lantern/w1", base: "main", isolation: "worktree", mode: "auto" } } });
 const suggest = (c: Chats, suggestions: ThreadSuggestion[]): Chats => ({ ...c, slots: { ...c.slots, s1: { ...c.slots.s1, suggestions } } });
 
-/** The bar over the lead's box, its store and view moved on as the Mac's events would. */
+/** The card in the lead's chat, its list moved on as the Mac's events would. */
 function mount(suggestions: ThreadSuggestion[]) {
   let chats = suggest(initialChats(base), suggestions);
   const store = createChatStore();
@@ -36,7 +35,7 @@ function mount(suggestions: ThreadSuggestion[]) {
   const bar = () => (
     <ChatStoreContext.Provider value={store}>
       <NodeActionsContext.Provider value={actions}>
-        <ThreadsBar slot="s1" view={threadsOf(chats, "s1")} parent={null} canStart onOpen={() => {}} newOpen={false} onNewOpen={() => {}} onResolve={() => {}} />
+        <SuggestedThreads lead="s1" suggestions={chats.slots.s1.suggestions} />
       </NodeActionsContext.Provider>
     </ChatStoreContext.Provider>
   );
@@ -126,7 +125,7 @@ describe("a dismissed suggestion", () => {
     expect(card()!.closest(".sugg-fold")).not.toHaveClass("to-line");
     await wait(400);
     expect(card()).toBeNull();
-    expect(document.querySelector(".threads")).toBeNull();
+    expect(document.querySelector(".suggested-threads")).toBeNull();
   });
 });
 

@@ -321,14 +321,14 @@ describe("the hidden sidebar", () => {
     expect(document.querySelector(".sidebar-edge")).toBeNull();
   });
 
-  it("fills its button only while the sidebar is there to stay", async () => {
+  it("says on its button whether the sidebar is there to stay", async () => {
     await launch();
-    expect(await screen.findByRole("button", { name: "Show sidebar" })).not.toHaveClass("on");
+    expect(await screen.findByRole("button", { name: "Show sidebar" })).toHaveAttribute("aria-expanded", "false");
     fireEvent.pointerEnter(button());
     await rest();
-    expect(screen.getByRole("button", { name: "Keep sidebar open" })).not.toHaveClass("on");
+    expect(screen.getByRole("button", { name: "Keep sidebar open" })).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(button());
-    expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveClass("on");
+    expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("is the same sidebar hidden, peeking and shown, never one built as it slides in", async () => {
