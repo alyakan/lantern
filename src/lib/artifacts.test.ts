@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artifactName, artifactUrl, themeVars } from "./artifacts";
+import { artifactName, artifactTitle, artifactUrl, themeVars } from "./artifacts";
 
 describe("artifactName", () => {
   it("names the folder's artifacts and nothing else", () => {
@@ -10,6 +10,16 @@ describe("artifactName", () => {
     expect(artifactName("/other/.lantern/artifacts/map.html", "/p")).toBeNull();
     expect(artifactName("/p/.lantern/artifacts/../../x.html", "/p")).toBeNull();
     expect(artifactName("/p/.lantern/artifacts/map.html", null)).toBeNull();
+  });
+});
+
+describe("artifactTitle", () => {
+  it("makes a file's name readable, and keeps a ticket's key", () => {
+    expect(artifactTitle("lum-3496-draft-pr-texts.md")).toBe("LUM-3496 draft pr texts");
+    expect(artifactTitle("pr-lum-3608-2.html")).toBe("Pr LUM-3608 2");
+    expect(artifactTitle("maps/auth_flow.mmd")).toBe("Auth flow");
+    expect(artifactTitle("checkout-funnel-week-52.html")).toBe("Checkout funnel week 52");
+    expect(artifactTitle("---.html")).toBe("---");
   });
 });
 

@@ -1905,8 +1905,6 @@ button.network-row.current { background: var(--bg-active); color: var(--text); }
 .dash-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .dash-head-title { font-size: calc(16px * var(--font-scale)); font-weight: 650; letter-spacing: -0.01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dash-reload { flex: none; width: 28px; height: 28px; padding: 0; border-radius: var(--radius-btn); font-size: calc(15px * var(--font-scale)); line-height: 1; }
-.artifact-refresh { flex: none; height: 28px; padding: 0 10px; border-radius: var(--radius-btn); font: 500 calc(12px * var(--font-scale)) var(--ui); white-space: nowrap; }
-.artifact-refreshing { flex: none; padding: 0; white-space: nowrap; }
 .dash-tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .dash-tabs::-webkit-scrollbar { display: none; }
 button.dash-tab { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 0; color: var(--muted-text); font: 500 calc(13px * var(--font-scale)) var(--ui); }
@@ -4979,4 +4977,96 @@ button.picture-close { top: 14px; right: 14px; display: grid; place-items: cente
 @media (prefers-reduced-motion: reduce) {
   .msg-picture.tile:not(.said), div.composer-picture.adding, .picture-coming { animation: none; }
   button.composer-picture-remove, .picture-viewer.closing, .picture-viewer.closing::backdrop, .picture-viewer.closing button.picture-close, .picture-viewer.closing .picture-nav, .picture-viewer.closing .picture-name { transition: none; }
+}
+
+/*
+  The Artifacts tab, laid out as the Claude app's library: a page's name in the serif with a search beside it, plain words and
+  icons for what is shown, then large pictures on soft tiles, or a list by day with a small picture at the edge. No boxes and
+  no lines: a tile is one shade off the page.
+*/
+.lib { --lib-ground: color-mix(in srgb, var(--text) 5%, var(--pane)); flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lib-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.lib-page { max-width: 920px; margin: 0 auto; padding: 24px 24px 40px; }
+.lib-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.lib-name { flex: none; margin: 0; font: 400 calc(24px * var(--font-scale))/1.25 var(--serif); letter-spacing: -0.01em; color: var(--text); }
+.lib-search { flex: 0 1 218px; min-width: 0; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px 0 9px; border-radius: var(--radius); background: var(--fill-tertiary); color: var(--muted-text); cursor: text; }
+.lib-search:focus-within { box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.lib-search svg { flex: none; }
+.lib-search input { flex: 1; min-width: 0; padding: 0; border: none; outline: none; background: none; color: var(--text); font: calc(13.5px * var(--font-scale)) var(--ui); -webkit-appearance: none; appearance: none; }
+.lib-search input::placeholder { color: var(--muted-text); }
+.lib-search input::-webkit-search-decoration { -webkit-appearance: none; }
+.lib-keys { flex: none; display: flex; gap: 3px; }
+.lib-keys kbd { display: grid; place-items: center; min-width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-chip); color: var(--muted-text); font: calc(10px * var(--font-scale)) var(--ui); }
+.lib-tools { display: flex; align-items: center; justify-content: flex-end; gap: 12px; height: 28px; margin: 12px 0 24px; }
+.lib-type { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: none; border-radius: var(--radius); background: none; color: var(--text); font-size: calc(13.5px * var(--font-scale)); }
+.lib-type svg { color: var(--muted-text); }
+.lib-type.on { border-radius: 0; box-shadow: inset 0 -1.5px var(--text); }
+.lib-type[aria-expanded="true"] { background: var(--bg-hover); }
+.lib-type:focus-visible, .lib-views button:focus-visible, .art-head button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+.lib-views { display: flex; border-radius: var(--radius); background: var(--seg-track); }
+.lib-views button { display: grid; place-items: center; width: 27px; height: 26px; padding: 0; border: none; border-radius: var(--radius); background: none; color: var(--muted-text); }
+.lib-views button:hover:not(:disabled) { color: var(--text); }
+.lib-views button[aria-pressed="true"], .lib-views button[aria-pressed="true"]:hover:not(:disabled) { background: var(--bg-active); color: var(--text); }
+/* How many a search found is said, not shown. */
+.lib-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.lib-none { padding: 56px 0; text-align: center; font-size: calc(13.5px * var(--font-scale)); color: var(--muted-text); }
+.lib-none p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.lib-grid, .lib-list { margin: 0; padding: 0; list-style: none; }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 28px 22px; }
+.lib-item { position: relative; min-width: 0; }
+.lib-tile { border-radius: var(--radius-float); background: var(--lib-ground); transition: background-color var(--dur-1) var(--ease-out); }
+.lib-item:hover .lib-tile { background: color-mix(in srgb, var(--text) 9%, var(--pane)); }
+.lib-sheet { overflow: hidden; background: var(--pane); }
+.lib-tile .thumb-page { transition: opacity var(--dur-2) var(--ease-out); }
+.lib-tile .thumb-page.coming { opacity: 0; }
+.lib-tile .thumb-text { animation: fade-in var(--dur-2) var(--ease-out) backwards; }
+/* A card's page lies on its tile, its top corners round, and runs off the bottom. Pages are laid out 960 wide and notes 480. */
+.lib-grid .lib-tile { aspect-ratio: 16 / 9; }
+.lib-grid .lib-sheet { position: absolute; inset: 21% 7.2% 0; border-radius: var(--radius) var(--radius) 0 0; box-shadow: 0 0 0 1px var(--line); --thumb-scale: calc(var(--lib-tile, 270) * 0.856 / 960); }
+.lib-grid .lib-sheet:is(.markdown, .mermaid) { inset-inline: 10%; --thumb-scale: calc(var(--lib-tile, 270) * 0.8 / 480); }
+.lib-grid .lib-sheet:has(.lib-kind) { inset-inline: 25%; }
+/* A picture is drawn whole, in the middle of what shows. */
+.lib-sheet.svg .thumb-page { height: 500px; }
+.lib-kind { display: grid; place-items: center; height: 100%; }
+.lib-kind.html { color: var(--storage-1); }
+.lib-kind.svg { color: var(--storage-5); }
+.lib-kind.mermaid { color: var(--storage-4); }
+.lib-kind.markdown { color: var(--storage-2); }
+.lib-words { display: flex; flex-direction: column; min-width: 0; }
+.lib-title, .lib-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-title { font-size: calc(14px * var(--font-scale)); line-height: 1.45; color: var(--text); }
+.lib-meta { font-size: calc(13px * var(--font-scale)); line-height: 1.6; color: var(--muted-text); }
+.lib-grid .lib-words { padding: 10px 8px 0; }
+.lib-open { position: absolute; inset: 0; padding: 0; border: none; border-radius: var(--radius-float); background: none; }
+.lib-open:hover:not(:disabled) { background: none; }
+.lib-open:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+/* The list: a day over its rows, and a row's picture the whole of a small tile. */
+.lib-day { margin: 0; padding: 26px 0 8px; font-size: calc(13px * var(--font-scale)); font-weight: 400; line-height: 1.4; color: var(--muted-text); }
+section:first-child > .lib-day { padding-top: 0; }
+.lib-list .lib-item { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 16px; min-height: 61px; }
+.lib-list .lib-tile { flex: none; width: 96px; height: 50px; border-radius: var(--radius-md); --thumb-scale: 0.1; }
+.lib-list .lib-tile .thumb-text { --thumb-scale: 0.2; }
+.lib-list .lib-tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--line); }
+.lib-list .lib-sheet { height: 100%; }
+.lib-list .lib-sheet:has(.lib-kind) { background: var(--lib-ground); }
+.lib-list .lib-open { inset: 0 -10px; border-radius: var(--radius-md); }
+.lib-list .lib-open:hover:not(:disabled) { background: var(--bg-hover); }
+.lib-list .lib-open:focus-visible { outline-offset: -2px; }
+/* Over an open one. */
+.art-head { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 12px 0 8px; }
+.art-head > button { flex: none; width: 28px; height: 28px; }
+.art-back svg { transform: rotate(180deg); }
+.art-switch { position: relative; flex: 0 1 auto; min-width: 0; }
+.art-title { display: flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 8px; border: none; border-radius: var(--radius); background: none; color: var(--text); font-size: calc(14px * var(--font-scale)); }
+.art-title[aria-expanded="true"] { background: var(--bg-active); }
+.art-title.alone { min-width: 0; }
+.art-title-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.art-title svg { flex: none; color: var(--muted-text); }
+.art-age { flex: none; padding-left: 4px; font-size: calc(13px * var(--font-scale)); color: var(--muted-text); white-space: nowrap; }
+.art-refreshing { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 0 6px; font-size: calc(13px * var(--font-scale)); color: var(--muted-text); white-space: nowrap; }
+.art-menu { top: calc(100% + 6px); left: 0; width: max-content; min-width: 260px; max-width: 400px; max-height: 420px; }
+.art-menu .menu-row-title { max-width: 320px; }
+@media (prefers-reduced-motion: reduce) {
+  .lib-tile, .lib-tile .thumb-page { transition: none; }
+  .lib-tile .thumb-text { animation: none; }
 }

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../api";
-import { ARTIFACTS_DIR, artifactTitle, artifactUrl, type Artifact, type ArtifactListing } from "../lib/artifacts";
+import { ARTIFACTS_DIR, artifactUrl, titleOf, type Artifact, type ArtifactListing } from "../lib/artifacts";
 import { useArtifacts, useArtifactTheme } from "../lib/artifactFeed";
 import { usePersistentState } from "../lib/layout";
 import { shortAgo } from "../lib/time";
@@ -20,22 +20,25 @@ const opening = (text: string, whole: boolean) => (whole || text.length <= TEXT 
 
 /**
  * A small picture of an artifact: the page itself, drawn small. It is only looked at: its scripts never run here, so a page a
- * script draws shows what it holds without it.
+ * script draws shows what it holds without it. `none` is shown where there is no picture (too big, or its file is gone). `lazy`:
+ * the browser waits until it is on screen; without it, whoever draws it decides when. Until there is something to see, it has the class `coming`.
  */
-function Mini({ folder, artifactKey, artifact, theme }: { folder: string; artifactKey: string; artifact: Artifact; theme: number }) {
+export function Mini({ folder, artifactKey, artifact, theme, none = <span className="thumb-none">No preview</span>, lazy = true }: { folder: string; artifactKey: string; artifact: Artifact; theme: number; none?: ReactNode; lazy?: boolean }) {
   const page = artifact.kind === "html" || artifact.kind === "svg";
   const [text, setText] = useState<string | null>(null);
+  const [gone, setGone] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const big = artifact.size > (page ? BIG_PAGE : artifact.kind === "mermaid" ? 20_000 : 500_000);
   useEffect(() => {
     if (page || big) return;
     let live = true;
-    api.artifactsRead(folder, artifact.name).then((t) => live && setText(t), () => {});
+    api.artifactsRead(folder, artifact.name).then((t) => live && (setText(t), setGone(false)), () => live && setGone(true));
     return () => {
       live = false;
     };
   }, [folder, artifact.name, artifact.modified, page, big]);
-  if (big) return <span className="thumb-none">No preview</span>;
-  if (page) return <iframe className="thumb-page" title="" tabIndex={-1} loading="lazy" sandbox="" referrerPolicy="no-referrer" src={artifactUrl(artifactKey, artifact.name, artifact.modified * 1000 + theme)} />;
+  if (big || gone) return none;
+  if (page) return <iframe className={`thumb-page${loaded ? "" : " coming"}`} title="" tabIndex={-1} loading={lazy ? "lazy" : undefined} sandbox="" referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} src={artifactUrl(artifactKey, artifact.name, artifact.modified * 1000 + theme)} />;
   if (text === null) return null;
   const start = opening(text, artifact.kind === "mermaid");
   return (
@@ -64,11 +67,11 @@ export function ArtifactStrip({ folder, refreshKey, now, onOpen }: { folder: str
                 <Mini folder={folder} artifactKey={data.key} artifact={a} theme={theme} />
               </div>
               <div className="tp-artifact-foot">
-                <span className="tp-artifact-name">{artifactTitle(a.name)}</span>
+                <span className="tp-artifact-name">{titleOf(a)}</span>
                 <span className="tp-age">{shortAgo(a.modified, now)}</span>
               </div>
               {/* Over the picture rather than round it: a page has buttons of its own. */}
-              <button type="button" className="tp-artifact-open" aria-label={`Open ${artifactTitle(a.name)}`} title={a.name} onClick={() => onOpen(a.name)} />
+              <button type="button" className="tp-artifact-open" aria-label={`Open ${titleOf(a)}`} title={a.name} onClick={() => onOpen(a.name)} />
             </div>
           ))}
           <button type="button" className="tp-artifact all" onClick={() => onOpen(null)}>
@@ -101,7 +104,7 @@ function PageThumb({ folder, name, refreshKey }: { folder: string; name: string;
 
 function Page({ folder, listing, artifact, theme }: { folder: string; listing: ArtifactListing; artifact: Artifact; theme: number }) {
   return (
-    <div className="tp-thumb" role="img" aria-label={`Preview of ${artifactTitle(artifact.name)}`} title={`${ARTIFACTS_DIR}/${artifact.name}`}>
+    <div className="tp-thumb" role="img" aria-label={`Preview of ${titleOf(artifact)}`} title={`${ARTIFACTS_DIR}/${artifact.name}`}>
       <div className="thumb" inert>
         <Mini folder={folder} artifactKey={listing.key} artifact={artifact} theme={theme} />
       </div>
