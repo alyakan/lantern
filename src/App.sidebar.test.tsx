@@ -155,7 +155,8 @@ describe("the sidebar in the app", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
-    for (const name of names) expect(bar().getByRole("button", { name })).toBeInTheDocument();
+    // Once the card is right out of the window: never both at once.
+    for (const name of names) expect(await bar().findByRole("button", { name })).toBeInTheDocument();
   });
 
   it("opens History for every project on ⌘K, and closes it on ⌘K again, with or without a project open", async () => {
@@ -164,7 +165,7 @@ describe("the sidebar in the app", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const dialog = await history();
     expect(await within(dialog).findByText("Fix the login redirect after OAuth callback")).toBeInTheDocument();
-    expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveValue("");
+    expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveAttribute("value", "");
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat history" })).toBeNull());
   });
@@ -204,8 +205,11 @@ describe("the sidebar in the app", () => {
     await launch();
     await project("acme-api");
     fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
-    await waitFor(() => expect(document.querySelector(".sidebar")).toBeNull());
-    expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
+    // It is kept ready past the window's edge, out of reach of the pointer, the keyboard and a screen reader.
+    const slot = document.querySelector(".sidebar-slot")!;
+    expect(slot).toHaveClass("away", "gone");
+    expect(slot).toHaveAttribute("inert");
     expect(document.querySelector(".sb-rail")).toBeNull();
   });
 
@@ -284,16 +288,18 @@ describe("the sidebar in the app", () => {
 });
 
 describe("the hidden sidebar", () => {
-  const edge = () => document.querySelector(".sidebar-edge") as HTMLElement;
-  // Whole-app tests run in real time: the pointer rests on the edge for the peek's delay.
-  const rest = () => new Promise((r) => setTimeout(r, 320));
+  /** Closes what a row opened: the next one is pressed on a clear window. */
+  const cleanupDialogs = () => document.querySelectorAll("dialog[open]").forEach((d) => fireEvent(d, new Event("close")));
+  const button = () => document.querySelector(".sidebar-toggle") as HTMLElement;
+  // Whole-app tests run in real time: the pointer rests on the button for the peek's delay.
+  const rest = () => new Promise((r) => setTimeout(r, 220));
 
   beforeEach(() => localStorage.setItem("sidebar.collapsed", "true"));
 
-  it("slides the sidebar in over the chat when the pointer rests on the left edge, and away when it leaves", async () => {
+  it("slides the sidebar in over the chat when the pointer rests on its button, and away when it leaves", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });
-    fireEvent.pointerEnter(edge());
+    fireEvent.pointerEnter(button());
     expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull();
     await rest();
     const peeked = await screen.findByRole("complementary", { name: "Projects" });
@@ -301,30 +307,75 @@ describe("the hidden sidebar", () => {
     // It is over the chat: the app's own layout still has the whole width (hidden is still saved).
     expect(localStorage.getItem("sidebar.collapsed")).toBe("true");
     // Moving from the card up to the button keeps it, as the button belongs to it.
-    fireEvent.pointerLeave(peeked.parentElement!, { relatedTarget: screen.getByRole("button", { name: "Keep sidebar open" }) });
+    // (A mouse event named pointerout: jsdom's own pointer events lose where the pointer went.)
+    fireEvent(peeked.parentElement!, new MouseEvent("pointerout", { bubbles: true, relatedTarget: screen.getByRole("button", { name: "Keep sidebar open" }) }));
+    await rest();
     expect(screen.getByRole("complementary", { name: "Projects" })).toBeInTheDocument();
     fireEvent.pointerLeave(peeked.parentElement!);
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
   });
 
-  // React works a pointerenter out from the pointerout of what the pointer left, and misses it when that element was redrawn or
-  // removed under the pointer (a chat that is streaming, an editor that loads). The real app then never peeked; a pointer that
-  // moves on the edge must open it with no enter at all.
-  it("opens for a pointer that moves on the edge even when no enter was seen", async () => {
+  it("has nothing at the window's left edge that opens it", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });
-    fireEvent.pointerMove(edge());
-    fireEvent.pointerMove(edge());
+    expect(document.querySelector(".sidebar-edge")).toBeNull();
+  });
+
+  it("fills its button only while the sidebar is there to stay", async () => {
+    await launch();
+    expect(await screen.findByRole("button", { name: "Show sidebar" })).not.toHaveClass("on");
+    fireEvent.pointerEnter(button());
+    await rest();
+    expect(screen.getByRole("button", { name: "Keep sidebar open" })).not.toHaveClass("on");
+    fireEvent.click(button());
+    expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveClass("on");
+  });
+
+  it("is the same sidebar hidden, peeking and shown, never one built as it slides in", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const card = document.querySelector(".sb-card");
+    expect(card).not.toBeNull();
+    fireEvent.pointerEnter(button());
+    await rest();
+    expect(document.querySelector(".sb-card")).toBe(card);
+    fireEvent.click(button());
+    expect(document.querySelector(".sb-card")).toBe(card);
+  });
+
+  it("doesn't come back under the pointer that hid it, until it has left the button", async () => {
+    localStorage.setItem("sidebar.collapsed", "false");
+    await launch();
+    await project("acme-api");
+    fireEvent.pointerMove(button());
+    fireEvent.click(button());
+    fireEvent.pointerMove(button());
+    await rest();
+    expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull();
+    fireEvent.pointerLeave(button());
+    fireEvent.pointerEnter(button());
+    await rest();
+    expect(screen.getByRole("complementary", { name: "Projects" })).toHaveClass("peek");
+  });
+
+  // React works a pointerenter out from the pointerout of what the pointer left, and misses it when that element was redrawn or
+  // removed under the pointer (a chat that is streaming, an editor that loads). The real app then never peeked; a pointer that
+  // moves on the button must open it with no enter at all.
+  it("opens for a pointer that moves on the button even when no enter was seen", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    fireEvent.pointerMove(button());
+    fireEvent.pointerMove(button());
     expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull();
     await rest();
     expect(await screen.findByRole("complementary", { name: "Projects" })).toHaveClass("peek");
   });
 
-  it("does not open for a pointer that only crosses the edge", async () => {
+  it("does not open for a pointer that only crosses the button", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });
-    fireEvent.pointerEnter(edge());
-    fireEvent.pointerLeave(edge());
+    fireEvent.pointerEnter(button());
+    fireEvent.pointerLeave(button());
     await rest();
     expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull();
   });
@@ -332,7 +383,7 @@ describe("the hidden sidebar", () => {
   it("closes on Escape", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });
-    fireEvent.pointerEnter(edge());
+    fireEvent.pointerEnter(button());
     await rest();
     await screen.findByRole("complementary", { name: "Projects" });
     fireEvent.keyDown(document, { key: "Escape" });
@@ -342,7 +393,7 @@ describe("the hidden sidebar", () => {
   it("goes to a chat picked in it, and puts itself away", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });
-    fireEvent.pointerEnter(edge());
+    fireEvent.pointerEnter(button());
     await rest();
     const acme = await project("acme-api");
     fireEvent.click(within(acme).getByRole("button", { name: /^New chat, Claude, acme-api/ }));
@@ -352,10 +403,117 @@ describe("the hidden sidebar", () => {
     expect(localStorage.getItem("sidebar.collapsed")).toBe("true");
   });
 
+  it("puts itself away for what opens a form over the chat: a new thread, a project's pull request checks", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const gone = () => waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
+    fireEvent.pointerEnter(button());
+    await rest();
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Thread/ }));
+    expect(await screen.findByRole("dialog", { name: "New thread" })).toBeInTheDocument();
+    await gone();
+    fireEvent.pointerLeave(button());
+    fireEvent.pointerEnter(button());
+    await rest();
+    const acme = await project("acme-api");
+    fireEvent.click(within(acme).getByRole("button", { name: "More for acme-api" }));
+    fireEvent.click(screen.getByTitle(/^What happens after a pull request is open/));
+    await gone();
+  });
+
+  // The sidebar has them as rows, the title bar as buttons while it is hidden: one copy that can be reached, in every state.
+  it("has What needs you, Insights, Storage and Settings in one place at a time, through the whole slide", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const bar = document.querySelector(".topbar-places")!;
+    const slot = document.querySelector(".sidebar-slot")!;
+    const PLACES = [/^What needs you/, "Insights", "Storage", /^Settings/];
+    const allIn = (where: Element, other: Element) => {
+      expect(other).toHaveAttribute("inert");
+      expect(where).not.toHaveAttribute("inert");
+      for (const name of PLACES) expect(within(where as HTMLElement).getByRole("button", { name })).toBeInTheDocument();
+    };
+    allIn(bar, slot);
+    fireEvent.pointerEnter(button());
+    await rest();
+    expect(slot).toHaveClass("peek");
+    allIn(slot, bar);
+    // The bar keeps their room, so the title stands still.
+    expect(bar).toHaveClass("covered");
+    // Sliding out they are still the sidebar's; once it is right out of sight, the bar's.
+    fireEvent.pointerLeave(slot);
+    expect(slot).not.toHaveClass("peek");
+    expect(slot).not.toHaveAttribute("inert");
+    expect(bar).toHaveAttribute("inert");
+    await waitFor(() => allIn(bar, slot));
+    // Shown for good, and then hidden: the bar's buttons wait for the card to be gone.
+    fireEvent.click(button());
+    allIn(slot, bar);
+    expect(bar).toHaveClass("gone");
+    fireEvent.click(button());
+    expect(bar).toHaveClass("covered");
+    await waitFor(() => allIn(bar, slot));
+  });
+
+  it("puts itself away for the rows that open something over the app", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const slot = document.querySelector(".sidebar-slot") as HTMLElement;
+    for (const name of ["Insights", "Storage", /^Settings/, /^Account/]) {
+      fireEvent.pointerLeave(button());
+      fireEvent.pointerEnter(button());
+      await rest();
+      fireEvent.click(within(slot).getByRole("button", { name }));
+      await waitFor(() => expect(slot).toHaveClass("gone"));
+      cleanupDialogs();
+    }
+  });
+
+  it("goes when the pointer moves over the chat, but not over a menu of its own that reaches past the card", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    const slot = document.querySelector(".sidebar-slot") as HTMLElement;
+    fireEvent.pointerEnter(button());
+    await rest();
+    fireEvent.click(within(slot).getByRole("button", { name: "New" }));
+    fireEvent.pointerMove(screen.getByRole("menuitem", { name: /^Thread/ }));
+    expect(slot).toHaveClass("peek");
+    fireEvent.pointerMove(document.querySelector(".chat-pane")!);
+    expect(slot).not.toHaveClass("peek");
+    // Its menu goes with it.
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("stays for a project folded or unfolded in it: that only changes the list", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    fireEvent.pointerEnter(button());
+    await rest();
+    const acme = await project("acme-api");
+    const header = within(acme).getByRole("button", { expanded: true });
+    fireEvent.click(header);
+    await rest();
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("complementary", { name: "Projects" })).toHaveClass("peek");
+  });
+
+  it("closes a menu left open in it as it slides away", async () => {
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    fireEvent.pointerEnter(button());
+    await rest();
+    const acme = await project("acme-api");
+    fireEvent.click(within(acme).getByRole("button", { name: "More for acme-api" }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.pointerLeave(document.querySelector(".sidebar-slot")!);
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+
   it("is kept open by the same button: a normal sidebar again", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });
-    fireEvent.pointerEnter(edge());
+    fireEvent.pointerEnter(button());
     await rest();
     fireEvent.click(screen.getByRole("button", { name: "Keep sidebar open" }));
     const shown = await screen.findByRole("complementary", { name: "Projects" });
@@ -408,6 +566,12 @@ describe("a chat with threads in the sidebar", () => {
     expect(await screen.findByRole("button", { name: /^Threads, .*1 thread/ })).toBeInTheDocument();
     fireEvent.click(within(threads).getByRole("button", { name: /^Login form, Claude, acme-api/ }));
     await waitFor(() => expect(within(threads).getByRole("button", { name: /^Login form, Claude, acme-api/ })).toHaveAttribute("aria-current", "true"));
+    // With the thread on screen its worktree still isn't a project to pick.
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+    const picker = screen.getByRole("menu", { name: "Projects" });
+    expect(within(picker).getByRole("menuitemradio", { name: "acme-api" })).toBeInTheDocument();
+    expect(within(picker).queryByTitle(WORKTREE)).toBeNull();
+    fireEvent.click(within(picker).getByRole("menuitemradio", { name: "All projects" }));
     const back = await screen.findByRole("button", { name: "Back to Retry transient fetch errors" });
     expect(screen.queryByRole("button", { name: /^Threads,/ })).toBeNull();
     fireEvent.click(back);

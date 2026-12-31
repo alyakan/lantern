@@ -4,7 +4,8 @@ import { choiceName, MODEL_CHOICES, modelLabel, optionNames } from "../lib/model
 import { EFFORT_HINT, EFFORT_LEVELS, effortLabel } from "../lib/effort";
 import { CUSTOM_HARNESS, DEFAULT_HARNESS, summary, type Preset } from "../lib/preset";
 import { useMenuInside } from "../lib/useMenuInside";
-import { SparkIcon } from "./icons";
+import { accountOptions, lacks, moveNote, type AccountChoice, type ProviderChoice } from "../lib/runsOn";
+import { ChoiceSection } from "./ChoiceSection";
 import { useMenuKeys } from "./useMenuKeys";
 
 /** claude lists its recommended picks first; everything after these is an older version. */
@@ -52,13 +53,18 @@ interface Props {
   disabled?: boolean;
   /** What the chat's agent is called: whose setting "Default" is. Claude's unless said. */
   agent?: string;
+  /** The providers to choose from: a row over the models, only when there is more than one. */
+  providers?: ProviderChoice;
+  /** The accounts to choose from: a row over the models, only when some have been added. */
+  accounts?: AccountChoice;
 }
 
-// The one chip under the box for what a chat runs on: its model, and the preset when one is on ("Sonnet 5.5 · Balanced").
-// One menu: the models first, then thinking effort, then the presets (a model for each role: the main one, its advisor and
+// The one chip under the box for what a chat runs on: its model, and the preset when one is on ("Sonnet 5.5 · Balanced"), with
+// the account (or else the provider) quietly after it where there is more than one.
+// One menu: the provider and the account, each folded into a row, then the models, then thinking effort, then the presets (a model for each role: the main one, its advisor and
 // subagents). A change applies from the next message (effort and presets restart the chat's claude on the same session). On a
 // preset, picking a model or effort makes the chat Custom, which the chip and the note at the top of the menu say.
-export function ModelsPicker({ running, chosen, onChoose, defaultModel = null, ids = {}, options = [], effort, presets, preset, onPreset, onEdit, disabled, agent = "Claude" }: Props) {
+export function ModelsPicker({ running, chosen, onChoose, defaultModel = null, ids = {}, options = [], effort, presets, preset, onPreset, onEdit, disabled, agent = "Claude", providers, accounts }: Props) {
   const [open, setOpen] = useState(false);
   const [showOlder, setShowOlder] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -123,17 +129,31 @@ export function ModelsPicker({ running, chosen, onChoose, defaultModel = null, i
   const onPresetOn = !!current && current.id !== DEFAULT_HARNESS;
   const presetName = current && (custom && current.from ? `Custom (${current.from}, changed)` : current.name);
   const label = onPresetOn ? `${chipModel} · ${current.name}` : chipModel;
-  const title = `Model: ${model}${effort ? ` · Effort ${effortLabel(effort.chosen)}` : ""}${onPresetOn ? ` · Preset: ${presetName} · ${summary(current)}` : ""}`;
+  const provider = providers && providers.options.length > 1 ? (providers.options.find((o) => o.id === providers.chosen) ?? providers.options[0]) : undefined;
+  const logins = accounts && accounts.list.length > 0 ? accountOptions(accounts.list) : undefined;
+  const login = logins && (logins.find((o) => o.id === accounts?.chosen) ?? logins[0]);
+  // The account says more than the provider: only Claude has them, and the model names Claude already.
+  const hint = login?.name ?? provider?.name;
+  const runsOn = `${provider ? ` · Runs on ${provider.name}` : ""}${login ? ` · Signed in as ${login.name}` : ""}`;
+  // A pick closes the menu; the one already chosen changes nothing.
+  const pick = (now: string | undefined, onChoose: (id: string) => void) => (id: string) => {
+    setOpen(false);
+    if (id !== now) onChoose(id);
+  };
+  const title = `Model: ${model}${effort ? ` · Effort ${effortLabel(effort.chosen)}` : ""}${onPresetOn ? ` · Preset: ${presetName} · ${summary(current)}` : ""}${runsOn}`;
 
   return (
     <div className="model-picker" ref={root} onClick={(e) => e.stopPropagation()}>
-      <button className={`composer-item model-button${onPresetOn ? " preset-on" : ""}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled} title={title} onClick={() => setOpen(!open)}>
-        <SparkIcon />
-        {label}
+      <button className={`composer-item model-button${onPresetOn ? " preset-on" : ""}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled} title={title} aria-label={hint ? `${label}${runsOn}` : undefined} onClick={() => setOpen(!open)}>
+        <span className="model-name">{label}</span>
+        {hint && <span className="model-hint">{hint}</span>}
         <span className="chev down" aria-hidden />
       </button>
       {open && (
         <div className="menu model-menu customize-menu" ref={menu} style={menuStyle} role="menu" aria-label="Model" onKeyDown={keys.onKeyDown}>
+          {provider && providers && <ChoiceSection name="Provider" options={providers.options.map((o) => ({ id: o.id, name: o.name, hint: lacks(o.capabilities) }))} chosen={provider.id} onPick={pick(provider.id, providers.onChoose)} />}
+          {logins && login && accounts && <ChoiceSection name="Account" options={logins} chosen={login.id} onPick={pick(login.id, accounts.onChoose)} note={moveNote(accounts)} off={accounts.moving ? "Its threads are still moving" : undefined} />}
+          {(provider || login) && <div className="menu-sep" role="separator" />}
           {onPresetOn && current && (
             <div className="menu-note">
               {custom ? `${presetName}: ` : `${current.name} is on: `}a model or effort you pick here {custom ? "applies" : "makes this chat Custom, and applies"} to this chat only.

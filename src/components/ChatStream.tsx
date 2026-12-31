@@ -184,7 +184,7 @@ export interface StreamHandlers {
 interface Props extends StreamHandlers {
   items: ChatItem[];
   folder: string | null;
-  /** Main chat only: wrap each prompt and its reply in a section whose prompt sticks to the top while scrolling. */
+  /** Main chat only: wrap each prompt and its reply in a section. */
   sections?: boolean;
   /** The stream is still running, so its last turn's work shows live. */
   live?: boolean;
@@ -264,8 +264,6 @@ export function ChatStream({ items, folder, sections, live = false, hideWork = f
 
   if (!sections) return <>{rows.map((row) => render(row))}</>;
 
-  // Like section headers in an iOS list: each prompt stays pinned while its reply scrolls,
-  // and the next prompt pushes it away because each sticky header only lives inside its own section.
   const breaks = timeBreaks(items);
   const sectionRows: Row[][] = [];
   for (const row of rows) {
@@ -275,7 +273,7 @@ export function ChatStream({ items, folder, sections, live = false, hideWork = f
   return (
     <>
       {sectionRows.map(([first, ...rest]) => {
-        // The words pin while the reply scrolls; pictures, which would fill the window, sit above them and scroll away.
+        // Pictures sit above the words they went with.
         const head = first.type === "user" && !first.auto && wordsIn(first) ? first : null;
         return (
           <section key={first.id} className="turn-section" data-turn={first.id}>

@@ -22,7 +22,7 @@ const ITEM = '[role^="menuitem"]:not(:disabled)';
  * Opens on its first item; the arrow keys move between items, Enter chooses, Escape or a press elsewhere closes it, and
  * focus goes back to where it was.
  */
-export function AgentMenu({ name, items, x, y, onDismiss, className, fit }: { name: string; items: AgentMenuItem[]; x: number; y: number; onDismiss: () => void; className?: string; /** Keep it inside the window: `x` and `y` are the window's own. */ fit?: boolean }) {
+export function AgentMenu({ name, items, x, y, onDismiss, fit }: { name: string; items: AgentMenuItem[]; x: number; y: number; onDismiss: () => void; /** Keep it inside the window: `x` and `y` are the window's own. */ fit?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   useDismiss(true, box, onDismiss);
   useLayoutEffect(() => {
@@ -52,11 +52,13 @@ export function AgentMenu({ name, items, x, y, onDismiss, className, fit }: { na
   };
 
   return (
-    <div className={`canvas-menu canvas-overlay${className ? ` ${className}` : ""}`} role="menu" aria-label={`${name} actions`} ref={box} style={{ left: x, top: y }} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
+    <div className="menu agent-menu canvas-overlay" role="menu" aria-label={`${name} actions`} ref={box} style={{ left: x, top: y }} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it) => (
-        <button key={it.key} role={it.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={it.checked} className={it.danger ? "danger" : undefined} disabled={it.disabled} title={it.title} onClick={it.run}>
-          <span className="menu-label">{it.label}</span>
-          {it.hint && <span className="menu-hint">{it.hint}</span>}
+        <button key={it.key} role={it.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={it.checked} className={`menu-row${it.danger ? " danger" : ""}${it.checked ? " current" : ""}`} disabled={it.disabled} title={it.title} onClick={it.run}>
+          <span className="menu-row-title">
+            {it.label}
+            {it.hint && <span className="menu-hint">{it.hint}</span>}
+          </span>
         </button>
       ))}
     </div>

@@ -40,7 +40,7 @@ const rows = () => screen.getAllByRole("menuitemradio").map((r) => r.querySelect
 /** The Permissions menu's rows that can be picked. */
 const pickable = () => screen.getAllByRole("menuitemradio").filter((r) => !(r as HTMLButtonElement).disabled).map((r) => r.querySelector(".menu-row-title")?.textContent);
 /** The chip for what the chat runs on: its model, and the preset when one is on. */
-const modelChip = () => document.querySelector<HTMLElement>(".model-picker:not(.provider-picker) .model-button")!;
+const modelChip = () => document.querySelector<HTMLElement>(".model-picker .model-button")!;
 /** Whether the Model chip's menu offers the presets (Claude's; a provider with no advisor has none). */
 const presetsOffered = () => {
   fireEvent.click(modelChip());
@@ -49,7 +49,11 @@ const presetsOffered = () => {
   return on;
 };
 const openMode = () => fireEvent.click(document.querySelector<HTMLElement>(".mode-chip")!);
-const openProvider = () => fireEvent.click(within(document.querySelector<HTMLElement>(".provider-picker")!).getByRole("button"));
+/** Opens the model chip's menu, and the Provider row in it. */
+const openProvider = () => {
+  fireEvent.click(modelChip());
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Provider/ }));
+};
 
 beforeEach(() => {
   vi.resetModules();
@@ -63,8 +67,7 @@ afterEach(cleanup);
 describe("with one provider", () => {
   it("has no provider chip, says Claude, and starts the chat as it always did", async () => {
     await launch(false);
-    expect(document.querySelector(".provider-picker")).toBeNull();
-    expect(chip(/^Runs on/)).toBeNull();
+    expect(chip(/Runs on/)).toBeNull();
     expect(screen.getByRole("textbox", { name: "Message to Claude" })).toBeInTheDocument();
     const [start] = started();
     expect(start.claudePath).toBe("/Users/you/.local/bin/claude");
@@ -110,11 +113,11 @@ describe("with only Codex installed", () => {
 describe("with two providers", () => {
   it("offers the choice in a new chat, beside the model, and starts on Claude to begin with", async () => {
     await launch(true);
-    expect(chip("Runs on Claude")).toBeInTheDocument();
+    expect(chip(/Runs on Claude/)).toBeInTheDocument();
     expect(modelChip().title).toMatch(/^Model: /);
     expect(presetsOffered()).toBe(true);
     openProvider();
-    expect(rows()).toEqual(["Claude", "Codex"]);
+    expect([...screen.getByRole("group", { name: "Provider" }).querySelectorAll(".menu-row-title")].map((r) => r.textContent)).toEqual(["Claude", "Codex"]);
     // What Codex lacks is said where the choice is made.
     expect(screen.getByRole("menuitemradio", { name: /Codex/ })).toHaveTextContent("No auto mode, advisor, skills or dollar cost");
     expect(started()).toHaveLength(1);
@@ -130,7 +133,7 @@ describe("with two providers", () => {
     // It starts the other CLI: its program, and the provider named; the model and effort are its own (not Claude's).
     expect(started()[1].claudePath).toBe(CODEX);
     expect(started()[1].settings).toMatchObject({ provider: "codex", mode: "ask", model: null, advisor: null, subagent_model: null, auto_approve: false });
-    expect(chip("Runs on Codex")).toBeInTheDocument();
+    expect(chip(/Runs on Codex/)).toBeInTheDocument();
     // Its models, as it lists them.
     // No presets (Codex has no advisor), but effort, and its own models.
     await waitFor(() => expect(modelChip().title).toMatch(/^Model: .* · Effort /));
@@ -156,9 +159,9 @@ describe("with two providers", () => {
     openProvider();
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Codex/ }));
     await screen.findByPlaceholderText("Ask Codex…");
-    await waitFor(() => expect(chip("Runs on Codex")).toBeInTheDocument());
+    await waitFor(() => expect(chip(/Runs on Codex/)).toBeInTheDocument());
     openProvider();
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Claude/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Provider" })).getByRole("menuitemradio", { name: /Claude/ }));
     await screen.findByPlaceholderText("Ask Claude…");
     await waitFor(() => expect(started()).toHaveLength(3));
     expect(started()[2].settings.provider).toBeUndefined();
@@ -175,7 +178,7 @@ describe("with two providers", () => {
     expect(started()).toHaveLength(1);
     expect(started()[0].claudePath).toBe(CODEX);
     expect(started()[0].settings.provider).toBe("codex");
-    expect(chip("Runs on Codex")).toBeInTheDocument();
+    expect(chip(/Runs on Codex/)).toBeInTheDocument();
   });
 
   it("starts a project saved on Auto on Ask for a provider with no auto mode, without forgetting Auto for Claude", async () => {
@@ -195,7 +198,7 @@ describe("with two providers", () => {
     await launch(true, "Ask Codex…");
     expect(started()[0].settings).toMatchObject({ provider: "codex", model: "o3", effort: "low" });
     openProvider();
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Claude/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Provider" })).getByRole("menuitemradio", { name: /Claude/ }));
     await waitFor(() => expect(started()).toHaveLength(2));
     expect(started()[1].settings).toMatchObject({ model: "sonnet" });
     expect(started()[1].settings.provider).toBeUndefined();
@@ -219,7 +222,7 @@ describe("with two providers", () => {
     fireEvent.change(box, { target: { value: "retry on 503" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await screen.findByRole("button", { name: "Stop" });
-    expect(document.querySelector(".provider-picker button")).toBeDisabled();
+    expect(modelChip()).toBeDisabled();
     fireEvent.click(await screen.findByRole("button", { name: "Allow" }, { timeout: 10_000 }));
     await screen.findByRole("button", { name: "Send" }, { timeout: 20_000 });
     expect(document.querySelector(".turn-usage")?.textContent).toBe("18k tokens");

@@ -8,6 +8,9 @@ import type { UiEvent } from "../types";
  * and enough more to make over twelve. `&panel=one` has one thread alone, `&panel=empty` none. `&panel=long` is a list as it
  * is after weeks of work and a restart: two at work, the rest finished and asleep, some with nothing loaded. `&pick` adds a
  * thread that waits for a pick between pictures, and an artifact the docs audit made. `&reports` has two threads report back.
+ * It has two providers and two accounts (`&several` in mockBackend.ts), so the message box is always photographed with them;
+ * `&single` has one of each. `&reading` gives the chat long replies, one under a short message of yours and one under a long
+ * one (the chat's two ends, scrolled); `&checklist` adds its checklist and `&asking` ends it on a question, docked.
  */
 
 type Send = (slot: string) => (event: UiEvent) => Promise<unknown>;
@@ -84,11 +87,18 @@ const LONG: Thread[] = [
 ];
 
 export async function seedPanelScene(main: string, send: Send, folder: string, scene: string): Promise<void> {
-  if (scene === "empty") return;
+  const to = send(main);
+  // `&plan=96`: how full this account's session is, in percent; its week stands at 73%.
+  const plan = Number(new URLSearchParams(location.search).get("plan"));
+  if (plan > 0) {
+    await to({ kind: "plan_usage", used: plan / 100, resets_at: Math.floor(Date.now() / 1000) + 100 * 60, status: "allowed" });
+    await to({ kind: "week_usage", used: 0.73, resets_at: Math.floor(Date.now() / 1000) + 1.5 * 24 * 3600 });
+  }
+  if (scene === "empty") return seedReading(to, folder);
   const threads = [...(scene === "edge" ? [...BASE, ...EDGE] : scene === "one" ? BASE.slice(0, 1) : scene === "long" ? LONG : BASE)];
   const flags = new URLSearchParams(location.search);
   if (flags.has("pick")) threads.splice(6, 0, { id: "w15", name: "Refresh the chat list", minutes: 4, state: "pick" });
-  const to = send(main);
+  await to({ kind: "context_used", tokens: 60_000 });
   const merged: string[] = [];
   for (const t of threads) {
     await to({ kind: "agent_spawned", worker: t.id, name: t.name, brief: `Work on ${t.name.toLowerCase()}. Commit as you go.`, folder: `${folder}/.wt/${t.id}`, branch: `lantern/${t.id}`, base: "main", isolation: "worktree", mode: "auto" });
@@ -133,7 +143,7 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
   // `&space`: two of them sleep, and their rows say what became of their build files and worktrees (see `thread_space`).
   if (new URLSearchParams(location.search).has("space")) for (const id of ["w1", "w2"]) await send(id)({ kind: "agent_asleep", asleep: true });
   for (const worker of merged) await to({ kind: "merge_resolved", worker, outcome: "merged", detail: "main" });
-  if (scene === "one") return;
+  if (scene === "one") return seedReading(to, folder);
   await to({
     kind: "thread_suggestions",
     suggestions: [
@@ -174,6 +184,33 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
     });
     await to({ kind: "assistant_text", parent: null, block_id: "p-update", text: "Everything for the release is in, except one thing I could not check here.\n\n- **Login form:** merged, and its tests pass.\n- **API docs audit:** three pages fixed.\n- **Settings tabs:** ready to merge.\n\nI have not tried the update on a real phone. Do you want me to publish version 2.4?" });
   }
+  await seedReading(to, folder);
   // `&rest`: the coordinator's own turn is over, so its box can change the account.
   if (new URLSearchParams(location.search).has("rest")) await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
+}
+
+const PARAGRAPHS = [
+  "The release goes out in three steps. First the build is checked on a clean machine, since the last two failures were both a tool that was installed here and nowhere else. Then it is signed and sent for notarization, which takes about four minutes.",
+  "While that runs, the notes are written from the commits since the last tag. Each line says what changes for the person using the app, so a commit that only moves code around is left out.",
+  "The update is offered to everyone at once. Someone who has work open keeps it: the app waits for the last chat to finish, restarts, and brings every chat back where it was.",
+  "If the check fails, nothing is published. The draft stays where it is, the reason is in its log, and running it again starts from the step that failed rather than from the beginning.",
+];
+const LONG_ASK = "Can you look at why the release failed twice last week? The first one stopped at signing and the second one never got that far.\n\nI think it is the machine, since both ran on the new one, but I would like to know for sure before we send it out again. Check the logs, compare the two machines, and tell me what is different.\n\nDon't change anything yet.";
+
+/** `&reading`, `&checklist`, `&asking`: a conversation long enough to scroll, and what docks under it. */
+async function seedReading(to: (event: UiEvent) => Promise<unknown>, folder: string): Promise<void> {
+  const flags = new URLSearchParams(location.search);
+  const reply = PARAGRAPHS.join("\n\n");
+  const done = () => to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
+  if (flags.has("reading"))
+    for (const [i, ask] of ["release", LONG_ASK].entries()) {
+      await to({ kind: "user_text", text: ask, at: Date.now() });
+      await to({ kind: "assistant_text", parent: null, block_id: `p-read${i}`, text: `${reply}\n\n${reply}` });
+      await done();
+    }
+  if (flags.has("checklist")) {
+    await to({ kind: "todos", parent: null, items: [{ content: "Check the build on a clean machine", active_form: "Checking the build", status: "completed" }, { content: "Compare the two machines", active_form: "Comparing the two machines", status: "in_progress" }, { content: "Write the release notes", active_form: "Writing the release notes", status: "pending" }] });
+    await to({ kind: "tool_started", parent: null, tool_use_id: "p-check", name: "Read", summary: `${folder}/release.log` });
+  }
+  if (flags.has("asking")) await to({ kind: "permission_requested", request_id: "p-ask", tool_name: "AskUserQuestion", input: { questions: [{ question: "Which machine should the next release run on?", header: "Machine", multiSelect: false, options: [{ label: "The old one", description: "Both of its last releases went through" }, { label: "The new one", description: "Faster, once its tools are fixed" }] }] } });
 }

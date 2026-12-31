@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RoutinesSettings, type RoutinesSettingsProps } from "./RoutinesSettings";
 import { MAX_ROUTINES, type Routine } from "../lib/routines";
+import { choicesOf, chooseIn } from "../dev/chooseIn";
 
 const HOUR = 3_600_000;
 const PROJECTS = [
@@ -160,11 +161,11 @@ describe("RoutinesSettings", () => {
     it("adds a routine with Ask, Sonnet and the first project, every weekday at 9, unless told otherwise", async () => {
       const props = await setup([]);
       fireEvent.click(screen.getByRole("button", { name: "New routine" }));
-      await waitFor(() => expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe("/Users/you/dev/app"));
+      await waitFor(() => expect((screen.getByLabelText("Project") as HTMLButtonElement).value).toBe("/Users/you/dev/app"));
       fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Tests" } });
       fireEvent.change(screen.getByLabelText("What should Claude do?"), { target: { value: "Run the tests and tell me if anything broke" } });
-      expect((screen.getByLabelText("Permissions") as HTMLSelectElement).value).toBe("ask");
-      expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("sonnet");
+      expect((screen.getByLabelText("Permissions") as HTMLButtonElement).value).toBe("ask");
+      expect((screen.getByLabelText("Model") as HTMLButtonElement).value).toBe("sonnet");
       expect((screen.getByLabelText("At") as HTMLInputElement).value).toBe("09:00");
       fireEvent.click(screen.getByRole("button", { name: "Add routine" }));
       expect(props.add).toHaveBeenCalledWith({
@@ -182,7 +183,7 @@ describe("RoutinesSettings", () => {
     it("builds each kind of schedule from friendly fields", async () => {
       const props = await setup([]);
       fireEvent.click(screen.getByRole("button", { name: "New routine" }));
-      await waitFor(() => expect((screen.getByLabelText("Project") as HTMLSelectElement).value).not.toBe(""));
+      await waitFor(() => expect((screen.getByLabelText("Project") as HTMLButtonElement).value).not.toBe(""));
       fireEvent.change(screen.getByLabelText("Name"), { target: { value: "X" } });
       fireEvent.change(screen.getByLabelText("What should Claude do?"), { target: { value: "go" } });
       const how = screen.getByLabelText("How often");
@@ -191,15 +192,15 @@ describe("RoutinesSettings", () => {
         return (props.add as ReturnType<typeof vi.fn>).mock.lastCall![0].schedule;
       };
       (props.add as ReturnType<typeof vi.fn>).mockReturnValue("stay open");
-      fireEvent.change(how, { target: { value: "every" } });
+      chooseIn(how, "every");
       fireEvent.change(screen.getByLabelText("Every"), { target: { value: "30" } });
-      fireEvent.change(screen.getByLabelText("Minutes or hours"), { target: { value: "minutes" } });
+      chooseIn(screen.getByLabelText("Minutes or hours"), "minutes");
       expect(save()).toEqual({ kind: "every", every: 30, unit: "minutes" });
-      fireEvent.change(how, { target: { value: "daily" } });
+      chooseIn(how, "daily");
       fireEvent.change(screen.getByLabelText("At"), { target: { value: "07:15" } });
       expect(save()).toEqual({ kind: "daily", at: "07:15" });
-      fireEvent.change(how, { target: { value: "weekly" } });
-      fireEvent.change(screen.getByLabelText("On"), { target: { value: "5" } });
+      chooseIn(how, "weekly");
+      chooseIn(screen.getByLabelText("On"), "5");
       expect(save()).toEqual({ kind: "weekly", day: 5, at: "07:15" });
     });
 
@@ -207,11 +208,11 @@ describe("RoutinesSettings", () => {
       await setup([]);
       fireEvent.click(screen.getByRole("button", { name: "New routine" }));
       expect(screen.getByText(/With Ask, Claude stops and asks/)).toBeTruthy();
-      fireEvent.change(screen.getByLabelText("Permissions"), { target: { value: "auto" } });
+      chooseIn(screen.getByLabelText("Permissions"), "auto");
       const warning = screen.getByRole("note");
       expect(warning.textContent).toMatch(/without asking you first/);
       expect(warning.textContent).toMatch(/while you may be away/);
-      fireEvent.change(screen.getByLabelText("Permissions"), { target: { value: "ask" } });
+      chooseIn(screen.getByLabelText("Permissions"), "ask");
       expect(screen.queryByRole("note")).toBeNull();
     });
 
@@ -236,10 +237,10 @@ describe("RoutinesSettings", () => {
       fireEvent.click(screen.getByRole("button", { name: /^Morning TODOs/ }));
       fireEvent.click(screen.getByRole("button", { name: "Edit" }));
       const form = screen.getByRole("form", { name: "Edit Morning TODOs" });
-      expect((within(form).getByLabelText("On") as HTMLSelectElement).value).toBe("2");
+      expect((within(form).getByLabelText("On") as HTMLButtonElement).value).toBe("2");
       expect((within(form).getByLabelText("At") as HTMLInputElement).value).toBe("10:30");
-      expect((within(form).getByLabelText("Permissions") as HTMLSelectElement).value).toBe("auto");
-      expect((within(form).getByLabelText("Model") as HTMLSelectElement).value).toBe("");
+      expect((within(form).getByLabelText("Permissions") as HTMLButtonElement).value).toBe("auto");
+      expect((within(form).getByLabelText("Model") as HTMLButtonElement).value).toBe("");
       fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Renamed" } });
       fireEvent.click(within(form).getByRole("button", { name: "Save" }));
       expect(props.edit).toHaveBeenCalledWith("r1", expect.objectContaining({ name: "Renamed", permissions: "auto", model: null, schedule: { kind: "weekly", day: 2, at: "10:30" } }));
@@ -249,8 +250,8 @@ describe("RoutinesSettings", () => {
       await setup([routine({ folder: "/Users/you/old/elsewhere" })]);
       fireEvent.click(screen.getByRole("button", { name: /^Morning TODOs/ }));
       fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-      expect((screen.getByLabelText("Project") as HTMLSelectElement).value).toBe("/Users/you/old/elsewhere");
-      expect(within(screen.getByLabelText("Project")).getByRole("option", { name: "elsewhere" })).toBeTruthy();
+      expect((screen.getByLabelText("Project") as HTMLButtonElement).value).toBe("/Users/you/old/elsewhere");
+      expect(choicesOf(screen.getByLabelText("Project"))).toContain("elsewhere");
     });
   });
 

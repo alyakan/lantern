@@ -6,6 +6,7 @@ import { PAUSE_OPTIONS, setPauseAtPercent, usePauseAtPercent } from "../lib/plan
 import { QUIET_MINUTES, setQuietMinutes, useQuietMinutes } from "../lib/quietSetting";
 import { setTidyMode, TIDY_MODES, useTidyMode } from "../lib/tidySetting";
 import { SettingsRow } from "./SettingsRow";
+import { Select } from "./Select";
 
 export interface PresetSettingsProps {
   /** Every preset but Default, as saved (built-ins as edited, then your own). */
@@ -56,13 +57,13 @@ export function PresetSettings({ saved, onSave, folder, folderDefault, onFolderD
       {folder && (
         <label className="preset-folder">
           New chats in <strong>{basename(folder)}</strong> start with
-          <select value={folderDefault} onChange={(e) => onFolderDefault(e.target.value)}>
+          <Select value={folderDefault} onChange={(v) => onFolderDefault(v)}>
             {all.map((h) => (
               <option key={h.id} value={h.id}>
                 {h.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       )}
       <ul className="settings-list" aria-label="Model presets">
@@ -93,52 +94,52 @@ export function PresetSettings({ saved, onSave, folder, folderDefault, onFolderD
         <SettingsRow
           label="Agents running at once (all teams)"
           control={
-            <select aria-label="Agents running at once (all teams)" value={agentLimit} onChange={(e) => setAgentLimit(Number(e.target.value))}>
+            <Select aria-label="Agents running at once (all teams)" value={agentLimit} onChange={(v) => setAgentLimit(Number(v))}>
               {Array.from({ length: AGENT_LIMIT_MAX - AGENT_LIMIT_MIN + 1 }, (_, i) => AGENT_LIMIT_MIN + i).map((n) => (
                 <option key={n} value={n}>
                   {n}
                 </option>
               ))}
-            </select>
+            </Select>
           }
           hint="Every agent spends the same plan. A Lead asking for one more is told to wait for one to finish."
         />
         <SettingsRow
           label="Say an agent is quiet after"
           control={
-            <select aria-label="Say an agent is quiet after" value={quiet} onChange={(e) => setQuietMinutes(Number(e.target.value))}>
+            <Select aria-label="Say an agent is quiet after" value={quiet} onChange={(v) => setQuietMinutes(Number(v))}>
               {QUIET_MINUTES.map((n) => (
                 <option key={n} value={n}>
                   {n === 1 ? "1 minute" : `${n} minutes`}
                 </option>
               ))}
-            </select>
+            </Select>
           }
           hint={'An agent at work that says nothing for this long shows "Quiet" on its card.'}
         />
         <SettingsRow
           label="Tidy up an agent after its merge"
           control={
-            <select aria-label="Tidy up an agent after its merge" value={tidy} onChange={(e) => setTidyMode(e.target.value as (typeof TIDY_MODES)[number]["value"])}>
+            <Select aria-label="Tidy up an agent after its merge" value={tidy} onChange={(v) => setTidyMode(v as (typeof TIDY_MODES)[number]["value"])}>
               {TIDY_MODES.map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.label}
                 </option>
               ))}
-            </select>
+            </Select>
           }
           hint={'Once you approve an agent\'s merge and it goes through, "Tidy up" on its merge card closes the agent and removes its worktree and branch. Ask me puts the question on the card; Automatically does it by itself when the agent has nothing left to lose.'}
         />
         <SettingsRow
           label="Pause agents when their provider's usage reaches"
           control={
-            <select aria-label="Pause agents when their provider's usage reaches" value={pauseAt} onChange={(e) => setPauseAtPercent(Number(e.target.value))}>
+            <Select aria-label="Pause agents when their provider's usage reaches" value={pauseAt} onChange={(v) => setPauseAtPercent(Number(v))}>
               {PAUSE_OPTIONS.map((n) => (
                 <option key={n} value={n}>
                   {n === 0 ? "Off" : `${n}%`}
                 </option>
               ))}
-            </select>
+            </Select>
           }
           hint="Pauses working team agents on the provider that reaches this percentage. Other providers keep working. Resume continues the paused agents; the hold also ends when that provider’s window resets. You get a heads-up 5 points before."
         />
@@ -153,14 +154,14 @@ function ModelSelect({ label, value, options, none, labels = {}, onChange }: { l
   return (
     <label>
       {label}
-      <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+      <Select value={value ?? ""} onChange={(v) => onChange(v || null)}>
         <option value="">{none}</option>
         {[...options, ...extra].map((m) => (
           <option key={m} value={m}>
             {labels[m] ?? FAMILY_LABEL[m as keyof typeof FAMILY_LABEL] ?? m}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   );
 }
@@ -182,23 +183,23 @@ function PresetEditor({ h, fallbackModel, onChange, onRemove }: { h: Preset; fal
       <ModelSelect label="Main model" value={h.model} options={FAMILIES} none="Claude Code's default" onChange={(model) => set({ model })} />
       <label>
         Effort
-        <select value={h.effort ?? ""} onChange={(e) => set({ effort: e.target.value || null })}>
+        <Select value={h.effort ?? ""} onChange={(v) => set({ effort: v || null })}>
           <option value="">Claude Code's default</option>
           {EFFORT_LEVELS.map((l) => (
             <option key={l} value={l}>
               {effortLabel(l)}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <ModelSelect label="Advisor" value={h.advisor} options={advisors} none="No advisor" onChange={(advisor) => set({ advisor })} />
       <ModelSelect label="Subagents" value={h.subagent} options={[...FAMILIES, SUBAGENTS_OFF]} none="Each subagent's own" labels={{ [SUBAGENTS_OFF]: "Off: main model and advisor only" }} onChange={(subagent) => set({ subagent })} />
       <label>
         Plugins
-        <select value={h.plugins === false ? "off" : "on"} onChange={(e) => set({ plugins: e.target.value !== "off" })}>
+        <Select value={h.plugins === false ? "off" : "on"} onChange={(v) => set({ plugins: v !== "off" })}>
           <option value="on">Your plugins</option>
           <option value="off">Off: a leaner start</option>
-        </select>
+        </Select>
       </label>
       <p className="settings-muted wide">
         An advisor has to be at least as strong as the main model, so only those are offered. Subagents can't take an effort of their own; their model applies to every subagent, unless one asks

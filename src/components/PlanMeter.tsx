@@ -1,150 +1,132 @@
 import { useEffect, useState } from "react";
-import { accountKeys, accountLabel, claudeKey, currentWindow, isClaudeKey, useProviderUsage } from "../lib/planUsage";
-import { weekSentence } from "../lib/weekUsage";
-import { providerName } from "../lib/provider";
-import { DAY_SECS, HOUR_SECS, windowMarks, type Mark, type Marks } from "../lib/usageMarks";
+import type { ProviderUsage } from "../../shared/protocol/generated/ProviderUsage";
+import { accountKeys, accountLabel, CLAUDE_KEY, claudeKey, currentWindow, isClaudeKey, limitName, PLAN_STOP, planLevel, useProviderUsage } from "../lib/planUsage";
+import { weekForecast, whenText } from "../lib/weekUsage";
+import { CLAUDE, providerName } from "../lib/provider";
+import { evenPace } from "../lib/usageMarks";
 import { usageLine } from "../lib/cost";
 import { modelLine, promptLine, type ModelShare, type UsageRow, type UsageState } from "../lib/usage";
 import { usePopover } from "../lib/usePopover";
 import { ChevronIcon } from "./icons";
 
 interface Props {
-  /** What the popover lists (computed when it opens), and opening one of the chats. Left out: the meter is only a reading. */
-  usage?: { rows: () => UsageRow[]; onOpen: (slot: string) => void; switchToCodex?: () => void; account?: string };
+  /** What the menu lists (computed when it opens), and opening one of the chats. Left out: the ring is only a reading. */
+  usage?: { rows: () => UsageRow[]; onOpen: (slot: string) => void; switchToCodex?: () => void; account?: string; provider?: string };
 }
 
 const STATE_LABEL: Record<UsageState, string> = { working: "Working", waiting: "Needs you", idle: "Idle", ended: "Stopped" };
 
-/** Provider account limits, followed by lifetime totals for open chats and teams. */
+/**
+ * The plan's limits: one ring in the title bar for the account the open chat runs on, as full as its limit that is closest
+ * to full. It is only a ring while there is plenty left; the number joins it from 80% and the colour from 95%. The menu has
+ * every provider and account, and under them what the open chats have used.
+ */
 export function PlanMeter({ usage }: Props) {
   const providers = useProviderUsage();
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const { box, button, list, id } = usePopover(open, () => setOpen(false));
+  const { box, button, list, id } = usePopover(open, () => setOpen(false), false);
+  // Focus goes to the menu, not its first button: that one can be far down, and the menu would open scrolled to it.
+  useEffect(() => {
+    if (open) list.current?.focus();
+  }, [open]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  // Each Claude account has limits of its own: the pop-over lists them all, the bar the open chat's (with the other providers).
-  const active = claudeKey(usage?.account);
+  // Each Claude account has limits of its own; an endpoint has none, and says so in the menu.
+  const provider = usage?.provider ?? CLAUDE;
+  const active = provider === CLAUDE ? claudeKey(usage?.account) : provider;
   // A reading kept for an account that has since been removed is not listed.
   const accounts = accountKeys();
-  const summaries = [...new Set(["claude", ...accounts, "codex", ...Object.keys(providers).filter(k => !isClaudeKey(k) || k === "claude" || accounts.includes(k))])].map(name => {
-    const reading = providers[name];
-    const windows = reading?.windows.filter(w => currentWindow(w, now)) ?? [];
-    const used = windows.length ? Math.max(...windows.map(w => w.used)) : null;
-    // Claude's two windows, by name: the session (5-hour) one and the week one. null when that window has not been reported.
-    const session = windows.find(w => w.minutes === 300 || w.label === "Session")?.used ?? null;
-    const week = windows.find(w => w.minutes === 10080)?.used ?? null;
-    return { name, reading, windows, used, session, week };
-  });
-  const inBar = summaries.filter(p => !isClaudeKey(p.name) || p.name === active);
-  const nameOf = (key: string) => accountLabel(key) ?? providerName(key);
-  const label = summaries.map(p => `${nameOf(p.name)}: ${p.used === null ? "usage unavailable" : isClaudeKey(p.name) && p.session !== null && p.week !== null ? `session ${pct(p.session)}% used, week ${pct(p.week)}% used` : `${pct(p.used)}% used`}`).join(", ");
-  /** What the bar shows for a provider: Claude names both windows, so the session cannot be mistaken for the week; others keep the one number. */
-  const barNumber = (p: (typeof summaries)[number]) => {
-    if (p.used === null) return "—";
-    if (isClaudeKey(p.name) && p.session !== null && p.week !== null) return `${pct(p.session)}% · wk ${pct(p.week)}%`;
-    if (isClaudeKey(p.name) && p.session !== null) return `${pct(p.session)}%`;
-    if (isClaudeKey(p.name) && p.week !== null) return `wk ${pct(p.week)}%`;
-    return `${pct(p.used)}%`;
-  };
+  const keys = [...new Set([active, CLAUDE_KEY, ...accounts, "codex", ...Object.keys(providers).filter((k) => !isClaudeKey(k) || k === CLAUDE_KEY || accounts.includes(k))])];
+  const plans = keys.map((key) => ({ key, name: accountLabel(key) ?? providerName(key), reading: providers[key], windows: providers[key]?.windows.filter((w) => currentWindow(w, now)) ?? [] }));
+  const mine = plans[0];
+  const used = mine.windows.length ? Math.max(...mine.windows.map((w) => w.used)) : null;
+  const level = usageLevel(used);
+  const said = used === null ? `${mine.name}: no current reading` : `${mine.name}: ${mine.windows.map((w) => `${limitName(w).replace("This", "this")} ${pct(w.used)}% used`).join(", ")}`;
   return (
     <div className="plan-meter-box" ref={box}>
       <button
         ref={button}
-        className="plan-meter"
-        title="Usage is separate for each provider and Claude account. Claude shows the session (5-hour) window first, then the week. The bar fills to the fuller of the two."
-        aria-label={`Usage by provider and account. ${label}`}
+        className={`icon plan-meter ${level}${open ? " pressed" : ""}`}
+        title={`Plan usage. ${said}`}
+        aria-label={`Plan usage. ${said}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}
       >
-        {inBar.map(p => (
-          <span key={p.name} className={`mini-meter ${usageLevel(p.used)}`}>
-            <span>{nameOf(p.name)} {barNumber(p)}</span>
-            <span className="mini-meter-track" aria-hidden>
-              {p.used !== null && <span className="mini-meter-fill" style={{ width: `${pct(p.used)}%` }} />}
-            </span>
-          </span>
-        ))}
-        <ChevronIcon up={open} />
+        <svg className="plan-ring" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden>
+          <circle className="plan-ring-track" cx="8" cy="8" r="6.2" />
+          {used !== null && used > 0 && <circle className="plan-ring-fill" cx="8" cy="8" r="6.2" pathLength={100} strokeDasharray={`${Math.max(3, pct(used))} 100`} transform="rotate(-90 8 8)" />}
+        </svg>
+        {used !== null && level !== "ok" && <span className="plan-meter-pct">{pct(used)}%</span>}
       </button>
       {open && (
-        <div id={id} ref={list} className="usage-pop" role="dialog" aria-label="Usage by provider and account">
-          {summaries.map(({ name, reading, windows }) => (
-            <section key={name} aria-label={`${nameOf(name)} usage`}>
-              <p className="usage-heading">{nameOf(name)}</p>
-              {windows.length === 0 ? <p className="usage-empty">Usage unavailable</p> : windows.map(w => (
-                <UsageBar
-                  key={w.label}
-                  label={w.label}
-                  used={w.used}
-                  level={usageLevel(w.used)}
-                  sentence={w.minutes === 10080
-                    ? weekSentence({ used: w.used, resetsAt: w.resets_at }, now)
-                    : `${pct(w.used)}% used${w.resets_at ? ` · resets ${new Date(w.resets_at * 1000).toLocaleString()}` : ""}`}
-                  marks={w.minutes
-                    ? windowMarks(w.resets_at, w.minutes * 60, w.minutes === 10080 ? DAY_SECS : HOUR_SECS, now)
-                    : { marks: [], middles: [], pace: null }}
-                  unit={w.minutes === 10080 ? "day" : "hour"}
-                />
-              ))}
-              {name === active && windows.some(w => w.used >= .95) && usage?.switchToCodex && (
+        <div id={id} ref={list} className="menu usage-pop" role="dialog" aria-label="Plan usage" tabIndex={-1}>
+          {plans.map(({ key, name, reading, windows }) => (
+            <section key={key} className="usage-plan" aria-label={`${name} usage`}>
+              <p className="usage-plan-name">
+                <span>{name}</span>
+                {key === active && <span className="usage-plan-this">This chat</span>}
+                {reading && windows.length > 0 && <span className="usage-plan-at">Updated {clock(new Date(reading.updated_at * 1000))}</span>}
+              </p>
+              {windows.length === 0 ? (
+                <p className="usage-empty">No current reading</p>
+              ) : (
+                windows.map((w) => <LimitLine key={w.label} name={limitName(w)} window={w} now={now} />)
+              )}
+              {key === active && windows.some((w) => w.used >= PLAN_STOP) && usage?.switchToCodex && (
                 <button className="soft" onClick={() => { setOpen(false); usage.switchToCodex!(); }}>Switch this chat to Codex</button>
               )}
-              {reading && <p className="usage-note">Last updated {new Date(reading.updated_at * 1000).toLocaleTimeString()}</p>}
             </section>
           ))}
-          {usage && <>
-            <p className="usage-heading">Open chats and teams</p>
-            <UsageList rows={usage.rows()} onOpen={slot => { setOpen(false); usage.onOpen(slot); }} />
-            <p className="usage-note">Totals since each chat started, across providers. These do not add up to a subscription percentage.</p>
-          </>}
+          {usage && (
+            <>
+              <div className="menu-sep" />
+              <div className="menu-heading">Used by open chats and teams</div>
+              <UsageList rows={usage.rows()} onOpen={(slot) => { setOpen(false); usage.onOpen(slot); }} />
+              <p className="usage-note">Totals since each chat started, across providers. These do not add up to a subscription percentage.</p>
+            </>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-const usageLevel = (used: number | null): "ok" | "warn" | "stop" => used !== null && used >= .95 ? "stop" : used !== null && used >= .8 ? "warn" : "ok";
+const usageLevel = (used: number | null): "ok" | "warn" | "stop" => (used === null ? "ok" : planLevel({ used, resetsAt: null }));
 
 const pct = (used: number) => Math.round(Math.min(1, Math.max(0, used)) * 100);
 
-/**
- * One window as a full bar: what is used, a tick where an even pace would have it at the end of each hour (or day), a
- * marker where an even pace would be now, and the sentence on where it stands.
- */
-function UsageBar({ label, used, level, sentence, marks, unit }: { label: string; used: number; level: "ok" | "warn" | "stop"; sentence: string; marks: Marks; unit: "hour" | "day" }) {
-  const clock = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const tickTitle = (m: Mark) => {
-    const when = new Date(m.when * 1000);
-    return `${pct(m.at)}% by ${unit === "day" ? `${when.toLocaleDateString([], { weekday: "short" })} ${clock(when)}` : clock(when)} at an even pace`;
-  };
+const clock = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** "Resets today 14:30", and for a week where the pace so far leads. */
+function resetText(w: ProviderUsage["windows"][number], now: number): string {
+  if (w.used >= 1) return w.resets_at === null ? "Limit reached" : `Limit reached. Resets ${whenText(w.resets_at, now)}`;
+  if (w.resets_at === null) return "";
+  const resets = `Resets ${whenText(w.resets_at, now)}`;
+  const f = w.minutes === 10080 ? weekForecast({ used: w.used, resetsAt: w.resets_at }, now) : null;
+  if (!f) return resets;
+  return f.runsOutAt !== null ? `At this pace it runs out ${whenText(f.runsOutAt, now)}. ${resets}` : `${resets}, about ${Math.round(f.byReset * 100)}% used by then at this pace`;
+}
+
+/** One limit on its line: its name, how much is used, a thin bar with a tick where an even pace would be by now, and when it resets. */
+function LimitLine({ name, window: w, now }: { name: string; window: ProviderUsage["windows"][number]; now: number }) {
+  const pace = w.minutes ? evenPace(w.resets_at, w.minutes * 60, now) : null;
+  const resets = resetText(w, now);
   return (
-    <section className={`usage-bar ${level}`} aria-label={label}>
+    <section className={`usage-bar ${usageLevel(w.used)}`} aria-label={name}>
       <div className="usage-bar-head">
-        <span className="usage-bar-label">{label}</span>
-        <span className="usage-bar-pct">{Math.round(used * 100)}%</span>
+        <span>{name}</span>
+        <span className="usage-bar-pct">{pct(w.used)}%</span>
       </div>
-      <div className="usage-bar-track" role="meter" aria-label={`${label} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct(used)}>
-        <span className="usage-bar-fill" style={{ width: `${pct(used)}%` }} />
-        {marks.marks.map((m) => (
-          <span key={m.when} className="usage-bar-tick" style={{ left: `${m.at * 100}%` }} title={tickTitle(m)} />
-        ))}
-        {marks.pace !== null && <span className="usage-bar-pace" style={{ left: `${marks.pace * 100}%` }} title={`An even pace would be at ${pct(marks.pace)}% now`} />}
+      <div className="usage-bar-track" role="meter" aria-label={`${name} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct(w.used)}>
+        <span className="usage-bar-fill" style={{ width: `${pct(w.used)}%` }} />
+        {pace !== null && <span className="usage-bar-pace" style={{ left: `${pace * 100}%` }} title={`An even pace would be at ${pct(pace)}% now`} />}
       </div>
-      {unit === "day" && marks.middles.length > 0 && (
-        <div className="usage-bar-days" aria-hidden>
-          {marks.middles.map((m) => (
-            <span key={m.when} style={{ left: `${m.at * 100}%` }}>
-              {new Date(m.when * 1000).toLocaleDateString([], { weekday: "short" })}
-            </span>
-          ))}
-        </div>
-      )}
-      <p className="usage-bar-sentence">{sentence}</p>
+      {resets && <p className="usage-bar-sentence">{resets}</p>}
     </section>
   );
 }

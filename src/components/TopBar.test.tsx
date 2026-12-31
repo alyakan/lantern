@@ -23,6 +23,25 @@ describe("TopBar", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Done · Today at 7:22 PM");
   });
 
+  it("shortens its status before it cuts a name when the title is narrow, and still says all of it", () => {
+    // What the title takes at each step, in a title of 300: the first two don't fit.
+    const wide = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("viewer") ? [420, 340, 280][Number(this.dataset.fit)] : 0;
+    });
+    const room = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    try {
+      render(<TopBar {...base} folder="/work/acme-api" branch="main" reviewCollapsed={false} onToggleReview={() => {}} activity={{ text: "Done", detail: "Today at 7:22 PM", working: false }} />);
+      expect(document.querySelector(".viewer")).toHaveAttribute("data-fit", "2");
+      // Only hidden from sight (styles.css), so a screen reader hears the whole of it, and its tooltip has it too.
+      expect(screen.getByRole("status")).toHaveTextContent("Done · Today at 7:22 PM");
+      expect(screen.getByRole("status")).toHaveAttribute("title", "Done · Today at 7:22 PM");
+      expect(document.querySelector(".viewer-rest")).toHaveTextContent("· Today at 7:22 PM");
+    } finally {
+      wide.mockRestore();
+      room.mockRestore();
+    }
+  });
+
   it("puts a warning dot on the Settings gear while an MCP server is down, and says which", () => {
     const { rerender } = render(<TopBar {...base} folder="/p" reviewCollapsed={false} onToggleReview={() => {}} onOpenSettings={() => {}} />);
     expect(screen.getByRole("button", { name: "Settings" }).querySelector(".dot")).toBeNull();

@@ -4,6 +4,7 @@ import { HistoryPopover } from "./HistoryPopover";
 import { createRoot } from "react-dom/client";
 import type { SessionActions } from "../lib/sessionActions";
 import type { ChatHit, ChatSearchResults } from "../types";
+import { chooseIn } from "../dev/chooseIn";
 
 const ACME = "/work/acme-api";
 const WEB = "/work/web-dashboard";
@@ -85,17 +86,17 @@ describe("History", () => {
   it("filters to one project with its chip, and starts filtered to the one it was opened for", async () => {
     setup();
     await screen.findByText("Fix the login redirect");
-    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: WEB } });
+    chooseIn(screen.getByRole("combobox", { name: "Project" }), WEB);
     expect(screen.queryByRole("region", { name: "acme-api" })).toBeNull();
     expect(screen.getByText("Chart tooltips clip at the edge")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "" } });
+    chooseIn(screen.getByRole("combobox", { name: "Project" }), "");
     expect(screen.getByRole("region", { name: "acme-api" })).toBeInTheDocument();
   });
 
   it("starts filtered to the project it was opened for", async () => {
     setup({ initial: WEB });
     expect(await screen.findByText("Chart tooltips clip at the edge")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue(WEB);
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveAttribute("value", WEB);
     expect(screen.queryByRole("region", { name: "acme-api" })).toBeNull();
   });
 
@@ -115,7 +116,7 @@ describe("History", () => {
     });
     await screen.findByText("Fix the login redirect");
     expect(screen.queryByText(/from before you moved/)).toBeNull();
-    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: ACME } });
+    chooseIn(screen.getByRole("combobox", { name: "Project" }), ACME);
     fireEvent.click(await screen.findByRole("button", { name: "7 chats from before you moved this project: Bring them here" }));
     expect(p.onBring).toHaveBeenCalledWith(ACME);
   });

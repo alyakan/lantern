@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach } from "vitest";
 
@@ -37,9 +37,13 @@ type Start = { claudePath: string; settings: Record<string, unknown> };
 const started = () => calls.filter(([cmd]) => cmd === "start_session").map(([, a]) => a as unknown as Start);
 const opened = () => calls.filter(([cmd]) => cmd === "open_session").map(([, a]) => a as unknown as Start);
 const rows = () => screen.getAllByRole("menuitemradio").map((r) => r.querySelector(".menu-row-title")?.textContent);
-const modelChip = () => document.querySelector<HTMLElement>(".model-picker:not(.provider-picker) .model-button")!;
+const modelChip = () => document.querySelector<HTMLElement>(".model-picker .model-button")!;
 const openMode = () => fireEvent.click(document.querySelector<HTMLElement>(".mode-chip")!);
-const openProvider = () => fireEvent.click(within(document.querySelector<HTMLElement>(".provider-picker")!).getByRole("button"));
+/** Opens the model chip's menu, and the Provider row in it. */
+const openProvider = () => {
+  fireEvent.click(modelChip());
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Provider/ }));
+};
 
 beforeEach(() => {
   vi.resetModules();
@@ -53,9 +57,9 @@ afterEach(cleanup);
 describe("with an endpoint set up", () => {
   it("offers it beside Claude as a choice of its own, by the name the user gave it", async () => {
     await launch();
-    expect(screen.getByTitle("Runs on Claude")).toBeInTheDocument();
+    expect(screen.getByTitle(/Runs on Claude/)).toBeInTheDocument();
     openProvider();
-    expect(rows()).toEqual(["Claude", "Ollama"]);
+    expect([...screen.getByRole("group", { name: "Provider" }).querySelectorAll(".menu-row-title")].map((r) => r.textContent)).toEqual(["Claude", "Ollama"]);
     expect(screen.getByRole("menuitemradio", { name: /Ollama/ })).toHaveTextContent("No auto mode, advisor");
     // Still Claude's own chat, started as it always was: nothing about an endpoint goes with it.
     expect(started()).toHaveLength(1);
@@ -73,7 +77,7 @@ describe("with an endpoint set up", () => {
     expect(started()[1].claudePath).toBe(CLAUDE);
     expect(started()[1].settings).toMatchObject({ provider: "gateway", endpoint: "ollama", mode: "ask", model: "qwen3:8b", effort: null, auto_approve: false });
     expect(started()[1].settings.advisor ?? null).toBeNull();
-    expect(screen.getByTitle("Runs on Ollama")).toBeInTheDocument();
+    expect(screen.getByTitle(/Runs on Ollama/)).toBeInTheDocument();
     // Kept for the project under the endpoint's own name.
     expect(JSON.parse(localStorage.getItem("settings.providerByFolder") ?? "{}")).toEqual({ [FOLDER]: "gateway:ollama" });
     // No Auto, and why. It can start threads, as a chat on Claude Code can (Lantern's tools reach it).
@@ -103,7 +107,7 @@ describe("with an endpoint set up", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await screen.findByRole("button", { name: "Stop" });
     // Provider changes stay visible, but cannot interrupt a running turn.
-    expect(document.querySelector(".provider-picker button")).toBeDisabled();
+    expect(modelChip()).toBeDisabled();
     fireEvent.click(await screen.findByRole("button", { name: "Allow" }, { timeout: 10_000 }));
     await screen.findByRole("button", { name: "Send" }, { timeout: 20_000 });
     expect(document.querySelector(".turn-usage")?.textContent).toMatch(/tokens$/);
@@ -138,7 +142,7 @@ describe("with an endpoint set up", () => {
     localStorage.setItem("settings.providerByFolder", JSON.stringify({ [FOLDER]: "gateway:deleted" }));
     await launch("Ask Claude…");
     expect(started()[0].settings.provider).toBeUndefined();
-    expect(screen.getByTitle("Runs on Claude")).toBeInTheDocument();
+    expect(screen.getByTitle(/Runs on Claude/)).toBeInTheDocument();
   });
 
   /** A routine names one of Claude's models: where the project's last chat ran doesn't change what its routines run on. */

@@ -4,6 +4,7 @@ import { pinnedFirst, type SessionActions } from "../lib/sessionActions";
 import { PlusIcon } from "./icons";
 import { SessionList } from "./SessionList";
 import { ChatSearchList } from "./ChatSearchList";
+import { Select } from "./Select";
 
 /** A project History lists the past chats of: its folder and the name the sidebar gives it. */
 export interface HistoryProject {
@@ -160,14 +161,14 @@ export function HistoryPopover({ projects, initial = null, exclude, load, loadOl
       <div className="menu history-menu" role="dialog" aria-label="Chat history" onKeyDown={arrows}>
         <div className="history-top">
           <input className="menu-search" autoCapitalize="off" autoCorrect="off" autoFocus placeholder={search ? "Search what was said in every chat" : "Search chats"} aria-label="Search chats" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={openFirst} />
-          <select className="history-filter" aria-label="Project" value={filter ?? ""} onChange={(e) => setFilter(e.target.value || null)}>
+          <Select className="history-filter" aria-label="Project" value={filter ?? ""} onChange={(v) => setFilter(v || null)}>
             <option value="">All projects</option>
             {projects.map((p) => (
               <option key={p.folder} value={p.folder}>
                 {p.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         {searching && (
           <div className="search-results">

@@ -27,6 +27,8 @@ export interface InboxProps {
   web?: WebInboxProps;
   /** A labelled row of the sidebar rather than the title bar's button; its list opens beside it. */
   row?: boolean;
+  /** Out of sight for now, the other one (the sidebar's, or the title bar's) being there instead: closed, and not what the shortcut opens. */
+  away?: boolean;
 }
 
 /** How often the times in the list are redrawn while it is open. */
@@ -60,7 +62,7 @@ export function AllowButton({ title, onAllow }: { title: string; onAllow: () => 
  * and how long it has waited. Go takes you there; a plain permission request can be answered here. Arrow keys move
  * between the rows (Left and Right between a row's buttons), Escape closes it.
  */
-export function Inbox({ items, onGo, onDecide, onContinue, paused = null, onResume, onDismissPause, web, row = false }: InboxProps) {
+export function Inbox({ items, onGo, onDecide, onContinue, paused = null, onResume, onDismissPause, web, row = false, away = false }: InboxProps) {
   const [open, setOpen] = useState(false);
   const { box, button, list, id } = usePopover(open, () => setOpen(false), false);
   const webCards = (web?.cards.length ?? 0) + (web?.down ? 1 : 0);
@@ -77,7 +79,10 @@ export function Inbox({ items, onGo, onDecide, onContinue, paused = null, onResu
     const timer = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(timer);
   }, [open]);
-  useAction("show-inbox", () => setOpen(true));
+  useAction("show-inbox", () => setOpen(true), true, undefined, () => !away);
+  useEffect(() => {
+    if (away) setOpen(false);
+  }, [away]);
   // It opens on the first row's Go (not on Allow, which a stray Enter would press). Answering the row that has focus
   // removes it: focus goes to a Go again instead of being lost.
   useEffect(() => {

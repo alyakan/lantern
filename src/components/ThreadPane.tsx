@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { RestoreResult } from "../api";
 import { ArchitecturePane } from "../lib/architecturePane";
 import { FileLinksProvider } from "../lib/fileLinks";
@@ -181,12 +182,12 @@ export function ThreadPane({ slot, state, view, name, proposal, actions, compose
           aria-haspopup="menu"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            setMenu({ x: r.right - 180, y: r.bottom + 4 });
+            setMenu({ x: r.right - 200, y: r.bottom + 6 });
           }}
         >
           ⋯
         </button>
-        {menu && <AgentMenu name={name} className="tp-menu" fit x={menu.x} y={menu.y} items={items.map((it) => ({ ...it, run: () => (setMenu(null), it.run()) }))} onDismiss={() => setMenu(null)} />}
+        {menu && createPortal(<AgentMenu name={name} fit x={menu.x} y={menu.y} items={items.map((it) => ({ ...it, run: () => (setMenu(null), it.run()) }))} onDismiss={() => setMenu(null)} />, document.body)}
       </div>
       {about && (
         <About

@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { TeamChoice } from "../lib/linear";
 import { projectLabels } from "../lib/sidebar";
 import type { LinearWork } from "../types";
+import { Select } from "./Select";
 
 export interface LinearSettingsProps {
   /** Every project Lantern knows (open now or in the recents). */
@@ -109,13 +110,13 @@ export function LinearSettings({ folders, teams, onTeams, work, onWork, embedded
                     <span className="settings-row-name" title={folder}>
                       {labels[i]}
                     </span>
-                    <select
+                    <Select
                       aria-label={`Linear team for ${labels[i]}`}
                       value={teams[folder] ?? AUTO}
-                      onChange={(e) => {
+                      onChange={(v) => {
                         const next = { ...teams };
-                        if (e.target.value === AUTO) delete next[folder];
-                        else next[folder] = e.target.value;
+                        if (v === AUTO) delete next[folder];
+                        else next[folder] = v;
                         onTeams(next);
                       }}
                     >
@@ -126,7 +127,7 @@ export function LinearSettings({ folders, teams, onTeams, work, onWork, embedded
                           {t.name} ({t.key})
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </li>
               ))}

@@ -56,12 +56,20 @@ export function setAccountNames(accounts: { id: string; name: string }[]): void 
 /** The usage keys of the added accounts, in the order they were added. */
 export const accountKeys = (): string[] => Object.keys(accountNames).map((id) => claudeKey(id));
 
-/** What the meter calls the Claude login `key`: null for a key that isn't one (a provider has its own name). With accounts, the default one says so. */
+/** What the usage menu calls the Claude login `key` ("Claude · Work"): null for a key that isn't one (a provider has its own name). With accounts, the default one says so. */
 export function accountLabel(key: string): string | null {
   if (!isClaudeKey(key)) return null;
-  if (key === CLAUDE_KEY) return Object.keys(accountNames).length > 0 ? "Claude (default)" : "Claude";
+  if (key === CLAUDE_KEY) return Object.keys(accountNames).length > 0 ? "Claude · Default login" : "Claude";
   const id = key.slice(CLAUDE_KEY.length + 1);
-  return `Claude (${accountNames[id] ?? id})`;
+  return `Claude · ${accountNames[id] ?? id}`;
+}
+
+/** A limit in plain words: "This session", "This week", or "Gemini, this week" for a group of models with limits of its own. */
+export function limitName(w: { label: string; minutes: number | null }): string {
+  const span = w.minutes === 300 || w.label === "Session" ? "This session" : w.minutes === 10080 ? "This week" : null;
+  if (!span) return w.label;
+  const group = groupOf(w.label);
+  return group ? `${group}, ${span.toLowerCase()}` : span;
 }
 
 /** "Session 42% · resets 14:30". */

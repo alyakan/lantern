@@ -42,7 +42,7 @@ async function launch() {
 const configured = (slot: string, provider: typeof CLAUDE, model: string | null, effort: string | null) =>
   (globalThis as unknown as { mockEmit: (e: string, p?: unknown) => Promise<void> }).mockEmit("conversation-configured", { slot, provider, mode: "ask", autoApprove: false, model, effort });
 const saved = <T,>(key: string): T | null => JSON.parse(localStorage.getItem(key) ?? "null");
-const chipTitle = () => document.querySelector<HTMLElement>(".model-picker:not(.provider-picker) .model-button")?.title ?? "";
+const chipTitle = () => document.querySelector<HTMLElement>(".model-button")?.title ?? "";
 /** The settings the chat's next preset switch (a restart) starts claude with. */
 const presetCalls = () => calls.filter(([c]) => c === "apply_preset");
 

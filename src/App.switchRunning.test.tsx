@@ -52,7 +52,7 @@ async function say(calls: Call[], text: string) {
 
 /** Picks from a menu under the chat box, opening it again until the row shows (a click mid-render can leave it shut). */
 async function pick(chip: RegExp, row: RegExp) {
-  const find = () => within(document.querySelector(".composer-meta") as HTMLElement).getByRole("button", { name: chip });
+  const find = () => within(document.querySelector(".composer-lead") as HTMLElement).getByRole("button", { name: chip });
   await waitFor(() => expect(find()).toBeEnabled());
   await waitFor(() => {
     if (find().getAttribute("aria-expanded") !== "true") fireEvent.click(find());

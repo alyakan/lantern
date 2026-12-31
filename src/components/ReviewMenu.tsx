@@ -21,8 +21,8 @@ export function ReviewMenu({ main }: { main: string }) {
         <span className="setting-value">{review.on ? "On" : "Off"}</span>
       </button>
       {open && (
-        <div id={id} ref={list} className="canvas-team-list subagents-list" role="menu" aria-label="Review before merging">
-          <button role="menuitemcheckbox" aria-checked={review.on} className={review.on ? "current" : undefined} onClick={() => actions.setReview(main, { ...review, on: !review.on })}>
+        <div id={id} ref={list} className="menu review-menu" role="menu" aria-label="Review before merging">
+          <button role="menuitemcheckbox" aria-checked={review.on} className={`menu-row${review.on ? " current" : ""}`} onClick={() => actions.setReview(main, { ...review, on: !review.on })}>
             <span className="team-text">
               <span className="team-name">Review a thread's work before merging</span>
               <span className="team-line">{REVIEW_LINE}</span>
