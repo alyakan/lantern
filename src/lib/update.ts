@@ -20,8 +20,18 @@ function named(line: string, find?: (name: string) => string | null): Pick<Updat
   return { thread: null, text: line };
 }
 
+/**
+ * Whether a question or a to-do only says there is none ("none", "n/a", a dash, "none — all merged"): nothing then needs the
+ * user, and it is as if the card had no such line. The phone has the same rule (`saysNothing` in Updates.swift).
+ */
+export function saysNothing(text: string): boolean {
+  const said = text.toLowerCase().replace(/^[\s.!]+|[\s.!]+$/g, "");
+  // A hyphen only with a space each side, so that "none-interactive mode" stays a question.
+  return ["", "none", "n/a", "-", "\u2013", "\u2014"].includes(said) || /^(none|n\/a)(\s*[\u2013\u2014]|\s+-\s)/.test(said);
+}
+
 /** What a coordinator's update shows: what is done, and what needs the user (problems among it). */
 export function updateLines(card: HighlightCard, find?: (name: string) => string | null): { done: UpdateLine[]; needs: UpdateLine[] } {
   const lines = (card.lines ?? []).map((l): UpdateLine => ({ kind: l.kind, ...named(l.text, find) }));
-  return { done: lines.filter((l) => l.kind === "point"), needs: lines.filter((l) => l.kind !== "point") };
+  return { done: lines.filter((l) => l.kind === "point"), needs: lines.filter((l) => l.kind === "problem" || (l.kind !== "point" && !saysNothing(l.text))) };
 }
