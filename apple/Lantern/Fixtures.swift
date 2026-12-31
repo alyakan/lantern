@@ -905,8 +905,8 @@
             // `coordinatoralone`: it has no threads open.
             let threads = Fixture.at == "coordinatoralone" ? [] : five ? fiveThreads : lining && Fixture.at != "line-none" ? lineThreads : coordinating ? [
                 { var c = thread("t1", "Drafts offline", .working, ago: 6 * min, preview: "Writing the draft store"); c.progress = RemoteThreadProgress(done: 2, step: "Write the draft store", total: 5); return c }(),
-                { var c = thread("t2", "API docs audit", .idle, ago: 12 * min, preview: "3 commits · tests pass"); c.readyToMerge = true; return c }(),
-                { var c = thread("t3", "Login form", .needsYou, ago: 2 * min, preview: "Should the form remember the email?"); c.progress = RemoteThreadProgress(done: 1, total: 3); return c }(),
+                { var c = thread("t2", "API docs audit", .idle, ago: 12 * min, preview: "3 commits · tests pass"); c.readyToMerge = Fixture.at != "coordinatorupdate-quiet"; return c }(),
+                { var c = thread("t3", "Login form", Fixture.at == "coordinatorupdate-quiet" ? .idle : .needsYou, ago: 2 * min, preview: "Should the form remember the email?"); c.progress = RemoteThreadProgress(done: 1, total: 3); return c }(),
                 { var c = thread("t5", "Flaky test", .idle, ago: 4 * min, preview: "Waiting on the build"); c.progress = RemoteThreadProgress(done: 1, parked: true, total: 3, waitingOn: "cargo build"); return c }(),
                 { var c = thread("t4", "Retry backoff", .idle, ago: 3 * 60 * min, preview: "Adds jitter to the retries."); c.resolved = true; return c }(),
             ] : Fixture.at?.hasPrefix("thread") == true ? [
@@ -1011,7 +1011,7 @@
                         .object(["label": .string("Drop it"), "description": .string("One path for every run")]),
                     ]),
                 ])])]), requestId: "t1q", slot: "t1", toolName: "AskUserQuestion"),
-            ] : Fixture.at?.hasPrefix("coordinator") == true ? [
+            ] : Fixture.at?.hasPrefix("coordinator") == true && Fixture.at != "coordinatorupdate-quiet" ? [
                 Waiting(at: now - 2 * min, chatTitle: "Login form", input: .object(["command": .string("npm test -- login"), "description": .string("Run the login form's tests")]), requestId: "t3p", slot: "t3", toolName: "Bash"),
             ] : []
             // `-fixture review -at v1`: Claude shows three versions of a screen, waiting in chat "b".
@@ -1076,6 +1076,15 @@
                 (.point, "Login form: merged, all 48 tests pass"), (.point, "API docs audit: 3 pages fixed"),
             ]))),
         ]
+        // `-at coordinatorupdate-quiet`: the last one asks for nothing, though Claude wrote lines that say so, and no thread waits.
+        if Fixture.at == "coordinatorupdate-quiet" {
+            v.items[v.items.count - 1] = .assistant(AssistantItem(id: "a2", text: """
+            Version 2.4 is published. I have not tried the update on a real phone.
+            """, streaming: false, highlights: card("The release is published.", [
+                (.ask, "none \u{2014} nothing to decide"), (.todo, "none"), (.problem, "Not tried on a real phone yet"),
+                (.point, "Login form: merged, all 48 tests pass"), (.point, "API docs audit: 3 pages fixed"),
+            ])))
+        }
         // `-at coordinatorupdate-widget-open`: the last one has widgets in what "Read it all" opens.
         if Fixture.at?.hasPrefix("coordinatorupdate-widget") == true, case var .assistant(last) = v.items.last {
             last.text = WidgetSamples.workedReply.text

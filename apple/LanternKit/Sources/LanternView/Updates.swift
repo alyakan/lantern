@@ -45,8 +45,18 @@ func updateOf(_ item: AssistantItem, threads: [String], files: [String]) -> Upda
         }
         return UpdateLine(kind: kind, thread: thread, text: text)
     }
-    return UpdateRow(item: item, headline: card.headline, needs: lines.filter { $0.kind != .done }, done: lines.filter { $0.kind == .done },
+    let needs = lines.filter { $0.kind == .problem || ($0.kind != .done && !saysNothing($0.text)) }
+    return UpdateRow(item: item, headline: card.headline, needs: needs, done: lines.filter { $0.kind == .done },
                      more: Int(card.more), hasWords: replySegments(item) != nil || item.text.contains { !$0.isWhitespace }, files: files)
+}
+
+/// Whether a question or a to-do only says there is none ("none", "n/a", a dash, "none — all merged"): nothing then needs the
+/// user, and it is as if the card had no such line.
+func saysNothing(_ text: String) -> Bool {
+    let said = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!").union(.whitespacesAndNewlines))
+    if ["", "none", "n/a", "-", "\u{2013}", "\u{2014}"].contains(said) { return true }
+    // A hyphen only with a space each side, so that "none-interactive mode" stays a question.
+    return said.range(of: "^(none|n/a)(\\s*[\u{2013}\u{2014}]|\\s+-\\s)", options: .regularExpression) != nil
 }
 
 /// The thread a line starts with ("Login form: 3 commits"), and the rest of the line. The longest name wins, as one may start another's.

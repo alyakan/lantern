@@ -29,6 +29,20 @@ struct UpdateTests {
         #expect(try #require(update(.assistant(said), ["Docs"])).hasWords)
     }
 
+    /// A question or a to-do that only says there is none is not one, so nothing in the update needs the user.
+    @Test(arguments: ["", "  ", "none", "None.", "N/A", "n/a", "-", "\u{2014}", "none \u{2014} everything is merged", "N/A - nothing to test", "Docs: none"])
+    func anAskThatSaysNothingIsNone(_ said: String) throws {
+        let u = try #require(update(reply([(.ask, said), (.todo, said), (.problem, "Docs: not checked"), (.point, "Login form: merged")]), ["Docs", "Login form"]))
+        #expect(u.needs == [UpdateLine(kind: .problem, thread: "Docs", text: "not checked")])
+        #expect(u.done.count == 1)
+    }
+
+    @Test(arguments: ["None of the tests pass, look?", "Nonetheless, publish?", "n/a shows on the phone, fix it?", "-2 GB is left, clear the cache?", "None-interactive mode, keep it?"])
+    func anAskThatOnlyStartsLikeNoneIsStillOne(_ said: String) throws {
+        let u = try #require(update(reply([(.ask, said), (.todo, said)]), []))
+        #expect(u.needs.map(\.text) == [said, said])
+    }
+
     @Test func anyOtherReplyStaysAReply() {
         #expect(update(reply([(.ask, "Publish?")]), nil) == nil, "not a coordinator")
         #expect(update(.assistant(AssistantItem(id: "a", text: "Done.", streaming: false)), ["Docs"]) == nil, "no card")
