@@ -6766,12 +6766,7 @@ async fn recent_folders(state: State<'_, AppState>) -> Result<Vec<history::Recen
     let root = projects_root()?;
     let archived = state.conversations.listed();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut folders = history::recent_folders(&root, 8);
-        for c in archived.into_iter().filter(|c| c.prompts > 0 && std::path::Path::new(&c.folder).is_dir()) {
-            if let Some(f) = folders.iter_mut().find(|f| f.path == c.folder) { f.updated_ms = f.updated_ms.max(c.updated_ms); }
-            else { folders.push(history::RecentFolder { path: c.folder, updated_ms: c.updated_ms }); }
-        }
-        folders.sort_by_key(|f| std::cmp::Reverse(f.updated_ms)); folders.truncate(8); folders
+        conversations::merge_recent_folders(archived, history::recent_folders(&root, 8), 8)
     }).await.map_err(|e| e.to_string())
 }
 
@@ -6991,12 +6986,7 @@ async fn known_folders(state: State<'_, AppState>) -> Result<Vec<history::Folder
     let root = projects_root()?;
     let archived = state.conversations.listed();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut folders = history::session_folders(&root);
-        for c in archived {
-            if let Some(f) = folders.iter_mut().find(|f| f.path == c.folder) { f.updated_ms = f.updated_ms.max(c.updated_ms); }
-            else { folders.push(history::FolderSessions { path: c.folder.clone(), exists: std::path::Path::new(&c.folder).is_dir(), sessions: 1, updated_ms: c.updated_ms }); }
-        }
-        folders.sort_by_key(|f| std::cmp::Reverse(f.updated_ms)); folders
+        conversations::merge_known_folders(archived, history::session_folders(&root))
     }).await.map_err(|e| e.to_string())
 }
 

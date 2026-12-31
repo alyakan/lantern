@@ -566,6 +566,12 @@ describe("a chat with threads in the sidebar", () => {
     expect(await screen.findByRole("button", { name: /^Threads, .*1 thread/ })).toBeInTheDocument();
     fireEvent.click(within(threads).getByRole("button", { name: /^Login form, Claude, acme-api/ }));
     await waitFor(() => expect(within(threads).getByRole("button", { name: /^Login form, Claude, acme-api/ })).toHaveAttribute("aria-current", "true"));
+    // With the thread on screen its worktree still isn't a project to pick.
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+    const picker = screen.getByRole("menu", { name: "Projects" });
+    expect(within(picker).getByRole("menuitemradio", { name: "acme-api" })).toBeInTheDocument();
+    expect(within(picker).queryByTitle(WORKTREE)).toBeNull();
+    fireEvent.click(within(picker).getByRole("menuitemradio", { name: "All projects" }));
     const back = await screen.findByRole("button", { name: "Back to Retry transient fetch errors" });
     expect(screen.queryByRole("button", { name: /^Threads,/ })).toBeNull();
     fireEvent.click(back);

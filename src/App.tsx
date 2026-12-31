@@ -4187,8 +4187,9 @@ export default function App() {
     width: sidebarWidth,
     onWidth: setSidebarWidth,
     open: openByProject,
-    currentFolder: state.folder,
-    branch,
+    // A thread's worktree is no project of its own: the one on screen is its chat's, whose branch isn't the thread's.
+    currentFolder: projectFolderOf(active),
+    branch: projectFolderOf(active) === state.folder ? branch : null,
     canNew: canStart,
     loadRecent: loadRecentFolders,
     hidden: hiddenFolders,
