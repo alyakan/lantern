@@ -800,7 +800,7 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 */
 @property --fade-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @supports (animation-timeline: scroll(self)) {
-  .tp-list, .menu-list, .threads-suggested > ul, .mode-guide-page, .aside-body, .slash-list, .palette-list, .tree, .text-results, .todos-scroll, .pulls-scroll, .insights-body, .tests-body, .skills-list, .summary, .network-detail {
+  .tp-list, .menu-list, .history-groups, .threads-suggested > ul, .mode-guide-page, .aside-body, .slash-list, .palette-list, .tree, .text-results, .todos-scroll, .pulls-scroll, .insights-body, .tests-body, .skills-list, .summary, .network-detail {
     -webkit-mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent); mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent);
     animation: more-above linear both, more-below linear both;
     animation-timeline: scroll(self), scroll(self);
@@ -3865,7 +3865,9 @@ button.icon.sidebar-toggle:hover:not(:disabled) { color: var(--text); }
 
 .history-popover { position: fixed; z-index: 30; top: 52px; left: 50%; width: min(560px, calc(100vw - 48px)); transform: translateX(-50%); display: flex; }
 .history-popover .history-menu { position: static; flex: 1; min-width: 0; max-height: min(560px, calc(100vh - 120px)); }
-.history-top { display: flex; align-items: center; gap: 6px; }
+/* Every project's chats scroll as one under the search box: their sections can't shrink, so without this they run past the menu's box. */
+.history-groups { min-height: 0; overflow-y: auto; }
+.history-top { flex: none; display: flex; align-items: center; gap: 6px; }
 .history-top .menu-search { flex: 1; min-width: 0; margin: 2px 0 4px 2px; }
 .history-filter { flex: none; max-width: 160px; margin: 0 2px 2px 0; }
 .history-group-head { display: flex; align-items: center; justify-content: space-between; }

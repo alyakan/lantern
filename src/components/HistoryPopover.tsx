@@ -199,19 +199,23 @@ export function HistoryPopover({ projects, initial = null, exclude, load, loadOl
             <span className="menu-row-title">{`${toBring} ${toBring === 1 ? "chat" : "chats"} from before you moved this project: Bring them here`}</span>
           </button>
         )}
-        {!searching && visible.map(({ project, sessions }) => (
-          <section key={project.folder} aria-label={project.label}>
-            <div className="history-group-head">
-              <div className="menu-heading">{project.label}</div>
-              <button className="icon history-new" aria-label={`New chat in ${project.label}`} title="New chat here" onClick={() => onNewChat(project.folder)}>
-                <PlusIcon />
-              </button>
-            </div>
-            {sessions && sessions.length > 0 && <SessionList label={`Past chats in ${project.label}`} sessions={sessions} actions={actionsFor(project.folder)} onOpen={(id) => onOpen(id, project.folder)} />}
-          </section>
-        ))}
-        {!searching && loading && <div className="menu-empty">Loading…</div>}
-        {!searching && nothing && <div className="menu-empty">{q ? "No matching chats" : "No past chats"}</div>}
+        {!searching && (
+          <div className="history-groups">
+            {visible.map(({ project, sessions }) => (
+              <section key={project.folder} aria-label={project.label}>
+                <div className="history-group-head">
+                  <div className="menu-heading">{project.label}</div>
+                  <button className="icon history-new" aria-label={`New chat in ${project.label}`} title="New chat here" onClick={() => onNewChat(project.folder)}>
+                    <PlusIcon />
+                  </button>
+                </div>
+                {sessions && sessions.length > 0 && <SessionList label={`Past chats in ${project.label}`} sessions={sessions} actions={actionsFor(project.folder)} onOpen={(id) => onOpen(id, project.folder)} />}
+              </section>
+            ))}
+            {loading && <div className="menu-empty">Loading…</div>}
+            {nothing && <div className="menu-empty">{q ? "No matching chats" : "No past chats"}</div>}
+          </div>
+        )}
       </div>
     </div>
   );
