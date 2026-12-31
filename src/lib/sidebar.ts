@@ -86,6 +86,23 @@ export interface SidebarRow {
   at?: number;
   /** Its project's coordinator. */
   coordinator?: boolean;
+  /** A thread whose branch its chat asked the user to merge. */
+  ready?: boolean;
+}
+
+/** The one thing a row shows at its end. */
+export type RowMark = "waiting" | "running" | "ready" | "unread" | "coordinator" | "pinned" | "threads";
+
+/** What a row's mark says: what wants the user first, then work going on, then what kind of row it is. Most rows have none. */
+export function rowMark(row: Pick<SidebarRow, "state" | "unread" | "background" | "ready" | "coordinator" | "pinned" | "team">): RowMark | null {
+  if (row.state === "waiting") return "waiting";
+  if (row.state === "running") return "running";
+  if (row.ready) return "ready";
+  if (row.unread) return "unread";
+  if (row.background > 0) return "running";
+  if (row.coordinator) return "coordinator";
+  if (row.pinned) return "pinned";
+  return row.team ? "threads" : null;
 }
 
 export interface ProjectGroup {
@@ -114,6 +131,7 @@ export function rowOf(item: SidebarChat | SidebarItem): SidebarRow {
     background: item.background,
     ...(item.at ? { at: item.at } : {}),
     ...(item.coordinator ? { coordinator: true } : {}),
+    ...(item.ready ? { ready: true } : {}),
   };
 }
 
@@ -298,7 +316,7 @@ function dayWord(at: number, now: number): string {
 }
 
 /**
- * The second line of a row in the open sidebar: how it is, and since when. Working counts from when its turn began
+ * What a row's tooltip in the sidebar says of it: how it is, and since when. Working counts from when its turn began
  * ("Working · 2m"); a finished chat says how long ago ("Done · 1h"), or only the day once that is more than a day back
  * ("Yesterday"); needing you and a draft say just that.
  */

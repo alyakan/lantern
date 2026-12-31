@@ -34,7 +34,7 @@ async function launch(): Promise<Call[]> {
 }
 
 const calledWith = (calls: Call[], cmd: string) => calls.filter(([c]) => c === cmd).map(([, a]) => a);
-const inboxButton = () => within(screen.getByRole("banner")).getByRole("button", { name: /^What needs you/ });
+const inboxButton = () => screen.getByRole("button", { name: /^What needs you/ });
 
 beforeEach(() => {
   vi.resetModules();
@@ -74,7 +74,7 @@ describe("keeping the Mac awake", () => {
 });
 
 describe("the needs-you inbox", () => {
-  it("is in the title bar with nothing waiting, whether the sidebar is shown or hidden", async () => {
+  it("is in the sidebar with nothing waiting", async () => {
     await launch();
     fireEvent.click(inboxButton());
     expect(await screen.findByText("Nothing is waiting for you.")).toBeInTheDocument();
@@ -82,10 +82,10 @@ describe("the needs-you inbox", () => {
     expect(screen.queryByRole("dialog", { name: "What needs you" })).toBeNull();
   });
 
-  it("stays when the sidebar is hidden", async () => {
+  it("is in the title bar when the sidebar is hidden", async () => {
     localStorage.setItem("sidebar.collapsed", "true");
     await launch();
-    expect(inboxButton()).toBeInTheDocument();
+    expect(within(screen.getByRole("banner")).getByRole("button", { name: /^What needs you/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Show sidebar/ })).toBeInTheDocument();
   });
 

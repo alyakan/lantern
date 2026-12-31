@@ -65,20 +65,30 @@ describe("the title bar's inbox", () => {
 describe("the sidebar (Paper & Clay)", () => {
   const rules = css.split("\n").filter((l) => /^[^{]*\.sb-[\w-]/.test(l.split("{")[0]));
 
-  it("gives a project no colour of its own: colour is a chat's state only", () => {
-    expect(rules.filter((l) => l.includes("var(--pc"))).toEqual([]);
+  it("shows a project's colour in its icon alone, never behind words or in a row", () => {
+    expect(rules.filter((l) => l.includes("var(--pc")).map((l) => l.split(" {")[0])).toEqual([".sb-only.on .sb-icon", ".sb-swatch"]);
   });
 
-  it("gives the open chat and the view showing a plain fill, and New the one clay disc", () => {
+  it("lays every row out alike: 32 high, one icon column, regular words", () => {
     const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
-    expect(rule(".sb-row.current, .sb-row.current:hover")).toMatch(/\{ background: var\(--bg-active\); \}/);
-    expect(rule('.sb-views button[aria-pressed="true"]')).toMatch(/background: var\(--bg-active\); color: var\(--text\)/);
-    expect(rule(".sb-new-button")).toMatch(/background: none/);
-    expect(rule(".sb-new-disc")).toMatch(/background: var\(--accent\)/);
-    // A row's dot: a clay ring while it works, a clay dot when it needs you, green when it finished unread.
-    expect(rule(".sb-dot.running")).toMatch(/box-shadow: inset 0 0 0 1\.5px var\(--working\)/);
-    expect(rule(".sb-dot.waiting")).toMatch(/var\(--attn\)/);
-    expect(rule(".sb-dot.unread")).toMatch(/var\(--unread\)/);
+    for (const sel of [".sb-nav", ".sb-row"]) expect(rule(sel), sel).toMatch(/height: 32px; padding: 0 8px;.*font-size: calc\(14px \* var\(--font-scale\)\); font-weight: 400/);
+    expect(rule(".sb-header-toggle, .sb-resolved")).toMatch(/height: 32px; padding: 0 8px;.*color: var\(--muted-text\); font-size: calc\(13px/);
+    expect(rule(".sb-icon")).toMatch(/width: 20px; height: 20px/);
+  });
+
+  it("fades the list out at both ends, so no row is ever cut", () => {
+    expect(css).toMatch(/^\.sb-scroll::before \{ top: 0; background: linear-gradient\(var\(--side\) 30%, transparent\)/m);
+    expect(css).toMatch(/^\.sb-scroll::after \{ bottom: 0; background: linear-gradient\(transparent, var\(--side\) 70%\)/m);
+  });
+
+  it("gives the open chat and the view showing a plain fill", () => {
+    const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+    expect(rule(".sb-row.current, .sb-item:hover .sb-row.current, .sb-item.menu-open .sb-row.current")).toMatch(/\{ background: var\(--fill-hover\); \}/);
+    expect(rule('.sb-views button[aria-pressed="true"], .sb-views button[aria-pressed="true"]:hover:not(:disabled)')).toMatch(/background: var\(--seg-thumb\); color: var\(--text\)/);
+    // A row's mark: a filled dot when it needs you, green when it finished unread, a quiet ring while it works.
+    expect(rule(".sb-sign:is(.waiting, .unread)::before")).toMatch(/background: var\(--attn\)/);
+    expect(rule(".sb-sign.unread::before")).toMatch(/background: var\(--unread\)/);
+    expect(rule(".sb-sign.running::before")).not.toMatch(/--(attn|working|accent)/);
   });
 });
 
@@ -352,7 +362,7 @@ describe("themes", () => {
 
   it("sets words only on the clay that carries them: a rule with words on --accent holds an icon", () => {
     const bright = css.split("\n").filter((l) => /background: var\(--accent\);/.test(l) && /[^-]color: var\(--accent-text\)/.test(l)).map((l) => l.split(" {")[0]);
-    expect(bright).toEqual([".send:not(:disabled)", ".diff-comment-add", ".sb-new-disc"]);
+    expect(bright).toEqual([".send:not(:disabled)", ".diff-comment-add"]);
   });
 
   it("has deep ink change only the neutrals: clay and the colours that mean something stay Dark's", () => {
@@ -486,6 +496,13 @@ describe("themes", () => {
         // The sidebar's own ground, a step darker than the paper, and its fills.
         for (const n of ["text", "text-2", "muted-text", "attn-text", "add"]) at(id, `${n} on side`, t(n), t("side"), 4.5);
         for (const w of ["bg-hover", "bg-active"]) for (const n of ["text", "muted-text", "attn-text"]) at(id, `${n} on ${w} over side`, t(n), wash(id, w, "side"), 4.5);
+        // The selected row, and a small button's hover on a row.
+        for (const n of ["text", "text-2"]) at(id, `${n} on fill-hover over side`, t(n), wash(id, "fill-hover", "side"), 4.5);
+        at(id, "a muted icon on fill-hover over side", t("muted-text"), wash(id, "fill-hover", "side"), 3);
+        for (const n of ["attn-text", "unread"]) at(id, `the ${n} dot on fill-hover over side`, t(n), wash(id, "fill-hover", "side"), 3);
+        at(id, "the attn dot on side", t("attn"), t("side"), 3);
+        // A project's own colour, mixed into the text the way its icon is.
+        PROJECT_COLORS.forEach((c, i) => at(id, `project colour ${i + 1} on side`, mix(t("text"), c, percent(id, "pc-ink")), t("side"), 3));
         // The muted grey (icons, placeholders, the focus ring) is text-grade too; faint is for hints and marks, 3:1.
         for (const s of ["bg", "pane", "sidebar", "field"]) {
           at(id, `muted on ${s}`, t("muted"), t(s), 4.5);

@@ -69,7 +69,7 @@ async function launch(providers = false) {
     await waitFor(() => expect(slotOf(id)).toBeTruthy());
     await screen.findByText("Should the backoff have jitter so clients don't retry in lockstep?");
     // A thread has no account of its own to choose.
-    expect(screen.queryByRole("button", { name: /Default login/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Default login/ })).toBeNull();
   }
   fireEvent.click(coordinator);
   await screen.findByRole("button", { name: /^Default login/ });

@@ -230,7 +230,7 @@ describe("with two providers", () => {
 
   it("switches a populated conversation without starting over or removing its messages", async () => {
     await launch(true);
-    fireEvent.click(screen.getByRole("button", { name: /Continue a session|Sessions|History/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByText("Fix the login redirect after OAuth callback"));
     await screen.findByText("Add retries with backoff to fetchJson for transient errors");
     await screen.findByRole("button", { name: "Send" });
@@ -246,7 +246,7 @@ describe("with two providers", () => {
   it("reopens a session on the provider it ran on, from History", async () => {
     localStorage.setItem("settings.providerBySession", JSON.stringify({ "3f1c2a": "codex" }));
     await launch(true);
-    fireEvent.click(screen.getByRole("button", { name: /Continue a session|Sessions|History/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByText("Fix the login redirect after OAuth callback"));
     await waitFor(() => expect(calls.some(([cmd]) => cmd === "open_session")).toBe(true));
     const open = calls.find(([cmd]) => cmd === "open_session")![1] as { claudePath: string; settings: Record<string, unknown> };
