@@ -4,6 +4,9 @@ use serde_json::json;
 /// The id the test host says a message of Lantern's went under.
 const SENT_AS: &str = "0f000000-0000-4000-8000-00000000000a";
 
+/// What runs on the way, and at which call.
+type Midway = (usize, Box<dyn FnOnce() + Send>);
+
 #[derive(Default)]
 struct FakeHost {
     folder: Mutex<PathBuf>,
@@ -62,7 +65,7 @@ struct FakeHost {
     /// Set: a message to a chat is held in its send until this is notified (a turn that takes a moment to start).
     send_waits: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Set: run at the so-many-th of the host's calls a close makes on its way (its git's settings, and the stop).
-    midway: Mutex<Option<(usize, Box<dyn FnOnce() + Send>)>>,
+    midway: Mutex<Option<Midway>>,
 }
 
 impl Host for FakeHost {

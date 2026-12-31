@@ -29,6 +29,8 @@ pub struct StreamParser {
     advisor_seen: std::collections::HashSet<String>,
     /// The claude process's totals as its last result reported them; None until one has, since its start.
     totals: Option<Totals>,
+    /// Its widgets are shown as their words: this chat isn't told it can draw them (see widgets::can).
+    words_only: bool,
 }
 
 #[derive(Default)]
@@ -38,9 +40,9 @@ struct Live {
     widgets: crate::widgets::Filter,
 }
 
-/// A widgets layout for the main thread, which alone draws them.
-fn layout(parent: &Option<String>, block_id: &str, parts: Option<Vec<crate::widgets::ReplyPart>>) -> Option<UiEvent> {
-    parts.filter(|_| parent.is_none()).map(|parts| UiEvent::Widgets { block_id: block_id.to_string(), parts })
+/// A widgets layout for the main thread, which alone draws them, in a chat that was told it can.
+fn layout(words_only: bool, parent: &Option<String>, block_id: &str, parts: Option<Vec<crate::widgets::ReplyPart>>) -> Option<UiEvent> {
+    parts.filter(|_| parent.is_none() && !words_only).map(|parts| UiEvent::Widgets { block_id: block_id.to_string(), parts })
 }
 
 /// Cost and tokens as a result reports them: running totals for the whole claude process, not for the turn.
@@ -109,6 +111,11 @@ impl Totals {
 }
 
 impl StreamParser {
+    /// Whether the replies from here on may hold widgets (true until it is said).
+    pub fn draws_widgets(&mut self, draws: bool) {
+        self.words_only = !draws;
+    }
+
     pub fn parse_line(&mut self, line: &str) -> Vec<UiEvent> {
         let line = line.trim();
         if line.is_empty() {
@@ -220,7 +227,7 @@ impl StreamParser {
                 let card = card.filter(|_| parent.is_none());
                 let mut out: Vec<UiEvent> = card.map(|card| UiEvent::Highlights { block_id: block_id.clone(), card }).into_iter().collect();
                 // Ahead of its words, so they are never drawn twice over.
-                out.extend(layout(&parent, &block_id, parts));
+                out.extend(layout(self.words_only, &parent, &block_id, parts));
                 if !said.is_empty() {
                     out.push(UiEvent::TextDelta { parent, block_id, text: said });
                 }
@@ -291,7 +298,7 @@ impl StreamParser {
                     // The card goes first: a log that drops its oldest events never keeps a card without its reply.
                     let card = card.filter(|_| parent.is_none());
                     out.extend(card.map(|card| UiEvent::Highlights { block_id: block_id.clone(), card }));
-                    out.extend(layout(&parent, &block_id, (coming || !parts.is_empty()).then_some(parts)));
+                    out.extend(layout(self.words_only, &parent, &block_id, (coming || !parts.is_empty()).then_some(parts)));
                     out.push(UiEvent::AssistantText { parent: parent.clone(), block_id, text, at: None });
                 }
                 "tool_use" => {
@@ -388,6 +395,7 @@ impl StreamParser {
 
     /// What is still held of text whose whole message never came: the turn ended, or claude did.
     pub fn flush(&mut self) -> Vec<UiEvent> {
+        let words_only = self.words_only;
         let mut live: Vec<_> = self.live.drain().collect();
         live.sort_by(|a, b| a.0.cmp(&b.0));
         live.into_iter()
@@ -396,7 +404,7 @@ impl StreamParser {
                 let (mut text, parts) = live.widgets.push(&held);
                 let (rest, last) = live.widgets.finish();
                 text.push_str(&rest);
-                let parts = layout(&live.parent, &block_id, last.or(parts));
+                let parts = layout(words_only, &live.parent, &block_id, last.or(parts));
                 let delta = (!text.is_empty()).then_some(UiEvent::TextDelta { parent: live.parent, block_id, text });
                 parts.into_iter().chain(delta)
             })
@@ -959,6 +967,15 @@ mod tests {
         let mut helper = StreamParser::default();
         helper.parse_line(&start(Some("t1"), "h1"));
         assert_eq!(seen(&helper.parse_line(&delta(Some("t1"), block))), [format!("delta {words}")]);
+        // In a chat that isn't told it can draw them, so is any: as it streams, when it is whole, and when it is cut off.
+        let mut deck = StreamParser::default();
+        deck.draws_widgets(false);
+        deck.parse_line(&start(None, "d1"));
+        assert_eq!(seen(&deck.parse_line(&delta(None, block))), [format!("delta {words}")]);
+        assert_eq!(seen(&deck.parse_line(&whole(None, "d1", block))), [format!("whole {words}")]);
+        deck.parse_line(&start(None, "d2"));
+        deck.parse_line(&delta(None, &block[..40]));
+        assert!(!seen(&deck.flush()).iter().any(|e| e.starts_with("layout")));
         // Stopped mid-block: the placeholder goes, and what was written is words.
         let mut q = StreamParser::default();
         q.parse_line(&start(None, "m4"));

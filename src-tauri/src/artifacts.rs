@@ -205,7 +205,7 @@ pub fn lock_down_webkit(window: &tauri::WebviewWindow, artifacts: std::sync::Arc
             let off = unsafe { macos::lock_down(webview.inner()) };
             artifacts.locked_down.store(off, Ordering::SeqCst);
             if !off {
-                eprintln!("[artifacts] couldn't switch WebRTC and preconnect off: artifacts' HTML is shown without its scripts");
+                eprintln!("[artifacts] couldn't switch WebRTC, preconnect and DNS prefetch off: artifacts' HTML is shown without its scripts");
             }
         });
     }
@@ -214,12 +214,13 @@ pub fn lock_down_webkit(window: &tauri::WebviewWindow, artifacts: std::sync::Arc
 }
 
 #[cfg(target_os = "macos")]
-mod macos {
+pub(crate) mod macos {
     use objc2::runtime::{AnyClass, AnyObject, Sel};
     use objc2::{msg_send, sel};
     use std::ffi::CStr;
 
-    /// WebKit features that would let a page reach a server its CSP doesn't cover. The first must be found.
+    /// WebKit features that would let a page reach a server its CSP doesn't cover. The first must be found; the others, which
+    /// not every macOS has, must be off where they are.
     const PRECONNECT: &str = "LinkPreconnect";
     const ALSO_OFF: [&str; 2] = ["LinkPreconnectEarlyHintsEnabled", "LinkDNSPrefetchEnabled"];
 
@@ -227,7 +228,7 @@ mod macos {
         msg_send![object, respondsToSelector: selector]
     }
 
-    /// Switches the features off on the WKWebView `view`; true when WebRTC and preconnect are confirmed off.
+    /// Switches the features off on the WKWebView `view`; true when WebRTC, preconnect and DNS prefetch are confirmed off.
     ///
     /// # Safety
     /// `view` must be a live WKWebView, and this must run on the main thread. Every private selector is checked with
@@ -235,13 +236,23 @@ mod macos {
     pub unsafe fn lock_down(view: *mut std::ffi::c_void) -> bool {
         let view = view as *mut AnyObject;
         let config: *mut AnyObject = msg_send![view, configuration];
-        let prefs: *mut AnyObject = msg_send![config, preferences];
+        switch_off(msg_send![config, preferences])
+    }
+
+    /// The same on a WKPreferences, for a web view not made yet (a live view's, see live_view/mac.rs).
+    ///
+    /// # Safety
+    /// `prefs` must be a live WKPreferences or null, and this must run on the main thread.
+    pub unsafe fn switch_off(prefs: *mut AnyObject) -> bool {
         if prefs.is_null() {
             return false;
         }
-        if responds(prefs, sel!(_setDNSPrefetchingEnabled:)) {
+        // A name looked up early can carry words out to whoever answers for it.
+        let dns_off = responds(prefs, sel!(_setDNSPrefetchingEnabled:)) && responds(prefs, sel!(_dnsPrefetchingEnabled)) && {
             let _: () = msg_send![prefs, _setDNSPrefetchingEnabled: false];
-        }
+            let enabled: bool = msg_send![prefs, _dnsPrefetchingEnabled];
+            !enabled
+        };
         let webrtc_off = responds(prefs, sel!(_setPeerConnectionEnabled:)) && {
             let _: () = msg_send![prefs, _setPeerConnectionEnabled: false];
             let enabled: bool = msg_send![prefs, _peerConnectionEnabled];
@@ -258,6 +269,7 @@ mod macos {
         }
         let count: usize = msg_send![features, count];
         let mut preconnect_off = false;
+        let mut others_off = true;
         for i in 0..count {
             let feature: *mut AnyObject = msg_send![features, objectAtIndex: i];
             let key: *mut AnyObject = msg_send![feature, key];
@@ -274,10 +286,12 @@ mod macos {
                 let enabled: bool = msg_send![prefs, _isEnabledForFeature: feature];
                 if key == PRECONNECT {
                     preconnect_off = !enabled;
+                } else {
+                    others_off &= !enabled;
                 }
             }
         }
-        webrtc_off && preconnect_off
+        webrtc_off && dns_off && preconnect_off && others_off
     }
 }
 

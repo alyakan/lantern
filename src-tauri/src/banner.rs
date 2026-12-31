@@ -137,7 +137,7 @@ mod mac {
         let category = |id: &str, actions: &[Retained<UNNotificationAction>]| {
             UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(&NSString::from_str(id), &NSArray::from_retained_slice(actions), &NSArray::new(), UNNotificationCategoryOptions::empty())
         };
-        center.setNotificationCategories(&NSSet::from_retained_slice(&[category(REFUSE, &[deny.clone()]), category(DECIDE, &[allow, deny])]));
+        center.setNotificationCategories(&NSSet::from_retained_slice(&[category(REFUSE, std::slice::from_ref(&deny)), category(DECIDE, &[allow, deny])]));
         let front: Retained<Front> = unsafe { msg_send![Front::alloc(), init] };
         center.setDelegate(Some(ProtocolObject::from_ref(&*front)));
         // The center holds its delegate weakly, and this one is for as long as the app runs.

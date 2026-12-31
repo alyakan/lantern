@@ -2,7 +2,7 @@
 //! taken out of the reply here and nowhere else: the reply's text carries it as plain words, for copying, search and anything
 //! that draws no widgets, and its title and source go beside it.
 
-use crate::highlights::{one_line, Fence};
+use crate::highlights::{one_line, Fence, Told};
 use serde::{Deserialize, Serialize};
 
 /// The most widgets one text block of a reply draws; any more are words.
@@ -16,20 +16,38 @@ const STEP: usize = 600;
 /// A widget fence's language.
 const LANGUAGE: &str = "widget";
 
-/// How the two notes about widgets start, for history to leave them out of a replayed chat.
-pub const NOTE_ON_START: &str = "[Lantern: The user reads this chat on a phone that draws widgets.";
+/// How the notes about widgets start, for history to leave them out of a replayed chat.
+pub const NOTE_ON_START: &str = "[Lantern: This chat draws widgets where the user reads it.";
+/// As it started while only a phone drew them: chats told then still have it.
+pub const NOTE_ON_START_BEFORE: &str = "[Lantern: The user reads this chat on a phone that draws widgets.";
 pub const NOTE_OFF_START: &str = "[Lantern: Widgets are off";
 
 /// Whether a chat's replies may draw widgets at all. Who reads them is the other half (see `note`): Claude's own chats only,
-/// not one on an endpoint, not a deck's (it has its own shape), not a lean chat's short prompt, not a coordinator's, whose
-/// replies are its update cards.
+/// not one on an endpoint, not a deck's (it has its own shape), not a lean chat's short prompt. A coordinator's stand under
+/// its update card.
 pub fn can(cfg: &crate::session::SessionConfig) -> bool {
-    cfg.provider == crate::provider::ProviderId::Claude && cfg.mode != crate::args::Mode::Steps && !cfg.helper.lean && !cfg.helper.coordinator
+    cfg.provider == crate::provider::ProviderId::Claude && cfg.mode != crate::args::Mode::Steps && !cfg.helper.lean
+}
+
+/// What a chat is told of widgets before anyone has written in it, and by a message nobody typed: this Mac's window shows
+/// every chat, and draws them wherever it can.
+pub fn at_first() -> Told {
+    let mut told = Told::default();
+    read_by(&mut told, false, false);
+    told
+}
+
+/// A message came from a phone that `draws` them, and `runs` their scripts; both false for one typed at the Mac. The window
+/// here draws them too, scripts and all, so only a phone that draws them without running them makes them still ones.
+pub fn read_by(told: &mut Told, draws: bool, runs: bool) {
+    let window = crate::live_view::WINDOW_DRAWS;
+    told.switch(draws || window);
+    told.which(if draws { runs } else { window });
 }
 
 /// What goes in front of a message: that widgets are drawn now, with how to write one, or that they no longer are. It goes
 /// with the message, never in the system prompt, because who reads the chat changes from one message to the next. `touch`:
-/// whether the phone it's from runs a widget's script.
+/// whether a widget's script runs where it is read.
 pub fn note(on: bool, touch: bool) -> String {
     let end = crate::args::NOTE_END;
     if on {

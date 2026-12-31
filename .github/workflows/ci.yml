@@ -23,6 +23,8 @@ jobs:
       USE_MAC: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(vars.CI_RUNNER_USERS || '[]'), github.event.pull_request.user.login || github.actor) }}
     outputs:
       mac: ${{ steps.pick.outputs.mac || 'false' }}
+      # Whether the run may use that Mac at all, free or not.
+      may: ${{ env.USE_MAC }}
     steps:
       # Only for a run that could use the Mac at all.
       - if: env.USE_MAC == 'true'
@@ -123,20 +125,53 @@ jobs:
           node .github/prune-target.mjs end
           rm -rf node_modules
 
+  # The sealed web view a reply's live view is drawn in: every way out that is known is tried against real listeners, beside an
+  # unsealed web view that does get out by it, so a seal that weakened fails here. No window is shown.
+  #
+  # Only ever on the maintainer's Mac, which it waits for: on GitHub's, name lookups on the local network reach no listener, and
+  # often no Mac is given out at all. A run that may not use that Mac (a fork's) goes without. No release waits for this.
+  sandbox:
+    needs: pick
+    if: needs.pick.outputs.may == 'true' && vars.CI_RUNNER
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    timeout-minutes: 30
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          toolchain: stable
+
+      # The kept target folder `rust` uses too, which is also what prunes it.
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_WORKSPACE/../cargo-target" >> "$GITHUB_ENV"
+
+      # The crate needs the folder in order to compile; the window's page isn't part of this.
+      - run: mkdir -p dist
+
+      - name: Nothing gets out of a live view
+        run: cargo test --manifest-path src-tauri/Cargo.toml --test live_view_box
+
   # The one check main asks for before a merge: green only when every part above it is. It always runs, since GitHub takes a
   # skipped check for a passed one.
   test:
     if: always()
-    needs: [web, rust]
+    needs: [pick, web, rust, sandbox]
     runs-on: ubuntu-latest
     steps:
       - name: Every part passed
         env:
           WEB: ${{ needs.web.result }}
           RUST: ${{ needs.rust.result }}
+          SANDBOX: ${{ needs.sandbox.result }}
+          # Skipped is only right for a run that may not use the maintainer's Mac.
+          SANDBOX_WANTED: ${{ needs.pick.outputs.may == 'true' && vars.CI_RUNNER && 'success' || 'skipped' }}
         run: |
-          echo "web: $WEB, rust: $RUST"
-          test "$WEB" = success && test "$RUST" = success
+          echo "web: $WEB, rust: $RUST, sandbox: $SANDBOX (wanted: $SANDBOX_WANTED)"
+          test "$WEB" = success && test "$RUST" = success && test "$SANDBOX" = "$SANDBOX_WANTED"
 
   # The native app (apple/): its Swift package's tests (the protocol types, the tokens, and later the link and the sync) on
   # the Mac, then the app and its tests on an iPhone simulator.

@@ -1,6 +1,6 @@
 import type { Insights } from "../shared/protocol/generated/Insights";
 import type { InsightsRange } from "../shared/protocol/generated/InsightsRange";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ChangedFile } from "./store";
 import type { FlavourGuide } from "./lib/pageNote";
@@ -10,12 +10,16 @@ import type { PairView, RemoteView } from "./lib/remoteControl";
 import type { Banner, BannerAction } from "./lib/banner";
 import type { WebCard, WebClaudeView } from "./lib/webClaude";
 import type { ArtifactListing } from "./lib/artifacts";
+import type { ViewPlace } from "./lib/liveViewPlace";
 import type { PastedImage } from "./lib/images";
 import type { DroppedFile } from "./lib/drop";
 import type { TodoCount, TodoEdit, TodoListing, TodoReminder } from "./lib/todos";
 import type { WindowDesk } from "./lib/desk";
 import type { WindowWork } from "./lib/phoneWork";
 import type { Account, AsideEvent, AuthState, CaptureStatus, ChatSearchResults, CloseAgreed, CloseCheck, Dashboard, DashboardCommand, DashboardOptionsList, DashboardPreview, DashboardRun, DashboardState, DashboardValues, DirEntry, Endpoint, EndpointStatus, FileDiff, FolderSessions, FoundFile, GhAccess, HermesStatus, HistoryPage, HostedProvider, LinearWork, McpServerSpec, MemorySnapshot, MenuBarAction, MenuBarChat, MenuBarStats, MergeTestsInfo, MergeTestsReport, Mode, MovedFolder, NetworkDetail, NetworkView, NewRule, NewWorker, OldLocation, OpenedSession, OpenPr, OutsideTurns, ProjectPulls, ProviderInfo, ProviderListing, PrWatch, RecentFolder, RelocateOptions, RelocateOutcome, RelocationEntry, RelocationPreview, RepoStatus, RuleEntry, Served, SessionSummary, Settings, SetupSuggestion, ShipAction, ShipCard, ShipInfo, ShipRunCard, ShipWhich, SkillEntry, StorageOutcome, StorageView, TextQuery, TextResults, ThreadSpace, UiEvent, UpdateInfo, UpdateState } from "./types";
+
+/** What becomes of a live view (live_view::LiveViewEvent): its picture each time it changes, or why there is none. */
+export type LiveViewEvent = { kind: "picture"; png: string; width: number; height: number } | { kind: "failed" | "stopped" | "gone" | "unsealed" };
 
 /** What the Changes pane compares against: the chat's start, the last message sent, or git's last commit. */
 export type ChangeScope = "session" | "turn" | "git" | "pr" | "branch" | "commit";
@@ -464,6 +468,13 @@ export const api = {
   artifactsList: (folder: string) => invoke<ArtifactListing>("artifacts_list", { folder }),
   /** A Markdown or Mermaid artifact's text. */
   artifactsRead: (folder: string, name: string) => invoke<string>("artifacts_read", { folder, name }),
+  /** Draws a reply's live view in a sealed web view of its own (see lib/liveViews.ts); pictures of it come to `hear`. */
+  liveViewDraw: (id: string, source: string, style: string, width: number, hear: (event: LiveViewEvent) => void) => invoke<void>("live_view_draw", { id, source, style, width, onEvent: new Channel<LiveViewEvent>(hear) }),
+  /** Puts it over its picture, to be used. False when its web view was let go. */
+  liveViewPlace: (id: string, place: ViewPlace) => invoke<boolean>("live_view_place", { id, place }),
+  liveViewAway: (id: string) => invoke<void>("live_view_away", { id }),
+  /** Lets its web view go; every one with null. */
+  liveViewDrop: (id: string | null) => invoke<void>("live_view_drop", { id }),
   /** The theme `lantern.css` gives artifacts, as CSS variables. */
   artifactsTheme: (vars: Record<string, string>) => invoke<void>("artifacts_theme", { vars }),
   /** The user's to-do list for the folder's project (its repository's, shared by worktrees). */

@@ -31,6 +31,7 @@ pub mod navigation;
 pub mod artifact_pictures;
 mod artifact_titles;
 pub mod artifacts;
+pub mod live_view;
 pub mod dashboard;
 pub mod dashboard_run;
 pub mod dashboard_tools;
@@ -4745,11 +4746,9 @@ async fn send_user_message(app: &AppHandle, state: &AppState, slot: &str, text: 
     let _control = s.control.lock().await;
     // An agent that was put to sleep to save memory wakes for the user's message too.
     state.orchestra.wake_agent(slot).await?;
-    // Who reads the reply: the last to write. Only a paired phone that says it draws widgets gets them (see widgets::note).
+    // Who reads the reply: the last to write, and this window (see widgets::read_by).
     if says_who_reads(sender, sent_by) {
-        let mut widgets = s.widgets.lock().unwrap();
-        widgets.switch(state.remote.draws_widgets(sent_by));
-        widgets.which(state.remote.runs_widgets(sent_by));
+        widgets::read_by(&mut s.widgets.lock().unwrap(), state.remote.draws_widgets(sent_by), state.remote.runs_widgets(sent_by));
     }
     // It goes under an id of its own, which its pictures are asked for by later.
     let record = record_for(s.config.lock().unwrap().as_ref().map(|c| c.provider), record);
@@ -5695,7 +5694,7 @@ struct BannerPicture {
 async fn banner_post(state: State<'_, AppState>, banner: banner::Banner, picture: Option<BannerPicture>) -> Result<(), String> {
     let jpeg = picture.and_then(|p| Some(state.slots.get(&p.slot).ok()?.bridge.pending_image(&p.request_id, 0)?.jpeg.clone()));
     // Off the main thread: a picture goes through a file.
-    tauri::async_runtime::spawn_blocking(move || banner::post(&banner, jpeg.as_deref().map(|j| &j[..]))).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || banner::post(&banner, jpeg.as_deref())).await.map_err(|e| e.to_string())
 }
 
 /// Takes down the notifications with these ids.
@@ -7412,6 +7411,10 @@ pub fn run() {
             artifacts_list,
             artifacts_read,
             artifacts_theme,
+            live_view::live_view_draw,
+            live_view::live_view_place,
+            live_view::live_view_away,
+            live_view::live_view_drop,
             dashboards_list,
             ship_card,
             ship_trust,
@@ -8995,18 +8998,41 @@ mod tests {
         assert!(!settings_changed(was(Mode::Ask, false), &SessionConfig { provider: ProviderId::Fake, ..normal(Mode::Auto, false) }));
     }
 
-    /// Widgets are told of with a message, and only while the last to write was a phone that draws them.
+    /// The window of a Mac draws them, so a chat there is told from its first message, whoever it is from; only a phone that
+    /// draws them and can't run their scripts is written still ones.
+    #[test]
+    fn widgets_are_always_told_where_the_window_draws_them() {
+        let mac = live_view::WINDOW_DRAWS;
+        let mut told = widgets::at_first();
+        assert_eq!((told.due(true), told.other()), (mac.then_some(true), mac));
+        told.heard_that(told.on());
+        // Typed at the Mac, or on a phone that draws none.
+        widgets::read_by(&mut told, false, false);
+        assert_eq!((told.due(true), told.on(), told.other()), (None, mac, mac));
+        // A phone that draws them and doesn't run them, then one that does.
+        widgets::read_by(&mut told, true, false);
+        assert_eq!((told.due(true), told.other()), (Some(true), false));
+        told.heard_that(true);
+        widgets::read_by(&mut told, true, true);
+        assert_eq!((told.due(true), told.other()), (Some(true), true));
+        told.heard_that(true);
+        // Back at the Mac there is nothing new to say; elsewhere they are off.
+        widgets::read_by(&mut told, false, false);
+        assert_eq!(told.due(true), if mac { None } else { Some(false) });
+    }
+
+    /// Widgets are told of with a message, and only while something that reads the chat draws them.
     #[test]
     fn widgets_are_told_only_while_the_reader_draws_them() {
         let mut told = highlights::Told::default();
-        // Read on the Mac only: nothing, ever.
+        // Drawn nowhere: nothing, ever.
         told.switch(false);
         assert_eq!(told.due(true), None);
         told.switch(true);
         assert_eq!(told.due(true), Some(true));
         told.heard_that(true);
         assert_eq!(told.due(true), None);
-        // The next message is from the Mac.
+        // The next message is read where they aren't.
         told.switch(false);
         assert_eq!(told.due(true), Some(false));
         told.heard_that(false);
@@ -9033,12 +9059,12 @@ mod tests {
         assert!(with(&|_| {}) && with(&|c| c.mode = Mode::Ask));
         assert!(!with(&|c| c.mode = Mode::Steps), "a deck");
         assert!(!with(&|c| c.helper.lean = true), "a short prompt stays short");
-        assert!(!with(&|c| c.helper.coordinator = true), "its replies are update cards");
+        assert!(with(&|c| c.helper.coordinator = true), "under its update card");
         assert!(!with(&|c| c.provider = ProviderId::Gateway), "an endpoint");
         assert!(!with(&|c| c.provider = ProviderId::Codex), "another CLI");
     }
 
-    /// A chat that was told widgets are on, then slept: a message from the Mac after it wakes says they're off.
+    /// A chat that was told widgets are on, then slept: a message after it wakes from where they aren't drawn says they're off.
     #[tokio::test]
     async fn what_a_chat_was_told_of_widgets_outlasts_its_sleep() {
         let dir = tempfile::tempdir().unwrap();

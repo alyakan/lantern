@@ -168,7 +168,7 @@ fn mid_turn_prompt(r: &Value) -> Option<Value> {
 fn without_lantern_note(text: &str) -> &str {
     let mut rest = text;
     loop {
-        let long = [crate::args::SETTINGS_NOTE_START, crate::highlights::NOTE_ON_START, crate::highlights::NOTE_OFF_START, crate::widgets::NOTE_ON_START, crate::widgets::NOTE_OFF_START];
+        let long = [crate::args::SETTINGS_NOTE_START, crate::highlights::NOTE_ON_START, crate::highlights::NOTE_OFF_START, crate::widgets::NOTE_ON_START, crate::widgets::NOTE_ON_START_BEFORE, crate::widgets::NOTE_OFF_START];
         let after = if long.iter().any(|start| rest.starts_with(start)) {
             rest.split_once(crate::args::NOTE_END).map(|(_, after)| after.trim_start())
         } else if rest.starts_with("[Lantern note:") {
@@ -732,9 +732,22 @@ pub fn date_events(events: &mut [Value], times: &HashMap<String, u64>) {
     }
 }
 
+/// What the notes in front of a message tell its chat of widgets: that it can draw them, that it no longer can, or nothing.
+fn told_of_widgets(message: &Value) -> Option<bool> {
+    let content = &message["message"]["content"];
+    let text = content.as_str().or_else(|| content.as_array()?.iter().find_map(|b| b["text"].as_str()))?;
+    let notes = &text[..text.len() - without_lantern_note(text).len()];
+    let last = |start: &str| notes.rfind(start);
+    let on = last(crate::widgets::NOTE_ON_START).max(last(crate::widgets::NOTE_ON_START_BEFORE));
+    let off = last(crate::widgets::NOTE_OFF_START);
+    (on.is_some() || off.is_some()).then_some(on > off)
+}
+
 /// Rebuilds a session's UI events by feeding its transcript through the live stream parser.
 pub fn replay(path: &Path) -> Replay {
     let mut parser = StreamParser::default();
+    // As they were drawn when they were written: only by a chat that had been told it can.
+    parser.draws_widgets(false);
     let mut events = Vec::new();
     for r in records(path) {
         // A Stop hook's feedback is written as meta, but it splits the answer from what Claude did for the hook.
@@ -753,7 +766,13 @@ pub fn replay(path: &Path) -> Replay {
             events.push(UiEvent::Compacted);
             continue;
         }
-        if let Some((text, images)) = replayed_prompt(mid_turn_prompt(&r).as_ref().unwrap_or(&r)) {
+        let mid_turn = mid_turn_prompt(&r);
+        if r["type"] == "user" || mid_turn.is_some() {
+            if let Some(draws) = told_of_widgets(mid_turn.as_ref().unwrap_or(&r)) {
+                parser.draws_widgets(draws);
+            }
+        }
+        if let Some((text, images)) = replayed_prompt(mid_turn.as_ref().unwrap_or(&r)) {
             let record = if images > 0 { picture_id(&r) } else { None };
             events.push(UiEvent::UserText { text, at: r["timestamp"].as_str().and_then(iso_ms), sent_by: None, images, record });
             continue;
@@ -1380,12 +1399,37 @@ mod tests {
         assert!(events.contains(&UiEvent::AssistantText { parent: None, block_id: card.0.clone(), text: "All of it.".into(), at: None }), "{events:?}");
     }
 
+    /// A chat's widgets are read back as they were drawn: after it was told it can draw them, and not once it was told it can't.
+    #[test]
+    fn a_replayed_widget_is_words_where_the_chat_was_not_told_of_them() {
+        let user = |n: usize, text: String| serde_json::json!({"type": "user", "uuid": format!("u{n}"), "message": {"role": "user", "content": text}});
+        let reply = |n: usize| serde_json::json!({"type": "assistant", "uuid": format!("a{n}"), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "text", "text": "```widget\ntitle=\"Plan\"\n<p>Sign the app</p>\n```"}]}});
+        let note = |on: bool| crate::widgets::note(on, true);
+        let before = note(true).replace(crate::widgets::NOTE_ON_START, crate::widgets::NOTE_ON_START_BEFORE);
+        let lines = [
+            user(1, "a deck, please".into()), reply(1),
+            user(2, format!("{}\n\nnow?", note(true))), reply(2),
+            user(3, "and again".into()), reply(3),
+            user(4, format!("{}\n\nnow?", note(false))), reply(4),
+            user(5, format!("[Lantern note: moved]\n\n{before}\n\nnow?")), reply(5),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
+        let events = replay(&path).events;
+        let drawn: Vec<bool> = (1..=5).map(|n| events.iter().any(|e| matches!(e, UiEvent::Widgets { block_id, .. } if block_id.starts_with(&format!("a{n}:"))))).collect();
+        assert_eq!(drawn, [false, true, true, false, true]);
+        // Its words are there either way, and never its HTML.
+        let said: Vec<&str> = events.iter().filter_map(|e| if let UiEvent::AssistantText { text, .. } = e { Some(text.as_str()) } else { None }).collect();
+        assert!(said.len() == 5 && said.iter().all(|t| t.contains("Sign the app") && !t.contains("<p>")), "{said:?}");
+    }
+
     /// A reply's widgets are drawn again when its chat is read back, and one the user wrote stays words.
     #[test]
     fn a_replayed_reply_keeps_its_widgets() {
         let reply = "```widget\ntitle=\"Plan\"\n<p>Sign the app</p>\n```";
         let lines = [
-            serde_json::json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": reply}}),
+            serde_json::json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": format!("{}\n\n{reply}", crate::widgets::note(true, true))}}),
             serde_json::json!({"type": "assistant", "uuid": "a1", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": reply}]}}),
         ];
         let dir = tempfile::tempdir().unwrap();
@@ -1666,6 +1710,9 @@ mod tests {
             let noted = format!("{}\n\nwhy?", crate::widgets::note(drawn, touch));
             assert_eq!(typed(&noted), Some("why?".into()));
             assert_eq!(crate::remote::hub::without_notes(&noted), "why?");
+            // As a chat was told while only a phone drew them.
+            let before = noted.replace(crate::widgets::NOTE_ON_START, crate::widgets::NOTE_ON_START_BEFORE);
+            assert_eq!(typed(&before), Some("why?".into()));
         }
         // Everything Lantern can put in front of one message, in the order it does: cleared build output, Highlights, settings.
         let cleared = "[Lantern note: while this thread was asleep, Lantern cleared build output.]";

@@ -177,6 +177,16 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
     await to({ kind: "assistant_text", parent: null, block_id: "p-reports", text: "Both are in. The webhooks page is the gap worth closing first, so I suggested a thread for it." });
     await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
   }
+  // `&views`: a reply with a live view in it, and one still being written.
+  if (new URLSearchParams(location.search).has("views")) {
+    const said = "Builds got **three minutes slower** in October, almost all of it in one step.";
+    const words = "Build time by month: July 6, August 9, September 7, October 12, November 14 minutes.";
+    const widget = { title: "Build time by month", source: "<div class=card>bars</div>", done: true };
+    await to({ kind: "user_text", text: "Did our builds get slower?", at: Date.now() });
+    await to({ kind: "widgets", block_id: "p-views", parts: [{ text: `${said}\n\n` }, { text: words, widget }] });
+    await to({ kind: "assistant_text", parent: null, block_id: "p-views", text: `${said}\n\n${words}\n\nThe step is \`npm ci\`: its cache key changed on October 3.` });
+    await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
+  }
   // `&update`: it ends on an update, drawn as a card.
   if (new URLSearchParams(location.search).has("update")) {
     await to({ kind: "user_text", text: "Great. Get it ready to release.", at: Date.now() });

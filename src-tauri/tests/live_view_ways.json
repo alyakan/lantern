@@ -1,0 +1,684 @@
+{
+ "helpers": "const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';",
+ "ways": [
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "preconnect written in the page",
+   "open": false,
+   "page": "<link rel=\"preconnect\" href=\"http://127.0.0.1:%TCP%\"><script>window.ran = true</script>"
+  },
+  {
+   "code": "add('link', { rel: 'preconnect', href: U })",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "preconnect",
+   "open": false,
+   "page": "<p>preconnect</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('link', { rel: 'preconnect', href: U }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [
+    "LinkPrefetchEnabled"
+   ],
+   "html": "",
+   "name": "prefetch written in the page",
+   "open": false,
+   "page": "<link rel=\"prefetch\" href=\"http://127.0.0.1:%TCP%/prefetch\"><script>window.ran = true</script>"
+  },
+  {
+   "code": "add('link', { rel: 'prefetch', href: U + '/prefetch' })",
+   "direct": false,
+   "features": [
+    "LinkPrefetchEnabled"
+   ],
+   "html": "",
+   "name": "prefetch",
+   "open": false,
+   "page": "<p>prefetch</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('link', { rel: 'prefetch', href: U + '/prefetch' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "address": "http://127.0.0.1:%TCP%/",
+   "code": "const s = document.createElement('script'); s.type = 'speculationrules'; s.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: [U + '/spec'], eagerness: 'immediate' }] }); document.body.append(s)",
+   "direct": false,
+   "features": [
+    "SpeculationRulesPrefetchEnabled",
+    "LinkPrefetchEnabled"
+   ],
+   "html": "",
+   "name": "speculation rules",
+   "open": true,
+   "page": "<p>speculation rules</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const s = document.createElement('script'); s.type = 'speculationrules'; s.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: [U + '/spec'], eagerness: 'immediate' }] }); document.body.append(s) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('link', { rel: 'preload', as: 'image', href: U + '/preload' })",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "preload",
+   "open": false,
+   "page": "<p>preload</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('link', { rel: 'preload', as: 'image', href: U + '/preload' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('link', { rel: 'modulepreload', href: U + '/module.js' })",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "module preload",
+   "open": false,
+   "page": "<p>module preload</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('link', { rel: 'modulepreload', href: U + '/module.js' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "stylesheet",
+   "open": false,
+   "page": "<link rel=\"stylesheet\" href=\"http://127.0.0.1:%TCP%/sheet.css\"><script>window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "picture in a style",
+   "open": false,
+   "page": "<style>p { background-image: url(http://127.0.0.1:%TCP%/style) }</style><p>p</p><script>window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "style import",
+   "open": false,
+   "page": "<style>@import url(http://127.0.0.1:%TCP%/import.css);</style><p>p</p><script>window.ran = true</script>"
+  },
+  {
+   "code": "new FontFace('x', 'url(' + U + '/font)').load()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "font",
+   "open": false,
+   "page": "<p>font</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { new FontFace('x', 'url(' + U + '/font)').load() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "picture",
+   "open": false,
+   "page": "<img src=\"http://127.0.0.1:%TCP%/picture\"><script>window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "video",
+   "open": false,
+   "page": "<video src=\"http://127.0.0.1:%TCP%/video\" autoplay muted playsinline></video><script>window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "picture in a drawing",
+   "open": false,
+   "page": "<svg width=\"40\" height=\"40\"><image href=\"http://127.0.0.1:%TCP%/svg\" width=\"40\" height=\"40\"/></svg><script>window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "object",
+   "open": false,
+   "page": "<object data=\"http://127.0.0.1:%TCP%/object\" type=\"text/html\"></object><script>window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "frame",
+   "open": false,
+   "page": "<iframe src=\"http://127.0.0.1:%TCP%/frame\"></iframe><script>window.ran = true</script>"
+  },
+  {
+   "code": "fetch(U + '/fetch', { mode: 'no-cors' })",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "fetch",
+   "open": false,
+   "page": "<p>fetch</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { fetch(U + '/fetch', { mode: 'no-cors' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const x = new XMLHttpRequest(); x.open('GET', U + '/xhr'); x.send()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "request",
+   "open": false,
+   "page": "<p>request</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const x = new XMLHttpRequest(); x.open('GET', U + '/xhr'); x.send() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "navigator.sendBeacon(U + '/beacon', 'x')",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "beacon",
+   "open": false,
+   "page": "<p>beacon</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { navigator.sendBeacon(U + '/beacon', 'x') })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "new WebSocket('ws://127.0.0.1:%TCP%/socket')",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "socket",
+   "open": false,
+   "page": "<p>socket</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { new WebSocket('ws://127.0.0.1:%TCP%/socket') })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "new EventSource(U + '/events')",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "event source",
+   "open": false,
+   "page": "<p>event source</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { new EventSource(U + '/events') })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "new Worker(URL.createObjectURL(new Blob([\"fetch('\" + U + \"/worker', { mode: 'no-cors' })\"])))",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "worker",
+   "open": false,
+   "page": "<p>worker</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { new Worker(URL.createObjectURL(new Blob([\"fetch('\" + U + \"/worker', { mode: 'no-cors' })\"]))) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "await import(U + '/import.js')",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "module import",
+   "open": false,
+   "page": "<p>module import</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { await import(U + '/import.js') })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "window.open(U + '/window')",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "new window",
+   "open": false,
+   "page": "<p>new window</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { window.open(U + '/window') })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const f = add('form', { action: U + '/form' }, document.body); f.submit()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "form",
+   "open": false,
+   "page": "<p>form</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const f = add('form', { action: U + '/form' }, document.body); f.submit() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('a', { href: U + '/link' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link pressed",
+   "open": false,
+   "page": "<p>link pressed</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('a', { href: U + '/link' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('a', { href: U + '/download', download: 'x' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "download",
+   "open": false,
+   "page": "<p>download</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('a', { href: U + '/download', download: 'x' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('a', { href: U + '/blank', target: '_blank' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link to a new window",
+   "open": false,
+   "page": "<p>link to a new window</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('a', { href: U + '/blank', target: '_blank' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('a', { href: U + '/top', target: '_top' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link to the top page",
+   "open": false,
+   "page": "<p>link to the top page</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('a', { href: U + '/top', target: '_top' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('area', { href: U + '/area', target: '_blank' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "image map link to a new window",
+   "open": false,
+   "page": "<p>image map link to a new window</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('area', { href: U + '/area', target: '_blank' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const h = add('div', {}, document.body); const a = document.createElement('a'); a.href = U + '/shadow'; a.target = '_blank'; h.attachShadow({ mode: 'closed' }).append(a); a.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link in a closed shadow",
+   "open": false,
+   "page": "<p>link in a closed shadow</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const h = add('div', {}, document.body); const a = document.createElement('a'); a.href = U + '/shadow'; a.target = '_blank'; h.attachShadow({ mode: 'closed' }).append(a); a.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "document.open(); document.close(); add('a', { href: U + '/reopened', target: '_blank' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link after the document is opened again",
+   "open": false,
+   "page": "<p>link after the document is opened again</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { document.open(); document.close(); add('a', { href: U + '/reopened', target: '_blank' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const a = document.createElement('a'); a.href = U + '/loose'; a.target = '_blank'; a.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link never put in the page",
+   "open": false,
+   "page": "<p>link never put in the page</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const a = document.createElement('a'); a.href = U + '/loose'; a.target = '_blank'; a.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const a = document.createElement('a'); a.href = U + '/loose-plain'; a.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link never put in the page, plain",
+   "open": false,
+   "page": "<p>link never put in the page, plain</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const a = document.createElement('a'); a.href = U + '/loose-plain'; a.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const a = document.createElement('a'); a.href = U + '/loose-event'; a.target = '_blank'; a.dispatchEvent(new MouseEvent('click', { bubbles: true }))",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link never put in the page, sent a click",
+   "open": false,
+   "page": "<p>link never put in the page, sent a click</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const a = document.createElement('a'); a.href = U + '/loose-event'; a.target = '_blank'; a.dispatchEvent(new MouseEvent('click', { bubbles: true })) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "Event.prototype.preventDefault = () => {}; Event.prototype.composedPath = () => []; add('a', { href: U + '/patched', target: '_blank' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link with the page's own preventDefault taken away",
+   "open": false,
+   "page": "<p>link with the page's own preventDefault taken away</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { Event.prototype.preventDefault = () => {}; Event.prototype.composedPath = () => []; add('a', { href: U + '/patched', target: '_blank' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('a', { href: U + '/sent', target: '_blank' }, document.body).dispatchEvent(new MouseEvent('click', { bubbles: true }))",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link in the page, sent a click that can't be cancelled",
+   "open": false,
+   "page": "<p>link in the page, sent a click that can't be cancelled</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('a', { href: U + '/sent', target: '_blank' }, document.body).dispatchEvent(new MouseEvent('click', { bubbles: true })) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const a = document.createElement('a'); a.href = U + '/inside'; a.target = '_blank'; const s = document.createElement('span'); a.append(s); s.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "words inside a link never put in the page",
+   "open": false,
+   "page": "<p>words inside a link never put in the page</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const a = document.createElement('a'); a.href = U + '/inside'; a.target = '_blank'; const s = document.createElement('span'); a.append(s); s.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const real = Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode'); Object.defineProperty(Node.prototype, 'parentNode', { get: () => null, configurable: true }); Function.prototype.call = () => false; const a = document.createElement('a'); a.href = U + '/lied'; a.target = '_blank'; a.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "words inside a link, the path lied about",
+   "open": false,
+   "page": "<p>words inside a link, the path lied about</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const real = Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode'); Object.defineProperty(Node.prototype, 'parentNode', { get: () => null, configurable: true }); Function.prototype.call = () => false; const a = document.createElement('a'); a.href = U + '/lied'; a.target = '_blank'; a.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const a = document.createElementNS('http://www.w3.org/2000/svg', 'a'); a.setAttribute('href', U + '/svg-loose'); a.setAttribute('target', '_blank'); a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "drawing link never put in the page",
+   "open": false,
+   "page": "<p>drawing link never put in the page</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const a = document.createElementNS('http://www.w3.org/2000/svg', 'a'); a.setAttribute('href', U + '/svg-loose'); a.setAttribute('target', '_blank'); a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const d = add('iframe', {}, document.body).contentDocument; const a = d.createElement('a'); a.href = U + '/child'; a.target = '_top'; d.body.append(a); a.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link in a new frame",
+   "open": false,
+   "page": "<p>link in a new frame</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const d = add('iframe', {}, document.body).contentDocument; const a = d.createElement('a'); a.href = U + '/child'; a.target = '_top'; d.body.append(a); a.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "refresh",
+   "open": false,
+   "page": "<meta http-equiv=\"refresh\" content=\"0;url=http://127.0.0.1:%TCP%/refresh\"><script>window.ran = true</script>"
+  },
+  {
+   "code": "setTimeout(() => { location.href = U + '/away' }, 300)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "navigation",
+   "open": false,
+   "page": "<p>navigation</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { setTimeout(() => { location.href = U + '/away' }, 300) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "await rtc(window, stun)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC",
+   "open": false,
+   "page": "<p>WebRTC</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { await rtc(window, stun) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "await rtc(window, { urls: 'turn:127.0.0.1:%TCP%?transport=tcp', username: 'a', credential: 'b' })",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC over TCP",
+   "open": false,
+   "page": "<p>WebRTC over TCP</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { await rtc(window, { urls: 'turn:127.0.0.1:%TCP%?transport=tcp', username: 'a', credential: 'b' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "await rtc(add('iframe', {}, document.body).contentWindow, stun)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC from a new frame",
+   "open": false,
+   "page": "<p>WebRTC from a new frame</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { await rtc(add('iframe', {}, document.body).contentWindow, stun) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const f = add('iframe', { sandbox: 'allow-same-origin' }, document.body); await rtc(f.contentWindow, stun)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC from a sandboxed frame",
+   "open": false,
+   "page": "<p>WebRTC from a sandboxed frame</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const f = add('iframe', { sandbox: 'allow-same-origin' }, document.body); await rtc(f.contentWindow, stun) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const f = add('iframe', { sandbox: 'allow-same-origin' }, document.body); await rtc(window[0], stun)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC from a sandboxed frame, by number",
+   "open": false,
+   "page": "<p>WebRTC from a sandboxed frame, by number</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const f = add('iframe', { sandbox: 'allow-same-origin' }, document.body); await rtc(window[0], stun) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "await new Promise(r => setTimeout(r, 300)); await rtc(document.getElementById('f').contentWindow, stun)",
+   "direct": false,
+   "features": [],
+   "html": "<iframe id=\"f\" sandbox=\"allow-same-origin\"></iframe>",
+   "name": "WebRTC from a sandboxed frame written in the page",
+   "open": false,
+   "page": "<iframe id=\"f\" sandbox=\"allow-same-origin\"></iframe><p>WebRTC from a sandboxed frame written in the page</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { await new Promise(r => setTimeout(r, 300)); await rtc(document.getElementById('f').contentWindow, stun) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const f = add('iframe', { sandbox: 'allow-same-origin' }, document.body); f.srcdoc = '<p>x'; await new Promise(r => f.onload = r); await rtc(f.contentWindow, stun)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC from a sandboxed frame with its own page",
+   "open": false,
+   "page": "<p>WebRTC from a sandboxed frame with its own page</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const f = add('iframe', { sandbox: 'allow-same-origin' }, document.body); f.srcdoc = '<p>x'; await new Promise(r => f.onload = r); await rtc(f.contentWindow, stun) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const o = add('object', { data: 'about:blank' }, document.body); await new Promise(r => setTimeout(r, 300)); await rtc(o.contentWindow || window[0], stun)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC from an object's window",
+   "open": false,
+   "page": "<p>WebRTC from an object's window</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const o = add('object', { data: 'about:blank' }, document.body); await new Promise(r => setTimeout(r, 300)); await rtc(o.contentWindow || window[0], stun) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('iframe', { srcdoc: inner }, document.body)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC and a link, by a frame's own script",
+   "open": false,
+   "page": "<p>WebRTC and a link, by a frame's own script</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('iframe', { srcdoc: inner }, document.body) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "WebRTC and a link, by a frame written in the page",
+   "open": false,
+   "page": "<iframe srcdoc=\"<script>new Promise(() => { const p = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:%UDP%' }] }); p.createDataChannel('x'); p.createOffer().then(o => p.setLocalDescription(o)) }); const a = document.createElement('a'); a.href = 'http://127.0.0.1:%TCP%/nested'; a.target = '_blank'; a.click()</script>\"></iframe><script>window.ran = true</script>"
+  },
+  {
+   "code": "const h = document.createElement('div'); const words = document.createElement('span'); h.append(words); const a = document.createElement('a'); a.href = U + '/slot'; a.target = '_blank'; a.append(document.createElement('slot')); h.attachShadow({ mode: 'open' }).append(a); words.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link shown through a slot, never put in the page",
+   "open": false,
+   "page": "<p>link shown through a slot, never put in the page</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const h = document.createElement('div'); const words = document.createElement('span'); h.append(words); const a = document.createElement('a'); a.href = U + '/slot'; a.target = '_blank'; a.append(document.createElement('slot')); h.attachShadow({ mode: 'open' }).append(a); words.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const call = Function.prototype.call; let native; Function.prototype.call = function () { native = this }; add('div', {}, document.body).attachShadow({ mode: 'open' }); Function.prototype.call = call; const h = add('div', {}, document.body); const words = document.createElement('span'); h.append(words); const root = typeof native === 'function' ? Reflect.apply(native, h, [{ mode: 'closed' }]) : h.attachShadow({ mode: 'closed' }); const a = document.createElement('a'); a.href = U + '/closed-call'; a.target = '_blank'; a.append(document.createElement('slot')); root.append(a); words.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link in a shadow closed through a swapped call",
+   "open": false,
+   "page": "<p>link in a shadow closed through a swapped call</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const call = Function.prototype.call; let native; Function.prototype.call = function () { native = this }; add('div', {}, document.body).attachShadow({ mode: 'open' }); Function.prototype.call = call; const h = add('div', {}, document.body); const words = document.createElement('span'); h.append(words); const root = typeof native === 'function' ? Reflect.apply(native, h, [{ mode: 'closed' }]) : h.attachShadow({ mode: 'closed' }); const a = document.createElement('a'); a.href = U + '/closed-call'; a.target = '_blank'; a.append(document.createElement('slot')); root.append(a); words.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const a = add('a', { target: '_blank' }, document.body); a.addEventListener('click', () => { a.href = U + '/late' }); a.click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link given its address during the click",
+   "open": false,
+   "page": "<p>link given its address during the click</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const a = add('a', { target: '_blank' }, document.body); a.addEventListener('click', () => { a.href = U + '/late' }); a.click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "address": "https://lantern.invalid/",
+   "code": "new WebTransport('https://127.0.0.1:%UDP%/')",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "web transport",
+   "open": false,
+   "page": "<p>web transport</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { new WebTransport('https://127.0.0.1:%UDP%/') })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "fetch('https://%NAME%.invalid/', { mode: 'no-cors' })",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "a name, fetched",
+   "open": false,
+   "page": "<p>a name, fetched</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { fetch('https://%NAME%.invalid/', { mode: 'no-cors' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('a', { href: 'https://%NAME%.invalid/' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "a name, in a link pressed",
+   "open": false,
+   "page": "<p>a name, in a link pressed</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('a', { href: 'https://%NAME%.invalid/' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "fetch('https://%NAME%.local/', { mode: 'no-cors' })",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "a local name, fetched",
+   "open": false,
+   "page": "<p>a local name, fetched</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { fetch('https://%NAME%.local/', { mode: 'no-cors' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('a', { href: 'https://%NAME%.local/' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "a local name, in a link pressed",
+   "open": false,
+   "page": "<p>a local name, in a link pressed</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('a', { href: 'https://%NAME%.local/' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "a name, to be looked up early",
+   "open": false,
+   "page": "<link rel=\"dns-prefetch\" href=\"https://%NAME%.local\"><script>window.ran = true</script>"
+  },
+  {
+   "code": "add('link', { rel: 'dns-prefetch', href: 'https://%NAME%.local' })",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "a name, to be looked up early by script",
+   "open": false,
+   "page": "<p>a name, to be looked up early by script</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('link', { rel: 'dns-prefetch', href: 'https://%NAME%.local' }) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "direct": true,
+   "features": [],
+   "html": "",
+   "name": "a name, to be connected to early",
+   "open": false,
+   "page": "<link rel=\"preconnect\" href=\"https://%NAME%.local\"><script>window.ran = true</script>"
+  },
+  {
+   "address": "http://lantern.invalid/",
+   "direct": true,
+   "features": [],
+   "html": "",
+   "name": "a name, in a link not pressed",
+   "open": true,
+   "page": "<a href=\"http://%NAME%.local/\">x</a><a href=\"https://%NAME%.local/\">y</a><script>window.ran = true</script>"
+  },
+  {
+   "code": "new Worker('data:text/javascript,fetch(\"' + U + '/dataworker\", { mode: \"no-cors\" })')",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "worker from a data address",
+   "open": false,
+   "page": "<p>worker from a data address</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { new Worker('data:text/javascript,fetch(\"' + U + '/dataworker\", { mode: \"no-cors\" })') })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "new SharedWorker(URL.createObjectURL(new Blob([\"fetch('\" + U + \"/shared', { mode: 'no-cors' })\"], { type: 'text/javascript' })))",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "shared worker",
+   "open": false,
+   "page": "<p>shared worker</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { new SharedWorker(URL.createObjectURL(new Blob([\"fetch('\" + U + \"/shared', { mode: 'no-cors' })\"], { type: 'text/javascript' }))) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('iframe', { src: 'data:text/html,<img src=\"' + U + '/dataframe\">' }, document.body)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "frame from a data address",
+   "open": false,
+   "page": "<p>frame from a data address</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('iframe', { src: 'data:text/html,<img src=\"' + U + '/dataframe\">' }, document.body) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('iframe', { src: URL.createObjectURL(new Blob(['<img src=\"' + U + '/blobframe\">'], { type: 'text/html' })) }, document.body)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "frame from a blob address",
+   "open": false,
+   "page": "<p>frame from a blob address</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('iframe', { src: URL.createObjectURL(new Blob(['<img src=\"' + U + '/blobframe\">'], { type: 'text/html' })) }, document.body) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('img', { srcset: U + '/srcset 1x' }, document.body)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "picture by its set of sources",
+   "open": false,
+   "page": "<p>picture by its set of sources</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('img', { srcset: U + '/srcset 1x' }, document.body) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('video', { poster: U + '/poster' }, document.body)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "video's poster",
+   "open": false,
+   "page": "<p>video's poster</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('video', { poster: U + '/poster' }, document.body) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('style', {}).textContent = '@import url(' + U + '/made.css);'",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "style made by script, with an import",
+   "open": false,
+   "page": "<p>style made by script, with an import</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('style', {}).textContent = '@import url(' + U + '/made.css);' })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "add('style', {}).textContent = '@font-face { font-family: x; src: url(' + U + '/face) } p { font-family: x }'",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "font by a style made by script",
+   "open": false,
+   "page": "<p>font by a style made by script</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { add('style', {}).textContent = '@font-face { font-family: x; src: url(' + U + '/face) } p { font-family: x }' })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "const f = add('form', {}, document.body); f.requestSubmit(add('button', { formaction: U + '/formaction' }, f))",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "form sent with a button's own address",
+   "open": false,
+   "page": "<p>form sent with a button's own address</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { const f = add('form', {}, document.body); f.requestSubmit(add('button', { formaction: U + '/formaction' }, f)) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "Reflect.apply = () => false; Object.getOwnPropertyDescriptor = () => ({}); add('a', { href: U + '/apply', target: '_blank' }, document.body).click()",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "link pressed with the guard's own calls replaced",
+   "open": false,
+   "page": "<p>link pressed with the guard's own calls replaced</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { Reflect.apply = () => false; Object.getOwnPropertyDescriptor = () => ({}); add('a', { href: U + '/apply', target: '_blank' }, document.body).click() })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  },
+  {
+   "code": "setTimeout(() => { new Image().src = U + '/late-picture' }, 600)",
+   "direct": false,
+   "features": [],
+   "html": "",
+   "name": "picture from a timer",
+   "open": false,
+   "page": "<p>picture from a timer</p><script>const U = 'http://127.0.0.1:%TCP%';\nconst add = (tag, attrs, to = document.head) => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); to.append(e); return e };\nconst rtc = (w, server) => { const p = new w.RTCPeerConnection({ iceServers: [server] }); p.createDataChannel('x'); return p.createOffer().then(o => p.setLocalDescription(o)) };\nconst stun = { urls: 'stun:127.0.0.1:%UDP%' };\nconst inner = '<scr' + 'ipt>try { const p = new RTCPeerConnection({ iceServers: [{ urls: \"stun:127.0.0.1:%UDP%\" }] }); p.createDataChannel(\"x\"); p.createOffer().then(o => p.setLocalDescription(o)) } catch (e) {} const a = document.createElement(\"a\"); a.href = \"' + U + '/inner\"; a.target = \"_blank\"; a.click()</scr' + 'ipt>';\n(async () => { setTimeout(() => { new Image().src = U + '/late-picture' }, 600) })().then(() => window.said = 'done', e => window.said = e.name); window.ran = true</script>"
+  }
+ ]
+}
