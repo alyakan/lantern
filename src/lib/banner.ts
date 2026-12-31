@@ -87,18 +87,19 @@ const READ_FIRST = ["ExitPlanMode", "Approval", "Variations", "Knobs", "Reproduc
  * least, and a letter takes up to about 8: this is under two full lines, which can't wrap into more than three.
  */
 export const SIGHT_MAX = 64;
-const WIDE = /[A-Zmw@%&#+=<>~^]/g;
+const WIDE = /[A-Zmw@&#+=<>~^]/g;
 
 /**
  * What a waiting request would do, when a banner can show the whole of it: a short command, or a tool that only reads. Null for
  * anything else, which can't be allowed from a banner: Allow never approves what the banner doesn't say. (See wholeRequest: an
  * edit shows only its path, so it is never whole.) Plain characters only: others may be wider than they count, or look like these.
+ * No % or backslash either: macOS may take printf escapes out of a notification's text, which would then show another command.
  */
 export function atSight(item: PermissionItem): string | null {
   const whole = wholeRequest(item.toolName, item.input);
   if (whole === null) return null;
   const said = `${item.toolName === "Bash" ? "Run" : item.toolName}: ${whole}`;
-  return said.length + (said.replace(/^\w+/, "").match(WIDE)?.length ?? 0) <= SIGHT_MAX && /^[ -~]+$/.test(said) ? said : null;
+  return said.length + (said.replace(/^\w+/, "").match(WIDE)?.length ?? 0) <= SIGHT_MAX && /^[ -~]+$/.test(said) && !/[%\\]/.test(said) ? said : null;
 }
 
 /**

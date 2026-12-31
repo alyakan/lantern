@@ -138,6 +138,9 @@ describe("buttonsFor", () => {
     const partly: [string, unknown][] = [
       ["Bash", { command: `${longest}x` }],
       ["Bash", { command: "W".repeat(40) }],
+      ["Bash", { command: "rm -rf %s/tmp" }],
+      ["Read", { file_path: "/p/100%.txt" }],
+      ["Bash", { command: "echo a\\nb" }],
       ["Bash", { command: "ls\nrm -rf /" }],
       ["Bash", { command: "echo \u202eevil" }],
       ["Bash", { command: "cat pаth" }], // a Cyrillic а
