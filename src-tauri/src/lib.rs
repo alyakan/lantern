@@ -31,6 +31,7 @@ pub mod navigation;
 pub mod artifact_pictures;
 mod artifact_titles;
 pub mod artifacts;
+pub mod live_view;
 pub mod dashboard;
 pub mod dashboard_run;
 pub mod dashboard_tools;
@@ -7417,6 +7418,10 @@ pub fn run() {
             artifacts_list,
             artifacts_read,
             artifacts_theme,
+            live_view::live_view_draw,
+            live_view::live_view_place,
+            live_view::live_view_away,
+            live_view::live_view_drop,
             dashboards_list,
             ship_card,
             ship_trust,

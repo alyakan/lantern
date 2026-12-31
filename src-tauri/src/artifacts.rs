@@ -214,7 +214,7 @@ pub fn lock_down_webkit(window: &tauri::WebviewWindow, artifacts: std::sync::Arc
 }
 
 #[cfg(target_os = "macos")]
-mod macos {
+pub(crate) mod macos {
     use objc2::runtime::{AnyClass, AnyObject, Sel};
     use objc2::{msg_send, sel};
     use std::ffi::CStr;
@@ -235,7 +235,14 @@ mod macos {
     pub unsafe fn lock_down(view: *mut std::ffi::c_void) -> bool {
         let view = view as *mut AnyObject;
         let config: *mut AnyObject = msg_send![view, configuration];
-        let prefs: *mut AnyObject = msg_send![config, preferences];
+        switch_off(msg_send![config, preferences])
+    }
+
+    /// The same on a WKPreferences, for a web view not made yet (a live view's, see live_view/mac.rs).
+    ///
+    /// # Safety
+    /// `prefs` must be a live WKPreferences or null, and this must run on the main thread.
+    pub unsafe fn switch_off(prefs: *mut AnyObject) -> bool {
         if prefs.is_null() {
             return false;
         }

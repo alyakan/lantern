@@ -64,7 +64,15 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = "0.3"
 objc2-user-notifications = "0.3"
+# The sealed web view a live view is drawn in (live_view/mac.rs). wry has both already.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSBitmapImageRep", "NSEvent", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSResponder", "NSView"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKOpenPanelParameters", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKSnapshotConfiguration", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
 
+
+# WebKit needs the main thread, which the usual test runner keeps for itself.
+[[test]]
+name = "live_view_box"
+harness = false
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 # Without debug info: with it, macOS keeps every build's object files beside the binary and never clears the old ones (22 GB in an
