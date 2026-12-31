@@ -115,6 +115,25 @@ describe("a thread open beside its chat", () => {
     expect(sent("interrupt").map((a) => a.slot)).toEqual([own, lead]);
   });
 
+  it("links a thread its coordinator names by id, which opens it here, and leaves an unknown id and the stored words alone", async () => {
+    const { sent, slotOf, emit } = await launch();
+    await openThread();
+    await waitFor(() => expect(slotOf("9b7e01")).toBeTruthy());
+    const own = slotOf("9b7e01");
+    await emit(slotOf("c0ffee"), { kind: "assistant_text", parent: null, block_id: "m1:0", text: `${own} is done, and w77 is a stray.` });
+    const link = await within(main()).findByRole("link", { name: "Login form" });
+    expect(link.closest("p")!.textContent).toBe("Login form is done, and w77 is a stray.");
+    // Back at the list, the link brings the thread up again.
+    fireEvent.click(within(side()!).getByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(side()).toBeNull());
+    fireEvent.click(link);
+    await waitFor(() => expect(within(side()!).getByRole("heading", { name: /Login form/ })).toBeInTheDocument());
+    // What the thread says names its siblings, and itself, the same way.
+    await emit(own, { kind: "assistant_text", parent: null, block_id: "m2:0", text: `This is ${own}.` });
+    expect(await within(side()!).findByRole("link", { name: "Login form" })).toBeInTheDocument();
+    expect(sent("send_message")).toEqual([]);
+  });
+
   it("answers each docked request for its own chat, by button and by ⌘⏎, and asks a thread's only once", async () => {
     const { sent, slotOf, emit } = await launch();
     await openThread();

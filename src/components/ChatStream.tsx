@@ -12,6 +12,7 @@ import { breakDay, clockTime, messageTime } from "../lib/time";
 import { timeBreaks } from "../lib/timeBreaks";
 import { useToday } from "../lib/today";
 import { leadOf } from "../lib/calm";
+import { ThreadText } from "../lib/threadLinks";
 import { ActivityGroup } from "./ActivityGroup";
 import { FailIcon, HudCheckIcon } from "./icons";
 import { PermissionCard } from "./PermissionCard";
@@ -35,7 +36,7 @@ const sentWith = (row: UserRow): SentWith | undefined => (row.images ? { id: row
 const drawn = (row: UserRow, waiting: boolean) => (row.images && row.record ? <SentPictures record={row.record} count={row.images} windowOnly={row.windowOnly} waiting={waiting} /> : null);
 
 /** A line of a note from the agents: two lines of it, and Show more for the rest. */
-function NoteLine({ text }: { text: string }) {
+function NoteLine({ text, about }: { text: string; about?: { id: string; name: string } }) {
   const [open, setOpen] = useState(false);
   const line = useRef<HTMLSpanElement>(null);
   // Where there is layout it is measured; where there is none (a test), a long line is taken to be clipped.
@@ -47,7 +48,7 @@ function NoteLine({ text }: { text: string }) {
   return (
     <>
       <span ref={line} className={`auto-turn-line${open ? "" : " clamped"}`}>
-        {text}
+        <ThreadText about={about}>{text}</ThreadText>
       </span>
       {clipped && (
         <button className="link-button auto-turn-more" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -90,7 +91,7 @@ function ReportCard({ name, message, error, at, slot, onOpen }: { name: string; 
           <span className={`chev${open ? " open" : ""}`} aria-hidden />
         </span>
       </button>
-      {!open && lead && <p className="report-lead">{lead}</p>}
+      {!open && lead && <p className="report-lead"><ThreadText>{lead}</ThreadText></p>}
       <div id={id} hidden={!open}>
         {open && (
           <div className="report-body">
@@ -339,14 +340,14 @@ const RowView = memo(function RowView({ row, folder, verb, latest, streaming = f
       if (row.auto) {
         // A thread's report is a card of its own, as Claude's projects show one; other notes read as what happened.
         const parts = noteParts(row.text);
-        const lines = parts.flatMap((p) => (p.kind === "line" ? [p.text] : []));
+        const lines = parts.flatMap((p) => (p.kind === "line" ? [p] : []));
         return (
           <>
             {parts.map((p, i) => (p.kind === "report" ? <ReportCard key={i} name={p.name} message={p.message} error={p.error} at={row.at} slot={handlers.threadNamed?.(p.name) ?? null} onOpen={handlers.onOpenThread} /> : null))}
             {lines.length > 0 && (
               <div className="auto-turn" role="note">
                 <span className="auto-turn-dot" aria-hidden />
-                <span>{lines.map((line, i) => <NoteLine key={i} text={line} />)}</span>
+                <span>{lines.map((line, i) => <NoteLine key={i} text={line.text} about={line.about} />)}</span>
               </div>
             )}
           </>

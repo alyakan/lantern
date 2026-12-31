@@ -2316,6 +2316,10 @@ mark.hit { background: none; color: var(--text); font-weight: 600; text-decorati
 .file-link code { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 2px; }
 .file-link:hover code { text-decoration-color: currentColor; background: var(--bg-active); }
 .msg.assistant .file-link:not(:has(code)) { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 2px; }
+/* A thread named in an agent's words: its title on a quiet tint, part of the sentence (it wraps with it), and opens the thread. */
+.thread-link { padding: 1px 5px; border-radius: var(--radius-chip); background: var(--bg-hover); -webkit-box-decoration-break: clone; box-decoration-break: clone; color: var(--text); cursor: pointer; }
+.thread-link:hover { background: var(--bg-active); }
+.thread-link:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 
 /* Text search: the options sit in the search row; results are files with their matching lines. */
 .file-search { align-items: center; gap: 6px; }

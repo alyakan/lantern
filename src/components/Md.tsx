@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import { markdownComponents, pathBreaks, splitMention, useFileLinks } from "../lib/fileLinks";
 import { blockLanguage, CALLOUT_LABEL, filePaths, languageHint, languageName, parsePlanStep, rehypeCallouts, settledCuts, type CalloutKind, type PlanStep } from "../lib/markdown";
 import { lineKind } from "../lib/diff";
+import { threadComponents, useThreadMarks } from "../lib/threadLinks";
 import { usePrefersDark, useThemeVersion } from "../lib/theme";
 import { DocIcon } from "./icons";
 import { DiagramLightbox, useDiagram } from "./Diagram";
@@ -208,7 +209,7 @@ function HeadCell({ node: _node, children, ...rest }: ComponentProps<"th"> & { n
   );
 }
 
-const components = { ...markdownComponents, pre: Pre, blockquote: Blockquote, table: Table, td: Cell, th: HeadCell };
+const components = { ...markdownComponents, ...threadComponents, pre: Pre, blockquote: Blockquote, table: Table, td: Cell, th: HeadCell };
 // For a line of text inside other text (a table cell, a card row): no paragraph around it.
 const inlineComponents = { ...components, p: ({ children }: { children?: ReactNode }) => <>{children}</> };
 /**
@@ -242,11 +243,14 @@ export const Md = memo(function Md({ children, inline = false, images, hint: giv
   const hint = given === undefined ? own : given;
   const inherited = useContext(ImagesAllowed);
   const loadImages = images ?? inherited;
+  // What the person typed stays as typed; in an agent's words, its threads' ids are links with their titles.
+  const marks = useThreadMarks();
+  const plugins = useMemo(() => (marks && !asTyped ? [...rehypePlugins, marks] : rehypePlugins), [marks, asTyped]);
   return (
     <AsTyped.Provider value={asTyped}>
       <ImagesAllowed.Provider value={loadImages}>
         <LanguageHint.Provider value={hint}>
-          <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={loadImages ? (inline ? inlineComponents : components) : inline ? inlineComponentsWithoutImages : componentsWithoutImages}>
+          <Markdown remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={loadImages ? (inline ? inlineComponents : components) : inline ? inlineComponentsWithoutImages : componentsWithoutImages}>
             {children}
           </Markdown>
         </LanguageHint.Provider>
