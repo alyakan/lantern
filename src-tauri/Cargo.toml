@@ -70,7 +70,7 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 
 
 # WebKit needs the main thread, which the usual test runner keeps for itself. It opens listeners and takes some minutes, so it
-# is run by name, whenever the seals or their scripts change: `cargo test --test live_view_box`.
+# is run by name, by CI and whenever the seals or their scripts change: `cargo test --test live_view_box`.
 [[test]]
 name = "live_view_box"
 harness = false
