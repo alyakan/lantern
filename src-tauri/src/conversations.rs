@@ -446,6 +446,21 @@ impl Store {
     pub fn native_id_in(&self, slot: &str) -> Option<String> {
         self.data.lock().unwrap().slots.get(slot).map(|c| c.native_id.clone()).filter(|id| !id.is_empty())
     }
+    /// The agent's own session that conversation `id` is on now, for what reads the agent's transcript itself (a recap). `id` is the
+    /// one the window knows the chat by: the first session it had, kept through a provider switch, Continue fresh and a /clear, so
+    /// its transcript stops where the chat first left it. None when the chat has no session to read yet (see
+    /// `Conversation::session_here`); a session Lantern has no conversation of is itself.
+    pub fn live_session(&self, id: &str) -> Option<String> {
+        // The open one is told without its file being read; the lock goes before a saved one is.
+        let open = self.data.lock().unwrap().slots.values().find(|c| c.id == id).map(|c| c.session_here().map(str::to_string));
+        if let Some(live) = open { return live; }
+        match self.get(id) {
+            Some(c) => c.session_here().map(str::to_string),
+            // Kept but unreadable just now: which session it is on isn't known, and the first one may be long past.
+            None if self.head(id).is_some() => None,
+            None => Some(id.to_string()),
+        }
+    }
     /// Whether the conversation in `slot` was started afresh and not written to since (see `Conversation::session_here`): it has no
     /// session to go on from, and starts from its handoff.
     pub fn started_afresh(&self, slot: &str) -> bool {
@@ -1326,6 +1341,37 @@ mod regression_tests {
         other.endpoint = Some("c".into());
         again.attach("w1", other);
         assert_eq!(again.ran_on_in("w1", Some("aaaa")), ["a", "b", "c"]);
+    }
+
+    /// An agent's own reading of a chat (its /recap) must be of the session the chat is on: under the id the window knows it by is
+    /// the first one, which ends where the chat left it ("we've only said hello", hours into the work).
+    #[test]
+    fn a_chats_live_session_is_the_one_it_is_on_not_the_first_it_had() {
+        let started = |id: &str| UiEvent::SessionStarted { session_id: id.into(), model: "m".into(), cwd: "/p".into(), permission_mode: "default".into(), claude_version: "1".into() };
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(Some(dir.path().into()));
+        store.attach("s1", Conversation { provider: ProviderId::Claude, ..chat("aaaa") });
+        assert_eq!(store.live_session("aaaa").as_deref(), Some("aaaa"));
+
+        // A new session in the same chat (Continue fresh, a /clear): the window is still told the first id.
+        let mut event = started("claude-2");
+        store.observe("s1", &mut event);
+        assert!(matches!(&event, UiEvent::SessionStarted { session_id, .. } if session_id == "aaaa"));
+        assert_eq!(store.live_session("aaaa").as_deref(), Some("claude-2"));
+
+        // Moved, and not written to since: neither session it left is what it is on.
+        let mut c = store.get("aaaa").unwrap();
+        c.moved_to(ProviderId::Claude, None);
+        store.attach("s1", c);
+        assert_eq!(store.live_session("aaaa"), None);
+        store.observe("s1", &mut started("claude-3"));
+        assert_eq!(store.live_session("aaaa").as_deref(), Some("claude-3"));
+
+        // The same of a saved chat that isn't open, and a session Lantern has no conversation of is itself.
+        store.flush();
+        let store = Store::load(Some(dir.path().into()));
+        assert_eq!(store.live_session("aaaa").as_deref(), Some("claude-3"));
+        assert_eq!(store.live_session("zzzz").as_deref(), Some("zzzz"));
     }
 
     /// Moved from Codex to an endpoint and never written to there, then opened again after a restart: Claude Code was asked to go

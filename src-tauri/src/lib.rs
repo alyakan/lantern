@@ -6587,8 +6587,10 @@ async fn recap_session(state: State<'_, AppState>, claude_path: String, folder: 
     if !recap_allowed(session_words(&state, &session_id).await.as_ref(), !state.endpoints.noted_ids().is_empty()) {
         return Ok(None);
     }
+    // The window knows the chat by its first session's id: /recap has to read the one it is on now, or it tells how the chat began.
+    let Some(live) = state.conversations.live_session(&session_id).filter(|id| history::valid_id(id)) else { return Ok(None) };
     let path_env = login_path(&state).await;
-    Ok(recap::generate(std::path::Path::new(&claude_path), std::path::Path::new(&folder), path_env.as_deref(), &session_id).await)
+    Ok(recap::generate(std::path::Path::new(&claude_path), std::path::Path::new(&folder), path_env.as_deref(), &live).await)
 }
 
 /// A chat's first message as the model that names the chat is told it: hidden with the chat's `words`. None while a key can't be
