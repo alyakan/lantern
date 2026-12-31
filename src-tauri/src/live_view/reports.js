@@ -34,7 +34,8 @@
     say('ready', measure())
   }, true)
   const used = event => { if (event.isTrusted) say('used') }
-  for (const type of ['pointerup', 'input', 'change', 'keyup']) addEventListener(type, used, true)
+  // `mouseup` too: with another button still down, WebKit sends no `pointerup`.
+  for (const type of ['pointerup', 'mouseup', 'input', 'change', 'keyup']) addEventListener(type, used, true)
   let failed = false
   addEventListener('error', event => {
     if (failed || !(event instanceof ErrorEvent)) return

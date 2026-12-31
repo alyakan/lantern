@@ -495,6 +495,8 @@ impl Drop for View {
             self.web.configuration().userContentController().removeAllScriptMessageHandlers();
         }
         self.clip.removeFromSuperview();
+        // Without it, WebKit ends the process itself once the web view above is let go, though not always one in a loop: that
+        // one would use the Mac until Lantern quits. It reaches nothing either way.
         // SAFETY: private, so only if it is there; it takes nothing and gives nothing.
         unsafe {
             if self.web.respondsToSelector(sel!(_killWebContentProcessAndResetState)) {
