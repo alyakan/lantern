@@ -161,7 +161,7 @@ describe("Settings and the sheets (Paper & Clay)", () => {
   });
 
   it("sets the sheets on the ground (Settings) or a surface (the small ones), with a glass edge", () => {
-    expect(last(".mode-guide")).toMatch(/background: var\(--bg\); box-shadow: 0 0 0 1px var\(--glass-line\)/);
+    expect(last(".mode-guide")).toMatch(/background: var\(--bg\); box-shadow: 0 0 0 1px var\(--sheet-line\)/);
     expect(last(".confirm-dialog, .revert-body, .shortcuts")).toMatch(/background: var\(--field\); box-shadow: 0 0 0 1px var\(--glass-line\)/);
   });
 });

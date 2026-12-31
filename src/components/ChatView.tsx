@@ -24,7 +24,7 @@ const ENTER_AT_ONCE = 4;
 /** What a row opens to, anywhere in a turn: it settles in as a new row does. */
 const ENTERS = ".steps, .step-output, .file-changes, .step-children, .hook-card-body, .always-menu, .plan-body";
 
-/** A thread's conversation longer than this many steps starts folded behind "Show the raw work". */
+/** A thread's conversation longer than this many items starts with its work folded behind "Show the raw work". */
 export const RAW_FOLD_AFTER = 8;
 
 /** What "Restore files to here" tells the app: a restore was done or undone, so it can show it and say it to Claude. */
@@ -265,9 +265,11 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
   // gives. Not while typing (a word in the box, an open menu), nor in a dialog, nor once something else took the key.
   const denyNow = useRef<(() => void) | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  // A thread's long conversation sits behind "Show the raw work" under its story header; a card waiting for an answer always shows.
+  // The work in a thread's long conversation sits behind "Show the raw work" under its story header; what was said, and a card
+  // waiting for an answer, always show.
   const [rawShown, setRawShown] = useState(false);
-  const folded = foldRaw && !rawShown && state.items.length > RAW_FOLD_AFTER && !hasPendingPrompt(state.items);
+  const rawSteps = foldRaw && state.items.length > RAW_FOLD_AFTER ? state.items.filter((it) => it.type === "tool").length : 0;
+  const folded = rawSteps > 0 && !rawShown && !hasPendingPrompt(state.items);
   const pending = front && hasPendingPrompt(state.items) ? state.items.filter((it) => it.type === "permission" && it.decision === null) : [];
   // A thread beside its chat has its checklist in the conversation and says how long the turn has run. Escape there only
   // goes back to the list (ThreadPane), and never denies.
@@ -310,8 +312,7 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
         </div>
       )}
       <div
-        // Folded (a thread's long conversation under its story): the CSS hides every row but the header and the live line.
-        className={`chat${folded ? " raw-folded" : ""}`}
+        className="chat"
         ref={scroller}
         onScroll={onScroll}
         onWheel={byHand}
@@ -328,10 +329,10 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
         {folded && (
           <button type="button" className="story-fold" aria-expanded={false} onClick={() => setRawShown(true)}>
             Show the raw work
-            <span className="story-fold-count">{state.items.length} steps</span>
+            <span className="story-fold-count">{rawSteps === 1 ? "1 step" : `${rawSteps} steps`}</span>
           </button>
         )}
-        {rawShown && foldRaw && state.items.length > RAW_FOLD_AFTER && (
+        {rawShown && rawSteps > 0 && (
           <button type="button" className="story-fold" aria-expanded onClick={() => setRawShown(false)}>
             Hide the raw work
           </button>
@@ -343,8 +344,8 @@ export function ChatView({ state, resend, restore, stopFor, loadEarlier, front =
           </button>
         )}
         {state.items.length === 0 && !state.thinking && <div className="empty">{`What should ${agentName(state.provider)} work on?`}</div>}
-        <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} resend={resend} restore={restoreRows} stopFor={stopFor} decks={decks} {...handlers} />
-        {beside && <PlanCard todos={state.todos} />}
+        <ChatStream items={state.items} folder={state.folder} sections live={state.status === "running"} hideWork={folded} resend={resend} restore={restoreRows} stopFor={stopFor} decks={decks} {...handlers} />
+        {beside && !folded && <PlanCard todos={state.todos} />}
         {waiting ? (
           <div className="activity waiting-line" role="status">
             <span className="activity-line">

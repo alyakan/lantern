@@ -162,6 +162,13 @@ describe("Settings' General page", () => {
     expect(screen.getByRole("group", { name: "Theme" })).toBeInTheDocument();
   });
 
+  it("names each group by a line of text, never a legend, which WebKit would draw on the box's border", () => {
+    general.onPalette = vi.fn();
+    view("appearance");
+    for (const name of ["Colors", "Theme", "Dark theme", "Text size", "Show Lantern in the Mac's menu bar", "In the panel"]) expect(screen.getByRole("group", { name })).toBeInTheDocument();
+    expect(document.querySelector(".settings-page legend")).toBeNull();
+  });
+
   it("offers Follow macOS, Light and Dark, and no Customize…", () => {
     view("appearance");
     const names = within(screen.getByRole("group", { name: "Theme" })).getAllByRole("radio").map((r) => r.closest("label")?.textContent);

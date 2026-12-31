@@ -188,6 +188,8 @@ interface Props extends StreamHandlers {
   sections?: boolean;
   /** The stream is still running, so its last turn's work shows live. */
   live?: boolean;
+  /** Leaves out the raw work (see `rawWork`): the messages, the replies and how each turn ended still show. */
+  hideWork?: boolean;
   /** Edit, Retry and Regenerate, where the chat can send again (not while a turn runs, not in Step by step). */
   resend?: ResendHandlers;
   restore?: RestoreHandlers;
@@ -197,11 +199,14 @@ interface Props extends StreamHandlers {
   decks?: ChatDecks;
 }
 
+/** What a thread's fold tucks away: tool steps, hook cards and requests already answered. The agent's short notes between steps are in the work's row (lib/activity.ts); its replies aren't. */
+const rawWork = (row: Row) => row.type === "activity" || row.type === "hook" || (row.type === "permission" && row.decision !== null);
+
 // Resending runs the work again, so the tooltip says so.
 const RESTORE_TITLE = "Put the project's files back to how they were just before this message";
 const REGENERATE_TITLE = "Sends the last prompt again. Files it changes and commands it runs happen again.";
 
-export function ChatStream({ items, folder, sections, live = false, resend, restore, stopFor, decks, ...handlers }: Props) {
+export function ChatStream({ items, folder, sections, live = false, hideWork = false, resend, restore, stopFor, decks, ...handlers }: Props) {
   const turns = useRef<TurnCache>(new WeakMap());
   const rows = groupTurns(items, live, turns.current);
   // Each turn's word ("Pondering…") comes from its prompt, so the live line and the thinking line agree.
@@ -253,7 +258,7 @@ export function ChatStream({ items, folder, sections, live = false, resend, rest
   const unwritten = new Set<string>();
   if (live) for (let i = items.length - 1; i >= 0 && items[i].type !== "turn"; i--) unwritten.add(items[i].id);
   // Each row gets what it shows, not closures made here, so one that hasn't changed isn't drawn again while another streams.
-  const render = (row: Row, picturesAbove = false): ReactNode => (
+  const render = (row: Row, picturesAbove = false): ReactNode => hideWork && rawWork(row) ? null : (
     <RowView key={row.id} picturesAbove={picturesAbove} waiting={unwritten.has(row.id)} row={row} folder={folder} verb={verbFor.get(row.id)} latest={row.id === latest} streaming={row.id === streaming} answers={answering.get(row.id)} resend={resend} restore={restore} onStopAndSend={stopFor?.id === row.id ? stopFor.onStop : undefined} {...(decks && deckSent.has(row.id) ? { deckSent: deckSent.get(row.id) ?? null, deckOpen: deckOpen(row.id), onSendDeck: decks.onSend } : {})} {...handlers} />
   );
 

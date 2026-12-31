@@ -50,6 +50,17 @@ export function breakDay(ms: number, now = Date.now()): string {
   return at.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", ...(at.getFullYear() !== new Date(now).getFullYear() && { year: "numeric" }) });
 }
 
+/** The day over a list's rows, written out: "Today", "Yesterday", then "Tuesday 29 Dec" (and the year, for another year's). */
+export function dayHeading(ms: number, now = Date.now()): string {
+  const at = new Date(ms);
+  const days = daysAgo(at, now);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  const part = (options: Intl.DateTimeFormatOptions) => at.toLocaleDateString(undefined, options);
+  const year = at.getFullYear() !== new Date(now).getFullYear() ? ` ${at.getFullYear()}` : "";
+  return `${part({ weekday: "long" })} ${at.getDate()} ${part({ month: "short" })}${year}`;
+}
+
 /** Compact "how long ago" for session lists: just now, 5m ago, 3h ago, yesterday, 4d ago, then a short date. */
 export function relativeTime(ms: number, now = Date.now()): string {
   const d = now - ms;

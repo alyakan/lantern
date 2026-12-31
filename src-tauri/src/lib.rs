@@ -29,6 +29,7 @@ pub mod menu_bar;
 pub mod merge_tests;
 pub mod navigation;
 pub mod artifact_pictures;
+mod artifact_titles;
 pub mod artifacts;
 pub mod dashboard;
 pub mod dashboard_run;
@@ -2421,7 +2422,7 @@ fn slot_for(app: &AppHandle, state: &AppState, slot: &str) -> Result<Arc<Slot>, 
 async fn artifacts_list(state: State<'_, AppState>, folder: String) -> Result<artifacts::Listing, String> {
     let root = std::path::PathBuf::from(&folder);
     let key = state.artifacts.key_for(&root)?;
-    let items = tauri::async_runtime::spawn_blocking(move || artifacts::list(&root)).await.map_err(|e| e.to_string())?;
+    let items = tauri::async_runtime::spawn_blocking(move || artifact_titles::titled(artifacts::list(&root))).await.map_err(|e| e.to_string())?;
     Ok(artifacts::Listing { key, scripts: state.artifacts.scripts_allowed(), items })
 }
 
