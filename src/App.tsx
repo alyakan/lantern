@@ -62,7 +62,7 @@ import { NOTIFY_DEFAULTS, NOTIFY_KEY, shouldNotify, type NotifyPrefs } from "./l
 import { applyTheme, readDarkShade, readTheme, type TextSize } from "./lib/theme";
 import { DARK_SHADES, THEMES, isDarkShade, isThemeId, type DarkShade, type ThemeId } from "./lib/themes";
 import { notify, unnotify } from "./lib/notify";
-import { bannerName, chatBanner, checksBanner, dueBanner, finishedBanner, onlyTakingNote, TOGETHER, type Banner } from "./lib/banner";
+import { bannerDoes, bannerName, chatBanner, checksBanner, checksSettled, dueBanner, dueSettled, finishedBanner, hasButtons, newsKey, onlyTakingNote, TOGETHER, type Banner, type BannerAction, type BannerUp } from "./lib/banner";
 import { useWebClaudeInbox } from "./lib/useWebClaude";
 import { parseTodoCommand, todoPrompt, useTodos, type Todo, type TodoReminder } from "./lib/todos";
 import { TodoDoneBar, type TodoChat } from "./components/TodosTab";
@@ -911,19 +911,6 @@ export default function App() {
     return true;
   };
   const todoList = useTodos(state.folder);
-  // A to-do's reminder went off (the backend pushes it to phones too): one notification per project.
-  useEffect(() => {
-    const unlisten = api
-      .onTodosRemind((due: TodoReminder[]) => {
-        const byProject = new Map<string, TodoReminder[]>();
-        for (const r of due) byProject.set(r.key, [...(byProject.get(r.key) ?? []), r]);
-        for (const [key, list] of byProject) void notify(dueBanner(key, list.map((r) => r.todo)), "reminder");
-      })
-      .catch(() => null);
-    return () => {
-      unlisten.then((f) => f?.());
-    };
-  }, []);
 
   /**
    * `team`: the chat comes back with threads (a restored one): it stays a Chat, on Claude Code, whatever the project's Workflow
@@ -3266,9 +3253,12 @@ export default function App() {
   // At full width the panel covers the chat, which is then not on screen.
   const onScreen = (slot: string) => (slot === chats.active && !wide) || slot === paneShown;
   const bannerNameOf = (slot: string) => bannerName(chats.agents[slot]?.name ?? chatTitle(chats.slots[slot], titles), chats.slots[slot].folder);
-  // The chats whose banner may still be up, with the news it is about; and whether the one for several finishes is.
-  const bannersUp = useRef<Record<string, string>>({});
-  const togetherUp = useRef(false);
+  // The banners that may still be up, by id: what a click or a button on each does, and when it is to go.
+  const bannersUp = useRef<Record<string, BannerUp>>({});
+  const tell = (banner: Banner, kind: "waiting" | "finished" | "failed" | "reminder", about: Pick<BannerUp, "slot" | "key" | "about"> & { ask?: string }, picture?: { slot: string; requestId: string }) => {
+    const token = notify(banner, kind, { picture, buttons: !!about.ask });
+    if (token) bannersUp.current[banner.id] = { token, slot: about.slot, key: about.key, ask: about.ask ?? null, at: Date.now(), about: about.about };
+  };
   // Finished turns wait a moment before the banner: a chat that goes on by itself (a hook, a queued message, a thread's note)
   // hasn't finished, and chats that finish together share one banner.
   const finishes = useRef<{ slot: string; key: string; name: string; banner: Banner }[]>([]);
@@ -3282,9 +3272,7 @@ export default function App() {
     });
     const banner = finishedBanner(due);
     if (!banner) return;
-    if (due.length === 1) bannersUp.current[due[0].slot] = due[0].key;
-    else togetherUp.current = true;
-    void notify(banner, "finished");
+    tell(banner, "finished", due.length === 1 ? due[0] : { slot: null, key: null });
   };
   const tellFinishedNow = useRef(tellFinished);
   tellFinishedNow.current = tellFinished;
@@ -3304,10 +3292,10 @@ export default function App() {
         clearTimeout(finishTimer.current);
         finishTimer.current = setTimeout(() => tellFinishedNow.current(), FINISH_SETTLE_MS);
       } else if (banner) {
-        bannersUp.current[slot] = key;
-        // The versions to pick from: the first one shows in the banner.
         const last = s.items[s.items.length - 1];
-        void notify(banner, a.kind, last.type === "permission" && last.toolName === VARIATIONS_TOOL ? { slot, requestId: last.id } : undefined);
+        const asked = last.type === "permission" ? last : null;
+        // The versions to pick from: the first one shows in the banner.
+        tell(banner, a.kind === "failed" ? "failed" : "waiting", { slot, key, ask: asked && hasButtons(asked) ? asked.id : undefined }, asked?.toolName === VARIATIONS_TOOL ? { slot, requestId: asked.id } : undefined);
       }
       // A chat finished that isn't on screen: unread until it is opened.
       if (!onScreen(slot) && (a.kind === "finished" || a.kind === "failed")) setUnreadBy((u) => markUnread(u, slot, s, Date.now()));
@@ -3319,25 +3307,69 @@ export default function App() {
     }
   }, [chats.slots]);
 
-  // A chat's banner goes once the user has seen the chat, or it is about something that has passed (answered on the phone, say).
-  const clearBanners = () => {
-    const gone = Object.keys(bannersUp.current).filter((slot) => {
-      const s = chats.slots[slot];
-      const a = s && attentionFor(s.items, s.folder, describeInput);
-      return !a || `${s.sessionId}:${a.key}` !== bannersUp.current[slot] || (windowFocused() && onScreen(slot));
-    });
-    for (const slot of gone) delete bannersUp.current[slot];
-    const ids = gone.map((slot) => `chat:${slot}`);
-    if (togetherUp.current && windowFocused()) {
-      togetherUp.current = false;
-      ids.push(TOGETHER);
-    }
-    if (ids.length) void unnotify(ids);
+  const takeDown = (ids: string[]) => {
+    for (const id of ids) delete bannersUp.current[id];
+    if (ids.length) unnotify(ids);
+  };
+  // The project whose to-dos the side pane shows.
+  const todosShown = useRef<string | null>(null);
+  // A banner goes once the user has seen what it is about, or that has passed (answered on the phone, say). `opened`: the user
+  // has just come back to the window or opened the to-dos. A reminder only goes then: one may go off with its list in view.
+  const clearBanners = (opened = false) => {
+    const front = windowFocused();
+    takeDown(
+      Object.entries(bannersUp.current).flatMap(([id, { slot, key, about }]) => {
+        const passed = (slot !== null && key !== null && newsKey(chats, slot) !== key) || (!!about && "checks" in about && checksSettled(about.checks, Object.values(prChecks.views)));
+        const inView = slot !== null ? onScreen(slot) : !about ? id === TOGETHER : "checks" in about ? state.folder === about.checks.folder : opened && !reviewCollapsed && todosShown.current === about.due.project;
+        return passed || (front && inView) ? [id] : [];
+      }),
+    );
   };
   const clearBannersNow = useRef(clearBanners);
   clearBannersNow.current = clearBanners;
   useEffect(() => clearBannersNow.current(), [chats.slots, active, paneShown, wide]);
-  useEffect(() => onWindowFocus((front) => front && clearBannersNow.current()), []);
+  useEffect(() => onWindowFocus((front) => front && clearBannersNow.current(true)), []);
+  useEffect(() => clearBannersNow.current(true), [reviewCollapsed]);
+  const onTodosShown = useCallback((key: string | null) => {
+    todosShown.current = key;
+    if (key) clearBannersNow.current(true);
+  }, []);
+  // A to-do's reminder went off (the backend pushes it to phones too): one notification per project, up until they are dealt with.
+  useEffect(() => {
+    const reminds = api
+      .onTodosRemind((due: TodoReminder[]) => {
+        const byProject = new Map<string, Todo[]>();
+        for (const r of due) byProject.set(r.key, [...(byProject.get(r.key) ?? []), r.todo]);
+        for (const [project, todos] of byProject) tell(dueBanner(project, todos), "reminder", { slot: null, key: null, about: { due: { project, todos } } });
+      })
+      .catch(() => null);
+    const dueUp = (project: string) => Object.entries(bannersUp.current).flatMap(([id, { about }]) => (about && "due" in about && about.due.project === project ? [{ id, todos: about.due.todos }] : []));
+    const changes = api
+      .onTodosChanged((project) => {
+        if (dueUp(project).length === 0) return;
+        api.todosList(project).then(({ items }) => takeDown(dueUp(project).filter(({ todos }) => dueSettled(todos, items)).map(({ id }) => id)), () => {});
+      })
+      .catch(() => null);
+    return () => {
+      void reminds.then((f) => f?.());
+      void changes.then((f) => f?.());
+    };
+  }, []);
+  // A click on a banner opens its chat; its Allow and Deny answer the request it asked about, as the chat's card does.
+  const onBanner = ({ id, token, action }: { id: string; token: string; action: BannerAction }) => {
+    const does = bannerDoes(bannersUp.current[id], token, action, chats, Date.now());
+    if (!does) return;
+    delete bannersUp.current[id];
+    if ("answer" in does) return decideIn(does.slot, does.answer, does.allow);
+    if (action !== "open") api.bannerShowWindow().catch(() => {});
+    switchTo(does.open);
+  };
+  const onBannerNow = useRef(onBanner);
+  onBannerNow.current = onBanner;
+  useEffect(() => {
+    const unlisten = api.onBannerAction((e) => onBannerNow.current(e)).catch(() => null);
+    return () => void unlisten.then((f) => f?.());
+  }, []);
 
   // A toast about a chat goes once you're in that chat; "Needs you" also once it isn't waiting any more.
   useEffect(() => {
@@ -3890,10 +3922,13 @@ export default function App() {
       const wanted = shouldNotify(notifyPrefs, "failed");
       const s = chats.slots[slot];
       const failed = snap.checks.filter((c) => c.bucket === "fail").map((c) => c.name);
-      if (wanted && !windowFocused()) void notify(checksBanner(folder, snap.pr.number, s ? bannerNameOf(slot) : basename(folder), failed), "failed");
+      if (wanted && !windowFocused()) tell(checksBanner(folder, snap.pr.number, s ? bannerNameOf(slot) : basename(folder), failed), "failed", { slot: s ? slot : null, key: null, about: { checks: { folder, number: snap.pr.number } } });
       if (wanted && s && !onScreen(slot)) setHud({ key: Date.now(), kind: "failed", body: `Checks failed on ${snap.pr.branch}`, chat: { slot, title: chats.agents[slot]?.name ?? chatTitle(s, titles), project: basename(folder) } });
     },
   });
+  // Checks that pass, or that something now deals with, take their banner down.
+  const checksKey = Object.values(prChecks.views).map((v) => `${v.place}:${v.snap?.pr.number}:${v.needsYou}`).join(",");
+  useEffect(() => clearBannersNow.current(), [checksKey]);
   // Settings → Pull requests lists every project: the open ones and the recents (read when Settings opens).
   const [prFolders, setPrFolders] = useState<string[]>([]);
   useEffect(() => {
@@ -4561,7 +4596,7 @@ export default function App() {
                 follow={state.follow}
                 refreshKey={state.editCount}
                 lastEdit={{ slot: active, path: state.lastEdited, count: state.claudeEdits }}
-                todos={{ chats: todoChatList, onStart: agentReady && state.folder ? (todo) => startTodo(state.folder!, todo) : undefined, onOpenChat: switchTo, openKey: todosOpenKey || undefined }}
+                todos={{ chats: todoChatList, onStart: agentReady && state.folder ? (todo) => startTodo(state.folder!, todo) : undefined, onOpenChat: switchTo, openKey: todosOpenKey || undefined, onShown: onTodosShown }}
                 onSaved={() => syncChanges(active)}
                 onSummarizeRequest={state.status === "idle" || state.status === "running" ? (item) => clickOrHold(summarizeRequest(item)) : undefined}
                 // An artifact's Refresh data: asks Claude, when it is free.

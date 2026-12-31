@@ -7,7 +7,7 @@ import type { FlavourGuide } from "./lib/pageNote";
 import type { HookTable } from "./lib/chatHooks";
 import type { RemoteClose, RemoteNewChat, RemoteRename, RemoteSetAccount, RemoteSetPermissions, RemoteSetPreset, RemoteSetWorkflow, RemoteSingle, WindowAccount, WindowChat, WindowModels, WindowPreset, WindowProvider, WindowRun, WindowSingle } from "./lib/remoteChats";
 import type { PairView, RemoteView } from "./lib/remoteControl";
-import type { Banner } from "./lib/banner";
+import type { Banner, BannerAction } from "./lib/banner";
 import type { WebCard, WebClaudeView } from "./lib/webClaude";
 import type { ArtifactListing } from "./lib/artifacts";
 import type { PastedImage } from "./lib/images";
@@ -438,9 +438,13 @@ export const api = {
   sidebarMenu: (hidden: boolean, compact: boolean) => invoke<void>("sidebar_menu", { hidden, compact }),
   /** Anything is working (and the user allows it): the Mac is kept from idle sleep until it isn't. */
   /** Posts a macOS notification, in place of the one with the same id. `picture`: a waiting Variations card, whose first picture it carries. */
-  bannerPost: (banner: Banner, picture?: { slot: string; requestId: string }) => invoke<void>("banner_post", { banner, picture: picture ?? null }),
+  bannerPost: (banner: Banner & { token: string; buttons: boolean }, picture?: { slot: string; requestId: string }) => invoke<void>("banner_post", { banner, picture: picture ?? null }),
+  /** The user clicked a notification, or a button on it: which one (`id`), and which posting of it (`token`). */
+  onBannerAction: (cb: (e: { id: string; token: string; action: BannerAction }) => void): Promise<UnlistenFn> => listen<{ id: string; token: string; action: BannerAction }>("banner-action", (e) => cb(e.payload)),
   /** Takes down the notifications with these ids. */
   bannerClear: (ids: string[]) => invoke<void>("banner_clear", { ids }),
+  /** Brings Lantern's window to the front, for a banner's button that turned out to need it. */
+  bannerShowWindow: () => invoke<void>("banner_show_window"),
   keepAwake: (working: boolean, allowed: boolean) => invoke<void>("keep_awake", { working, allowed }),
   /** The "Heavy jobs take turns" setting. Off, nothing a chat starts is held. */
   setHeavyTurns: (on: boolean) => invoke<void>("set_heavy_turns", { on }),

@@ -2729,6 +2729,7 @@ export function installMockBackend(options: { providers?: boolean; endpoints?: b
         case "keep_awake":
         case "banner_post":
         case "banner_clear":
+        case "banner_show_window":
         case "set_heavy_turns":
         case "sleep_log":
         case "sidebar_menu":

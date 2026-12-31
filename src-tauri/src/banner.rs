@@ -1,9 +1,10 @@
 //! Lantern's macOS notifications, straight through UserNotifications: one posted with the id of another takes its place, those
 //! of one group are stacked together in Notification Center, one can be taken down, and one can carry a picture. (Tauri's
 //! notification plugin has none of these on the Mac: it posts a title and a body, each a new banner.) What they say is decided
-//! in the window (src/lib/banner.ts). They make no sound. macOS draws them, with the app's own icon.
+//! in the window (src/lib/banner.ts), and so is what a click or a button on one does: here it is only passed on, with the token
+//! of that very posting, so the window can tell an old one. They make no sound. macOS draws them, with the app's own icon.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Banner {
@@ -11,15 +12,30 @@ pub struct Banner {
     pub group: String,
     pub title: String,
     pub body: String,
+    /// This posting of it, given back with a click or a button.
+    pub token: String,
+    /// It has Allow and Deny.
+    pub buttons: bool,
 }
 
-/// Lets notifications show while Lantern is in front too (the window decides which ones are worth it). Call once, at launch.
-pub fn init() {
+/// The user clicked a notification ("open"), or its "allow" or "deny".
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Pressed {
+    pub id: String,
+    pub token: String,
+    pub action: &'static str,
+}
+
+/// Lets notifications show while Lantern is in front too (the window decides which ones are worth it), and tells `on_press` of
+/// each click and button. Asks the user's permission, which macOS shows the first time only. Call once, at launch.
+pub fn init(on_press: impl Fn(Pressed) + Send + Sync + 'static) {
     #[cfg(target_os = "macos")]
-    mac::init();
+    mac::init(Box::new(on_press));
+    #[cfg(not(target_os = "macos"))]
+    let _ = on_press;
 }
 
-/// Posts a notification, asking the user's permission the first time. `jpeg`: a picture to show in it.
+/// Posts a notification; nothing shows when the user hasn't allowed them. `jpeg`: a picture to show in it.
 pub fn post(banner: &Banner, jpeg: Option<&[u8]>) {
     #[cfg(target_os = "macos")]
     mac::post(banner, jpeg);
@@ -37,17 +53,26 @@ pub fn clear(ids: &[String]) {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::Banner;
+    use super::{Banner, Pressed};
     use block2::{DynBlock, RcBlock};
     use objc2::rc::Retained;
     use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{define_class, msg_send, AnyThread};
-    use objc2_foundation::{NSArray, NSBundle, NSError, NSString, NSURL};
+    use objc2_foundation::{ns_string, NSArray, NSBundle, NSDictionary, NSError, NSSet, NSString, NSURL};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAttachment, UNNotificationPresentationOptions, UNNotificationRequest, UNUserNotificationCenter,
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction, UNNotificationActionOptions, UNNotificationAttachment, UNNotificationCategory,
+        UNNotificationCategoryOptions, UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNUserNotificationCenter,
         UNUserNotificationCenterDelegate,
     };
     use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+
+    const DECIDE: &str = "lantern_decide";
+    const ALLOW: &str = "allow";
+    const DENY: &str = "deny";
+
+    static ON_PRESS: OnceLock<Box<dyn Fn(Pressed) + Send + Sync>> = OnceLock::new();
 
     define_class!(
         // SAFETY: NSObject has no subclassing requirements, and Front has no state and no Drop.
@@ -62,8 +87,31 @@ mod mac {
             fn will_present(&self, _center: &UNUserNotificationCenter, _notification: &UNNotification, done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
                 done.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
             }
+
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn did_receive(&self, _center: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
+                if let (Some(pressed), Some(tell)) = (pressed(response), ON_PRESS.get()) {
+                    tell(pressed);
+                }
+                done.call(());
+            }
         }
     );
+
+    /// What was pressed, or None for anything that is neither a click nor one of our buttons (a dismissal).
+    fn pressed(response: &UNNotificationResponse) -> Option<Pressed> {
+        let action = response.actionIdentifier();
+        let action = match action.to_string().as_str() {
+            ALLOW => ALLOW,
+            DENY => DENY,
+            // SAFETY: a constant of the framework.
+            _ if *action == *unsafe { UNNotificationDefaultActionIdentifier } => "open",
+            _ => return None,
+        };
+        let request = response.notification().request();
+        let token = request.content().userInfo().objectForKey(ns_string!("token"))?.downcast::<NSString>().ok()?;
+        Some(Pressed { id: request.identifier().to_string(), token: token.to_string(), action })
+    }
 
     /// The notification center, or None outside an app bundle (`tauri dev`, tests), where asking for it throws.
     fn center() -> Option<Retained<UNUserNotificationCenter>> {
@@ -71,12 +119,20 @@ mod mac {
         (bundle.bundleIdentifier().is_some() && bundle.bundlePath().to_string().ends_with(".app")).then(UNUserNotificationCenter::currentNotificationCenter)
     }
 
-    pub fn init() {
+    pub fn init(on_press: Box<dyn Fn(Pressed) + Send + Sync>) {
         let Some(center) = center() else { return };
+        let _ = ON_PRESS.set(on_press);
+        // Neither brings Lantern forward. On a locked Mac both ask for its password first.
+        let button = |id: &str, title: &str, options| UNNotificationAction::actionWithIdentifier_title_options(&NSString::from_str(id), &NSString::from_str(title), options);
+        let allow = button(ALLOW, "Allow", UNNotificationActionOptions::AuthenticationRequired);
+        let deny = button(DENY, "Deny", UNNotificationActionOptions::AuthenticationRequired);
+        let decide = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(&NSString::from_str(DECIDE), &NSArray::from_retained_slice(&[allow, deny]), &NSArray::new(), UNNotificationCategoryOptions::empty());
+        center.setNotificationCategories(&NSSet::from_retained_slice(&[decide]));
         let front: Retained<Front> = unsafe { msg_send![Front::alloc(), init] };
         center.setDelegate(Some(ProtocolObject::from_ref(&*front)));
         // The center holds its delegate weakly, and this one is for as long as the app runs.
         std::mem::forget(front);
+        center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &RcBlock::new(|_: Bool, error: *mut NSError| complain(error)));
     }
 
     pub fn post(banner: &Banner, jpeg: Option<&[u8]>) {
@@ -85,20 +141,26 @@ mod mac {
         content.setTitle(&NSString::from_str(&banner.title));
         content.setBody(&NSString::from_str(&banner.body));
         content.setThreadIdentifier(&NSString::from_str(&banner.group));
-        if let Some(picture) = jpeg.and_then(attachment) {
+        let info = NSDictionary::from_slices(&[ns_string!("token")], &[&*NSString::from_str(&banner.token)]);
+        // SAFETY: a dictionary of strings, which is a property list.
+        unsafe { content.setUserInfo(info.cast_unchecked()) };
+        if banner.buttons {
+            content.setCategoryIdentifier(&NSString::from_str(DECIDE));
+        }
+        let mut file = None;
+        if let Some((picture, path)) = jpeg.and_then(attachment) {
             content.setAttachments(&NSArray::from_retained_slice(&[picture]));
+            file = Some(path);
         }
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&banner.id), &content, None);
-        // Asks the user the first time only; after that macOS answers at once with what they chose.
-        let sender = center.clone();
-        let asked = RcBlock::new(move |granted: Bool, error: *mut NSError| {
-            if granted.as_bool() {
-                sender.addNotificationRequest_withCompletionHandler(&request, Some(&RcBlock::new(|error: *mut NSError| complain(error))));
-            } else {
-                complain(error);
+        let added = RcBlock::new(move |error: *mut NSError| {
+            complain(error);
+            // Posted, macOS has moved the picture into its own store; refused, it is still ours to delete.
+            if let Some(path) = &file {
+                let _ = std::fs::remove_file(path);
             }
         });
-        center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &asked);
+        center.addNotificationRequest_withCompletionHandler(&request, Some(&added));
     }
 
     pub fn clear(ids: &[String]) {
@@ -107,18 +169,20 @@ mod mac {
         center.removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(&ids));
     }
 
-    /// The picture as macOS takes it: a file, which it moves into its own store when the notification is posted.
-    fn attachment(jpeg: &[u8]) -> Option<Retained<UNNotificationAttachment>> {
+    /// The picture as macOS takes it, a file, and where that is until macOS moves it into its own store.
+    fn attachment(jpeg: &[u8]) -> Option<(Retained<UNNotificationAttachment>, PathBuf)> {
         let mut random = [0u8; 8];
         getrandom::fill(&mut random).ok()?;
         let path = std::env::temp_dir().join(format!("lantern-banner-{:016x}.jpg", u64::from_ne_bytes(random)));
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?.write_all(jpeg).ok()?;
         let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
-        let made = unsafe { UNNotificationAttachment::attachmentWithIdentifier_URL_options_error(&NSString::from_str("picture"), &url, None) };
-        if made.is_err() {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
+        let written = file.write_all(jpeg).is_ok();
+        let made = written.then(|| unsafe { UNNotificationAttachment::attachmentWithIdentifier_URL_options_error(&NSString::from_str("picture"), &url, None) });
+        let Some(Ok(picture)) = made else {
             let _ = std::fs::remove_file(&path);
-        }
-        made.ok()
+            return None;
+        };
+        Some((picture, path))
     }
 
     fn complain(error: *mut NSError) {
@@ -135,8 +199,8 @@ mod tests {
 
     #[test]
     fn outside_an_app_bundle_nothing_is_posted_and_nothing_throws() {
-        init();
-        post(&Banner { id: "chat:a".into(), group: "/p".into(), title: "Login form finished".into(), body: "Tests pass".into() }, Some(b"not a picture"));
+        init(|_| {});
+        post(&Banner { id: "chat:a".into(), group: "/p".into(), title: "Login form finished".into(), body: "Tests pass".into(), token: "t".into(), buttons: true }, Some(b"not a picture"));
         clear(&["chat:a".into()]);
     }
 }

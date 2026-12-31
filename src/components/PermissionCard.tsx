@@ -1,3 +1,4 @@
+import { CLIP_CHARS, CLIP_LINES, providerRequest } from "../lib/banner";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useDismiss } from "../lib/useDismiss";
 import { Md } from "./Md";
@@ -294,10 +295,6 @@ function ToolCard({ item, onDecide, docked = false }: { item: PermissionItem; on
   );
 }
 
-/** A card whose main text is longer than this is shown cut, says how much is hidden, and can't be allowed until it is all shown. */
-const CLIP_LINES = 12;
-const CLIP_CHARS = 1500;
-
 const field = (o: Record<string, unknown>, key: string) => (typeof o[key] === "string" ? (o[key] as string) : "");
 
 /** `s` up to its first line, with how many more there are. */
@@ -317,8 +314,8 @@ function ProviderCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
   useDismiss(menuOpen, menu, () => setMenuOpen(false));
   const o = (item.input && typeof item.input === "object" ? item.input : {}) as Record<string, unknown>;
   const choices = RULE_PROVIDERS.includes(item.provider ?? "") ? ruleChoicesForCalls(o.rule_calls) : [];
-  const main = field(o, "command") || field(o, "file_path") || field(o, "permissions");
-  const action = field(o, "action");
+  // Main text that is `clipped` is shown cut, says how much is hidden, and can't be allowed until it is all shown.
+  const { main, action, clipped, unreadable, warnings } = providerRequest(item.input);
   const copy = useRequestCopy(item);
   if (item.decision !== null) {
     const allowed = item.decision === "allowed";
@@ -333,11 +330,8 @@ function ProviderCard({ item, onDecide }: { item: PermissionItem; onDecide: Deci
     );
   }
   const lines = main.split("\n");
-  const clipped = lines.length > CLIP_LINES || main.length > CLIP_CHARS;
   const shown = clipped && !all ? lines.slice(0, CLIP_LINES).join("\n").slice(0, CLIP_CHARS) : main;
-  const unreadable = !main && !action;
   const facts: [string, string][] = [["Runs in", field(o, "cwd")], ["Network", field(o, "network")]];
-  const warnings = Array.isArray(o.warnings) ? o.warnings.filter((w): w is string => typeof w === "string") : [];
   const reason = field(o, "description");
   return (
     <>

@@ -5703,6 +5703,12 @@ fn banner_clear(ids: Vec<String>) {
     banner::clear(&ids);
 }
 
+/// Brings the window to the front, for a notification's button that turned out to need it.
+#[tauri::command]
+fn banner_show_window(app: AppHandle) {
+    menu_bar::show_main(&app);
+}
+
 /// The running app a waiting Knobs card holds, or why there is none (the card was answered, withdrawn or never a Knobs card).
 fn knob_link(state: &AppState, slot: &str, request_id: &str) -> Result<std::sync::Arc<tweaks::KnobLink>, String> {
     state.slots.get(slot)?.bridge.knobs(request_id).ok_or_else(|| "That card is closed.".to_string())
@@ -7125,7 +7131,14 @@ pub fn run() {
             None => responder.respond(tauri::http::Response::builder().status(tauri::http::StatusCode::SERVICE_UNAVAILABLE).body(Vec::new()).unwrap()),
         })
         .setup(|app| {
-            banner::init();
+            // A click on a notification, or a button: the window knows what it was about (App.tsx's onBanner).
+            let handle = app.handle().clone();
+            banner::init(move |pressed| {
+                if pressed.action == "open" {
+                    menu_bar::show_main(&handle);
+                }
+                let _ = handle.emit("banner-action", pressed);
+            });
             let titles = titles::TitleStore::load(app.path().app_data_dir().ok().map(|d| d.join("titles.json")));
             let renames = titles::TitleStore::load(app.path().app_data_dir().ok().map(|d| d.join("renames.json")));
             let folder_rules = permission::rules::FolderRules::load(app.path().app_data_dir().ok().map(|d| d.join("permission_rules.json")));
@@ -7483,6 +7496,7 @@ pub fn run() {
             permission_image,
             banner_post,
             banner_clear,
+            banner_show_window,
             tweak_set,
             tweak_replay,
             tweak_preview,

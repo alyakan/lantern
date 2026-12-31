@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Chats } from "../sessions";
 import type { ChatItem } from "../store";
 import { attentionFor } from "./attention";
-import { bannerName, calmLine, chatBanner, checksBanner, dueBanner, finishedBanner, onlyTakingNote, quiet, type Banner } from "./banner";
+import type { Todo } from "./todos";
+import { ALLOW_SETTLE_MS, bannerDoes, bannerName, calmLine, chatBanner, checksBanner, checksSettled, dueBanner, dueSettled, finishedBanner, hasButtons, newsKey, onlyTakingNote, quiet, type Banner } from "./banner";
 
 const user: ChatItem = { type: "user", id: "u1", text: "fix it" };
 const says = (text: string): ChatItem => ({ type: "assistant", id: "m1", text });
@@ -122,5 +123,83 @@ describe("the other banners", () => {
   it("keeps a to-do's own words", () => {
     expect(dueBanner("/p/acme", [{ id: "1", title: "Ship v1.2.3" }])).toEqual({ id: "todo:1", group: "/p/acme", title: "Ship v1.2.3", body: "Due in acme" });
     expect(dueBanner("/p/acme", [{ id: "1", title: "a" }, { id: "2", title: "b" }])).toMatchObject({ title: "2 to-dos are due", body: "acme" });
+  });
+});
+
+describe("hasButtons", () => {
+  const item = (toolName: string, input: unknown, extra = {}) => ({ ...ask(toolName, input), ...extra }) as Extract<ChatItem, { type: "permission" }>;
+  it("is for a command, an edit or a tool, never a card with something to choose or read", () => {
+    for (const tool of ["Bash", "Edit", "WebFetch", "mcp__linear__save_issue"]) expect(hasButtons(item(tool, {}))).toBe(true);
+    for (const tool of ["AskUserQuestion", "ExitPlanMode", "Approval", "Variations", "Knobs", "Reproduce", "mcp__lantern__start_thread"]) expect(hasButtons(item(tool, {}))).toBe(false);
+    expect(hasButtons(item("Bash", {}, { decision: "allowed" }))).toBe(false);
+  });
+
+  it("isn't for another agent's request that its own card wouldn't allow at sight", () => {
+    const codex = { provider: "codex" };
+    expect(hasButtons(item("Bash", { command: "npm test" }, codex))).toBe(true);
+    expect(hasButtons(item("Bash", { command: "x\n".repeat(20) }, codex))).toBe(false);
+    expect(hasButtons(item("Bash", { command: "x", warnings: ["Runs outside the folder"] }, codex))).toBe(false);
+    expect(hasButtons(item("Other", {}, codex))).toBe(false);
+  });
+});
+
+describe("bannerDoes", () => {
+  const chats = (...items: ChatItem[]) => ({ active: "a", slots: { s1: { items: [user, ...items], sessionId: "x", folder: "/p", status: "running", queued: [] } }, agents: {} }) as unknown as Chats;
+  const waiting = chats(ask("Bash", { command: "ls" }));
+  const up = { token: "now", slot: "s1", key: newsKey(waiting, "s1"), ask: "p1", at: 0 };
+  const later = ALLOW_SETTLE_MS;
+
+  it("answers the request the banner asked about, or opens its chat", () => {
+    expect(bannerDoes(up, "now", "allow", waiting, later)).toEqual({ answer: "p1", slot: "s1", allow: true });
+    expect(bannerDoes(up, "now", "deny", waiting, 0)).toEqual({ answer: "p1", slot: "s1", allow: false });
+    expect(bannerDoes(up, "now", "open", waiting, 0)).toEqual({ open: "s1" });
+  });
+
+  it("does nothing for a banner that is down, replaced or from another launch", () => {
+    for (const action of ["allow", "deny", "open"] as const) {
+      expect(bannerDoes(undefined, "now", action, waiting, later)).toBeNull();
+      expect(bannerDoes(up, "before", action, waiting, later)).toBeNull();
+      expect(bannerDoes(up, "now", action, { ...waiting, slots: {} }, later)).toBeNull();
+    }
+  });
+
+  it("never acts on a request that was answered, or on the one after it", () => {
+    const answered = { ...ask("Bash", { command: "ls" }), decision: "denied" } as ChatItem;
+    const next = { ...ask("Bash", { command: "rm -rf /" }), id: "p2" } as ChatItem;
+    for (const now of [chats(answered), chats(answered, next), chats(next)]) for (const action of ["allow", "deny"] as const) expect(bannerDoes(up, "now", action, now, later)).toBeNull();
+    // The same id in another conversation of the same chat.
+    const cleared = { ...waiting, slots: { s1: { ...waiting.slots.s1, sessionId: "y" } } };
+    expect(bannerDoes(up, "now", "allow", cleared, later)).toBeNull();
+  });
+
+  it("opens the chat for an Allow pressed as the banner came in, which may have been meant for the one it replaced", () => {
+    expect(bannerDoes(up, "now", "allow", waiting, later - 1)).toEqual({ open: "s1" });
+  });
+
+  it("has no buttons to press on a banner that asked for nothing", () => {
+    expect(bannerDoes({ ...up, ask: null }, "now", "allow", waiting, later)).toBeNull();
+    expect(bannerDoes({ ...up, slot: null }, "now", "open", waiting, later)).toBeNull();
+  });
+});
+
+describe("when a banner that isn't about a chat has passed", () => {
+  it("is once nothing about that pull request's checks needs the user", () => {
+    const view = (needsYou: boolean, number = 7, folder = "/p") => ({ folder, snap: { pr: { number } }, needsYou });
+    const about = { folder: "/p", number: 7 };
+    expect(checksSettled(about, [view(true)])).toBe(false);
+    expect(checksSettled(about, [view(false), view(true)])).toBe(false);
+    expect(checksSettled(about, [view(false), view(true, 8), view(true, 7, "/q")])).toBe(true);
+    // Not watched just now: not known to have passed.
+    expect(checksSettled(about, [])).toBe(false);
+    expect(checksSettled(about, [{ folder: "/p", snap: null, needsYou: false }])).toBe(false);
+  });
+
+  it("is once every to-do it named is done, deleted or due at another time", () => {
+    const todo = (over: Partial<Todo> = {}): Todo => ({ id: "a", title: "Call", done: false, created_at: 0, created_by: "user", due: { date: "2026-12-31", time: "09:00" }, ...over });
+    const reminded = [todo(), todo({ id: "b" })];
+    expect(dueSettled(reminded, reminded)).toBe(false);
+    expect(dueSettled(reminded, [todo({ title: "Call them", snoozed_until: null }), todo({ id: "b", done: true })])).toBe(false);
+    expect(dueSettled(reminded, [todo({ done: true })])).toBe(true);
+    expect(dueSettled(reminded, [todo({ snoozed_until: 5 }), todo({ id: "b", due: null })])).toBe(true);
   });
 });

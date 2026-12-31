@@ -1,10 +1,11 @@
 import type { ChatItem } from "../store";
 import type { Chats } from "../sessions";
-import type { Attention } from "./attention";
+import { attentionFor, type Attention } from "./attention";
 import { nodeStatus } from "./orchestraView";
 import { basename } from "./diff";
 import { outsideHooks } from "./hookItems";
 import { QUESTION_TOOL, readQuestions } from "./questions";
+import type { Todo } from "./todos";
 
 /**
  * A macOS notification's words. The title says what happened and in which chat, the body is one calm line (or none).
@@ -74,6 +75,94 @@ export const TOGETHER = "finished";
 export function bannerName(title: string, folder: string | null): string {
   const name = title === "New chat" ? "" : quiet(title);
   return cut(name || (folder ? basename(folder) : "") || "Your chat", NAME_MAX);
+}
+
+type PermissionItem = Extract<ChatItem, { type: "permission" }>;
+
+/** The cards with something to choose, read or do: never answered from a banner. */
+const READ_FIRST = ["ExitPlanMode", "Approval", "Variations", "Knobs", "Reproduce", QUESTION_TOOL];
+export const CLIP_LINES = 12;
+export const CLIP_CHARS = 1500;
+
+/**
+ * Whether another agent's request may be allowed at sight on its card: it says what it would do, and all of that is shown
+ * (`clipped`: it is long, so the card shows it cut until the user asks for the rest).
+ */
+export function providerRequest(input: unknown): { main: string; action: string; clipped: boolean; unreadable: boolean; warnings: string[] } {
+  const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const field = (key: string) => (typeof o[key] === "string" ? (o[key] as string) : "");
+  const main = field("command") || field("file_path") || field("permissions");
+  const action = field("action");
+  return { main, action, clipped: main.split("\n").length > CLIP_LINES || main.length > CLIP_CHARS, unreadable: !main && !action, warnings: Array.isArray(o.warnings) ? o.warnings.filter((w): w is string => typeof w === "string") : [] };
+}
+
+/**
+ * Whether a waiting request's banner has Allow and Deny: a command, an edit or a tool, as on the phone. Not one of Lantern's own
+ * tools (their cards have something to read), nor another agent's request that its card warns of or won't let be allowed at sight.
+ */
+export function hasButtons(item: PermissionItem): boolean {
+  if (item.decision !== null || READ_FIRST.includes(item.toolName) || item.toolName.startsWith("mcp__lantern__")) return false;
+  if (!item.provider || item.provider === "claude") return true;
+  const { clipped, unreadable, warnings } = providerRequest(item.input);
+  return !clipped && !unreadable && warnings.length === 0;
+}
+
+/** What a banner that is up is about, by its id: what a click or a button on it does. Forgotten once it is taken down. */
+export interface BannerUp {
+  /** This very posting of it: a banner replaced since, or left from before Lantern was reopened, has another. */
+  token: string;
+  /** The chat a click opens (null: a click only brings Lantern forward). */
+  slot: string | null;
+  /** The chat's news it told (session and item), or null when it isn't about the chat's latest. */
+  key: string | null;
+  /** The request its Allow and Deny answer. */
+  ask: string | null;
+  at: number;
+  /** What it is about when that isn't a chat's news. */
+  about?: BannerAbout;
+}
+
+/** A pull request's failed checks, or a project's to-dos (by its key) as they were when they fell due. */
+export type BannerAbout = { checks: { folder: string; number: number } } | { due: { project: string; todos: Pick<Todo, "id" | "due" | "snoozed_until">[] } };
+
+/** Whether nothing needs the user on that pull request any more. Not known (so no) while it isn't being watched. */
+export function checksSettled({ folder, number }: { folder: string; number: number }, views: { folder: string; snap: { pr: { number: number } } | null; needsYou: boolean }[]): boolean {
+  const its = views.filter((v) => v.folder === folder && v.snap?.pr.number === number);
+  return its.length > 0 && !its.some((v) => v.needsYou);
+}
+
+/** Whether each to-do a reminder named is done, deleted, snoozed or due at another time since. `now`: the project's list. */
+export function dueSettled(reminded: Pick<Todo, "id" | "due" | "snoozed_until">[], now: Todo[]): boolean {
+  const when = (t: Pick<Todo, "due" | "snoozed_until">) => [t.due?.date, t.due?.time, t.snoozed_until].map((v) => v ?? "").join(" ");
+  return reminded.every((r) => {
+    const t = now.find((item) => item.id === r.id);
+    return !t || t.done || when(t) !== when(r);
+  });
+}
+
+export type BannerAction = "open" | "allow" | "deny";
+
+/** How long after a banner is posted its Allow does nothing but open the chat: it may have replaced the one being clicked. */
+export const ALLOW_SETTLE_MS = 800;
+
+/** The chat's latest news, as `BannerUp.key` has it. */
+export function newsKey(chats: Chats, slot: string): string | null {
+  const s = chats.slots[slot];
+  const a = s && attentionFor(s.items, s.folder, () => "");
+  return a ? `${s.sessionId}:${a.key}` : null;
+}
+
+/**
+ * What a click or a button on a banner does. Nothing at all when the banner isn't the one that is up, its chat is gone, or the
+ * request it asked about has been answered or withdrawn: a button never acts on any other request.
+ */
+export function bannerDoes(up: BannerUp | undefined, token: string, action: BannerAction, chats: Chats, now: number): { open: string } | { answer: string; slot: string; allow: boolean } | null {
+  if (!up || up.token !== token || !up.slot || !chats.slots[up.slot]) return null;
+  if (action === "open") return { open: up.slot };
+  const item = chats.slots[up.slot].items.find((it): it is PermissionItem => it.type === "permission" && it.id === up.ask);
+  if (!up.ask || !item || !hasButtons(item) || newsKey(chats, up.slot) !== up.key) return null;
+  if (action === "allow" && now - up.at < ALLOW_SETTLE_MS) return { open: up.slot };
+  return { answer: up.ask, slot: up.slot, allow: action === "allow" };
 }
 
 /** What a tool that waits for a yes is about to do, never its command or arguments. */
