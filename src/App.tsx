@@ -11,7 +11,7 @@ import { knownProject, menuBarChats, pushMenuBar, validChatText } from "./lib/me
 import { checkRemoteAccount, checkRemoteClose, checkRemoteModel, checkRemoteNewChat, checkRemoteSetAccount, checkRemoteSwitch, windowChats, windowModels, windowPresets, windowProviders, type RemoteContext, type RemoteNewChat, type RemoteSetAccount, type RemoteSetPermissions, type RemoteSetPreset, type RemoteSetWorkflow, type WindowAccount, type WindowPending, type WindowRun } from "./lib/remoteChats";
 import { changeOf, CONTINUE_TEXT, describe as describeChange, nextStep, queue as queueChange, ready as switchReady, wasStopped, type Change, type ConversationChange, type Current, type Pending, type When } from "./lib/pendingSwitch";
 import { connectedNames } from "./lib/remoteControl";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { api, type BranchReview, type ChangeScope, type CommitInfo, type RestoreResult, type RevertOutcome, type WorkView, type Worktree } from "./api";
 import { baseBranchOf, matchChanged, prNumberOf, reviewHints, reviewTargetOf, type PageFindings } from "./lib/review";
@@ -98,7 +98,10 @@ import { parseLocation } from "./lib/testRuns";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Hud, type HudEvent } from "./components/Hud";
 import { HistoryPopover, type HistoryProject } from "./components/HistoryPopover";
-import { Sidebar, SIDEBAR_BAR, SIDEBAR_DEFAULT, sidebarMemory } from "./components/Sidebar";
+import { Sidebar, SIDEBAR_DEFAULT, sidebarMemory } from "./components/Sidebar";
+import { SidebarToggle } from "./components/SidebarToggle";
+import { useSlide } from "./lib/slide";
+import { useFullScreen } from "./lib/fullScreen";
 import { needsYou, openProjects, sidebarProjects } from "./lib/sidebar";
 import { windowDesk } from "./lib/desk";
 import { NO_DESKS, openOn } from "./lib/desks";
@@ -3689,12 +3692,11 @@ export default function App() {
   // component for readers of it, for each word an agent streamed.
   const sessionActions = useMemo(() => actionsFor(state.folder), [state.folder, pinnedBy, active]);
 
-  // The sidebar: every project, and the chats open in each. It is pinned open, collapsed (a slim column of the open chats that
-  // opens over the chat when the pointer rests on it) or hidden: whether it is hidden and whether it is collapsed ("compact")
-  // are saved apart (so showing it again returns to whichever it was), and so is its width. The first key is the one that
-  // once said "minimized to the rail": that is hidden now.
+  // The sidebar: every project, and the chats open in each, in a card beside the chat, or gone. Whether it is hidden and how
+  // wide it is are saved; the key's name is an old one.
   const [sidebarHidden, setSidebarHidden] = usePersistentState("sidebar.collapsed", false);
-  const [sidebarCompact, setSidebarCompact] = usePersistentState("sidebar.compact", false);
+  // There used to be a third state, a slim column ("compact"): those who had it get the card, and the setting goes.
+  useEffect(() => localStorage.removeItem("sidebar.compact"), []);
   const [projectColors, setProjectColors] = usePersistentState<Record<string, number>>("sidebar.projectColors", {});
   // The sidebar's One project: kept here, not in the sidebar (a peek mounts a new one, and a hidden one isn't there), so a phone
   // that picks one is heard whatever the sidebar is doing, and the phones that follow it are told each time it changes.
@@ -3966,16 +3968,19 @@ export default function App() {
     return () => void off.then((f) => f?.());
   }, []);
   useAction("toggle-sidebar", () => setSidebarHidden(!sidebarHidden), true, sidebarHidden ? "Show Sidebar" : "Hide Sidebar");
-  useAction("toggle-compact", () => setSidebarCompact(!sidebarCompact), true, sidebarCompact ? "Expand Sidebar" : "Collapse Sidebar");
   useEffect(() => {
-    api.sidebarMenu(sidebarHidden, sidebarCompact).catch(() => {});
-  }, [sidebarHidden, sidebarCompact]);
+    api.sidebarMenu(sidebarHidden).catch(() => {});
+  }, [sidebarHidden]);
   // Hidden, it slides in over the chat when the pointer rests on the window's left edge.
   const sidebarPeek = usePeek(sidebarHidden);
-  // The peek's own button keeps the sidebar open: pinned.
-  const keepSidebarOpen = () => {
-    setSidebarHidden(false);
-    setSidebarCompact(false);
+  const sidebarSlide = useSlide(!sidebarHidden);
+  const fullScreen = useFullScreen();
+  const peekRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // The button belongs to the peeked card: going from one to the other keeps it.
+  const leavePeek = (to: EventTarget | null) => {
+    if (to instanceof Node && (peekRef.current?.contains(to) || toggleRef.current?.contains(to))) return;
+    sidebarPeek.close();
   };
   // History: the past chats of every project, from the sidebar's History button or ⌘K (a project's, filtered to it, from
   // "Bring old chats here"). The projects are read when it opens, so it lists the ones the sidebar knows now.
@@ -4341,7 +4346,31 @@ export default function App() {
 
   return (
     <ProvidersContext.Provider value={providers}><ProjectSetupContext.Provider value={setupBy}><SlotContext.Provider value={active}><ModeGuideContext.Provider value={setGuideAt}><SessionActionsContext.Provider value={sessionActions}><ChatStoreContext.Provider value={chatStore}><NodeActionsContext.Provider value={nodeActions}>
-      <div className="app">
+      <div className={`app${fullScreen ? " fullscreen" : ""}${sidebarHidden ? " sidebar-away" : ""}`}>
+        <SidebarToggle
+          ref={toggleRef}
+          state={!sidebarHidden ? "shown" : sidebarPeek.phase === "in" ? "peek" : "hidden"}
+          needs={needsYou(openByProject)}
+          onToggle={() => setSidebarHidden(!sidebarHidden)}
+          onPointerLeave={sidebarPeek.phase === "in" ? (e) => leavePeek(e.relatedTarget) : undefined}
+        />
+        {sidebarSlide.mounted && (
+          // Sliding out it is only a picture on its way: the button and the chat are already in charge.
+          <div className={`sidebar-slot${sidebarSlide.open ? "" : " away"}`} ref={sidebarSlide.ref} inert={!sidebarSlide.open || undefined} aria-hidden={!sidebarSlide.open || undefined} style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}>
+            <Sidebar {...sidebarHandlers} {...sidebarProps} mode="pinned" />
+          </div>
+        )}
+        {sidebarHidden && (
+          <>
+            {sidebarPeek.phase !== "in" && <div className="sidebar-edge" aria-hidden onPointerEnter={(e) => !e.buttons && sidebarPeek.hover()} onPointerMove={(e) => !e.buttons && sidebarPeek.hover()} onPointerLeave={sidebarPeek.unhover} />}
+            {sidebarPeek.phase !== "off" && (
+              <div className="sidebar-peek" ref={peekRef} data-phase={sidebarPeek.phase} onPointerLeave={(e) => leavePeek(e.relatedTarget)}>
+                <Sidebar {...peekHandlers} {...sidebarProps} mode="peek" />
+              </div>
+            )}
+          </>
+        )}
+        <div className="app-column">
         <TopBar
           folder={titleFolder}
           status={state.status}
@@ -4364,26 +4393,12 @@ export default function App() {
           onShowFailure={showFailure}
           usage={{ rows: () => usageRows(chats, titles), onOpen: switchTo, account: accountOf(active) ?? "", switchToCodex: activeProvider === CLAUDE && isAvailable("codex") && state.status === "idle" && !isBusy(state) && !holdsAgents(active) && !chats.agents[active] && state.backgroundTasks.length === 0 ? () => chooseProvider("codex") : undefined }}
           back={goBack && { run: goBack, label: "Back to the previous chat" }}
-          inset={sidebarHidden ? 0 : sidebarCompact ? SIDEBAR_BAR : sidebarWidth}
-          sidebar={sidebarHidden ? { needs: needsYou(openByProject), onShow: () => setSidebarHidden(false) } : undefined}
           inbox={{ items: inbox, onGo: goToInbox, onDecide: answerFromInbox, onContinue: (it) => continueTurns(it.slot), paused: guards.pause, onResume: guards.resume, onDismissPause: guards.dismiss, web: webInbox }}
           run={topRun ? { command: topRun, running: state.run?.status === "running", onRun: () => doing.run(active) } : undefined}
           phones={phonesOn.length ? { names: phonesOn, onOpen: () => setSettingsAt("remote") } : undefined}
         />
         <Hud event={hud} onOpenChat={switchTo} />
         <div className="app-body">
-        {sidebarHidden ? (
-          <>
-            {sidebarPeek.phase !== "in" && <div className="sidebar-edge" aria-hidden onPointerEnter={(e) => !e.buttons && sidebarPeek.hover()} onPointerMove={(e) => !e.buttons && sidebarPeek.hover()} onPointerLeave={sidebarPeek.unhover} />}
-            {sidebarPeek.phase !== "off" && (
-              <div className="sidebar-peek" data-phase={sidebarPeek.phase} onPointerLeave={sidebarPeek.close}>
-                <Sidebar {...peekHandlers} {...sidebarProps} mode="peek" onToggle={keepSidebarOpen} />
-              </div>
-            )}
-          </>
-        ) : (
-          <Sidebar {...sidebarHandlers} {...sidebarProps} mode={sidebarCompact ? "collapsed" : "pinned"} onToggle={() => setSidebarCompact(!sidebarCompact)} />
-        )}
         <div className="app-main">
         {guards.pause && <PlanPaused pause={guards.pause} onResume={guards.resume} onDismiss={guards.dismiss} />}
         {state.banner && <BannerView banner={state.banner} onRestart={() => (relaunch.current[active] ? relaunch.current[active]() : restart(active, state.mode))} onDismiss={() => dispatch({ type: "dismiss_banner" })} />}
@@ -4544,6 +4559,7 @@ export default function App() {
             </>
           }
         />
+        </div>
         </div>
         </div>
         <SettingsView
