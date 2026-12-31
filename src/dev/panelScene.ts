@@ -8,6 +8,8 @@ import type { UiEvent } from "../types";
  * and enough more to make over twelve. `&panel=one` has one thread alone, `&panel=empty` none. `&panel=long` is a list as it
  * is after weeks of work and a restart: two at work, the rest finished and asleep, some with nothing loaded. `&pick` adds a
  * thread that waits for a pick between pictures, and an artifact the docs audit made. `&reports` has two threads report back.
+ * It has two providers and two accounts (`&several` in mockBackend.ts), so the message box is always photographed with them;
+ * `&single` has one of each.
  */
 
 type Send = (slot: string) => (event: UiEvent) => Promise<unknown>;
@@ -89,6 +91,7 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
   const flags = new URLSearchParams(location.search);
   if (flags.has("pick")) threads.splice(6, 0, { id: "w15", name: "Refresh the chat list", minutes: 4, state: "pick" });
   const to = send(main);
+  await to({ kind: "context_used", tokens: 60_000 });
   const merged: string[] = [];
   for (const t of threads) {
     await to({ kind: "agent_spawned", worker: t.id, name: t.name, brief: `Work on ${t.name.toLowerCase()}. Commit as you go.`, folder: `${folder}/.wt/${t.id}`, branch: `lantern/${t.id}`, base: "main", isolation: "worktree", mode: "auto" });

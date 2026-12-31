@@ -3,6 +3,8 @@
 // Address flags: &say=<words> (the message the demo sends, e.g. &say=show+variations), ?mock (no folder), ?mock=ready (a folder, empty chat), ?mock=demo (a scripted turn), &more, &rich (a long reply with code blocks, a table and quotes), &longprompt (a long message of yours), &bgend, &allow, and
 // &pauses: the saved chat is short messages with rests between them (the times over them).
 // &providers: a second, fake agent CLI ("Codex", without Auto mode, advisor, skills or dollar cost) beside Claude Code.
+// &several: what a well-used Lantern has, two providers and two accounts with real-length names, the chat on the second account
+// (&several=long: longer names still). &panel has it always, unless &single. &text=small|large: Settings' text size.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { DashboardRun, McpServer, NetworkDetail, NetworkItem, NetworkTx, NetworkView, ShipAction, ShipCard, ShipChange, ShipProposal, ShipRunCard, ShipStatus, ShipWhich, SkillEntry, UiEvent } from "../types";
@@ -20,7 +22,14 @@ const FOLDER = `/Users/you/projects/${new URLSearchParams(typeof location === "u
 // With &providers a second, fake agent CLI ("Codex") is installed beside Claude Code, with what such a CLI lacks: no Auto
 // mode, no advisor, no skills, no dollar cost. It is for seeing the provider pickers and everything a provider hides.
 // Without it the app has Claude Code alone, as the real one does until another CLI is installed.
-let SECOND_PROVIDER = new URLSearchParams(typeof location === "undefined" ? "" : location.search).has("providers");
+/** `&several` (and every `&panel` scene, unless `&single`): two providers and two accounts, so what only breaks with more than one is seen. */
+const severalOf = (search: string): "yes" | "long" | null => {
+  const flags = new URLSearchParams(search);
+  if (flags.get("several") === "long") return "long";
+  return flags.has("several") || (flags.has("panel") && !flags.has("single")) ? "yes" : null;
+};
+const SEVERAL = severalOf(typeof location === "undefined" ? "" : location.search);
+let SECOND_PROVIDER = new URLSearchParams(typeof location === "undefined" ? "" : location.search).has("providers") || !!SEVERAL;
 const CLAUDE_INFO = { id: "claude", capabilities: { supports_auto_mode: true, supports_advisor: true, reports_cost_usd: true, supports_skills: true, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: true, auto_bypasses_permissions: false } };
 const CODEX_INFO = { id: "codex", capabilities: { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: false, auto_bypasses_permissions: false } };
 /** An endpoint the user set up: Claude Code sent elsewhere, with its skills and tools but not Anthropic's auto mode, advisor, effort or price. */
@@ -33,7 +42,8 @@ const slotProvider: Record<string, string> = {};
 const slotPrefs: Record<string, { model: string | null; effort: string | null }> = {};
 /** The endpoints saved (with `endpoints`: one to begin with, as Settings → Endpoints lists them). */
 type MockEndpoint = { id: string; name: string; url: string; key_env: string | null; models: string[]; auto_mode?: boolean; bypass_permissions?: boolean; context_tokens?: number | null; lean?: boolean; threads?: boolean };
-const mockAccounts: { id: string; name: string }[] = typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1" ? [{ id: "work", name: "Work" }] : [];
+const SEVERAL_ACCOUNTS = [{ id: "personal", name: SEVERAL === "long" ? "Personal, the shared family subscription" : "Personal (Sam)" }, { id: "work", name: "Acme Engineering" }];
+const mockAccounts: { id: string; name: string }[] = SEVERAL ? SEVERAL_ACCOUNTS : typeof location !== "undefined" && new URLSearchParams(location.search).get("accounts") === "1" ? [{ id: "work", name: "Work" }] : [];
 let mockEndpoints: MockEndpoint[] = [];
 const MOCK_DEEPSEEK = { url: "https://api.deepseek.com/anthropic", models: ["deepseek-v4-pro", "deepseek-flash"] };
 const mockHosted = () => {
@@ -2137,7 +2147,11 @@ function mockTodos(folder: string): import("../lib/todos").Todo[] {
 
 export function installMockBackend(options: { providers?: boolean; endpoints?: boolean } = {}) {
   installed = installs.mockInstalls = (installs.mockInstalls ?? 0) + 1;
-  SECOND_PROVIDER = options.providers ?? new URLSearchParams(location.search).has("providers");
+  SECOND_PROVIDER = options.providers ?? (new URLSearchParams(location.search).has("providers") || !!severalOf(location.search));
+  if (SEVERAL) localStorage.setItem("settings.accountByFolder", JSON.stringify({ [FOLDER]: SEVERAL_ACCOUNTS[0].id }));
+  // `&text=small|large`: the text size.
+  const wantedText = new URLSearchParams(location.search).get("text");
+  if (wantedText) localStorage.setItem("settings.textSize", JSON.stringify(wantedText));
   // `&theme=light|dark`: the theme a screenshot is taken in (the setting the app reads at start).
   const wantedTheme = new URLSearchParams(location.search).get("theme");
   if (wantedTheme) localStorage.setItem("settings.theme", JSON.stringify(wantedTheme));

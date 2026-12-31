@@ -1158,13 +1158,21 @@ button.icon.queue-remove { flex: none; width: 20px; height: 20px; font-size: cal
 .composer textarea { resize: none; border: none; border-radius: 0; outline: none; background: none; color: inherit; caret-color: var(--caret); caret-shape: var(--caret-shape); font: calc(15px * var(--font-scale))/1.5 var(--ui); padding: 0 4px 0 0; max-height: 200px; }
 .composer textarea::placeholder { color: var(--muted-text); }
 .composer textarea:disabled { cursor: default; }
-/* With both side panes open the composer is narrow: the footer wraps (the meter and Send drop to a row of their own, still at
-   its right end) instead of squeezing, and no label breaks inside itself. */
-.composer-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; min-height: 30px; cursor: default; }
+/* One row, always: what the chat runs on at the left, Send at the right end. What doesn't fit gives way in steps (data-fit, set by
+   lib/useFooterFit.ts): the account beside the model, then the words of Permissions and Workflow, then the model name's end. */
+.composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; cursor: default; }
 .composer-footer :is(button, .composer-item, .model-picker, .context-meter) { white-space: nowrap; }
-.composer-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 4px; margin-left: auto; }
+/* Pulled left by the chip's padding, so the model's name stands under the text. */
+.composer-lead { display: flex; align-items: center; gap: 2px; flex: none; margin-left: -9px; }
+.composer-end { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: none; margin-left: auto; }
+.composer-footer:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .model-hint { display: none; }
+.composer-footer:is([data-fit="2"], [data-fit="3"]) .mode-chip :is(.mode-chip-text, .chev) { display: none; }
+.composer-footer[data-fit="3"] .context-note { display: none; }
+.composer-footer[data-fit="3"] .composer-lead { flex: 0 1 auto; min-width: 0; }
+.composer-footer[data-fit="3"] .composer-lead > :first-child, .composer-footer[data-fit="3"] .model-button { min-width: 0; max-width: 100%; }
+.composer-footer[data-fit="3"] .composer-lead > .mode-menu-anchor { flex: none; }
 .composer-item { display: inline-flex; align-items: center; gap: 5px; font-size: calc(12px * var(--font-scale)); color: var(--muted); }
-.context-meter { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-right: 8px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted); font-variant-numeric: tabular-nums; cursor: default; }
+.context-meter { display: inline-flex; align-items: center; gap: 10px; margin-right: 8px; font-size: calc(11.5px * var(--font-scale)); color: var(--muted); font-variant-numeric: tabular-nums; cursor: default; }
 .context-used { display: inline-flex; align-items: center; gap: 6px; }
 button.context-used { padding: 0; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
 .context-meter.warn .context-used { color: var(--warn); }
@@ -1177,8 +1185,19 @@ button.context-used { padding: 0; border: none; background: none; color: inherit
 button.context-used[aria-haspopup] { cursor: pointer; }
 button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .model-picker { position: relative; }
-.model-button { height: 28px; margin-left: -6px; padding: 0 11px; border: 1px solid var(--line); background: none; border-radius: var(--radius-pill); font-size: calc(12.5px * var(--font-scale)); color: var(--text-2); }
-.model-button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-2); }
+/* Quiet, as Permissions and Workflow beside it: no outline, a fill only under the pointer. */
+.model-button { height: 28px; padding: 0 9px; gap: 6px; border: none; background: none; border-radius: var(--radius-pill); font-size: calc(12.5px * var(--font-scale)); color: var(--text-2); }
+.model-button:hover:not(:disabled), .model-button[aria-expanded="true"] { background: var(--bg-hover); color: var(--text); }
+.model-name, .model-hint { overflow: hidden; text-overflow: ellipsis; }
+.model-name { max-width: 22em; }
+.model-hint { max-width: 12em; color: var(--muted-text); }
+.model-button .chev { flex: none; }
+/* The provider and the account, each folded into a row of the model menu with its options under it. */
+.menu .choice-row, .choice-options .menu-row { align-items: center; }
+.choice-row .chev { flex: none; }
+.choice-row[aria-disabled="true"] { color: var(--muted-text); cursor: default; }
+.choice-row[aria-disabled="true"] .chev { visibility: hidden; }
+.choice-options { padding-left: 12px; }
 /* The composer sits at the bottom, so the model menu opens upwards. */
 .model-menu { bottom: calc(100% + 10px); left: -6px; width: 400px; max-width: calc(100vw - 48px); max-height: 420px; overflow-y: auto; }
 .model-menu .menu-row-title { flex: none; }
@@ -1222,7 +1241,6 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .aside-ask input::placeholder { color: var(--muted-text); }
 .aside-foot { display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px 8px 12px; border-top: 1px solid var(--line); }
 .aside-promise { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; color: var(--muted); font-size: calc(11px * var(--font-scale)); }
-.composer-meta { display: contents; }
 /* Under the box: a new version to restart into, and the branch where the title bar doesn't say it. */
 .composer-under { display: flex; align-items: center; gap: 12px; padding: 8px 6px 0; }
 .meta-item { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; margin: 0 -6px; border: none; background: none; font-size: calc(12px * var(--font-scale)); color: var(--muted); border-radius: var(--radius-chip); }
@@ -4931,7 +4949,7 @@ button.composer-picture-remove:hover:not(:disabled) { background: var(--field); 
 .composer-pictures li:hover .composer-picture-remove, .composer-pictures li:focus-within .composer-picture-remove { opacity: 1; }
 /* Files held over the window. Named with :focus-within too: the box usually has the keyboard, and its focus ring would win. */
 .composer-box.dropping, .composer-box.dropping:focus-within { border-style: dashed; border-color: var(--accent-ink); background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--field); box-shadow: 0 0 0 3px var(--accent-soft), var(--glass-shadow); }
-.composer-note { flex-basis: 100%; font-size: calc(12px * var(--font-scale)); line-height: 1.35; color: var(--muted-text); }
+.composer-note { font-size: calc(12px * var(--font-scale)); line-height: 1.35; color: var(--muted-text); }
 .queue-picture { flex: none; width: 22px; height: 22px; object-fit: cover; border-radius: var(--radius-chip); }
 
 /* One picture as it is, more as an even grid, with the bubble's corners round the lot. */

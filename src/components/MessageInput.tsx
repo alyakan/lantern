@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { createPortal } from "react-dom";
 import type { Status } from "../store";
 import { AgentPlanSheet } from "./AgentPlanSheet";
-import type { Account, AgentTodo, FoundFile, ModelOption, ProviderInfo, RecentFolder, SessionSummary, SkillEntry, SlashCommand } from "../types";
+import type { AgentTodo, FoundFile, ModelOption, ProviderInfo, RecentFolder, SessionSummary, SkillEntry, SlashCommand } from "../types";
 import { agentName, capabilitiesOf } from "../lib/provider";
 import { basename } from "../lib/diff";
 import { useShortcut } from "../lib/shortcuts";
@@ -17,13 +17,13 @@ import { disown, unpictured, withTokens, IMAGES_MAX, imagesIn, nextImage, pictur
 import { decodeDraft, encodeDraft, expandPastes, inUse, isBigPaste, nextNumber, placeholder as pasteToken, tokenBefore, type Pastes } from "../lib/paste";
 import { describeCommands, replaceTrigger, sections as menuSections, triggerAt, type MenuCommand } from "../lib/complete";
 import { CompletionMenu, type McpIssue } from "./CompletionMenu";
-import { ArrowUpIcon, BranchIcon, FolderIcon, SideChatIcon, SparkIcon } from "./icons";
+import { ArrowUpIcon, BranchIcon, FolderIcon, SideChatIcon } from "./icons";
 import { ContextMeter } from "./ContextMeter";
 import { EFFORT_LEVELS } from "../lib/effort";
 import { FolderPill, type RelocateMenu } from "./FolderPill";
 import { PermissionsMenu, WorkflowMenu } from "./ModeMenu";
-import { ProviderPicker, type ProviderOption } from "./ProviderPicker";
-import { AccountPicker } from "./AccountPicker";
+import type { AccountChoice, ProviderChoice } from "../lib/runsOn";
+import { useFooterFit } from "../lib/useFooterFit";
 import type { Flavour } from "../lib/flavour";
 import type { Permissions, Workflow } from "../lib/workflow";
 import { ModelsPicker } from "./ModelsPicker";
@@ -135,9 +135,9 @@ interface Props {
    */
   provider?: ProviderInfo | null;
   /** In a new chat, with more than one provider: the agent CLIs to start it on, and how to change it (which starts the chat again). */
-  providers?: { options: ProviderOption[]; chosen: string; onChoose: (id: string) => void };
+  providers?: ProviderChoice;
   /** A new Claude chat's account, when accounts have been added (Settings → Accounts). */
-  accounts?: { list: Account[]; chosen: string; onChoose: (id: string) => void; /** The chat has been going: moving it restarts it on the same conversation. */ started?: boolean; /** Its threads, which go with it. */ threads?: number; /** They are on their way to the account chosen last. */ moving?: boolean };
+  accounts?: AccountChoice;
 }
 
 /** Said of a drop on a box that can't be typed in (the chat isn't running). */
@@ -239,6 +239,8 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
     draft?.viewing?.(true);
     return () => draft?.viewing?.(false);
   }, [looking]);
+  const footer = useRef<HTMLDivElement>(null);
+  useFooterFit(footer);
   const thumbnails = useRef<HTMLUListElement>(null);
   // Kept for a picture that is still being shrunk: its number must be none of those waiting to be sent or read.
   const waitingPictures = useRef(keptPictures);
@@ -898,46 +900,43 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
             }}
           />
         </div>
-        <div className="composer-footer">
-          {(attached.length > IMAGES_MAX || missing.length > 0 || (note && !terminal)) && (
-            <span className="composer-note" role="status">
-              {attached.length > IMAGES_MAX ? `${IMAGES_MAX} pictures at most. Remove ${attached.length - IMAGES_MAX} to send.` : missing.length > 0 ? `The picture for ${missing.join(" and ")} wasn't kept. Add it again.` : note}
-            </span>
-          )}
-          {!terminal && providers && providers.options.length > 1 && <ProviderPicker options={providers.options} chosen={providers.chosen} onChoose={providers.onChoose} disabled={busy} />}
-          {!terminal && accounts && accounts.list.length > 0 && <AccountPicker accounts={accounts.list} chosen={accounts.chosen} onChoose={accounts.onChoose} started={accounts.started} threads={accounts.threads} disabled={busy || accounts.moving} />}
-          {terminal ? (
-            <span className="terminal-hint">{agent} sees the output with your next message · backspace to leave</span>
-          ) : models ? (
-            <ModelsPicker
-              running={model ?? null}
-              chosen={models.chosen}
-              onChoose={models.onChoose}
-              defaultModel={models.defaultModel}
-              ids={models.ids}
-              options={models.options}
-              effort={effort && effortLevels.length > 0 ? { ...effort, levels: effortLevels } : undefined}
-              presets={preset?.presets}
-              preset={preset?.chosen}
-              onPreset={preset?.onChoose}
-              onEdit={preset?.onEdit}
-              disabled={busy}
-              agent={agent}
-            />
-          ) : (
-            model && (
-              <span className="composer-item" title="Model">
-                <SparkIcon />
-                {model}
-              </span>
-            )
-          )}
-          {permissions && (
-            <div className="composer-meta">
-              {onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} autoBypassesPermissions={!!caps.auto_bypasses_permissions} agent={agent} />}
-              {workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} />}
-            </div>
-          )}
+        {(attached.length > IMAGES_MAX || missing.length > 0 || (note && !terminal)) && (
+          <span className="composer-note" role="status">
+            {attached.length > IMAGES_MAX ? `${IMAGES_MAX} pictures at most. Remove ${attached.length - IMAGES_MAX} to send.` : missing.length > 0 ? `The picture for ${missing.join(" and ")} wasn't kept. Add it again.` : note}
+          </span>
+        )}
+        <div className="composer-footer" ref={footer}>
+          <div className="composer-lead">
+            {terminal ? (
+              <span className="terminal-hint">{agent} sees the output with your next message · backspace to leave</span>
+            ) : models ? (
+              <ModelsPicker
+                running={model ?? null}
+                chosen={models.chosen}
+                onChoose={models.onChoose}
+                defaultModel={models.defaultModel}
+                ids={models.ids}
+                options={models.options}
+                effort={effort && effortLevels.length > 0 ? { ...effort, levels: effortLevels } : undefined}
+                presets={preset?.presets}
+                preset={preset?.chosen}
+                onPreset={preset?.onChoose}
+                onEdit={preset?.onEdit}
+                disabled={busy}
+                agent={agent}
+                providers={providers}
+                accounts={accounts}
+              />
+            ) : (
+              model && (
+                <span className="composer-item" title="Model">
+                  <span className="model-name">{model}</span>
+                </span>
+              )
+            )}
+            {permissions && onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} autoBypassesPermissions={!!caps.auto_bypasses_permissions} agent={agent} />}
+            {permissions && workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} />}
+          </div>
           <div className="composer-end">
             {sideChatReady && (
               <button type="button" className="ghost side-chat-button" aria-label="Ask a side question" aria-expanded={asideOpen} title="Side chat: a quick question that isn't added to this chat (⌘B)" onClick={() => (asideOpen ? closeAside() : setAsideOpen(true))}>

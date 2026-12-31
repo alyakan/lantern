@@ -14,7 +14,7 @@ import { CLAUDE_INFO, CLAUDE_LISTING, PLAIN, PLAIN_LISTING } from "./testProvide
 import { MODEL_CHOICES, modelChoicesFor, modelLabel, modelOptionsFor } from "./lib/models";
 import { ProvidersContext, choicesOf } from "./lib/provider";
 import { NewAgent } from "./components/NewAgent";
-import { ProviderPicker, lacks } from "./components/ProviderPicker";
+import { lacks } from "./lib/runsOn";
 import { ChatView } from "./components/ChatView";
 import { activityStatus } from "./lib/status";
 import { attentionFor } from "./lib/attention";
@@ -51,7 +51,7 @@ const box = (provider: typeof PLAIN | null) => (
 );
 
 /** The chip for what the chat runs on: its model, and the preset when one is on. */
-const modelChip = () => document.querySelector<HTMLElement>(".model-picker:not(.provider-picker) .model-button")!;
+const modelChip = () => document.querySelector<HTMLElement>(".model-button")!;
 /** Whether the Model chip's menu offers the presets (Claude's; a provider with no advisor has none). */
 const presetsOffered = () => {
   fireEvent.click(modelChip());
@@ -296,7 +296,7 @@ describe("the New thread form, per provider", () => {
   });
 });
 
-describe("the provider picker", () => {
+describe("the provider row of the model menu", () => {
   const options = [
     { id: "claude", name: "Claude", capabilities: CLAUDE_INFO.capabilities },
     { id: "codex", name: "Codex", capabilities: PLAIN.capabilities },
@@ -304,15 +304,18 @@ describe("the provider picker", () => {
 
   it("names the provider the chat is on, lists them with what each lacks, and changes only to another", () => {
     const onChoose = vi.fn();
-    render(<ProviderPicker options={options} chosen="claude" onChoose={onChoose} />);
-    const chip = screen.getByTitle("Runs on Claude");
-    expect(chip).toHaveTextContent("Claude");
-    fireEvent.click(chip);
-    expect(screen.getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["Claude", "CodexNo auto mode, advisor, skills or dollar cost"]);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Claude/ }));
+    render(<ModelsPicker running="claude-opus-5-5" chosen={null} onChoose={() => {}} providers={{ options, chosen: "claude", onChoose }} />);
+    const chip = screen.getByTitle(/Runs on Claude/);
+    expect(chip).toHaveTextContent("Opus 5.5Claude");
+    const open = () => {
+      fireEvent.click(chip);
+      fireEvent.click(screen.getByRole("menuitem", { name: /^Provider/ }));
+      return within(screen.getByRole("group", { name: "Provider" }));
+    };
+    expect(open().getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["Claude", "CodexNo auto mode, advisor, skills or dollar cost"]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Claude" }));
     expect(onChoose).not.toHaveBeenCalled();
-    fireEvent.click(chip);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Codex/ }));
+    fireEvent.click(open().getByRole("menuitemradio", { name: /Codex/ }));
     expect(onChoose).toHaveBeenCalledWith("codex");
   });
 
@@ -324,13 +327,13 @@ describe("the provider picker", () => {
   });
 
   it("is in the chat box only with more than one provider to pick from", () => {
-    const box = (providers?: { options: typeof options; chosen: string; onChoose: () => void }) => <MessageInput status="idle" onSend={() => {}} onStop={() => {}} providers={providers} />;
+    const box = (providers?: { options: typeof options; chosen: string; onChoose: () => void }) => <MessageInput status="idle" onSend={() => {}} onStop={() => {}} models={{ chosen: "opus", onChoose: () => {} }} providers={providers} />;
     const { rerender } = render(box());
-    expect(document.querySelector(".provider-picker")).toBeNull();
+    expect(screen.queryByTitle(/Runs on/)).toBeNull();
     rerender(box({ options: options.slice(0, 1), chosen: "claude", onChoose: () => {} }));
-    expect(document.querySelector(".provider-picker")).toBeNull();
+    expect(screen.queryByTitle(/Runs on/)).toBeNull();
     rerender(box({ options, chosen: "claude", onChoose: () => {} }));
-    expect(document.querySelector(".provider-picker")).not.toBeNull();
+    expect(screen.getByTitle(/Runs on Claude/)).toBeInTheDocument();
   });
 });
 

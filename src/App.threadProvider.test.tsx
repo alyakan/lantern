@@ -51,8 +51,14 @@ async function launch(on = "claude") {
   return { sent, slot: slotOf(THREAD) };
 }
 
-const providerChip = () => document.querySelector<HTMLElement>(".provider-picker");
-const modelChip = () => document.querySelector<HTMLElement>(".model-picker:not(.provider-picker) .model-button")!;
+const modelChip = () => document.querySelector<HTMLElement>(".model-button")!;
+/** The provider is a row in the model chip's menu. */
+async function pickProvider(row: RegExp) {
+  await waitFor(() => expect(modelChip()).not.toBeDisabled());
+  fireEvent.click(modelChip());
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Provider/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: row }));
+}
 const chipSays = (text: RegExp) => waitFor(() => expect(modelChip().title).toMatch(text));
 async function pick(chip: () => HTMLElement, row: RegExp) {
   await waitFor(() => expect(chip()).not.toBeDisabled());
@@ -87,10 +93,9 @@ const defaultsUntouched = () => {
 describe("a thread's provider, changed at the Mac", () => {
   it("moves that thread, in place, and not the project's next chats nor the app's models", async () => {
     const { sent, slot } = await launch();
-    await waitFor(() => expect(providerChip()).not.toBeNull());
-    await pick(() => within(providerChip()!).getByRole("button"), /Codex/);
+    await pickProvider(/Codex/);
     await waitFor(() => expect(changes(sent, slot)).toEqual([{ provider: "codex", model: "o3", effort: "high" }]));
-    await screen.findByTitle("Runs on Codex");
+    await screen.findByTitle(/Runs on Codex/);
     // The same chat: nothing was started or opened again for it, and it is under its coordinator still.
     expect(sent("start_session").filter((a) => a.slot === slot)).toHaveLength(0);
     expect(sent("open_session").filter((a) => a.slot === slot)).toHaveLength(1);
@@ -135,7 +140,7 @@ describe("a thread's settings, changed from a phone", () => {
     const codex = { id: "codex", capabilities: { supports_auto_mode: false, supports_advisor: false, reports_cost_usd: false, supports_skills: false, supports_effort: true, model_switchable: true, supports_lantern_tools: true, can_lead_team: true, phone_approvals: false } };
     // The window may hear of the new provider before the change itself.
     await emit("ui-event", { slot, event: { kind: "provider_changed", provider: codex, key: "codex" } });
-    await screen.findByTitle("Runs on Codex");
+    await screen.findByTitle(/Runs on Codex/);
     await emit("conversation-configured", { slot, provider: codex, moved: true, mode: "ask", autoApprove: false, model: null, effort: null });
     await waitFor(() => expect(stored<Record<string, string>>("settings.harnessBySession")?.[THREAD]).toBe("default"));
     expect(stored<Record<string, string>>("settings.harnessByFolder")?.[FOLDER]).toBe("balanced");
@@ -172,8 +177,8 @@ describe("a thread's settings, changed from a phone", () => {
 describe("a moved thread after Lantern was closed", () => {
   it("comes back on the provider, model and effort it was moved to", async () => {
     const first = await launch();
-    await pick(() => within(providerChip()!).getByRole("button"), /Codex/);
-    await screen.findByTitle("Runs on Codex");
+    await pickProvider(/Codex/);
+    await screen.findByTitle(/Runs on Codex/);
     await pick(modelChip, /^gpt-5-codex/);
     await chipSays(/gpt-5-codex/);
     expect(first.slot).toBeTruthy();
@@ -188,7 +193,7 @@ describe("a moved thread after Lantern was closed", () => {
     const { sent, slot } = await launch("codex");
     const opened = sent("open_session").find((a) => a.slot === slot)!;
     expect(opened.settings).toMatchObject({ provider: "codex", model: "gpt-5-codex", effort: "high", worker: { name: "Login form" } });
-    await screen.findByTitle("Runs on Codex");
+    await screen.findByTitle(/Runs on Codex/);
     await chipSays(/gpt-5-codex/);
     defaultsUntouched();
   });
