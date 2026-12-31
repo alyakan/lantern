@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { api } from "../api";
 import type { RuleEntry } from "../types";
 import { PermissionRules } from "./PermissionRules";
+import { chooseIn } from "../dev/chooseIn";
 
 vi.mock("../api", () => ({ api: { listPermissionRules: vi.fn(), removePermissionRule: vi.fn(), addPermissionRule: vi.fn() } }));
 
@@ -65,7 +66,11 @@ describe("PermissionRules", () => {
   });
 
   describe("Add a rule", () => {
-    const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const type = (label: string, value: string) => {
+      const field = screen.getByLabelText(label);
+      if (field.getAttribute("aria-haspopup") === "listbox") chooseIn(field, value);
+      else fireEvent.change(field, { target: { value } });
+    };
 
     it("makes the rule a card would make, for this folder, and lists the rules again", async () => {
       listMock.mockResolvedValue([]);

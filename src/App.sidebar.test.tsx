@@ -143,7 +143,7 @@ describe("the sidebar in the app", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     const dialog = await history();
     expect(await within(dialog).findByText("Fix the login redirect after OAuth callback")).toBeInTheDocument();
-    expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveValue("");
+    expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveAttribute("value", "");
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat history" })).toBeNull());
   });

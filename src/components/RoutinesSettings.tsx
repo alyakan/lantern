@@ -18,6 +18,7 @@ import {
 } from "../lib/routines";
 import type { Draft, Routines } from "../lib/useRoutines";
 import { basename } from "../lib/diff";
+import { Select } from "./Select";
 
 export interface RoutinesSettingsProps extends Pick<Routines, "routines" | "add" | "edit" | "remove" | "enable" | "pause" | "runNow"> {
   /** The projects a routine can run in (the sidebar's), read when the page opens. */
@@ -288,14 +289,14 @@ function RoutineForm({ initial, projects, onSave, onCancel }: { initial: Routine
       </label>
       <label className="wide">
         Project
-        <select value={f.folder} onChange={(e) => set({ folder: e.target.value })}>
+        <Select value={f.folder} onChange={(v) => set({ folder: v })}>
           {folders.length === 0 && <option value="">No projects yet: open one first</option>}
           {folders.map((p) => (
             <option key={p.folder} value={p.folder}>
               {p.label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label className="wide">
         What should Claude do?
@@ -303,13 +304,13 @@ function RoutineForm({ initial, projects, onSave, onCancel }: { initial: Routine
       </label>
       <label className="wide">
         How often
-        <select value={f.kind} onChange={(e) => set({ kind: e.target.value as Schedule["kind"] })}>
+        <Select value={f.kind} onChange={(v) => set({ kind: v as Schedule["kind"] })}>
           {KINDS.map(([kind, label]) => (
             <option key={kind} value={kind}>
               {label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       {f.kind === "every" && (
         <>
@@ -319,10 +320,10 @@ function RoutineForm({ initial, projects, onSave, onCancel }: { initial: Routine
           </label>
           <label>
             Minutes or hours
-            <select value={f.unit} onChange={(e) => set({ unit: e.target.value as "minutes" | "hours" })}>
+            <Select value={f.unit} onChange={(v) => set({ unit: v as "minutes" | "hours" })}>
               <option value="minutes">minutes</option>
               <option value="hours">hours</option>
-            </select>
+            </Select>
           </label>
           <div className="wide">
             <SettingsHint>The shortest gap is {MIN_EVERY_MINUTES} minutes: every run is a whole chat on your plan.</SettingsHint>
@@ -332,13 +333,13 @@ function RoutineForm({ initial, projects, onSave, onCancel }: { initial: Routine
       {f.kind === "weekly" && (
         <label>
           On
-          <select value={f.day} onChange={(e) => set({ day: Number(e.target.value) })}>
+          <Select value={f.day} onChange={(v) => set({ day: Number(v) })}>
             {DAY_NAMES.map((d, i) => (
               <option key={d} value={i}>
                 {d}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       )}
       {timed && (
@@ -349,20 +350,20 @@ function RoutineForm({ initial, projects, onSave, onCancel }: { initial: Routine
       )}
       <label>
         Permissions
-        <select value={f.permissions} onChange={(e) => set({ permissions: e.target.value === "auto" ? "auto" : "ask" })}>
+        <Select value={f.permissions} onChange={(v) => set({ permissions: v === "auto" ? "auto" : "ask" })}>
           <option value="ask">Ask (recommended)</option>
           <option value="auto">Auto</option>
-        </select>
+        </Select>
       </label>
       <label>
         Model
-        <select value={f.model ?? ""} onChange={(e) => set({ model: e.target.value || null })}>
+        <Select value={f.model ?? ""} onChange={(v) => set({ model: v || null })}>
           {MODEL_CHOICES.map((m) => (
             <option key={m.label} value={m.value ?? ""}>
               {m.label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       {f.permissions === "auto" ? (
         <p className="settings-error wide" role="note">

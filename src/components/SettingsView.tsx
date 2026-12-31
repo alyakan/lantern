@@ -31,6 +31,7 @@ import { ProviderDefaults, type ProviderDefault } from "./ProviderModels";
 import { OutsideTurnsRow } from "./OutsideTurnsRow";
 import { SettingsHint, SettingsRow } from "./SettingsRow";
 import { BranchIcon, ClockIcon, DownloadIcon, GearIcon, GlobeIcon, KeyIcon, LearnIcon, LinkIcon, PhoneIcon, PlugIcon, ServerIcon, ShieldIcon, SparkIcon, SunIcon } from "./icons";
+import { Select } from "./Select";
 
 export type SettingsTab = "general" | "appearance" | "mcp" | "skills" | "preset" | "updates" | "permissions" | "routines" | "prs" | "remote" | "accounts" | "endpoints" | "apikeys" | "hooks" | "integrations" | "webclaude";
 export const TAB_LABEL: Record<SettingsTab, string> = { general: "General", appearance: "Appearance", mcp: "MCP servers", skills: "Skills", preset: "Models", updates: "Updates", permissions: "Allow rules", routines: "Routines", prs: "Pull requests", remote: "Remote control", accounts: "Accounts", endpoints: "Endpoints", apikeys: "API keys", hooks: "Hooks", integrations: "Integrations", webclaude: "Web Claude" };
@@ -443,13 +444,13 @@ function GeneralPage({ keepAwake, onKeepAwake, heavyTurns = true, onHeavyTurns, 
         <SettingsRow
           label="Put a chat to sleep after it has been idle for"
           control={
-            <select aria-label="Put a chat to sleep after it has been idle for" value={sleepAfter} onChange={(e) => setSleepMinutes(Number(e.target.value))}>
+            <Select aria-label="Put a chat to sleep after it has been idle for" value={sleepAfter} onChange={(v) => setSleepMinutes(Number(v))}>
               {SLEEP_MINUTES.map((n) => (
                 <option key={n} value={n}>
                   {n === 0 ? "Never" : `${n} minutes`}
                 </option>
               ))}
-            </select>
+            </Select>
           }
           hint="Every open chat keeps a Claude process and its messages in memory. A chat you aren't looking at that has been idle this long is put to sleep: its process stops and its messages are let go, and it stays in the sidebar. Opening it brings it back where it was. A chat that is working, waiting for you or running a command is never put to sleep. A team sleeps and wakes as one (its Lead and its agents), once every one of them is resting and none is the chat you're looking at; a merge card still waiting for you keeps it awake. In a team that goes on, an agent that has been idle this long has its process stopped too (it stays on the canvas, shows as Asleep, and wakes when its Lead or you write to it), unless the team checks what its builders make."
         />
@@ -1021,11 +1022,11 @@ function AddServerForm({ slot, edit, onAdded, onCancel }: { slot: string; edit?:
       </label>
       <label>
         Type
-        <select value={spec.transport} onChange={(e) => set({ transport: e.target.value as McpServerSpec["transport"] })}>
+        <Select value={spec.transport} onChange={(v) => set({ transport: v as McpServerSpec["transport"] })}>
           <option value="http">Web address (HTTP)</option>
           <option value="sse">Web address (SSE)</option>
           <option value="stdio">Command on this Mac</option>
-        </select>
+        </Select>
       </label>
       <label className="wide">
         {stdio ? "Command" : "Address"}

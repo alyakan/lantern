@@ -3,6 +3,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { clearMocks } from "@tauri-apps/api/mocks";
 import type { SavedChat } from "./lib/restore";
 import { ALLOW_ARRIVE_MS } from "./components/PermissionCard";
+import { chooseIn } from "./dev/chooseIn";
 
 // A thread open in the side panel beside its chat: two live chats, and nothing typed, stopped or answered in one may reach
 // the other.
@@ -301,7 +302,7 @@ describe("a thread open beside its chat", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: /Edit presets/ }));
     const settings = await screen.findByRole("dialog", { name: "Settings", hidden: true });
     fireEvent.click(within(settings).getByRole("button", { name: /^Thrifty/, hidden: true }));
-    fireEvent.change(within(settings).getByRole("combobox", { name: "Effort", hidden: true }), { target: { value: "max" } });
+    chooseIn(within(settings).getByRole("combobox", { name: "Effort", hidden: true }), "max");
     await waitFor(() => expect(sent("apply_preset").map((a) => [a.slot, a.effort])).toEqual([[own, "max"]]));
   });
 

@@ -1242,7 +1242,8 @@ button.context-used[aria-haspopup]:hover { color: var(--text-2); }
 .aside { position: absolute; left: 0; right: 0; bottom: 8px; z-index: 20; display: flex; flex-direction: column; max-height: min(480px, calc(100vh - 200px)); background: var(--field); border: 1px solid var(--line-strong); border-radius: var(--radius-md); box-shadow: var(--shadow); font-size: calc(12.5px * var(--font-scale)); color: var(--text); }
 .aside-head { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 12px; border-bottom: 1px solid var(--line); }
 .aside-title { font-weight: 500; }
-.aside-model { margin-left: auto; max-width: 200px; padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--bg); color: var(--text-2); font: inherit; font-size: calc(11.5px * var(--font-scale)); }
+.aside-model { margin-left: auto; max-width: 200px; }
+.aside-model .select { height: 24px; padding: 0 7px 0 9px; color: var(--text-2); font-size: calc(11.5px * var(--font-scale)); }
 .aside-body { flex: 1 1 auto; min-height: 56px; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 12px; }
 .aside-turn { display: flex; flex-direction: column; gap: 6px; }
 .aside-q { color: var(--text-2); font-weight: 500; user-select: text; cursor: auto; overflow-wrap: anywhere; }
@@ -1963,6 +1964,9 @@ button.dash-tab[aria-selected="true"]::after { content: ""; position: absolute; 
 
 .dash-bar-file { font: calc(11px * var(--font-scale)) var(--mono); color: var(--muted-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; min-width: 0; }
 .dash-pick { align-self: flex-start; min-width: 0; max-width: 100%; appearance: none; -webkit-appearance: none; margin: 0 0 0 -2px; padding: 0 20px 0 2px; border: none; border-radius: var(--radius-inner); background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 4px center; color: var(--text); font: 650 calc(16px * var(--font-scale)) var(--ui); letter-spacing: -0.01em; text-overflow: ellipsis; }
+.dash-choose { align-self: flex-start; margin-left: -8px; }
+.dash-choose .select { height: 30px; padding: 0 8px; border-color: transparent; background: none; font: 650 calc(16px * var(--font-scale)) var(--ui); letter-spacing: -0.01em; }
+.dash-choose .select:hover:not(:disabled), .dash-choose .select.open { background: var(--bg-hover); }
 .dash-pick:hover { background-color: var(--bg-hover); }
 .dash-pick:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
 .dash-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 16px 20px; display: flex; flex-direction: column; gap: 20px; user-select: text; }
@@ -1991,8 +1995,8 @@ button.dash-tab[aria-selected="true"]::after { content: ""; position: absolute; 
 .dash-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; margin: 0; padding: 0; border: none; }
 .dash-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .dash-label-row > label { padding: 0; font-size: calc(12px * var(--font-scale)); font-weight: 500; color: var(--text-2); }
-.dash-field input[type="text"], .dash-field input[type="number"], .dash-field input[type="search"], .dash-field select { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--field); color: var(--text); font: inherit; }
-.dash-field input:focus-visible, .dash-field select:focus-visible, .dash-field input[type="search"]:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -1px; }
+.dash-field input[type="text"], .dash-field input[type="number"], .dash-field input[type="search"] { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--field); color: var(--text); font: inherit; }
+.dash-field input:focus-visible, .dash-field input[type="search"]:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -1px; }
 .dash-toggle { flex-direction: row; align-items: center; gap: 10px; align-self: end; height: 32px; color: var(--text); }
 .dash-switch { appearance: none; flex: none; position: relative; width: 30px; height: 18px; margin: 0; border-radius: var(--radius-pill); background: var(--bg-active); border: 1px solid var(--line-strong); transition: background 0.12s; }
 .dash-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-2); transition: transform 0.12s, background 0.12s; }
@@ -2794,9 +2798,9 @@ button.danger { color: var(--del); }
 .mcp-add { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--field); }
 .mcp-add label { display: flex; flex-direction: column; gap: 4px; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
 .mcp-add .wide { grid-column: 1 / -1; }
-.mcp-add input:not([type="radio"]), .mcp-add select, .mcp-add textarea, .settings-search, .mcp-callback input { height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--field); color: var(--text); font: calc(12.5px * var(--font-scale)) var(--ui); outline: none; }
+.mcp-add input:not([type="radio"]), .mcp-add textarea, .settings-search, .mcp-callback input { height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--field); color: var(--text); font: calc(12.5px * var(--font-scale)) var(--ui); outline: none; }
 .mcp-add textarea { height: auto; padding: 6px 8px; font-family: var(--mono); font-size: calc(12px * var(--font-scale)); resize: vertical; }
-.mcp-add input:focus, .mcp-add select:focus, .mcp-add textarea:focus, .settings-search:focus, .mcp-callback input:focus { border-color: var(--faint); }
+.mcp-add input:focus, .mcp-add textarea:focus, .settings-search:focus, .mcp-callback input:focus { border-color: var(--faint); }
 .mcp-scope { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: none; }
 .mcp-scope legend { margin-bottom: 4px; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
 label.mcp-scope-option { flex-direction: row; align-items: flex-start; gap: 8px; color: var(--text); font-size: calc(12.5px * var(--font-scale)); }
@@ -2847,7 +2851,7 @@ label.mcp-scope-option { flex-direction: row; align-items: flex-start; gap: 8px;
 .model-menu .preset-heading { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 9px; }
 .model-menu .preset-choice { align-items: baseline; }
 .preset-folder { display: flex; align-items: center; gap: 8px; font-size: calc(12.5px * var(--font-scale)); color: var(--text-2); }
-.preset-folder select, .preset-editor select, .preset-editor input, .routine-editor textarea { height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--field); color: var(--text); font: calc(12.5px * var(--font-scale)) var(--ui); }
+.preset-editor input, .routine-editor textarea { height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-inner); background: var(--field); color: var(--text); font: calc(12.5px * var(--font-scale)) var(--ui); }
 .preset-row .settings-row-main:disabled { opacity: 1; }
 .preset-editor, .routine-editor { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 4px 12px 12px; }
 .preset-editor label, .routine-editor label { display: flex; flex-direction: column; gap: 4px; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
@@ -3420,7 +3424,7 @@ a.pulls-title:hover { color: var(--accent-ink); }
 .new-agent label, .new-agent legend { display: flex; flex-direction: column; gap: 4px; padding: 0; font-weight: 600; color: var(--text); }
 .new-agent label:has(> input[type="radio"]) { flex-direction: row; align-items: center; gap: 8px; font-weight: 400; }
 .new-agent fieldset { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: none; }
-.new-agent textarea, .new-agent input:not([type="radio"]), .new-agent select { width: 100%; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--text); font: 400 calc(12.5px * var(--font-scale)) var(--ui); }
+.new-agent textarea, .new-agent input:not([type="radio"]) { width: 100%; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--text); font: 400 calc(12.5px * var(--font-scale)) var(--ui); }
 .new-agent textarea { resize: vertical; min-height: 64px; }
 .new-agent textarea[aria-invalid="true"] { border-color: var(--del); }
 .new-agent-optional { font-weight: 400; color: var(--muted-text); }
@@ -3823,7 +3827,7 @@ nav > .sb-note { padding-left: 10px; }
 .web-message > summary::-webkit-details-marker { display: none; }
 .web-message[open] > summary { -webkit-line-clamp: unset; }
 .web-project { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: calc(12px * var(--font-scale)); }
-.web-project select { max-width: 220px; }
+.web-project .select-wrap { max-width: 220px; }
 .web-card .inbox-actions button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .web-code-input { width: 10ch; font: 600 calc(13px * var(--font-scale)) var(--mono); letter-spacing: 0.15em; text-transform: uppercase; }
 .web-link { display: flex; align-items: flex-start; gap: 8px; font-size: calc(12.5px * var(--font-scale)); color: var(--text); }
@@ -3839,7 +3843,7 @@ nav > .sb-note { padding-left: 10px; }
 .history-popover .history-menu { position: static; flex: 1; min-width: 0; max-height: min(560px, calc(100vh - 120px)); }
 .history-top { display: flex; align-items: center; gap: 6px; }
 .history-top .menu-search { flex: 1; min-width: 0; margin: 2px 0 4px 2px; }
-.history-filter { flex: none; max-width: 160px; height: 28px; margin: 0 2px 2px 0; padding: 0 6px; border: 0.5px solid var(--glass-line); border-radius: var(--radius-btn); background: var(--glass); color: var(--text); font-size: calc(12px * var(--font-scale)); }
+.history-filter { flex: none; max-width: 160px; margin: 0 2px 2px 0; }
 .history-group-head { display: flex; align-items: center; justify-content: space-between; }
 .history-group-head .menu-heading { flex: 1; min-width: 0; }
 .history-new { flex: none; width: 22px; height: 22px; display: grid; place-items: center; margin-right: 2px; border-radius: var(--radius-chip); color: var(--muted); }
@@ -4035,9 +4039,9 @@ html.menubar-window, html.menubar-window body, html.menubar-window #root { backg
    the work under the one chosen, so the rows read as this feature's and not as rows loose on the page. */
 /* The states as a segmented control, with each one's count: the shape of the feature's work at a glance. */
 /* Where the keyboard is, on a field: the border swap alone (to --faint) is too faint to find. */
-.settings-page input:focus-visible, .settings-page textarea:focus-visible, .settings-page select:focus-visible,
+.settings-page input:focus-visible, .settings-page textarea:focus-visible,
 .notes-field:focus-visible, .setup-field:focus-visible, .skill-editor:focus-visible, .repro-input:focus-visible,
-.mcp-add input:focus-visible, .mcp-add select:focus-visible, .mcp-add textarea:focus-visible,
+.mcp-add input:focus-visible, .mcp-add textarea:focus-visible,
 .settings-search:focus-visible, .question-other:focus-visible {
   outline: 1.5px solid var(--muted-text);
   outline-offset: 1px;
@@ -4130,6 +4134,23 @@ button.code-block-copy { opacity: 0.7; height: 22px; border-radius: var(--radius
 /* The right pane's search and the chat's tables: soft pills and cards, hairlines only between rows. */
 .file-search .menu-search { border-color: transparent; border-radius: var(--radius-btn); background: var(--bg-subtle); padding-left: 14px; }
 .file-search .menu-search:focus { border-color: var(--line-strong); background: var(--field); }
+/* A choice from a list (Select.tsx): a field with the up-and-down chevrons, and a menu like every other, with a tick on what
+   is chosen. The list is in the top layer, placed by Select.tsx, so nothing it stands in cuts it off. */
+.select-wrap { display: inline-flex; min-width: 0; max-width: 100%; }
+.select { display: inline-flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: 28px; padding: 0 8px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-btn); background: var(--field); color: var(--text); font: calc(12.5px * var(--font-scale)) var(--ui); text-align: left; }
+.select:hover:not(:disabled), .select.open { background: linear-gradient(var(--bg-hover), var(--bg-hover)) var(--field); }
+.select:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 1px; }
+.select:disabled { opacity: 0.55; }
+.select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-chevrons { flex: none; color: var(--muted); }
+.select-menu { position: fixed; inset: auto; z-index: 70; margin: 0; overflow: hidden; }
+.select-row { padding-left: 6px; }
+.menu .select-row:hover { background: none; }
+.menu .select-row.at { background: var(--bg-hover); }
+.select-check { flex: none; width: 12px; height: 12px; color: var(--text); }
+:is(.dash-field, .mcp-add, .new-agent, .preset-editor) .select-wrap { display: flex; width: 100%; }
+.dash-field .select { height: 32px; }
+/* macOS draws this one's list: only the menu bar's panel has it, whose small window would cut a menu of its own off. */
 select { border: 1px solid var(--line-strong); border-radius: var(--radius-md); background-color: var(--field); color: inherit; font: inherit; padding: 2px 6px; }
 .network-watches { border-bottom-color: var(--line); }
 textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) { border-radius: var(--radius-md); }
@@ -4141,7 +4162,6 @@ textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
 /* The side chat over the message box. */
 .aside { border-color: var(--line); border-radius: var(--radius-float); box-shadow: var(--card-shadow); }
 .aside-ask input { border-radius: var(--radius-btn); padding: 5px 12px; }
-.aside-model { border-radius: var(--radius-md); }
 /* Cards that ask you something in the chat: the permission card and the question card. */
 .permission-detail { border-radius: var(--radius-md); }
 /*
@@ -4256,7 +4276,7 @@ button.permission-quiet { color: var(--text-2); }
 /* A row: its words first, its switch or select at the end. */
 .settings-page .general-option { justify-content: space-between; gap: 12px; min-height: 22px; font-size: calc(13.5px * var(--font-scale)); }
 .settings-page .general-option > input[type="checkbox"] { order: 2; }
-.settings-page .general-option > select { flex: none; }
+.settings-page .general-option > .select-wrap { flex: none; }
 .settings-page .settings-line { gap: 2px; }
 .settings-page .settings-hint-text { font-size: calc(12.5px * var(--font-scale)); color: var(--muted-text); }
 .settings-page .settings-hint-more { color: var(--text-2); font-weight: 400; text-decoration: underline; }
@@ -4266,9 +4286,9 @@ button.permission-quiet { color: var(--text-2); }
 .settings-page .general-indent > * + * { border-top: 1px solid var(--line); }
 .settings-page .general-section > .general-row { justify-content: flex-end; }
 .settings-page input[type="checkbox"]:not(.dash-switch):disabled { opacity: 0.45; }
-/* A select is a quiet pill with the up-and-down chevron. */
-.settings-page select { -webkit-appearance: none; appearance: none; height: 28px; padding: 0 28px 0 12px; border: none; border-radius: var(--radius-btn); background: var(--fill-tertiary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='M1.5 4.5 4 2l2.5 2.5M1.5 7.5 4 10l2.5-2.5' fill='none' stroke='%238e8e93' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center / 8px 12px; color: var(--text); font-size: calc(13px * var(--font-scale)); }
-.settings-page select:hover:not(:disabled) { background-color: var(--fill-hover); }
+/* A select is a quiet pill, in place of the field's border. */
+.settings-page .select { padding: 0 11px 0 12px; border-color: transparent; background: var(--fill-tertiary); font-size: calc(13px * var(--font-scale)); }
+.settings-page .select:hover:not(:disabled), .settings-page .select.open { background: var(--fill-hover); }
 /* A list of things (presets, routines, hooks, servers): one card, its rows split by hairlines. */
 .settings-page .settings-list { gap: 0; border-radius: var(--radius-card); background: var(--field); overflow: hidden; border: 1px solid var(--line); }
 .settings-page .settings-row { border: none; border-radius: 0; background: none; }

@@ -18,6 +18,7 @@ import { lacks } from "./lib/runsOn";
 import { ChatView } from "./components/ChatView";
 import { activityStatus } from "./lib/status";
 import { attentionFor } from "./lib/attention";
+import { choicesOf as listOf, chooseIn } from "./dev/chooseIn";
 
 // The settings pages talk to the backend; none of that is wanted here.
 vi.mock("./api", async (real) => ({ ...(await real<typeof import("./api")>()), api: { claudeRequest: () => Promise.resolve({}), skillIndex: () => Promise.resolve([]) } }));
@@ -239,8 +240,8 @@ describe("the New thread form, per provider", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "+ New thread" }));
     const form = screen.getByRole("dialog", { name: "New thread" });
-    const select = (name: string) => within(form).getByLabelText(name) as HTMLSelectElement;
-    const options = (name: string) => [...select(name).options].map((o) => o.textContent);
+    const select = (name: string) => within(form).getByLabelText(name) as HTMLButtonElement;
+    const options = (name: string) => listOf(select(name));
     const start = () => {
       fireEvent.change(within(form).getByLabelText("Task"), { target: { value: "Read the code" } });
       fireEvent.click(within(form).getByRole("button", { name: "Start thread" }));
@@ -273,11 +274,11 @@ describe("the New thread form, per provider", () => {
 
   it("lists the other provider's models once it is chosen, forgetting a model picked for the first, and starts the agent on it", () => {
     const { select, options, start, spawn } = mount([CLAUDE_LISTING, PLAIN_LISTING]);
-    fireEvent.change(select("Model"), { target: { value: "opus" } });
-    fireEvent.change(select("Runs on"), { target: { value: "codex" } });
+    chooseIn(select("Model"), "opus");
+    chooseIn(select("Runs on"), "codex");
     expect(options("Model")).toEqual(["Default · Codex's setting", "gpt-5-codex · ", "gpt-5 · ", "o3 · "]);
     expect(select("Model").value).toBe("");
-    fireEvent.change(select("Model"), { target: { value: "o3" } });
+    chooseIn(select("Model"), "o3");
     start();
     expect(sent(spawn)).toMatchObject({ model: "o3", provider: "codex" });
   });
@@ -290,7 +291,7 @@ describe("the New thread form, per provider", () => {
     expect(sent(codexLead.spawn).provider).toBeUndefined();
     cleanup();
     const again = mount([CLAUDE_LISTING, PLAIN_LISTING], PLAIN);
-    fireEvent.change(again.select("Runs on"), { target: { value: "claude" } });
+    chooseIn(again.select("Runs on"), "claude");
     again.start();
     expect(sent(again.spawn).provider).toBe("claude");
   });

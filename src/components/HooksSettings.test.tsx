@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { HooksSettings } from "./HooksSettings";
 import { NO_HOOKS, type HookTable } from "../lib/chatHooks";
+import { choicesOf, chooseIn } from "../dev/chooseIn";
 
 afterEach(cleanup);
 
@@ -36,17 +37,17 @@ describe("Settings → Hooks", () => {
 
   it("lists each project with its own choice for each hook, starting on the same as everywhere", () => {
     open();
-    const pre = screen.getByRole("combobox", { name: "Before hook in lantern" }) as HTMLSelectElement;
+    const pre = screen.getByRole("combobox", { name: "Before hook in lantern" }) as HTMLButtonElement;
     expect(pre.value).toBe("workspace");
-    expect([...pre.options].map((o) => o.textContent)).toEqual(["Same as everywhere", "Its own", "None"]);
+    expect(choicesOf(pre)).toEqual(["Same as everywhere", "Its own", "None"]);
     expect(screen.queryByRole("textbox", { name: "Before hook for lantern" })).toBeNull();
   });
 
   it("gives a project its own words, and none when it says none", () => {
     const onChange = open();
-    fireEvent.change(screen.getByRole("combobox", { name: "Before hook in lantern" }), { target: { value: "custom" } });
+    chooseIn(screen.getByRole("combobox", { name: "Before hook in lantern" }), "custom");
     expect(onChange).toHaveBeenLastCalledWith({ ...NO_HOOKS, projects: { "/Users/me/lantern": { pre: { text: "", on: true } } } });
-    fireEvent.change(screen.getByRole("combobox", { name: "After hook in other" }), { target: { value: "off" } });
+    chooseIn(screen.getByRole("combobox", { name: "After hook in other" }), "off");
     expect(onChange).toHaveBeenLastCalledWith({ ...NO_HOOKS, projects: { "/Users/me/other": { post: { text: "", on: false } } } });
   });
 

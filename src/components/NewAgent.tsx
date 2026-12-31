@@ -4,6 +4,7 @@ import { useChatState, useNodeActions } from "../lib/canvasContext";
 import { modelChoicesFor } from "../lib/models";
 import { providerChoicesForAgents, providerIdOf, providerName, useProviders } from "../lib/provider";
 import type { NewWorker } from "../types";
+import { Select } from "./Select";
 
 const errText = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "That didn't work.");
 
@@ -129,25 +130,25 @@ export function NewAgent({ main, shown }: { main: string; shown?: { open: boolea
           {providers.multi && (
             <label>
               Runs on
-              <select value={provider} onChange={(e) => set({ provider: e.target.value, model: null })}>
+              <Select value={provider} onChange={(v) => set({ provider: v, model: null })}>
                 {providers.list.map((p) => (
                   <option key={p.id} value={p.id}>
                     {providerName(p.id)}
                     {p.id === own ? " · this chat's" : ""}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           <label>
             Model
-            <select value={form.model ?? ""} onChange={(e) => set({ model: e.target.value || null })}>
+            <Select value={form.model ?? ""} onChange={(v) => set({ model: v || null })}>
               {choices.map((m) => (
                 <option key={m.value ?? "default"} value={m.value ?? ""}>
                   {m.label} · {m.hint}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {problem && (
             <p className="new-agent-problem" role="alert">

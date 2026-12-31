@@ -1,5 +1,6 @@
 import { choiceOf, HOOK_MAX, withProjectHook, type Hook, type HookChoice, type HookKind, type HookTable } from "../lib/chatHooks";
 import { projectLabels } from "../lib/sidebar";
+import { Select } from "./Select";
 
 export interface HooksSettingsProps {
   /** Every project Lantern knows (open now or in the recents). */
@@ -76,13 +77,13 @@ export function HooksSettings({ folders, table, onChange }: HooksSettingsProps) 
                     <div key={kind} className="hook-project-kind">
                       <label className="pr-setting-tries">
                         <span>{title}</span>
-                        <select aria-label={`${title} hook in ${labels[i]}`} value={choice} onChange={(e) => onChange(withProjectHook(table, folder, kind, e.target.value as HookChoice, text))}>
+                        <Select aria-label={`${title} hook in ${labels[i]}`} value={choice} onChange={(v) => onChange(withProjectHook(table, folder, kind, v as HookChoice, text))}>
                           {CHOICES.map((c) => (
                             <option key={c.choice} value={c.choice}>
                               {c.label}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       {choice === "custom" && (
                         <textarea

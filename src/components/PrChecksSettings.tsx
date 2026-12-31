@@ -3,6 +3,7 @@ import { projectLabels } from "../lib/sidebar";
 import { setAutoMergeTests, useAutoMergeTests } from "../lib/mergeTests";
 import { SettingsRow } from "./SettingsRow";
 import { FIX_NOTE, GH_NOTE, TRIES_OPTIONS, useGhAccess } from "./PrChecksDialog";
+import { Select } from "./Select";
 
 export interface PrChecksSettingsProps {
   /** Every project Lantern knows (open now or in the recents). */
@@ -54,23 +55,23 @@ export function PrChecksSettings({ folders, saved, onChange }: PrChecksSettingsP
                   <span className="settings-row-name" title={folder}>
                     {labels[i]}
                   </span>
-                  <select aria-label={`After checks run in ${labels[i]}`} value={s.mode} onChange={(e) => onChange(folder, { ...s, mode: e.target.value as PrMode })}>
+                  <Select aria-label={`After checks run in ${labels[i]}`} value={s.mode} onChange={(v) => onChange(folder, { ...s, mode: v as PrMode })}>
                     {PR_MODES.map((m) => (
                       <option key={m.mode} value={m.mode}>
                         {m.label}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   {s.mode === "fix" && (
                     <label className="pr-setting-tries">
                       <span>Tries</span>
-                      <select aria-label={`Tries in ${labels[i]}`} value={s.tries} onChange={(e) => onChange(folder, { ...s, tries: Number(e.target.value) })}>
+                      <Select aria-label={`Tries in ${labels[i]}`} value={s.tries} onChange={(v) => onChange(folder, { ...s, tries: Number(v) })}>
                         {TRIES_OPTIONS.map((n) => (
                           <option key={n} value={n}>
                             {n}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   )}
                 </div>

@@ -63,36 +63,40 @@ exports[`single provider: a thread > the New thread form 1`] = `
   </fieldset>
   <label>
     Model
-    <select>
-      <option
+    <span
+      class="select-wrap"
+    >
+      <button
+        aria-expanded="false"
+        aria-haspopup="listbox"
+        class="select"
+        role="combobox"
+        type="button"
         value=""
       >
-        Default
-         · 
-        Claude Code's setting
-      </option>
-      <option
-        value="opus"
-      >
-        Opus
-         · 
-        Most capable
-      </option>
-      <option
-        value="sonnet"
-      >
-        Sonnet
-         · 
-        Fast and capable
-      </option>
-      <option
-        value="haiku"
-      >
-        Haiku
-         · 
-        Fastest
-      </option>
-    </select>
+        <span
+          class="select-value"
+        >
+          Default · Claude Code's setting
+        </span>
+        <svg
+          aria-hidden="true"
+          class="select-chevrons"
+          fill="none"
+          height="12"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="1.4"
+          viewBox="0 0 8 12"
+          width="8"
+        >
+          <path
+            d="M1.5 4.5 4 2l2.5 2.5M1.5 7.5 4 10l2.5-2.5"
+          />
+        </svg>
+      </button>
+    </span>
   </label>
   <div
     class="new-agent-actions"
@@ -141,6 +145,42 @@ exports[`single provider: the chat box > the footer and meta line 1`] = `
         <div
           class="composer-lead"
         >
+          <div
+            class="add-menu-anchor"
+          >
+            <button
+              aria-expanded="false"
+              aria-haspopup="menu"
+              aria-label="Add to the message"
+              class="ghost add-button"
+              title="Add pictures, a file or a command"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                height="13"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="1.3"
+                viewBox="0 0 13 13"
+                width="13"
+              >
+                <path
+                  d="M6.5 2v9M2 6.5h9"
+                />
+              </svg>
+            </button>
+            <input
+              accept="image/*"
+              aria-hidden="true"
+              hidden=""
+              multiple=""
+              tabindex="-1"
+              type="file"
+            />
+          </div>
           <div
             class="model-picker"
           >
@@ -1239,6 +1279,42 @@ exports[`single provider: the whole window > the empty chat's box, and what a tu
       <div
         class="composer-lead"
       >
+        <div
+          class="add-menu-anchor"
+        >
+          <button
+            aria-expanded="false"
+            aria-haspopup="menu"
+            aria-label="Add to the message"
+            class="ghost add-button"
+            title="Add pictures, a file or a command"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              height="13"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.3"
+              viewBox="0 0 13 13"
+              width="13"
+            >
+              <path
+                d="M6.5 2v9M2 6.5h9"
+              />
+            </svg>
+          </button>
+          <input
+            accept="image/*"
+            aria-hidden="true"
+            hidden=""
+            multiple=""
+            tabindex="-1"
+            type="file"
+          />
+        </div>
         <div
           class="model-picker"
         >

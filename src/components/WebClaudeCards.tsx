@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { canvasLink, firstLine, folderName, type WebCard } from "../lib/webClaude";
 import { elapsed } from "../lib/time";
+import { Select } from "./Select";
 
 export interface WebInboxProps {
   cards: WebCard[];
@@ -116,14 +117,14 @@ function RunRow({ card, now, projects, onRun }: { card: Extract<WebCard, { kind:
         {needsProject && (
           <label className="web-project">
             <span className="settings-muted">Project</span>
-            <select value={folder} onChange={(e) => setFolder(e.target.value)} aria-label="The project this canvas belongs to">
+            <Select value={folder} onChange={(v) => setFolder(v)} aria-label="The project this canvas belongs to">
               <option value="">Choose…</option>
               {projects.map(([f, name]) => (
                 <option key={f} value={f}>
                   {name}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
         {error && <span className="inbox-full settings-error">{error}</span>}

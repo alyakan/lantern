@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir:
 
 import { SettingsView, type GeneralSettingsProps } from "./SettingsView";
 import type { PresetSettingsProps } from "./PresetSettings";
+import { choicesOf, chooseIn } from "../dev/chooseIn";
 
 describe("Settings' General page", () => {
   let general: GeneralSettingsProps;
@@ -183,30 +184,30 @@ describe("Settings' Teams section: quiet agents and the plan's limit", () => {
   it("sets how long an agent may be quiet, 3 minutes until chosen", () => {
     view();
     const select = screen.getByRole("combobox", { name: "Say an agent is quiet after" });
-    expect(select).toHaveValue("3");
-    fireEvent.change(select, { target: { value: "10" } });
+    expect(select).toHaveAttribute("value", "3");
+    chooseIn(select, "10");
     expect(localStorage.getItem("lantern.quietMinutes")).toBe("10");
-    expect(select).toHaveValue("10");
+    expect(select).toHaveAttribute("value", "10");
   });
 
   it("sets whether an agent is tidied up after its merge: Off until chosen, then Ask me or Automatically", () => {
     view();
     const select = screen.getByRole("combobox", { name: "Tidy up an agent after its merge" });
-    expect(select).toHaveValue("off");
-    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Off", "Ask me", "Automatically"]);
-    fireEvent.change(select, { target: { value: "auto" } });
+    expect(select).toHaveAttribute("value", "off");
+    expect(choicesOf(select)).toEqual(["Off", "Ask me", "Automatically"]);
+    chooseIn(select, "auto");
     expect(localStorage.getItem("lantern.tidyAfterMerge")).toBe("auto");
-    expect(select).toHaveValue("auto");
+    expect(select).toHaveAttribute("value", "auto");
   });
 
   it("sets when a team's work is paused, Off until chosen", () => {
     view();
     const select = screen.getByRole("combobox", { name: "Pause agents when their provider's usage reaches" });
-    expect(select).toHaveValue("0");
-    expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["Off", "90%", "95%"]);
-    fireEvent.change(select, { target: { value: "95" } });
+    expect(select).toHaveAttribute("value", "0");
+    expect(choicesOf(select)).toEqual(["Off", "90%", "95%"]);
+    chooseIn(select, "95");
     expect(localStorage.getItem("lantern.pauseAtPercent")).toBe("95");
-    expect(select).toHaveValue("95");
+    expect(select).toHaveAttribute("value", "95");
   });
 
   describe("Menu bar", () => {

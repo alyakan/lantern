@@ -5,6 +5,7 @@ import { relativeTime } from "../lib/time";
 import type { DashboardField, DashboardPreview, DashboardRun, DashboardRunSummary, DashboardValues } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Fold } from "./TestsTab";
+import { Select } from "./Select";
 
 // Everything here is shown as plain text: titles, labels, options, errors and what a command printed come from a file in the
 // folder or from a script, so none of it goes through Markdown or HTML, and nothing in it becomes a link.
@@ -398,7 +399,7 @@ function Field({ id, field, fields, values, source, value, disabled, onChange }:
       </div>
       {field.type === "select" ? (
         <>
-          <select id={id} value={text} disabled={disabled || loaded.status !== "ready"} onChange={(e) => onChange(e.target.value)}>
+          <Select id={id} value={text} disabled={disabled || loaded.status !== "ready"} onChange={(v) => onChange(v)}>
             <option value="">{loaded.status === "loading" || loaded.status === "checking" ? "Loading…" : "Choose…"}</option>
             {options.map((o) => (
               <option key={o} value={o}>
@@ -407,7 +408,7 @@ function Field({ id, field, fields, values, source, value, disabled, onChange }:
             ))}
             {/* The chosen one, if the loaded list doesn't have it: shown as it is, so it can be seen and changed. */}
             {loaded.status === "ready" && field.optionsFrom && text !== "" && !options.includes(text) && <option value={text}>{text} (not in the list)</option>}
-          </select>
+          </Select>
           {note}
         </>
       ) : (
