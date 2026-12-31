@@ -16,7 +16,7 @@ const LABEL: Record<SidebarState, string> = { shown: "Hide sidebar", hidden: "Sh
 /**
  * The sidebar's one button. It is drawn by the window, not by the card or the title bar, so it never moves: over the card's
  * head while the card shows, in the same place on the title bar while it is away, and a second press undoes the first.
- * It is filled only while the card is there to stay. While the card is away, resting the pointer on it slides the card in
+ * It is a bare icon either way: the card itself says whether it is there. While the card is away, resting the pointer on it slides the card in
  * over the chat, and it is badged with how many chats and agents need you.
  */
 export function SidebarToggle({ state, needs, onToggle, onPointerOver, onPointerLeave, ref }: { state: SidebarState; needs: number; onToggle: () => void; onPointerOver?: () => void; onPointerLeave?: (e: PointerEvent<HTMLButtonElement>) => void; ref?: Ref<HTMLButtonElement> }) {
@@ -24,7 +24,7 @@ export function SidebarToggle({ state, needs, onToggle, onPointerOver, onPointer
   const badge = away && needs > 0 ? needs : 0;
   const label = badge ? `${LABEL[state]}, ${badge} ${badge === 1 ? "chat needs" : "chats need"} you` : LABEL[state];
   return (
-    <button ref={ref} className={`icon sidebar-toggle${state === "shown" ? " on" : ""}`} aria-label={label} title={`${LABEL[state]}${shortcut}`} onClick={onToggle} onPointerEnter={(e) => !e.buttons && onPointerOver?.()} onPointerMove={(e) => !e.buttons && onPointerOver?.()} onPointerLeave={onPointerLeave}>
+    <button ref={ref} className="icon sidebar-toggle" aria-label={label} aria-expanded={state === "shown"} title={`${LABEL[state]}${shortcut}`} onClick={onToggle} onPointerEnter={(e) => !e.buttons && onPointerOver?.()} onPointerMove={(e) => !e.buttons && onPointerOver?.()} onPointerLeave={onPointerLeave}>
       <SidebarIcon />
       {badge > 0 && (
         <span className="sidebar-toggle-badge" aria-hidden>

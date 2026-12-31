@@ -265,7 +265,7 @@ export const ChartIcon = () => (
 
 // Xcode's "show/hide navigator": a window with its left-hand pane marked.
 export const SidebarIcon = () => (
-  <svg width="15" height="13" viewBox="0 0 16 14" {...base}>
+  <svg width="16" height="14" viewBox="0 0 16 14" {...base}>
     <rect x="0.65" y="0.65" width="14.7" height="12.7" rx="2.5" />
     <line x1="6" y1="1" x2="6" y2="13" />
   </svg>

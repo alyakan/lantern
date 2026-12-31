@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 
 // Read from disk: Vitest hands CSS imports to tests as empty strings.
 const css: string = readFileSync("src/styles.css", "utf8");
+const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
 
 // The window turns text selection off; these are the selectors that turn it back on.
 const selectable = css
@@ -54,8 +55,8 @@ describe("the sidebar's card", () => {
     expect(css).not.toMatch(/\.sidebar-(slot|peek)[^{]*\{[^}]*(transform|animation):/);
   });
 
-  it("fills its button only while the card is there to stay", () => {
-    expect(rule("button.icon.sidebar-toggle.on")).toMatch(/background: var\(--bg-active\)/);
+  it("leaves its button a bare icon, whether the card is there or not", () => {
+    expect(css).not.toContain(".sidebar-toggle.on");
     expect(rule("button.icon.sidebar-toggle")).not.toMatch(/background/);
   });
 
@@ -83,6 +84,18 @@ describe("the sidebar (Paper & Clay)", () => {
     for (const sel of [".sb-nav", ".sb-row"]) expect(rule(sel), sel).toMatch(/height: 32px; padding: 0 8px;.*font-size: calc\(14px \* var\(--font-scale\)\); font-weight: 400/);
     expect(rule(".sb-header-toggle, .sb-resolved")).toMatch(/height: 32px; padding: 0 8px;.*color: var\(--muted-text\); font-size: calc\(13px/);
     expect(rule(".sb-icon")).toMatch(/width: 20px; height: 20px/);
+  });
+
+  it("stands the window's top row on one line: the lights, the button, the head and the title bar", () => {
+    const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+    const middle = Number(/--row-y: (\d+)px/.exec(rule(".app"))![1]);
+    // A traffic light's middle is 2px above the y it is given.
+    expect(tauriConf.app.windows[0].trafficLightPosition.y - 2).toBe(middle);
+    expect(rule(".sidebar-toggle")).toMatch(/top: calc\(var\(--row-y\) - 14px\).*height: 28px/);
+    expect(rule(".topbar")).toMatch(/height: calc\(var\(--row-y\) \+ 24px\);.*padding: calc\(var\(--row-y\) - 24px\) 10px 0/);
+    // The card's inset, its border, the head's own room and half the switch.
+    expect(rule(".sb-head")).toMatch(/height: 36px; padding-top: 8px/);
+    expect(8 + 1 + 8 + 28 / 2).toBe(middle);
   });
 
   it("fades the list out at both ends, so no row is ever cut", () => {

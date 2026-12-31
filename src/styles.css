@@ -683,11 +683,13 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 
 /* Title bar. No native title bar: the left gutter holds the traffic lights and the whole bar drags the window.
    Controls sit in translucent capsules, like Xcode's toolbar. */
-.app { position: relative; display: flex; height: 100%; --toggle-x: 88px; --side-slide: 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
-/* --toggle-x: the traffic lights end at 80px (tauri.conf.json puts them at 20, with their middle on the bar's), so the button's
-   icon stands about as far from them as from the next button's. Full screen has no lights, so the button moves to where they were. */
-.app.fullscreen { --toggle-x: 20px; }
-.topbar { display: grid; grid-template-columns: 1fr minmax(300px, 600px) 1fr; align-items: center; gap: 12px; height: 48px; flex: none; padding: 0 10px 0 var(--edge); transition: padding-left var(--side-slide); }
+.app { position: relative; display: flex; height: 100%; --toggle-x: 88px; --row-y: 31px; --side-slide: 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
+/* --row-y: the one line the window's top row stands on: the traffic lights (tauri.conf.json's y less 2), the sidebar's button,
+   the sidebar's head and the title bar, so nothing moves when the sidebar goes. It leaves as much over the head as beside it.
+   --toggle-x: the lights end at 80px, so the button's icon stands about as far from them as from the next button's. Full screen
+   has no lights: the icon goes over the icons of the sidebar's rows. */
+.app.fullscreen { --toggle-x: 21px; }
+.topbar { display: grid; grid-template-columns: 1fr minmax(300px, 600px) 1fr; align-items: center; gap: 12px; box-sizing: border-box; height: calc(var(--row-y) + 24px); flex: none; padding: calc(var(--row-y) - 24px) 10px 0 var(--edge); transition: padding-left var(--side-slide); }
 /* The sidebar away: the bar's left end is the traffic lights' and the sidebar button's. */
 .sidebar-away .topbar { padding-left: calc(var(--toggle-x) + 30px); }
 @media (prefers-reduced-motion: reduce) { .topbar { transition: none; } }
@@ -1567,7 +1569,7 @@ button.icon.session-more { flex: none; width: 24px; height: 24px; margin-right: 
 
 /* The toast: top middle, just under the title bar. It drops in with a border glowing in its status colour, says what
    happened on a second line, and slides back up when its line runs out (paused while hovered). */
-.hud { --hud-accent: var(--text-2); position: fixed; top: 56px; left: 0; right: 0; margin: 0 auto; width: max-content; min-width: 260px; max-width: min(520px, calc(100vw - 48px)); z-index: 50; display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 8px 10px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-hud); background: var(--field); color: var(--text); font: inherit; font-size: calc(12.5px * var(--font-scale)); text-align: left; cursor: pointer; box-shadow: var(--shadow); animation: toast 6s ease forwards; }
+.hud { --hud-accent: var(--text-2); position: fixed; top: 63px; left: 0; right: 0; margin: 0 auto; width: max-content; min-width: 260px; max-width: min(520px, calc(100vw - 48px)); z-index: 50; display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 8px 10px; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-hud); background: var(--field); color: var(--text); font: inherit; font-size: calc(12.5px * var(--font-scale)); text-align: left; cursor: pointer; box-shadow: var(--shadow); animation: toast 6s ease forwards; }
 .hud:focus-visible { outline: 1.5px solid var(--hud-accent); outline-offset: 2px; }
 .hud.finished { --hud-accent: var(--add); }
 .hud.failed { --hud-accent: var(--del); }
@@ -3687,23 +3689,23 @@ button.code-block-copy.arch-block-open { opacity: 1; color: var(--text-2); }
 .sidebar { position: relative; flex: none; min-width: 200px; max-width: max(200px, calc(100vw - 840px)); display: flex; }
 .sidebar.dragging { user-select: none; cursor: col-resize; }
 /* The one button that shows and hides it, at the same place whether the card is there or not. */
-.sidebar-toggle { position: absolute; z-index: 21; top: 10px; left: var(--toggle-x); width: 28px; height: 28px; }
+.sidebar-toggle { position: absolute; z-index: 21; top: calc(var(--row-y) - 14px); left: var(--toggle-x); width: 28px; height: 28px; }
 button.icon.sidebar-toggle { width: 28px; height: 28px; border-radius: var(--radius); color: var(--muted); }
-/* Filled while the sidebar is there to stay, like any toolbar button that is pressed in; else plain, with only its hover. */
-button.icon.sidebar-toggle.on { background: var(--bg-active); color: var(--text); }
+/* A bare icon whether the sidebar is there or not; only the pointer and a press fill it. */
 button.icon.sidebar-toggle:hover:not(:disabled) { color: var(--text); }
+button.icon.sidebar-toggle:active:not(:disabled) { background: var(--bg-active); }
 /* What is in the card, laid out as the Claude app's sidebar is: every row 32px high with 2px between, an icon column of 20px
    and one left edge for the words; a group stands 20px off the one before it. Colour is only a project's icon and a chat that
    waits for you or finished unread. */
 .sb-card { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; padding: 0 8px; background: var(--side); border: 1px solid var(--line); border-radius: var(--radius-float); box-shadow: var(--box-shadow); }
 /* Its head: room for the traffic lights and the button, the app's name, and the Chats | Timeline switch. */
-.sb-head { flex: none; height: 30px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+.sb-head { flex: none; height: 36px; padding-top: 8px; margin-bottom: 13px; display: flex; align-items: center; gap: 8px; }
 /* The name goes whole when there is no room for it: it wraps under a strut as high as the line, out of sight. */
-.sb-brand { flex: 1; min-width: 0; height: 28px; margin-left: calc(var(--toggle-x) + 19px); display: flex; flex-wrap: wrap; overflow: hidden; }
+.sb-brand { flex: 1; min-width: 0; height: 28px; margin-left: calc(var(--toggle-x) + 14px); display: flex; flex-wrap: wrap; overflow: hidden; }
 .sb-brand::before { content: ""; width: 1px; height: 28px; }
 .sb-brand-name { height: 28px; font: 600 calc(19px * var(--font-scale))/28px var(--serif); letter-spacing: -0.01em; color: var(--text); white-space: nowrap; cursor: default; }
-.sb-views { flex: none; display: flex; width: 70px; height: 26px; border-radius: var(--radius); background: var(--seg-track); }
-.sb-views button { flex: 1; height: 26px; padding: 0; display: grid; place-items: center; border: none; border-radius: var(--radius); background: none; color: var(--muted-text); }
+.sb-views { flex: none; display: flex; width: 70px; height: 28px; border-radius: var(--radius); background: var(--seg-track); }
+.sb-views button { flex: 1; height: 28px; padding: 0; display: grid; place-items: center; border: none; border-radius: var(--radius); background: none; color: var(--muted-text); }
 .sb-views button:hover:not([aria-pressed="true"]):not(:disabled) { color: var(--text); }
 .sb-views button[aria-pressed="true"], .sb-views button[aria-pressed="true"]:hover:not(:disabled) { background: var(--seg-thumb); color: var(--text); box-shadow: var(--thumb-shadow); }
 /* The app's places. */
@@ -3863,7 +3865,7 @@ button.icon.sidebar-toggle:hover:not(:disabled) { color: var(--text); }
 .inbox-actions button { height: 24px; padding: 0 10px; font-size: calc(12px * var(--font-scale)); }
 /* History: one project's past chats, under the title bar. */
 
-.history-popover { position: fixed; z-index: 30; top: 52px; left: 50%; width: min(560px, calc(100vw - 48px)); transform: translateX(-50%); display: flex; }
+.history-popover { position: fixed; z-index: 30; top: 59px; left: 50%; width: min(560px, calc(100vw - 48px)); transform: translateX(-50%); display: flex; }
 .history-popover .history-menu { position: static; flex: 1; min-width: 0; max-height: min(560px, calc(100vh - 120px)); }
 .history-top { display: flex; align-items: center; gap: 6px; }
 .history-top .menu-search { flex: 1; min-width: 0; margin: 2px 0 4px 2px; }

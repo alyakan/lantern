@@ -289,7 +289,7 @@ The sidebar is one pane with a group for every project that has a chat open, and
 
 ![The sidebar hidden, with the title bar's button badged for the 2 chats that need you](images/sidebar-hidden.png)
 
-To look without showing it, rest the pointer on that button for a moment: the sidebar slides in over the chat, and slides away when the pointer leaves it or you pick a chat. Folding a project, or choosing the one project to list, keeps it there. To keep it open, click the button or press ⌃⌘S. The button is filled while the sidebar is shown for good.
+To look without showing it, rest the pointer on that button for a moment: the sidebar slides in over the chat, and slides away when the pointer leaves it or you pick a chat. Folding a project, or choosing the one project to list, keeps it there. To keep it open, click the button or press ⌃⌘S.
 
 ![The hidden sidebar peeking in over the chat](images/sidebar-peek.png)
 
