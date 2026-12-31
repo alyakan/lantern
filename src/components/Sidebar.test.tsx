@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { AFTER_COLLAPSE_MS, OPEN_AFTER_MS, Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, sidebarMemory } from "./Sidebar";
+import { Sidebar, SIDEBAR_DEFAULT, SIDEBAR_MAX, sidebarMemory } from "./Sidebar";
 import { PROJECT_COLORS } from "../lib/projectColors";
 import { usePersistentState } from "../lib/layout";
 import type { CloseCheck } from "../types";
@@ -57,7 +57,6 @@ function setup(over: Partial<Props> = {}) {
     onNewChat: vi.fn(),
     onNewThread: vi.fn(),
     onReviewPr: vi.fn(),
-    onToggle: vi.fn(),
     onWidth: vi.fn(),
     onRelocate: vi.fn(),
     onDismissMoved: vi.fn(),
@@ -111,6 +110,19 @@ afterAll(() => {
 });
 
 beforeEach(() => localStorage.clear());
+
+describe("the card", () => {
+  it("has one head row: History and Projects, with New on its own row under it, and no button that hides it (the window has that)", () => {
+    setup();
+    const card = screen.getByRole("complementary", { name: "Projects" });
+    expect(within(card).queryByRole("button", { name: /sidebar/i })).toBeNull();
+    const head = card.querySelector(".sb-head")!;
+    expect(head).toHaveAttribute("data-tauri-drag-region");
+    expect(within(head as HTMLElement).getByRole("button", { name: "History" })).toBeInTheDocument();
+    expect(within(head as HTMLElement).getByRole("button", { name: "Projects" })).toBeInTheDocument();
+    expect(card.querySelector(".sb-new-row")).toContainElement(screen.getByRole("button", { name: "New" }));
+  });
+});
 
 describe("the open sidebar's projects", () => {
   it("shown again (as each peek is), starts from the recents it read last, so the projects keep their order", async () => {
@@ -255,14 +267,14 @@ describe("the open sidebar's projects", () => {
     expect(project("network-monitor").style.getPropertyValue("--pc")).toBe(PROJECT_COLORS[5]);
   });
 
-  it("lists open chats as squares with their state", () => {
+  it("lists open chats with their state, a dot in its colour and no initials", () => {
     setup();
     expect(rowOf("Fix restore mode, Claude, lantern, Needs you")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /, lantern, Working$/ }).length).toBeGreaterThanOrEqual(2);
     const row = rowOf(/Network tab polish/);
     expect(row).toHaveAttribute("aria-current", "true");
-    expect(row.querySelector(".sb-initials")).toHaveTextContent("NT");
-    expect(row.querySelector(".sb-chip")).toHaveClass("current");
+    expect(row).toHaveClass("current");
+    expect(row.querySelector(".sb-dot")).toHaveClass("running");
     expect(row.querySelector(".sb-status")).toHaveTextContent("Working");
   });
 
@@ -351,10 +363,10 @@ describe("the open sidebar's projects", () => {
   it("marks what works, what needs you and what finished unread; a plain finished chat has no mark", () => {
     setup();
     showAgents();
-    const marks = (name: RegExp) => Array.from(rowOf(name).querySelectorAll(".sb-mark")).map((m) => m.className);
-    expect(marks(/Network tab polish/)).toEqual(["sb-mark running"]);
-    expect(marks(/Fix restore mode/)).toEqual(["sb-mark waiting"]);
-    expect(marks(/ui pass/)).toEqual(["sb-mark unread"]);
+    const marks = (name: RegExp) => Array.from(rowOf(name).querySelectorAll(".sb-dot:not(.done):not(.draft)")).map((m) => m.className);
+    expect(marks(/Network tab polish/)).toEqual(["sb-dot running"]);
+    expect(marks(/Fix restore mode/)).toEqual(["sb-dot waiting"]);
+    expect(marks(/ui pass/)).toEqual(["sb-dot unread"]);
     expect(marks(/^Done chat/)).toEqual([]);
   });
 
@@ -475,17 +487,13 @@ describe("clicking in the open sidebar", () => {
 });
 
 describe("the History button", () => {
-  it("sits under New, says History, and opens History, open or collapsed", () => {
+  it("says History, and opens History", () => {
     const first = setup();
     const button = screen.getByRole("button", { name: "History" });
     expect(button).toHaveAttribute("title", "History");
     expect(button).toHaveAttribute("data-history-toggle");
     fireEvent.click(button);
     expect(first.h.onHistory).toHaveBeenCalledTimes(1);
-    first.unmount();
-    const bar = setup({ mode: "collapsed" });
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
-    expect(bar.h.onHistory).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -667,45 +675,6 @@ describe("closing from the sidebar", () => {
     });
   });
 
-  describe("in the collapsed bar", () => {
-    const bar = (over: Partial<React.ComponentProps<typeof Sidebar>> = {}) => setup({ mode: "collapsed", ...over });
-
-    it("has \"Close chat\" in the menu of a right click, which closes a finished chat at once", () => {
-      const { h } = bar();
-      fireEvent.contextMenu(rowOf(/^Done chat/), { clientX: 30, clientY: 200 });
-      fireEvent.click(screen.getByRole("menuitem", { name: "Close chat" }));
-      expect(h.onCloseChats).toHaveBeenCalledWith(["s3"]);
-      expect(screen.queryByRole("menu", { name: "Chat" })).toBeNull();
-    });
-
-    it("asks where the user pressed before stopping a working chat", () => {
-      const { h } = bar();
-      fireEvent.contextMenu(rowOf(/Network tab polish/), { clientX: 30, clientY: 200 });
-      fireEvent.click(screen.getByRole("menuitem", { name: "Close chat" }));
-      const ask = screen.getByRole("group", { name: "Close Network tab polish" });
-      expect(ask).toHaveClass("floating");
-      expect(ask).toHaveStyle({ left: "30px", top: "200px" });
-      expect(h.onCloseChats).not.toHaveBeenCalled();
-      fireEvent.click(within(ask).getByRole("button", { name: "Stop and close" }));
-      expect(h.onCloseChats).toHaveBeenCalledWith(["s1"]);
-    });
-
-    it("closes a chat with threads as a chat", () => {
-      bar();
-      fireEvent.contextMenu(rowOf(/^audit sweep/), { clientX: 30, clientY: 200 });
-      expect(screen.getByRole("menuitem", { name: "Close chat" })).toBeInTheDocument();
-    });
-
-    it("has a small × on a square's corner, for the pointer, which closes the same way", () => {
-      const { h } = bar();
-      const corner = rowOf(/^Done chat/).parentElement!.querySelector<HTMLElement>(".sb-corner-close")!;
-      // Only the pointer uses it: it is out of the way of the keyboard and of screen readers.
-      expect(corner).toHaveAttribute("aria-hidden", "true");
-      expect(corner).toHaveAttribute("tabindex", "-1");
-      fireEvent.click(corner);
-      expect(h.onCloseChats).toHaveBeenCalledWith(["s3"]);
-    });
-  });
 });
 
 describe("New ▾", () => {
@@ -793,12 +762,6 @@ describe("one project", () => {
     expect(screen.queryAllByRole("region")).toHaveLength(0);
   });
 
-  it("shows only that project's squares in the collapsed bar, under a strip of its colour", async () => {
-    localStorage.setItem("sidebar.single", JSON.stringify(MONITOR));
-    setup({ mode: "collapsed", open: ALL_OPEN });
-    await waitFor(() => expect(screen.getByRole("img", { name: "Only network-monitor" })).toBeInTheDocument());
-    expect(screen.getAllByRole("list").map((l) => l.getAttribute("aria-label"))).toEqual(["network-monitor"]);
-  });
 });
 
 describe("the Moved? notice", () => {
@@ -810,29 +773,6 @@ describe("the Moved? notice", () => {
     expect(h.onRelocate).toHaveBeenCalledWith(moved[0]);
     fireEvent.click(within(group).getByRole("button", { name: "Not moved: hide the notice for lantern" }));
     expect(h.onDismissMoved).toHaveBeenCalledWith(LANTERN);
-  });
-});
-
-describe("the pin button", () => {
-  it("collapses the pinned sidebar", () => {
-    const { h } = setup();
-    expect(screen.getByRole("complementary", { name: "Projects" })).toHaveClass("pinned");
-    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    expect(h.onToggle).toHaveBeenCalledTimes(1);
-  });
-
-  it("offers to keep it open while it only peeks in over the chat", () => {
-    const { h } = setup({ mode: "peek" });
-    expect(screen.getByRole("complementary", { name: "Projects" })).toHaveClass("peek");
-    expect(screen.queryByRole("button", { name: "Collapse sidebar" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Keep sidebar open" }));
-    expect(h.onToggle).toHaveBeenCalledTimes(1);
-  });
-
-  it("is a button at the top of the collapsed bar that expands it", () => {
-    const { h } = setup({ mode: "collapsed" });
-    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
-    expect(h.onToggle).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -861,446 +801,13 @@ describe("resizing", () => {
     expect(h.onWidth).toHaveBeenCalledWith(340);
   });
 
-  it("is as wide as it was saved, and has no edge to drag when it is only collapsed or peeking", () => {
+  it("is as wide as it was saved, and has no edge to drag while it peeks", () => {
     const first = setup({ width: 311 });
     expect(screen.getByRole("complementary", { name: "Projects" })).toHaveStyle({ width: "311px" });
     first.unmount();
     setup({ mode: "peek", width: 311 });
     expect(screen.getByRole("complementary", { name: "Projects" })).toHaveStyle({ width: "311px" });
     expect(screen.queryByRole("separator")).toBeNull();
-  });
-});
-
-describe("the collapsed sidebar", () => {
-  const panel = () => document.querySelector<HTMLElement>(".sb-panel")!;
-  const bar = (over: Partial<React.ComponentProps<typeof Sidebar>> = {}) => setup({ mode: "collapsed", loadRecent: async () => [{ path: LANTERN, updated_ms: 3 }, { path: MONITOR, updated_ms: 2 }, { path: IOS, updated_ms: 1 }], open: { [LANTERN]: { ...lanternOpen, items: [...lanternOpen.items, { kind: "chat", ...chat("s4", "Release notes", { unread: true }) }] }, [MONITOR]: { items: [{ kind: "chat", ...chat("m1", "Retry the proxy") }], sessionIds: [], needs: 0, target: null } }, ...over });
-  const square = (name: RegExp) => screen.getByRole("button", { name });
-
-  it("has a pill for each open chat, but none for a thread, with the chat's initials, and a hairline and short name above each project", async () => {
-    bar();
-    await waitFor(() => expect(screen.getAllByRole("list")).toHaveLength(2));
-    const lantern = screen.getByRole("list", { name: "lantern" });
-    expect(within(lantern).getAllByRole("button")).toHaveLength(6);
-    // The title's initials: filler words skipped.
-    expect(within(lantern).getAllByRole("button").map((b) => b.querySelector(".sb-initials")?.textContent)).toEqual(["FR", "AS", "NT", "DC", "TD", "RN"]);
-    expect(within(screen.getByRole("list", { name: "network-monitor" })).getByText("RP")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /security pass/ })).toBeNull();
-    // Above each project's pills, a hairline and its first three letters, with its name as the tooltip.
-    const labels = Array.from(document.querySelectorAll(".sb-project"));
-    expect(labels.map((l) => [l.querySelector(".sb-short")?.textContent, l.getAttribute("title"), !!l.querySelector(".sb-hairline")])).toEqual([
-      ["LAN", "lantern", true],
-      ["NET", "network-monitor", true],
-    ]);
-    expect(screen.getByRole("complementary", { name: "Open chats" })).toHaveClass("collapsed");
-  });
-
-  it("tints each project's squares with its colour", async () => {
-    bar({ colors: { [MONITOR]: 0 } });
-    const color = (name: string) => screen.getByRole("list", { name }).style.getPropertyValue("--pc");
-    await screen.findByRole("list", { name: "lantern" });
-    expect(color("network-monitor")).toBe(PROJECT_COLORS[0]);
-    expect(color("lantern")).toBe(PROJECT_COLORS[1]);
-  });
-
-  it("lists projects in the saved order, and saves one new to it at the top", async () => {
-    const onOrder = vi.fn();
-    bar({ order: [MONITOR], onOrder });
-    await waitFor(() => expect(screen.getAllByRole("list")).toHaveLength(2));
-    expect(screen.getAllByRole("list").map((l) => l.getAttribute("aria-label"))).toEqual(["lantern", "network-monitor"]);
-    await waitFor(() => expect(onOrder).toHaveBeenCalledWith([LANTERN, IOS, MONITOR]));
-  });
-
-  it("marks what works, what needs you and what finished unread; a plain finished chat has no mark", async () => {
-    bar();
-    await screen.findByRole("list", { name: "lantern" });
-    const marks = (name: RegExp) => Array.from(square(name).querySelectorAll(".sb-mark")).map((m) => m.className);
-    expect(marks(/Network tab polish/)).toEqual(["sb-mark running"]);
-    expect(marks(/Fix restore mode/)).toEqual(["sb-mark waiting"]);
-    expect(marks(/Release notes/)).toEqual(["sb-mark unread"]);
-    expect(marks(/^Done chat/)).toEqual([]);
-  });
-
-  it("lights the chat on screen", async () => {
-    bar();
-    await screen.findByRole("list", { name: "lantern" });
-    expect(square(/Network tab polish/)).toHaveAttribute("aria-current", "true");
-    expect(square(/Network tab polish/)).toHaveClass("current");
-    expect(square(/Fix restore mode/)).not.toHaveAttribute("aria-current");
-  });
-
-  describe("a folded project", () => {
-    const fold = (...folders: string[]) => localStorage.setItem("sidebar.expanded", JSON.stringify(Object.fromEntries(folders.map((f) => [f, false]))));
-    const squares = (name: string) => within(screen.getByRole("list", { name })).getAllByRole("button");
-
-    it("is one square for the project, not one for each chat, and the others keep theirs", async () => {
-      fold(LANTERN);
-      bar();
-      await screen.findByRole("list", { name: "lantern" });
-      expect(squares("lantern").map((b) => b.querySelector(".sb-initials")?.textContent)).toEqual(["LA"]);
-      expect(squares("network-monitor").map((b) => b.querySelector(".sb-initials")?.textContent)).toEqual(["RP"]);
-    });
-
-    it("has no mark and isn't lit when nothing in it works, needs you or is on screen", async () => {
-      fold(MONITOR);
-      bar();
-      await screen.findByRole("list", { name: "network-monitor" });
-      const [only] = squares("network-monitor");
-      expect(only.querySelectorAll(".sb-mark")).toHaveLength(0);
-      expect(only).not.toHaveAttribute("aria-current");
-      expect(only).toHaveAccessibleName("network-monitor, folded, 1 open chat");
-    });
-
-    it("carries the most pressing mark of its chats (needs you over working over unread), and says how many need you", async () => {
-      fold(LANTERN);
-      bar();
-      await screen.findByRole("list", { name: "lantern" });
-      const [only] = squares("lantern");
-      expect(Array.from(only.querySelectorAll(".sb-mark")).map((m) => m.className)).toEqual(["sb-mark waiting"]);
-      expect(only).toHaveAccessibleName("lantern, folded, 6 open chats, 1 needs you");
-    });
-
-    it("is lit while one of its chats is on screen", async () => {
-      fold(LANTERN);
-      bar();
-      await screen.findByRole("list", { name: "lantern" });
-      expect(squares("lantern")[0]).toHaveAttribute("aria-current", "true");
-      expect(squares("lantern")[0]).toHaveClass("current");
-    });
-
-    it("unfolds into its chats when its square is pressed", async () => {
-      fold(LANTERN);
-      bar();
-      await screen.findByRole("list", { name: "lantern" });
-      fireEvent.click(squares("lantern")[0]);
-      expect(squares("lantern")).toHaveLength(6);
-      expect(JSON.parse(localStorage.getItem("sidebar.expanded")!)).toEqual({ [LANTERN]: true });
-    });
-  });
-
-  it("has the title, the project and the status as each row's name, and keeps the title and status beside the square", async () => {
-    bar();
-    await screen.findByRole("list", { name: "lantern" });
-    const row = square(/Fix restore mode/);
-    expect(row).toHaveAccessibleName("Fix restore mode, Claude, lantern, Needs you");
-    expect(row.querySelector(".sb-title")).toHaveTextContent("Fix restore mode");
-    expect(row.querySelector(".sb-status")).toHaveTextContent("Needs you");
-    expect(row.querySelector(".sb-status")).toHaveClass("waiting");
-    expect(document.querySelector(".sb-project")).toHaveAttribute("title", "lantern");
-  });
-
-  it("switches to a chat on a click, a chat with threads too", async () => {
-    const { h } = bar();
-    await screen.findByRole("list", { name: "lantern" });
-    fireEvent.click(square(/Fix restore mode/));
-    expect(h.onChat).toHaveBeenCalledWith("s2");
-    fireEvent.click(square(/^audit sweep/));
-    expect(h.onChat).toHaveBeenCalledWith("lead");
-  });
-
-  it("has a + for a new chat (off when none can start)", () => {
-    const first = bar();
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-    expect(first.h.onNewChat).toHaveBeenCalledTimes(1);
-    first.unmount();
-    bar({ canNew: false });
-    expect(screen.getByRole("button", { name: "New chat" })).toBeDisabled();
-  });
-
-  it("shrinks to the bar when it is collapsed, as the open bar does when it closes, instead of being swapped for it at once", async () => {
-    vi.useFakeTimers();
-    try {
-      const { rerender, props } = setup({ mode: "pinned" });
-      await act(async () => {});
-      expect(panel()).not.toHaveClass("closing");
-      rerender(<Kept {...props} mode="collapsed" />);
-      // Drawn as the open pane that lets go of its look (the Chats | Timeline switch and the labels fold away with it), then the bar.
-      expect(panel()).toHaveClass("closing");
-      expect(panel()).not.toHaveClass("expanded");
-      expect(screen.getByRole("button", { name: "Keep sidebar open" })).toBeInTheDocument();
-      act(() => vi.advanceTimersByTime(500));
-      expect(panel()).not.toHaveClass("closing");
-      expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("doesn't fade its labels in again when the open bar is pinned: the pinned pane is the same on screen", async () => {
-    vi.useFakeTimers();
-    try {
-      const { rerender, props } = setup({ mode: "collapsed" });
-      await act(async () => {});
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS + 20));
-      expect(panel()).toHaveClass("expanded");
-      rerender(<Kept {...props} mode="pinned" />);
-      expect(panel()).toHaveClass("carried");
-      act(() => vi.advanceTimersByTime(800));
-      expect(panel()).not.toHaveClass("carried");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("doesn't open again over the chat when it was collapsed with the pointer on it, only when the pointer comes back to it", async () => {
-    vi.useFakeTimers();
-    const matches = Element.prototype.matches;
-    const hover = vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selector: string) {
-      return selector === ":hover" ? true : matches.call(this, selector);
-    });
-    try {
-      const { rerender, props } = setup({ mode: "pinned" });
-      await act(async () => {});
-      // Collapsed from the button in it: the pointer is still on the bar it became.
-      rerender(<Kept {...props} mode="collapsed" />);
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS * 3));
-      expect(panel()).not.toHaveClass("expanded");
-      // Leaving it and coming back later is asking for it.
-      fireEvent.pointerLeave(panel());
-      act(() => vi.advanceTimersByTime(AFTER_COLLAPSE_MS));
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS));
-      expect(panel()).toHaveClass("expanded");
-    } finally {
-      hover.mockRestore();
-      vi.useRealTimers();
-    }
-  });
-
-  it("opens over the chat once the pointer rests on it, not as it passes, and closes when it leaves or a chat is picked", async () => {
-    vi.useFakeTimers();
-    try {
-      const { h } = bar();
-      await act(async () => {});
-      expect(panel().style.getPropertyValue("--sb-open")).toBe(`${SIDEBAR_DEFAULT}px`);
-      // Passing over it on the way to the chat.
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS - 50));
-      fireEvent.pointerLeave(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS));
-      expect(panel()).not.toHaveClass("expanded");
-      // Resting on it: the same projects and chats, with the pin button in place of the bar's.
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS));
-      expect(panel()).toHaveClass("expanded");
-      expect(screen.getByRole("complementary", { name: "Projects" })).toHaveClass("collapsed");
-      expect(regions()).toEqual(["lantern", "network-monitor"]);
-      expect(screen.getByRole("button", { name: "Keep sidebar open" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "History" })).toBeInTheDocument();
-      fireEvent.pointerLeave(panel());
-      expect(panel()).not.toHaveClass("expanded");
-      // It takes a moment to shut; then the bar is back.
-      act(() => vi.advanceTimersByTime(300));
-      expect(screen.getByRole("complementary", { name: "Open chats" })).toBeInTheDocument();
-      // Picking a chat closes it.
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS));
-      fireEvent.click(rowOf(/Fix restore mode/));
-      expect(h.onChat).toHaveBeenCalledWith("s2");
-      expect(panel()).not.toHaveClass("expanded");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  /** The width transition ending on the panel (jsdom has no TransitionEvent, so the one property React reads is put on a plain event). */
-  const widthEnded = () => {
-    const ev = new Event("transitionend", { bubbles: true });
-    Object.defineProperty(ev, "propertyName", { value: "width" });
-    fireEvent(panel(), ev);
-  };
-  const hover = async () => {
-    await act(async () => {});
-    fireEvent.pointerEnter(panel());
-    act(() => vi.advanceTimersByTime(OPEN_AFTER_MS));
-    expect(panel()).toHaveClass("expanded");
-  };
-
-  it("keeps drawing the open pane while it narrows, and swaps in the bar when the width transition ends", async () => {
-    vi.useFakeTimers();
-    try {
-      bar();
-      await hover();
-      fireEvent.pointerLeave(panel());
-      // Closing: not "expanded" any more, but still the pane (projects, labels, the foot), fading as the width goes, over the
-      // rail (there under it all along, hidden from VoiceOver and the keyboard while the pane is over it).
-      expect(panel()).not.toHaveClass("expanded");
-      expect(panel()).toHaveClass("closing");
-      expect(screen.getByRole("complementary", { name: "Projects" })).toBeInTheDocument();
-      expect(regions()).toEqual(["lantern", "network-monitor"]);
-      expect(screen.getByRole("button", { name: "Open folder…" })).toBeInTheDocument();
-      expect(document.querySelector(".sb-rail")).toHaveAttribute("aria-hidden", "true");
-      // Some other property ending (or a part of the pane) isn't the bar's width.
-      const other = new Event("transitionend", { bubbles: true });
-      Object.defineProperty(other, "propertyName", { value: "opacity" });
-      fireEvent(panel(), other);
-      expect(panel()).toHaveClass("closing");
-      act(() => vi.advanceTimersByTime(100));
-      expect(panel()).toHaveClass("closing");
-      widthEnded();
-      expect(panel()).not.toHaveClass("closing");
-      expect(screen.getByRole("complementary", { name: "Open chats" })).toBeInTheDocument();
-      expect(document.querySelectorAll(".sb-project")).toHaveLength(2);
-      expect(screen.queryByRole("button", { name: "Open folder…" })).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("swaps in the bar after a moment even when no transition ends", async () => {
-    vi.useFakeTimers();
-    try {
-      bar();
-      await hover();
-      fireEvent.pointerLeave(panel());
-      act(() => vi.advanceTimersByTime(200));
-      expect(panel()).toHaveClass("closing");
-      act(() => vi.advanceTimersByTime(150));
-      expect(panel()).not.toHaveClass("closing");
-      expect(screen.getByRole("complementary", { name: "Open chats" })).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("opens again from a half-closed pane without swapping in the bar in between", async () => {
-    vi.useFakeTimers();
-    try {
-      bar();
-      await hover();
-      fireEvent.pointerLeave(panel());
-      act(() => vi.advanceTimersByTime(80));
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS));
-      expect(panel()).toHaveClass("expanded");
-      expect(panel()).not.toHaveClass("closing");
-      widthEnded();
-      act(() => vi.advanceTimersByTime(400));
-      expect(screen.getByRole("complementary", { name: "Projects" })).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("opens and closes as two layers: the open pane over the rail, neither changing its layout on the way", async () => {
-    vi.useFakeTimers();
-    localStorage.setItem("sidebar.expanded", JSON.stringify({ [MONITOR]: false }));
-    try {
-      bar();
-      // The rail alone: its pills, a folded project as one pill.
-      expect(document.querySelector(".sb-rail")).not.toHaveAttribute("aria-hidden");
-      expect(document.querySelector(".sb-open")).toBeNull();
-      await hover();
-      act(() => vi.advanceTimersByTime(300));
-      // Open over the chat: the pane is over the rail, which is still there but hidden and inert.
-      const rail = document.querySelector(".sb-rail")!;
-      expect(rail).toHaveAttribute("aria-hidden", "true");
-      expect(rail.hasAttribute("inert")).toBe(true);
-      expect(document.querySelector(".sb-open")).not.toBeNull();
-      expect(within(project("network-monitor")).queryByRole("button", { name: /Retry the proxy/ })).toBeNull();
-      // The headers have no rail labels in them, and nothing unfolds or folds away: the layers fade instead.
-      expect(document.querySelector(".sb-open .sb-bar-label, .sb-unfold, .sb-away-y, .sb-away-x")).toBeNull();
-      fireEvent.pointerLeave(panel());
-      expect(document.querySelector(".sb-open")).not.toBeNull();
-      widthEnded();
-      expect(document.querySelector(".sb-open")).toBeNull();
-      expect(document.querySelector(".sb-rail")).not.toHaveAttribute("aria-hidden");
-      expect(screen.getByRole("list", { name: "network-monitor" })).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("takes an open menu away at once when the pane closes, instead of shrinking it with the pane", async () => {
-    vi.useFakeTimers();
-    try {
-      bar();
-      await hover();
-      act(() => vi.advanceTimersByTime(300));
-      // A project's ⋯ menu.
-      fireEvent.click(screen.getByRole("button", { name: /^More for network-monitor/ }));
-      expect(screen.getByRole("menu", { name: "network-monitor actions" })).toBeInTheDocument();
-      fireEvent.pointerLeave(panel());
-      expect(panel()).toHaveClass("closing");
-      expect(screen.queryByRole("menu", { name: "network-monitor actions" })).toBeNull();
-      widthEnded();
-      // It doesn't come back when the pane is the bar, nor when the pane opens again.
-      expect(screen.queryByRole("menu")).toBeNull();
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS + 300));
-      expect(screen.queryByRole("menu")).toBeNull();
-      // New ▾, the same way.
-      fireEvent.click(screen.getByRole("button", { name: "New" }));
-      expect(screen.getByRole("menu", { name: "New" })).toBeInTheDocument();
-      fireEvent.pointerLeave(panel());
-      expect(screen.queryByRole("menu", { name: "New" })).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("swaps at once when motion is reduced: no closing pane is kept", async () => {
-    vi.useFakeTimers();
-    const was = window.matchMedia;
-    window.matchMedia = ((query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as unknown as typeof window.matchMedia;
-    try {
-      bar();
-      await hover();
-      fireEvent.pointerLeave(panel());
-      expect(panel()).not.toHaveClass("expanded");
-      expect(panel()).not.toHaveClass("closing");
-      expect(screen.getByRole("complementary", { name: "Open chats" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Open folder…" })).toBeNull();
-    } finally {
-      window.matchMedia = was;
-      vi.useRealTimers();
-    }
-  });
-
-  it("stays open while a question about closing is asked, and shuts once it is answered and the pointer is elsewhere", async () => {
-    vi.useFakeTimers();
-    try {
-      const { h } = bar();
-      await act(async () => {});
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS));
-      fireEvent.click(screen.getByRole("button", { name: "Close Network tab polish" }));
-      fireEvent.pointerLeave(panel());
-      expect(panel()).toHaveClass("expanded");
-      fireEvent.click(within(screen.getByRole("group", { name: "Close Network tab polish" })).getByRole("button", { name: "Stop and close" }));
-      expect(h.onCloseChats).toHaveBeenCalledWith(["s1"]);
-      expect(panel()).not.toHaveClass("expanded");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("closes on Escape", async () => {
-    vi.useFakeTimers();
-    try {
-      bar();
-      await act(async () => {});
-      fireEvent.pointerEnter(panel());
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS));
-      expect(panel()).toHaveClass("expanded");
-      fireEvent.keyDown(document, { key: "Escape" });
-      expect(panel()).not.toHaveClass("expanded");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("doesn't open while something is dragged across it", () => {
-    vi.useFakeTimers();
-    try {
-      bar();
-      fireEvent.pointerEnter(panel(), { buttons: 1 });
-      act(() => vi.advanceTimersByTime(OPEN_AFTER_MS * 2));
-      expect(panel()).not.toHaveClass("expanded");
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

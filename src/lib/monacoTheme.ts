@@ -9,8 +9,8 @@ export const EDITOR_TOKENS = ["pane", "sidebar", "field", "text", "muted", "fain
 
 /** Light's and Dark's own values, for a token the page can't be asked for (the editor still needs every colour). */
 export const FALLBACK_TOKENS: Record<"light" | "dark", Record<string, string>> = {
-  light: { pane: "#ffffff", sidebar: "#ffffff", field: "#f7f6f2", text: "#1a1712", muted: "#5e5a52", faint: "#8c877d", line: "#e3e0d8", "line-strong": "#d2cec4", add: "#17703a", del: "#b83a1f", accent: "#f2b705" },
-  dark: { pane: "#1c1c1e", sidebar: "#1c1c1e", field: "#262628", text: "#e8e6e1", muted: "#a4a29d", faint: "#83817c", line: "#3c3c3f", "line-strong": "#515154", add: "#30d158", del: "#ff6a4d", accent: "#f2b705" },
+  light: { pane: "#faf9f5", sidebar: "#faf9f5", field: "#ffffff", text: "#1f1e1b", muted: "#625e55", faint: "#8b867b", line: "#e8e4da", "line-strong": "#cdc8bb", add: "#2c6e49", del: "#b3261e", accent: "#bb5a38" },
+  dark: { pane: "#262624", sidebar: "#262624", field: "#30302e", text: "#eeebe4", muted: "#aca79c", faint: "#87827a", line: "#3d3c38", "line-strong": "#53514b", add: "#86c79a", del: "#f28b80", accent: "#bb5a38" },
 };
 
 export interface MonacoRule {
@@ -39,11 +39,14 @@ interface Syntax {
   regexp: string;
 }
 
-// Xcode's Default (Light) and Default (Dark) source colours.
-const XCODE_LIGHT: Syntax = { keyword: "#9b2393", string: "#c41a16", number: "#1c00cf", comment: "#5d6c79", type: "#0b4f79", tag: "#9b2393", attrName: "#815f03", attrValue: "#c41a16", regexp: "#c41a16" };
-const XCODE_DARK: Syntax = { keyword: "#fc5fa3", string: "#fc6a5d", number: "#d0bf69", comment: "#7f8c98", type: "#5dd8ff", tag: "#fc5fa3", attrName: "#bf8555", attrValue: "#fc6a5d", regexp: "#fc6a5d" };
-/** The source colours: Xcode's, for Light or Dark. */
-export const syntaxFor = (dark: boolean): Syntax => (dark ? XCODE_DARK : XCODE_LIGHT);
+// Warm inks that sit with the paper: clay keywords, olive strings, ochre numbers, a dusty blue for types.
+const PAPER_LIGHT: Syntax = { keyword: "#a2492a", string: "#44682f", number: "#7a5208", comment: "#716c61", type: "#2d5f86", tag: "#a2492a", attrName: "#7a5208", attrValue: "#44682f", regexp: "#97385a" };
+const PAPER_DARK: Syntax = { keyword: "#e39a7b", string: "#a9c68d", number: "#dfb36a", comment: "#969187", type: "#94bcdb", tag: "#e39a7b", attrName: "#dfb36a", attrValue: "#a9c68d", regexp: "#e59ab2" };
+// Cool ones for Claude's neutral look, from the app's own ramps: blue keywords, green strings, violet types.
+const NEUTRAL_LIGHT: Syntax = { keyword: "#1757ac", string: "#006c10", number: "#794c02", comment: "#6b6b6b", type: "#5645a1", tag: "#1757ac", attrName: "#794c02", attrValue: "#006c10", regexp: "#a42528" };
+const NEUTRAL_DARK: Syntax = { keyword: "#84b9f3", string: "#90da8e", number: "#f2a600", comment: "#959595", type: "#b796ff", tag: "#84b9f3", attrName: "#f2a600", attrValue: "#90da8e", regexp: "#f49090" };
+/** The source colours, for Light or Dark, in the colours Lantern wears. */
+export const syntaxFor = (dark: boolean, palette?: string): Syntax => (palette === "neutral" ? (dark ? NEUTRAL_DARK : NEUTRAL_LIGHT) : dark ? PAPER_DARK : PAPER_LIGHT);
 
 /** Monaco's theme for these colours (the tokens in EDITOR_TOKENS, as hex): `dark` picks its base. */
 export function monacoTheme(c: Record<string, string>, dark: boolean, syntax: Syntax): MonacoThemeData {
@@ -55,7 +58,7 @@ export function monacoTheme(c: Record<string, string>, dark: boolean, syntax: Sy
   const widget = dark ? c.sidebar : c.field;
   const rules: MonacoRule[] = [
     { token: "", foreground: text },
-    { token: "keyword", foreground: fg(syntax.keyword), fontStyle: "bold" },
+    { token: "keyword", foreground: fg(syntax.keyword) },
     { token: "string", foreground: fg(syntax.string) },
     { token: "number", foreground: fg(syntax.number) },
     { token: "comment", foreground: fg(syntax.comment) },
@@ -102,8 +105,8 @@ export function monacoTheme(c: Record<string, string>, dark: boolean, syntax: Sy
       // Brackets take the plain text colour, like Xcode.
       ...brackets,
       focusBorder: none,
-      // Find (⌘F): matches in saffron, what you are looking for.
-      "editor.findMatchBackground": alpha(c.accent, 0.4),
+      // Find (⌘F): matches in the accent, what you are looking for.
+      "editor.findMatchBackground": alpha(c.accent, 0.34),
       "editor.findMatchHighlightBackground": alpha(c.accent, 0.18),
       "editor.findMatchBorder": c.accent,
       "editor.rangeHighlightBackground": ink(0.04),

@@ -69,7 +69,7 @@ describe("nodeIdOf", () => {
 });
 
 describe("diagramVariables", () => {
-  const tokens = { pane: "#2e3440", sidebar: "#3b4252", "bg-subtle": "#363d4b", text: "#eceff4", "text-2": "#d8dee9", "line-strong": "#4c566a" };
+  const tokens = { pane: "#2e3440", field: "#3b4252", "bg-subtle": "#363d4b", text: "#eceff4", "text-2": "#d8dee9", "line-strong": "#4c566a" };
 
   it("draws nodes in the chat card's colour, with the theme's text and lines", () => {
     const v = diagramVariables(tokens);

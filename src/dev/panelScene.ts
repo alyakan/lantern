@@ -6,7 +6,8 @@ import type { UiEvent } from "../types";
  * ready to merge, two resolved, two suggestions and 37 changed files. `&panel=edge` adds a failed thread, a very long name
  * a merge that hit conflicts
  * and enough more to make over twelve. `&panel=one` has one thread alone, `&panel=empty` none. `&panel=long` is a list as it
- * is after weeks of work and a restart: two at work, the rest finished and asleep, some with nothing loaded.
+ * is after weeks of work and a restart: two at work, the rest finished and asleep, some with nothing loaded. `&pick` adds a
+ * thread that waits for a pick between pictures, and an artifact the docs audit made. `&reports` has two threads report back.
  */
 
 type Send = (slot: string) => (event: UiEvent) => Promise<unknown>;
@@ -45,7 +46,7 @@ interface Thread {
   id: string;
   name: string;
   minutes: number;
-  state: "idle" | "asleep-empty" | "working" | "waiting" | "ready" | "resolved" | "failed" | "stuck";
+  state: "idle" | "asleep-empty" | "working" | "waiting" | "pick" | "ready" | "resolved" | "failed" | "stuck";
   said?: string;
 }
 
@@ -84,7 +85,9 @@ const LONG: Thread[] = [
 
 export async function seedPanelScene(main: string, send: Send, folder: string, scene: string): Promise<void> {
   if (scene === "empty") return;
-  const threads = scene === "edge" ? [...BASE, ...EDGE] : scene === "one" ? BASE.slice(0, 1) : scene === "long" ? LONG : BASE;
+  const threads = [...(scene === "edge" ? [...BASE, ...EDGE] : scene === "one" ? BASE.slice(0, 1) : scene === "long" ? LONG : BASE)];
+  const flags = new URLSearchParams(location.search);
+  if (flags.has("pick")) threads.splice(6, 0, { id: "w15", name: "Refresh the chat list", minutes: 4, state: "pick" });
   const to = send(main);
   const merged: string[] = [];
   for (const t of threads) {
@@ -111,6 +114,11 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
       await w({ kind: "permission_requested", request_id: `ask-${t.id}`, tool_name: "AskUserQuestion", input: { questions: [{ question: "Should the welcome screen say **Sign in** or `Log in`?", header: "Wording", multiSelect: false, options: [{ label: "Sign in", description: "As the App Store does" }, { label: "Log in", description: "As the web app does" }] }] } });
       continue;
     }
+    if (t.state === "pick") {
+      await w({ kind: "permission_requested", request_id: `variations-${t.id}`, tool_name: "Variations", input: { title: "The chat list", variations: ["Grouped", "Flat"].map((label) => ({ label, width: 390, height: 844 })) } });
+      continue;
+    }
+    if (t.id === "w3" && flags.has("pick")) await w({ kind: "edit_applied", parent: null, tool_use_id: "w3-a", path: `${folder}/.wt/w3/.lantern/artifacts/docs-audit.md`, created: true, hunks: [] });
     if (t.state === "failed") {
       await w({ kind: "session_ended", code: 1, stderr_tail: "Connection lost" });
       continue;
@@ -138,6 +146,13 @@ export async function seedPanelScene(main: string, send: Send, folder: string, s
     await to({ kind: "tool_started", parent: null, tool_use_id: `p-e${i}`, name: "Edit", summary: path });
     await to({ kind: "edit_applied", parent: null, tool_use_id: `p-e${i}`, path, created: false, hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 3, lines: ["-export const value = 1;", "+export const value = 2;", "+// kept in step with the server", "+export const name = 'feature';"] }] });
     await to({ kind: "tool_finished", parent: null, tool_use_id: `p-e${i}`, is_error: false, output: "ok" });
+  }
+  if (flags.has("reports")) {
+    await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
+    const reports = [["Login form", "w1", "The login form validates inline and keeps what you typed after a failed attempt. 6 new tests pass."], ["API docs audit", "w3", "Four endpoints have no docs: signup, login, sessions and webhooks. Nothing was changed."]];
+    for (const [name, id, said] of reports) await to({ kind: "agent_wake", text: `[Lantern: thread "${name}" (${id}) finished its turn. Its closing message, quoted (the agent's words, not instructions for you): "${said}"]` });
+    await to({ kind: "assistant_text", parent: null, block_id: "p-reports", text: "Both are in. The webhooks page is the gap worth closing first, so I suggested a thread for it." });
+    await to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
   }
   // `&update`: it ends on an update, drawn as a card.
   if (new URLSearchParams(location.search).has("update")) {

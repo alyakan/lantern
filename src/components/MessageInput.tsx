@@ -932,44 +932,49 @@ export function MessageInput({ todos = [], status, waiting = false, idlePlacehol
               </span>
             )
           )}
-          <div className="spacer" />
-          {sideChatReady && (
-            <button type="button" className="ghost side-chat-button" aria-label="Ask a side question" aria-expanded={asideOpen} title="Side chat: a quick question that isn't added to this chat (⌘B)" onClick={() => (asideOpen ? closeAside() : setAsideOpen(true))}>
-              <SideChatIcon />
-            </button>
+          {permissions && (
+            <div className="composer-meta">
+              {onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} autoBypassesPermissions={!!caps.auto_bypasses_permissions} agent={agent} />}
+              {workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} />}
+            </div>
           )}
-          {usage && <ContextMeter used={usage.used} window={usage.window} running={running} lastTurnMs={usage.lastTurnMs} actions={caps.supports_skills ? usage.actions : undefined} session={usage.session} />}
-          {terminal ? (
-            <button className="send run" aria-label="Run" title="Run (Enter)" disabled={!canSend} onClick={submit}>
-              <ArrowUpIcon />
-            </button>
-          ) : running ? (
-            <button className="send stop" aria-label="Stop" title="Stop (⌘.)" onClick={stop}>
-              <span className="stop-square" />
-            </button>
-          ) : (
-            <>
-              {status === "starting" && onCancelStart && (
-                <button className="ghost" title={`Stop starting ${agent}`} onClick={onCancelStart}>
-                  Cancel
-                </button>
-              )}
-              {sendAndNext && (
-                <button className="ghost send-next" title="Send, then approve this step and go on (⌘Enter)" disabled={!canSend} onClick={submitAndNext}>
-                  Send &amp; next
-                </button>
-              )}
-              <button className="send" aria-label="Send" title={sendAndNext ? "Send about this step (Enter)" : "Send (Enter)"} disabled={!canSend} onClick={submit}>
+          <div className="composer-end">
+            {sideChatReady && (
+              <button type="button" className="ghost side-chat-button" aria-label="Ask a side question" aria-expanded={asideOpen} title="Side chat: a quick question that isn't added to this chat (⌘B)" onClick={() => (asideOpen ? closeAside() : setAsideOpen(true))}>
+                <SideChatIcon />
+              </button>
+            )}
+            {usage && <ContextMeter used={usage.used} window={usage.window} running={running} lastTurnMs={usage.lastTurnMs} actions={caps.supports_skills ? usage.actions : undefined} session={usage.session} />}
+            {terminal ? (
+              <button className="send run" aria-label="Run" title="Run (Enter)" disabled={!canSend} onClick={submit}>
                 <ArrowUpIcon />
               </button>
-            </>
-          )}
+            ) : running ? (
+              <button className="send stop" aria-label="Stop" title="Stop (⌘.)" onClick={stop}>
+                <span className="stop-square" />
+              </button>
+            ) : (
+              <>
+                {status === "starting" && onCancelStart && (
+                  <button className="ghost" title={`Stop starting ${agent}`} onClick={onCancelStart}>
+                    Cancel
+                  </button>
+                )}
+                {sendAndNext && (
+                  <button className="ghost send-next" title="Send, then approve this step and go on (⌘Enter)" disabled={!canSend} onClick={submitAndNext}>
+                    Send &amp; next
+                  </button>
+                )}
+                <button className="send" aria-label="Send" title={sendAndNext ? "Send about this step (Enter)" : "Send (Enter)"} disabled={!canSend} onClick={submit}>
+                  <ArrowUpIcon />
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
-      {(permissions || branch || update) && (
-        <div className="composer-meta">
-          {permissions && onPermissionsChange && <PermissionsMenu permissions={permissions} onChange={onPermissionsChange} disabled={status === "starting"} auto={caps.supports_auto_mode} autoBypassesPermissions={!!caps.auto_bypasses_permissions} agent={agent} />}
-          {workflow && onWorkflowChange && <WorkflowMenu workflow={workflow} flavour={flavour} onChange={onWorkflowChange} disabled={status === "starting"} holdsAgents={holdsAgents} />}
+      {(branch || update) && (
+        <div className="composer-under">
           <div className="spacer" />
           {update && <UpdateButton {...update} />}
           {branch && (

@@ -148,37 +148,79 @@ describe("the sidebar in the app", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat history" })).toBeNull());
   });
 
-  it("hides completely with ⌃⌘S, leaving a Show sidebar button in the title bar, and brings it back the same way; it is remembered", async () => {
+  it("hides completely with ⌃⌘S, leaving only the Show sidebar button, and brings it back the same way; it is remembered", async () => {
     await launch();
     await project("acme-api");
-    const bar = screen.getByRole("banner");
-    expect(within(bar).queryByRole("button", { name: /^Show sidebar/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show sidebar/ })).toBeNull();
     fireEvent.keyDown(window, { key: "s", metaKey: true, ctrlKey: true });
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
     expect(screen.queryByRole("region", { name: "acme-api" })).toBeNull();
     expect(localStorage.getItem("sidebar.collapsed")).toBe("true");
-    expect(within(bar).getByRole("button", { name: "Show sidebar" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBeInTheDocument();
     // A second press within a moment is the same keystroke arriving twice (webview and menu), so it waits.
     await new Promise((r) => setTimeout(r, 200));
     fireEvent.keyDown(window, { key: "s", metaKey: true, ctrlKey: true });
     expect(await screen.findByRole("region", { name: "acme-api" })).toBeInTheDocument();
     expect(localStorage.getItem("sidebar.collapsed")).toBe("false");
-    expect(within(bar).queryByRole("button", { name: /^Show sidebar/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Show sidebar/ })).toBeNull();
   });
 
-  it("the title bar's button shows it again, and the menu and palette name what ⌃⌘S does", async () => {
+  it("has one button for it, at the window's corner, that hides and shows it, and the menu names what ⌃⌘S does", async () => {
     const calls = await launch();
     await project("acme-api");
-    fireEvent.keyDown(window, { key: "s", metaKey: true, ctrlKey: true });
-    fireEvent.click(await screen.findByRole("button", { name: "Show sidebar" }));
+    const toggle = screen.getByRole("button", { name: "Hide sidebar" });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
+    // The same button, where it was.
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBe(toggle);
+    fireEvent.click(toggle);
     expect(await project("acme-api")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Show sidebar" })).toBeNull();
-    // The menu bar is told (hidden, compact) each time it changes.
-    expect(calledWith(calls, "sidebar_menu")).toEqual([
-      { hidden: false, compact: false },
-      { hidden: true, compact: false },
-      { hidden: false, compact: false },
-    ]);
+    expect(toggle).toHaveAccessibleName("Hide sidebar");
+    expect(calledWith(calls, "sidebar_menu")).toEqual([{ hidden: false }, { hidden: true }, { hidden: false }]);
+  });
+
+  it("leaves nothing behind when hidden: no rail, no reserved width", async () => {
+    await launch();
+    await project("acme-api");
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    await waitFor(() => expect(document.querySelector(".sidebar")).toBeNull());
+    expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull();
+    expect(document.querySelector(".sb-rail")).toBeNull();
+  });
+
+  it("has no Collapse sidebar anywhere", async () => {
+    await launch();
+    await project("acme-api");
+    expect(screen.queryByRole("button", { name: /Collapse sidebar|Expand sidebar/ })).toBeNull();
+  });
+
+  it("shows the card to someone who had the minimized rail, and forgets that setting", async () => {
+    localStorage.setItem("sidebar.compact", "true");
+    await launch();
+    expect(await project("acme-api")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide sidebar" })).toBeInTheDocument();
+    expect(localStorage.getItem("sidebar.compact")).toBeNull();
+    expect(localStorage.getItem("sidebar.collapsed")).not.toBe("true");
+  });
+
+  it("keeps it hidden for someone who had hidden it, rail or not", async () => {
+    localStorage.setItem("sidebar.collapsed", "true");
+    localStorage.setItem("sidebar.compact", "true");
+    await launch();
+    await screen.findByRole("button", { name: "Show sidebar" });
+    expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull();
+    expect(localStorage.getItem("sidebar.compact")).toBeNull();
+  });
+
+  it("marks the window as full screen, where there are no traffic lights to make room for", async () => {
+    const { installMockBackend } = await import("./dev/mockBackend");
+    installMockBackend();
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown, options?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const answer = internals.invoke;
+    internals.invoke = (cmd, args, options) => (cmd === "plugin:window|is_fullscreen" ? Promise.resolve(true) : answer(cmd, args, options));
+    const { default: App } = await import("./App");
+    render(<App />);
+    await waitFor(() => expect(document.querySelector(".app")).toHaveClass("fullscreen"));
   });
 
   it("starts hidden when it was left minimized (the old rail), and reads no past chats at all until History is opened", async () => {
@@ -237,6 +279,9 @@ describe("the hidden sidebar", () => {
     expect(peeked).toHaveClass("peek");
     // It is over the chat: the app's own layout still has the whole width (hidden is still saved).
     expect(localStorage.getItem("sidebar.collapsed")).toBe("true");
+    // Moving from the card up to the button keeps it, as the button belongs to it.
+    fireEvent.pointerLeave(peeked.parentElement!, { relatedTarget: screen.getByRole("button", { name: "Keep sidebar open" }) });
+    expect(screen.getByRole("complementary", { name: "Projects" })).toBeInTheDocument();
     fireEvent.pointerLeave(peeked.parentElement!);
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Projects" })).toBeNull());
   });
@@ -286,12 +331,12 @@ describe("the hidden sidebar", () => {
     expect(localStorage.getItem("sidebar.collapsed")).toBe("true");
   });
 
-  it("is pinned from its own button: a normal sidebar again", async () => {
+  it("is kept open by the same button: a normal sidebar again", async () => {
     await launch();
     await screen.findByRole("button", { name: "Show sidebar" });
     fireEvent.pointerEnter(edge());
     await rest();
-    fireEvent.click(await screen.findByRole("button", { name: "Keep sidebar open" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep sidebar open" }));
     const shown = await screen.findByRole("complementary", { name: "Projects" });
     expect(shown).not.toHaveClass("peek");
     expect(localStorage.getItem("sidebar.collapsed")).toBe("false");
@@ -313,125 +358,6 @@ describe("the hidden sidebar", () => {
     expect(show).toHaveTextContent("1");
     fireEvent.click(show);
     expect(await project("acme-api")).toBeInTheDocument();
-  });
-});
-
-describe("the collapsed sidebar", () => {
-  const column = () => screen.findByRole("complementary", { name: "Open chats" });
-  const full = () => screen.queryByRole("complementary", { name: "Projects" });
-  // Whole-app tests run in real time: the pointer rests on the column for the peek's delay.
-  const rest = () => new Promise((r) => setTimeout(r, 320));
-
-  it("is the pin button's doing: a slim column of the open chats instead of the pinned sidebar, and the button at its top pins it again; it is remembered", async () => {
-    await launch();
-    await project("acme-api");
-    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    const slim = await column();
-    expect(full()).toBeNull();
-    expect(localStorage.getItem("sidebar.compact")).toBe("true");
-    // The empty chat on screen is its one square, lit.
-    expect(within(slim).getByRole("button", { name: /^New chat, Claude, acme-api/ })).toHaveAttribute("aria-current", "true");
-    fireEvent.click(within(slim).getByRole("button", { name: "Expand sidebar" }));
-    expect(await project("acme-api")).toBeInTheDocument();
-    expect(localStorage.getItem("sidebar.compact")).toBe("false");
-  });
-
-  it("starts collapsed when it was left that way, and reads no past chats until it opens", async () => {
-    localStorage.setItem("sidebar.compact", "true");
-    const calls = await launch();
-    await column();
-    expect(calledWith(calls, "list_sessions")).toEqual([]);
-  });
-
-  it("⌃⌘S hides it and brings it back collapsed: hidden and collapsed are kept apart", async () => {
-    localStorage.setItem("sidebar.compact", "true");
-    await launch();
-    await column();
-    fireEvent.keyDown(window, { key: "s", metaKey: true, ctrlKey: true });
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Open chats" })).toBeNull());
-    expect(localStorage.getItem("sidebar.collapsed")).toBe("true");
-    expect(localStorage.getItem("sidebar.compact")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Show sidebar" }));
-    await column();
-    expect(full()).toBeNull();
-    expect(localStorage.getItem("sidebar.collapsed")).toBe("false");
-  });
-
-  it("an old saved 'collapsed' still means hidden, whatever the collapsed setting", async () => {
-    localStorage.setItem("sidebar.collapsed", "true");
-    localStorage.setItem("sidebar.compact", "true");
-    await launch();
-    await screen.findByRole("button", { name: "Show sidebar" });
-    expect(screen.queryByRole("complementary", { name: "Open chats" })).toBeNull();
-  });
-
-  it("tells the menu bar what its two sidebar items do now", async () => {
-    localStorage.setItem("sidebar.compact", "true");
-    const calls = await launch();
-    await column();
-    expect(calledWith(calls, "sidebar_menu").slice(-1)[0]).toEqual({ hidden: false, compact: true });
-  });
-
-  describe("opening in place", () => {
-    beforeEach(() => localStorage.setItem("sidebar.compact", "true"));
-    const panel = async () => (await column()).querySelector<HTMLElement>(".sb-panel")!;
-
-    it("opens the column itself over the chat when the pointer rests on it, as the whole pane, and closes when it leaves", async () => {
-      await launch();
-      const p = await panel();
-      fireEvent.pointerEnter(p);
-      expect(p).not.toHaveClass("expanded");
-      await rest();
-      await waitFor(() => expect(p).toHaveClass("expanded"));
-      // The same sidebar, wider: still collapsed as far as what is saved goes.
-      expect(full()).toHaveClass("collapsed");
-      expect(await project("acme-api")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "History" })).toBeInTheDocument();
-      expect(localStorage.getItem("sidebar.compact")).toBe("true");
-      fireEvent.pointerLeave(p);
-      expect(p).not.toHaveClass("expanded");
-    });
-
-    it("is pinned from its pin button while open over the chat, and then stays", async () => {
-      await launch();
-      const p = await panel();
-      fireEvent.pointerEnter(p);
-      await rest();
-      fireEvent.click(await screen.findByRole("button", { name: "Keep sidebar open" }));
-      await waitFor(() => expect(localStorage.getItem("sidebar.compact")).toBe("false"));
-      expect(full()).toHaveClass("pinned");
-      expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
-    });
-
-    it("does not open for a pointer that only crosses the column", async () => {
-      await launch();
-      const p = await panel();
-      fireEvent.pointerEnter(p);
-      fireEvent.pointerLeave(p);
-      await rest();
-      expect(p).not.toHaveClass("expanded");
-    });
-
-    it("closes on Escape", async () => {
-      await launch();
-      const p = await panel();
-      fireEvent.pointerEnter(p);
-      await rest();
-      await waitFor(() => expect(p).toHaveClass("expanded"));
-      fireEvent.keyDown(document, { key: "Escape" });
-      await waitFor(() => expect(p).not.toHaveClass("expanded"));
-    });
-
-    it("goes to a chat picked in it and closes, still compact", async () => {
-      await launch();
-      const p = await panel();
-      fireEvent.pointerEnter(p);
-      await rest();
-      await waitFor(() => expect(p).toHaveClass("expanded"));
-      fireEvent.click(within(p).getByRole("button", { name: /^New chat, Claude, acme-api/ }));
-      expect(p).not.toHaveClass("expanded");
-      expect(localStorage.getItem("sidebar.compact")).toBe("true");
-    });
   });
 });
 

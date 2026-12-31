@@ -79,6 +79,7 @@ export const NOT_FOLDER_KEYED = [
   "settings.chatHooks",
   "settings.theme",
   "settings.darkShade",
+  "settings.palette",
   "settings.textSize",
   // Whether the sidebar orders a project's chats by recent activity.
   "settings.sortChatsByActivity",
@@ -86,6 +87,7 @@ export const NOT_FOLDER_KEYED = [
   "review.ratio",
   "review.scope",
   "review.tabs",
+  "threads.artifacts",
   "review.diffLayout",
   "review.commitsOpen",
   "files.markdownView",
@@ -93,7 +95,6 @@ export const NOT_FOLDER_KEYED = [
   // The sidebar: hidden (once minimized to a rail), compact, its width, and which projects were folded or opened by hand or removed from the
   // recents (lists of paths, not any one folder's state: a moved folder is simply a new project there).
   "sidebar.collapsed",
-  "sidebar.compact",
   "sidebar.width",
   "sidebar.expanded",
   "sidebar.hidden",

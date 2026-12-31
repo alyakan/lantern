@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, type MergeProposal, type State } from "../store";
 import { chatsReducer, initialChats, type Chats } from "../sessions";
-import { restKey, askCardsOf, needsCount, threadsHeadline, parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf, threadsWords } from "./threads";
+import { lastWords, restKey, askCardsOf, matchesThread, needsCount, sectionOf, parentOf, parkedToSeed, threadQuestion, threadsLine, threadsOf, threadsWords } from "./threads";
 import { POST_PREFIX } from "./chatHooks";
 
 const base: State = { ...initialState, status: "idle", claudePath: "/bin/claude", folder: "/p" };
@@ -165,21 +165,51 @@ describe("threadsOf", () => {
   });
 });
 
-describe("the Threads list's headline", () => {
-  const view = (c: Chats) => threadsOf(c, "s1")!;
+describe("the Threads list's sections", () => {
+  const sections = (c: Chats) => Object.fromEntries(threadsOf(c, "s1")!.groups.flatMap((g) => g.rows.map((r) => [r.slot, sectionOf(r, g.key)])));
 
-  it("counts what waits on the user first, then what is at work", () => {
-    expect(threadsHeadline(view(three()))).toEqual({ first: "1 needs you", rest: "1 working" });
-    expect(needsCount(view(three()))).toBe(1);
-    const failed = view(set(three(), "w1", { status: "ended", banner: { kind: "error", text: "Lost" } } as Partial<State>));
-    expect(failed.groups.find((g) => g.key === "idle")?.rows[0].status).toBe("failed");
-    expect(threadsHeadline(failed)).toEqual({ first: "2 need you", rest: "1 working" });
+  it("puts what waits on the user, a thread that failed among it, apart from what is at work", () => {
+    expect(sections(three())).toEqual({ w1: "finished", w2: "waiting", w3: "working" });
+    expect(needsCount(threadsOf(three(), "s1")!)).toBe(1);
+    const failed = set(three(), "w1", { status: "ended", banner: { kind: "error", text: "Lost" } } as Partial<State>);
+    expect(sections(failed)).toMatchObject({ w1: "waiting", w2: "waiting" });
+    expect(needsCount(threadsOf(failed, "s1")!)).toBe(2);
   });
 
-  it("is All quiet when nothing works or waits", () => {
-    let c = start(initialChats(lead), "w1", "Login form");
-    c = set(c, "w1", said("Done."));
-    expect(threadsHeadline(view(c))).toEqual({ first: "All quiet", rest: "" });
+  it("finds a thread by any of its words, in any order", () => {
+    const row = { name: "Login form", said: "Six tests pass.", asks: null, step: null, branch: "lantern/login" } as unknown as Parameters<typeof matchesThread>[0];
+    for (const q of ["login", "FORM six", "tests lantern/"]) expect(matchesThread(row, q)).toBe(true);
+    expect(matchesThread(row, "login docs")).toBe(false);
+  });
+});
+
+describe("what a thread made to look at", () => {
+  const edit = (path: string) => ({ type: "tool", id: path, name: "Write", summary: path, status: "done", output: "", edit: { path, created: true, hunks: [] }, children: [] });
+  const rowWith = (over: Partial<State>) => threadsOf(set(start(initialChats(lead), "w1", "Login form"), "w1", over), "s1")!.groups[0].rows[0];
+
+  it("is the artifact it changed last, in whichever folder it is, and nothing for any other file", () => {
+    const items = [edit("/w/a/.lantern/artifacts/old.html"), edit("/w/a/.lantern/artifacts/maps/new.html"), edit("/w/a/src/x.ts")] as unknown as State["items"];
+    expect(rowWith({ status: "idle", items }).artifact).toEqual({ folder: "/w/a", name: "maps/new.html" });
+    // Another edit of the same file is another change; a step that edits something else is not.
+    const change = (list: unknown[]) => rowWith({ status: "idle", items: list as State["items"] }).artifactEdit;
+    const again = { ...(items[1] as object), id: "again" };
+    expect(change(items.slice(0, 2))).toBe(change(items));
+    expect(change([...items, again])).not.toBe(change(items));
+    expect(rowWith({ status: "idle", items: items.slice(2) }).artifact).toBeUndefined();
+  });
+
+  it("comes back with a thread that sleeps", () => {
+    const items = [edit("/w/a/.lantern/artifacts/new.html")] as unknown as State["items"];
+    const last = lastWords(items)!;
+    expect(last.artifact).toBe("/w/a/.lantern/artifacts/new.html");
+    const asleepSaved = { sessionId: "x", folder: "/w/a", title: "Login form", draft: "", active: false, last };
+    expect(rowWith({ status: "asleep", sessionId: "x", items: [], asleepSaved }).artifact).toEqual({ folder: "/w/a", name: "new.html" });
+  });
+
+  it("is the pictures it waits for a pick between, only while it waits", () => {
+    const ask = (decision: string | null) => [{ type: "permission", id: "v1", toolName: "Variations", input: {}, decision }] as unknown as State["items"];
+    expect(rowWith({ status: "running", items: ask(null) }).picture).toBe("v1");
+    expect(rowWith({ status: "running", items: ask("allow") }).picture).toBeUndefined();
   });
 });
 
@@ -188,7 +218,7 @@ describe("needsCount", () => {
     const stuck = { text: "Still on Work: the move failed.", failed: true };
     const c = three();
     const v = threadsOf(c, "s1", { w3: stuck })!;
-    expect(threadsHeadline(v)).toEqual({ first: "2 need you", rest: "" });
+    expect(needsCount(v)).toBe(2);
     const done = threadsOf(chatsReducer(c, { type: "set_resolved", slot: "w1", resolved: true }), "s1", { w1: stuck })!;
     expect(needsCount(done)).toBe(1);
   });

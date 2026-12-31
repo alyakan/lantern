@@ -10,10 +10,12 @@ export interface AgentMenuItem {
   title?: string;
   danger?: boolean;
   disabled?: boolean;
+  /** One of a set to choose from, and whether it is the one chosen. */
+  checked?: boolean;
   run: () => void;
 }
 
-const ITEM = '[role="menuitem"]:not(:disabled)';
+const ITEM = '[role^="menuitem"]:not(:disabled)';
 
 /**
  * The menu of an agent's card or a thread's row (right-click): what the user can do with it without going through the main agent.
@@ -52,7 +54,7 @@ export function AgentMenu({ name, items, x, y, onDismiss, className, fit }: { na
   return (
     <div className={`canvas-menu canvas-overlay${className ? ` ${className}` : ""}`} role="menu" aria-label={`${name} actions`} ref={box} style={{ left: x, top: y }} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it) => (
-        <button key={it.key} role="menuitem" className={it.danger ? "danger" : undefined} disabled={it.disabled} title={it.title} onClick={it.run}>
+        <button key={it.key} role={it.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={it.checked} className={it.danger ? "danger" : undefined} disabled={it.disabled} title={it.title} onClick={it.run}>
           <span className="menu-label">{it.label}</span>
           {it.hint && <span className="menu-hint">{it.hint}</span>}
         </button>

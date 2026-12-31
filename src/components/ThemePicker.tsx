@@ -1,14 +1,13 @@
 import type { CSSProperties } from "react";
-import { DARK_PICKS, DARK_SHADES, LIGHT_PICKS, THEMES, type DarkShade, type Picks, type ThemeId } from "../lib/themes";
+import { DARK_SHADES, PALETTES, THEMES, type DarkShade, type PaletteId, type Picks, type ThemeId } from "../lib/themes";
 
-/** A theme's colours as a small swatch: the ground with the surface, ink and saffron on it. "Follow macOS" is half light, half dark. */
-function Swatch({ picks }: { picks: Picks | null }) {
-  const style: CSSProperties = picks
-    ? { background: picks.bg, borderColor: picks.line }
-    : { background: `linear-gradient(90deg, ${LIGHT_PICKS.bg} 50%, ${DARK_PICKS.bg} 50%)`, borderColor: LIGHT_PICKS.line };
+/** A theme's colours as a small swatch: the ground with the surface, ink and clay on it. Both of them (Follow macOS) is half light, half dark. */
+function Swatch({ picks }: { picks: Picks | [Picks, Picks] }) {
+  const both = Array.isArray(picks);
+  const style: CSSProperties = both ? { background: `linear-gradient(90deg, ${picks[0].bg} 50%, ${picks[1].bg} 50%)`, borderColor: picks[0].line } : { background: picks.bg, borderColor: picks.line };
   return (
     <span className="theme-swatch" style={style} aria-hidden="true">
-      {picks && (
+      {!both && (
         <>
           <i style={{ background: picks.panel }} />
           <i style={{ background: picks.text }} />
@@ -20,20 +19,41 @@ function Swatch({ picks }: { picks: Picks | null }) {
 }
 
 interface Props {
+  /** Whose colours the swatches show. */
+  palette?: PaletteId;
   theme: ThemeId;
   onTheme: (theme: ThemeId) => void;
 }
 
 /** Settings' Theme: Follow macOS, Light or Dark, each with its swatch; the picked one is lit. */
-export function ThemePicker({ theme, onTheme }: Props) {
+export function ThemePicker({ palette = "paper", theme, onTheme }: Props) {
+  const { light, dark } = PALETTES.find((p) => p.id === palette)!;
   return (
     <fieldset className="general-choices">
       <legend>Theme</legend>
       <div className="general-choice-row">
-        {THEMES.map(({ id, label, picks }) => (
+        {THEMES.map(({ id, label, scheme }) => (
           <label key={id} className="general-choice">
             <input type="radio" name="theme" checked={theme === id} onChange={() => onTheme(id)} />
-            <Swatch picks={picks} />
+            <Swatch picks={scheme ? { light, dark }[scheme] : [light, dark]} />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Whose colours Lantern wears, in light and in dark: its own, or the Claude app's. */
+export function PalettePicker({ palette, onPalette }: { palette: PaletteId; onPalette: (palette: PaletteId) => void }) {
+  return (
+    <fieldset className="general-choices">
+      <legend>Colors</legend>
+      <div className="general-choice-row">
+        {PALETTES.map(({ id, label, light }) => (
+          <label key={id} className="general-choice">
+            <input type="radio" name="palette" checked={palette === id} onChange={() => onPalette(id)} />
+            <Swatch picks={light} />
             <span>{label}</span>
           </label>
         ))}
