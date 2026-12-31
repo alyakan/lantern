@@ -11,6 +11,7 @@ import { SLEEP_MINUTES, setSleepMinutes, useSleepMinutes } from "../lib/idleSlee
 import { PAUSE_MS, type NotifyPrefs } from "../lib/notifyPrefs";
 import type { TextSize } from "../lib/theme";
 import type { DarkShade, PaletteId, ThemeId } from "../lib/themes";
+import { ChoiceGroup } from "./ChoiceGroup";
 import { DarkShadePicker, PalettePicker, ThemePicker } from "./ThemePicker";
 import { Md } from "./Md";
 import { NewSkillForm } from "./SkillForm";
@@ -548,44 +549,38 @@ function AppearancePage({ theme, onTheme, palette = "paper", onPalette, darkShad
             <span>Turn the lantern amber or red when what it shows runs low</span>
           </label>
           <SettingsHint>Amber is under 15 GB free or memory pressure rising; red is under 5 GB or high pressure. It only watches what is ticked above.</SettingsHint>
-          <fieldset className="general-choices" disabled={menuBar.mode === "off"}>
-            <legend>In the panel</legend>
-            <div className="general-choice-row">
-              {(
-                [
-                  ["memory", "Memory"],
-                  ["disk", "Disk"],
-                  ["chats", "Open chats"],
-                  ["newChat", "New chat box"],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="general-choice">
-                  <input type="checkbox" checked={menuBar.panel[key]} onChange={(e) => setMenuBar({ panel: { [key]: e.target.checked } })} />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <ChoiceGroup label="In the panel" disabled={menuBar.mode === "off"}>
+            {(
+              [
+                ["memory", "Memory"],
+                ["disk", "Disk"],
+                ["chats", "Open chats"],
+                ["newChat", "New chat box"],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="general-choice">
+                <input type="checkbox" checked={menuBar.panel[key]} onChange={(e) => setMenuBar({ panel: { [key]: e.target.checked } })} />
+                <span>{label}</span>
+              </label>
+            ))}
+          </ChoiceGroup>
         </div>
       </section>
     </>
   );
 }
 
-/** A row of radio buttons under a legend: one of a few settings. */
+/** A row of radio buttons under a name: one of a few settings. */
 function Choices<T extends string>({ legend, name, value, options, onChange }: { legend: string; name: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
-    <fieldset className="general-choices">
-      <legend>{legend}</legend>
-      <div className="general-choice-row">
-        {options.map(([v, label]) => (
-          <label key={v} className="general-choice">
-            <input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} />
-            <span>{label}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
+    <ChoiceGroup label={legend}>
+      {options.map(([v, label]) => (
+        <label key={v} className="general-choice">
+          <input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} />
+          <span>{label}</span>
+        </label>
+      ))}
+    </ChoiceGroup>
   );
 }
 

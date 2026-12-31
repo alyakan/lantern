@@ -18,6 +18,7 @@
   --field: #ffffff;        /* a card: white on the paper, with a hairline */
   --glass: #fffffff2;      /* what floats: menus, popovers, the toast */
   --glass-line: #1f1e1b1f;
+  --sheet-line: var(--glass-line);   /* the edge of a big sheet (Settings, Insights, Storage); brighter in the dark, where a shadow is lost */
   --glass-shadow: 0 6px 24px #1f1e1b14, 0 1px 3px #1f1e1b0a;
   --seg-track: #1f1e1b0f;  /* segmented control */
   --seg-thumb: #ffffff;
@@ -161,6 +162,7 @@
     --glass: #343431f2;
     --glass-line: #ffffff1f;
     --glass-shadow: 0 6px 24px #00000052, 0 1px 3px #0000003d;
+    --sheet-line: #ffffff40;
     --seg-track: #ffffff12;
     --seg-thumb: #45443f;
     --fill-tertiary: #ffffff14;
@@ -208,8 +210,8 @@
     --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.24);
     --box-shadow: 0 2px 10px #0000002e;
     --box-shadow-focus: 0 4px 18px #00000042;
-    --overlay: rgba(0, 0, 0, 0.4);
-    --overlay-strong: rgba(0, 0, 0, 0.5);
+    --overlay: rgba(0, 0, 0, 0.55);
+    --overlay-strong: rgba(0, 0, 0, 0.65);
   }
 }
 :root[data-theme="dark"] {
@@ -223,6 +225,7 @@
   --glass: #343431f2;
   --glass-line: #ffffff1f;
   --glass-shadow: 0 6px 24px #00000052, 0 1px 3px #0000003d;
+  --sheet-line: #ffffff40;
   --seg-track: #ffffff12;
   --seg-thumb: #45443f;
   --fill-tertiary: #ffffff14;
@@ -270,8 +273,8 @@
   --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.24);
   --box-shadow: 0 2px 10px #0000002e;
   --box-shadow-focus: 0 4px 18px #00000042;
-  --overlay: rgba(0, 0, 0, 0.4);
-  --overlay-strong: rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.55);
+  --overlay-strong: rgba(0, 0, 0, 0.65);
   color-scheme: dark;
 }
 /*
@@ -2676,10 +2679,8 @@ button.shell-ask-send:hover { opacity: 0.85; }
 .settings-hint-more:hover { color: var(--text); }
 .general-indent { display: flex; flex-direction: column; gap: 6px; padding-left: 22px; }
 .general-row { display: flex; align-items: center; gap: 10px; padding-left: 22px; font-size: calc(12.5px * var(--font-scale)); }
-.general-choices { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 0 0 22px; border: none; }
-.general-choices legend { margin-bottom: 2px; padding: 0; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
-.settings-page .general-choices legend { float: left; width: 100%; margin-bottom: 8px; }
-.settings-page .general-choices legend + * { clear: both; }
+.general-choices { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0 0 0 22px; border: none; }
+.general-choices-label { font-size: calc(12px * var(--font-scale)); line-height: 1.35; color: var(--text-2); }
 .general-choice-row { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .general-choice { display: flex; align-items: center; gap: 6px; font-size: calc(12.5px * var(--font-scale)); color: var(--text); }
 /* Theme picker: each theme's background with its panel, text and accent as three chips on it. */
@@ -4212,7 +4213,7 @@ button.permission-quiet { color: var(--text-2); }
   lights the page you're on; each section is a surface card of rows split by hairlines, a switch or a pill select at the row's
   end; Close is at the top right of the page.
 */
-.mode-guide { border: none; border-radius: var(--radius-dock); background: var(--bg); box-shadow: 0 0 0 1px var(--glass-line), var(--shadow); }
+.mode-guide { border: none; border-radius: var(--radius-dock); background: var(--bg); box-shadow: 0 0 0 1px var(--sheet-line), var(--shadow); }
 .mode-guide-nav { gap: 16px; padding: 18px 12px; background: var(--side); border-right: 1px solid var(--line); }
 .mode-guide-group-title { padding: 0 10px 6px; font-size: calc(12px * var(--font-scale)); color: var(--muted-text); }
 .mode-guide.settings .mode-guide-tab { min-height: 30px; padding: 5px 10px; border: none; font-size: calc(13.5px * var(--font-scale)); color: var(--text-2); border-radius: var(--radius-btn); }
