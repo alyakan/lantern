@@ -870,8 +870,9 @@ button.code-block-copy:hover:not(:disabled) { background: var(--bg-hover); color
 .msg-time { padding: 0 8px; line-height: 20px; color: var(--muted-text); font-size: calc(11px * var(--font-scale)); font-variant-numeric: tabular-nums; cursor: default; }
 /* The time over a message that comes after a rest, in the middle of the chat. */
 .time-break { align-self: stretch; display: flex; align-items: center; gap: 12px; margin: 22px 0 -4px; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); line-height: 16px; font-variant-numeric: tabular-nums; }
-/* A hairline each side of it. */
-.time-break::before, .time-break::after { content: ""; flex: 1; min-width: 12px; height: 1px; background: var(--line); }
+/* A faint shallow wave each side of it, the two mirroring each other: 16px from crest to crest, as on the phone (DayRow). */
+.time-break::before, .time-break::after { content: ""; flex: 1; min-width: 12px; height: 4px; background: var(--line); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='4' viewBox='0 0 16 4'%3E%3Cpath d='M-1 2.42 0 2.00 1 1.58 2 1.22 3 0.98 4 0.90 5 0.98 6 1.22 7 1.58 8 2.00 9 2.42 10 2.78 11 3.02 12 3.10 13 3.02 14 2.78 15 2.42 16 2.00 17 1.58' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 16px 4px repeat-x; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='4' viewBox='0 0 16 4'%3E%3Cpath d='M-1 2.42 0 2.00 1 1.58 2 1.22 3 0.98 4 0.90 5 0.98 6 1.22 7 1.58 8 2.00 9 2.42 10 2.78 11 3.02 12 3.10 13 3.02 14 2.78 15 2.42 16 2.00 17 1.58' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 16px 4px repeat-x; }
+.time-break::after { transform: scaleX(-1); }
 button.msg-action { height: 24px; padding: 0 8px; border: none; border-radius: var(--radius-chip); background: none; color: var(--muted-text); font-size: calc(12px * var(--font-scale)); }
 button.msg-action:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 button.msg-action:disabled { opacity: 0.5; cursor: default; }

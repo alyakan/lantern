@@ -204,7 +204,7 @@ async function seedReading(to: (event: UiEvent) => Promise<unknown>, folder: str
   const done = () => to({ kind: "turn_done", is_error: false, result: null, cost_usd: 0.02, duration_ms: 9000, auth_hint: false, denied: 0, context_window: 200_000 });
   if (flags.has("reading"))
     for (const [i, ask] of ["release", LONG_ASK].entries()) {
-      await to({ kind: "user_text", text: ask, at: Date.now() });
+      await to({ kind: "user_text", text: ask, at: Date.now() - (1 - i) * 26 * 3_600_000 });
       await to({ kind: "assistant_text", parent: null, block_id: `p-read${i}`, text: `${reply}\n\n${reply}` });
       await done();
     }
