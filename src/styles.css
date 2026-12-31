@@ -776,10 +776,11 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 /* Chat */
 .chat-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--sidebar); border-radius: var(--radius-card); box-shadow: var(--card-shadow); }
 .chat-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.chat { flex: 1; min-height: 0; overflow-y: auto; padding: 20px max(24px, calc((100% - var(--col)) / 2)) 32px; display: flex; flex-direction: column; gap: 12px; }
+.chat { flex: 1; min-height: 0; overflow-y: auto; padding: 20px max(24px, calc((100% - var(--col)) / 2)) 22px; display: flex; flex-direction: column; gap: 12px; }
 /* Back to the end: a small pill over the bottom of the scrolled view, just above the chat box. */
-/* One round button in the clear end of the chat (its words stay for a screen reader), as the Claude app has it. */
-.jump-latest { position: absolute; left: 0; right: 0; bottom: 6px; z-index: 5; width: 30px; height: 30px; margin: 0 auto; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text-2); font-size: 0; box-shadow: var(--box-shadow); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out), background-color var(--dur-1); }
+/* One round button floating on the words, which run on under it and keep no room for it (its own words are for a screen
+   reader), as the Claude app has it. */
+.jump-latest { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 5; width: 30px; height: 30px; margin: 0 auto; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--field); color: var(--text-2); font-size: 0; box-shadow: var(--box-shadow); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out), background-color var(--dur-1); }
 .jump-latest.away { opacity: 0; transform: translateY(6px); pointer-events: none; }
 .jump-latest:hover:not(:disabled) { background: var(--field); color: var(--text); }
 .jump-latest-arrow { font-size: calc(15px * var(--font-scale)); line-height: 1; }
@@ -791,11 +792,7 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
   scrollbar's edge is left out of the mask.
 */
 @property --fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --clear-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
-.chat, .step-page { --fade-top: 20px; --fade-end: 28px; -webkit-mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--clear-end) - var(--fade-end)), transparent calc(100% - var(--clear-end))); mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--clear-end) - var(--fade-end)), transparent calc(100% - var(--clear-end))); scroll-padding-block: 24px 36px; transition: --clear-end var(--dur-2) var(--ease-out); }
-/* Scrolled up, the words end over the way back down, which stands in the clear. */
-:has(> .jump-latest:not(.away)) :is(.chat, .step-page) { --clear-end: 38px; }
-@media (prefers-reduced-motion: reduce) { .chat, .step-page { transition: none; } }
+.chat, .step-page { --fade-top: 20px; --fade-end: 22px; -webkit-mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent); mask: linear-gradient(#000, #000) right / 10px 100% no-repeat, linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-end)), transparent); scroll-padding-block: 24px 28px; }
 /*
   The other lists fade only at an end with more past it, so nothing is dimmed at rest and a short list has no fade at all. A WebKit
   without scroll-driven animations (before macOS 26) shows them cut, as they were.
@@ -811,14 +808,17 @@ textarea, input, .msg, .step-note, .step-output, .permission-detail, .finding-te
 }
 @keyframes more-above { from { --fade-top: 0px; } to { --fade-top: 18px; } }
 @keyframes more-below { from { --fade-end: 24px; } to { --fade-end: 0px; } }
-/* Each prompt and its reply is a section. The first thing in the chat has the chat's own padding over it. */
+/* Each prompt and its reply is a section. The first thing in the chat has the chat's own padding over it, and all the room a
+   short chat leaves, so its last words and the working line stand just over the box. (An auto margin, unlike justify-content,
+   is nothing once the chat is longer than its view, so its top is always in reach.) */
 .turn-section { display: flex; flex-direction: column; gap: 12px; }
-.chat > :first-child, .chat > .turn-section:first-child > :first-child { margin-top: 0; }
+.chat > :first-child { margin-top: auto; }
+.chat > .turn-section:first-child > :first-child { margin-top: 0; }
 /* Your message: a soft bubble at the right, its Copy and Edit under it. It scrolls away with the conversation. */
 .turn-head { display: flex; flex-direction: column; align-items: flex-end; margin-top: 20px; padding-bottom: 6px; }
 .turn-head > .msg-actions { align-self: flex-end; margin: 2px 4px 0; }
 /* A long session opens with its last turns: this brings the ones before them. */
-.chat > .earlier-bar { flex: none; align-self: center; display: flex; align-items: center; gap: 10px; margin: 0 0 4px; padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--radius-inner); background: transparent; color: var(--text); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
+.chat > .earlier-bar { flex: none; align-self: center; display: flex; align-items: center; gap: 10px; margin-bottom: 4px; padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--radius-inner); background: transparent; color: var(--text); font-size: calc(12px * var(--font-scale)); cursor: pointer; }
 .chat > .earlier-bar:hover:not(:disabled) { background: var(--bg-user); }
 .chat > .earlier-bar:disabled { color: var(--muted); cursor: default; }
 .earlier-bar .earlier-count { color: var(--muted-text); }

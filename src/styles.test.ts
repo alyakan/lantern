@@ -729,6 +729,20 @@ describe("themes", () => {
 
 });
 
+describe("the chat", () => {
+  const rule = (sel: string) => css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "";
+
+  it("stands on its end when it is short, with its top still in reach when it is long", () => {
+    expect(rule(".chat > :first-child")).toMatch(/margin-top: auto/);
+    expect(rule(".chat")).not.toMatch(/justify-content/);
+  });
+
+  it("floats the button back to the end on the words, which keep no room for it", () => {
+    expect(rule(".jump-latest")).toMatch(/position: absolute/);
+    expect(css.split("}").filter((r) => /:has\([^)]*jump-latest/.test(r))).toEqual([]);
+  });
+});
+
 describe("the buttons under a message", () => {
   it("show a disabled one at half strength wherever a usable one is shown in full", () => {
     const rules = css.split("}").map((rule) => rule.replace(/\/\*[\s\S]*?\*\//g, "").split("{")).filter((r) => r.length === 2);
