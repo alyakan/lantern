@@ -571,6 +571,34 @@ describe("ChatView", () => {
     expect(line.compareDocumentPosition(screen.getByText("And the next thing?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("has a merge nobody answered before a restart back where it was, once its thread is", () => {
+    const proposed = (over: object) => ({ type: "ui_event" as const, event: { kind: "merge_proposed" as const, thread: "t1", worker: "past:t1", name: "Login form", branch: "lantern/login", into: "main", summary: "It is done.", commits: 1, files: [], uncommitted: 0, loose: [], ...over } });
+    let state = reducer({ ...initialState, status: "idle", folder: "/p", items }, proposed({}));
+    state = { ...state, items: [...state.items, { type: "user", id: "later", text: "And the next thing?" }] };
+    const view = () => (
+      <NodeActionsContext.Provider value={{} as NodeActions}>
+        <ChatView state={state} merges={visibleProposals(state.proposals, null)} onDecide={() => {}} onOpenFile={() => {}} />
+      </NodeActionsContext.Provider>
+    );
+    const { rerender } = render(view());
+    // Not until it is known to stand.
+    expect(screen.queryByRole("region", { name: /Login form/ })).toBeNull();
+    const resting = state;
+    state = reducer(resting, proposed({ worker: "s7", restored: true }));
+    rerender(view());
+    expect(state.proposals).toHaveLength(1);
+    const card = screen.getByRole("region", { name: "Ready to merge: Login form" });
+    expect(card.compareDocumentPosition(screen.getByText("And the next thing?")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Or it was merged while Lantern was closed.
+    state = reducer(resting, { type: "ui_event", event: { kind: "merge_resolved", worker: "past:t1", outcome: "merged", detail: "main" } });
+    rerender(view());
+    expect(screen.getByRole("region", { name: "Merged: Login form" })).toBeInTheDocument();
+    // Or moved on: gone.
+    state = reducer(resting, { type: "ui_event", event: { kind: "merge_resolved", worker: "past:t1", outcome: "changed", detail: "its branch has moved on" } });
+    rerender(view());
+    expect(screen.queryByRole("region", { name: /Login form/ })).toBeNull();
+  });
+
   it("has the threads Claude suggested where it suggested them", () => {
     const state = reducer({ ...initialState, status: "idle", folder: "/p", items }, { type: "ui_event", event: { kind: "thread_suggestions", suggestions: [{ id: "s1", name: "Lockout tests", why: "Nothing covers it.", brief: "" }] } });
     const { container } = render(<ChatView state={state} onDecide={() => {}} onOpenFile={() => {}} />);

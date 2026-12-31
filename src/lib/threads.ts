@@ -448,6 +448,7 @@ export function visibleProposals(all: MergeProposal[], worker: string | null): M
     .reverse()
     .filter((p) => {
       if (p.status === "open") return true;
+      if (p.status === "resting") return false;
       if (seen.has(p.worker)) return false;
       seen.add(p.worker);
       if (p.status === "declined" && p.problem) return false;

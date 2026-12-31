@@ -627,6 +627,9 @@ pub(crate) struct Proposed {
 #[derive(Default)]
 struct Inner {
     workers: HashMap<String, Worker>,
+    /// Merges saved conversations hold that the user never answered, by the lasting id of their thread, each with the branch it was
+    /// proposed for: looked at again and put back when that thread is (see `restore_proposal`).
+    unanswered: HashMap<String, (String, Proposed)>,
     /// Worker slots in the order they were started.
     order: Vec<String>,
     /// Each main agent's slot, with the user's direct messages to its workers it hasn't been told of.
@@ -699,8 +702,14 @@ impl Orchestra {
 
     /// A worker from an earlier run, brought back with its chat: it reports to `parent` again (an open main agent), and
     /// its worktree is found where it was left, on `branch` (the one Lantern saved for it; None from an older save). Idle
-    /// until it does something, and the main agent hears of it from then.
+    /// until it does something, and the main agent hears of it from then. A merge the user hadn't answered comes back with it.
     pub async fn adopt(self: &Arc<Self>, slot: &str, parent: &str, name: &str, folder: &Path, branch: Option<&str>) -> Result<(), String> {
+        self.take_in(slot, parent, name, folder, branch).await?;
+        self.restore_proposal(slot).await;
+        Ok(())
+    }
+
+    async fn take_in(self: &Arc<Self>, slot: &str, parent: &str, name: &str, folder: &Path, branch: Option<&str>) -> Result<(), String> {
         if !self.is_main(parent) {
             return Err("The Lead this agent belonged to isn't open.".into());
         }
@@ -767,6 +776,50 @@ impl Orchestra {
             },
         );
         Ok(())
+    }
+
+    /// The merge proposed for thread `slot` before Lantern restarted, if the user never answered it: put back as it was when it still
+    /// stands, else closed as it would have been had Lantern been running (see `recheck_merges`), and the main agent told.
+    async fn restore_proposal(self: &Arc<Self>, slot: &str) {
+        let (main, name, thread, wt, branch, proposed) = {
+            let mut guard = self.inner.lock().unwrap();
+            let inner = &mut *guard;
+            let Some(w) = inner.workers.get(slot).filter(|w| w.merge == Merge::None) else { return };
+            let Some(wt) = w.worktree.clone() else { return };
+            let Some((branch, proposed)) = inner.unanswered.remove(&w.thread) else { return };
+            (w.parent.clone(), w.name.clone(), w.thread.clone(), wt, branch, proposed)
+        };
+        let Ok(repo) = self.host.main_folder(&main) else { return };
+        let env = self.host.path_env().await;
+        let asked = proposed.clone();
+        let stands = if branch != wt.branch {
+            git::Standing::Moved("its thread is on another branch now".into())
+        } else {
+            tokio::task::spawn_blocking(move || git::standing(&repo, &asked.into, &wt.root, &wt.branch, &asked.seen, env.as_deref())).await.unwrap_or(git::Standing::Waits)
+        };
+        let stands = {
+            let mut inner = self.inner.lock().unwrap();
+            let Some(w) = inner.workers.get_mut(slot).filter(|w| w.thread == thread && w.merge == Merge::None) else { return };
+            let stands = if w.status.settled() { stands } else { git::Standing::Moved("its thread is at work again".into()) };
+            match stands {
+                git::Standing::Waits => (w.merge, w.proposed) = (Merge::Proposed, Some(proposed.clone())),
+                git::Standing::Merged => (w.merge, w.proposed) = (Merge::Merged, Some(proposed.clone())),
+                git::Standing::Moved(_) => {}
+            }
+            stands
+        };
+        match closing(&stands, &branch, &proposed.into) {
+            None => {
+                let Proposed { into, seen, summary, commits, files, verdict } = proposed;
+                let event = UiEvent::MergeProposed { thread: Some(thread), worker: slot.into(), name, branch, into, summary, commits, files, uncommitted: seen.loose.len(), loose: seen.loose, verdict, tip: Some(seen.tip), restored: true };
+                self.host.emit(&main, event);
+            }
+            // By the id the saved proposal is shown under (see `rebind`): it is the one that ends.
+            Some((outcome, detail, told)) => {
+                self.host.emit(&main, UiEvent::MergeResolved { worker: format!("{PAST}{thread}"), outcome: outcome.into(), detail });
+                self.queue(&main, told);
+            }
+        }
     }
 
     /// The user moved chat `slot`, open on its own in `folder`, under main agent `main` as a thread (starting a project's
@@ -2068,7 +2121,7 @@ impl Orchestra {
         let auto = if self.auto_tests.load(Ordering::SeqCst) { self.begin_tests(&id, None).ok() } else { None };
         self.host.emit(
             main,
-            UiEvent::MergeProposed { thread: Some(thread), worker: id.clone(), name, branch: wt.branch.clone(), into: into.clone(), summary, commits: stats.commits, files: stats.files, uncommitted: loose.len(), loose, verdict },
+            UiEvent::MergeProposed { thread: Some(thread), worker: id.clone(), name, branch: wt.branch.clone(), into: into.clone(), summary, commits: stats.commits, files: stats.files, uncommitted: loose.len(), loose, verdict, tip: Some(proposal.seen.tip), restored: false },
         );
         if let Some(begun) = auto {
             let (this, id) = (self.clone(), id.clone());
@@ -2211,13 +2264,11 @@ impl Orchestra {
         let Ok(repo) = self.host.main_folder(main) else { return };
         let env = self.host.path_env().await;
         for (id, thread, wt, proposed) in waiting {
-            let (repo, env, branch, asked) = (repo.clone(), env.clone(), wt.branch.clone(), proposed.clone());
+            let branch = wt.branch.clone();
+            let (repo, env, asked) = (repo.clone(), env.clone(), proposed.clone());
             let stands = tokio::task::spawn_blocking(move || git::standing(&repo, &asked.into, &wt.root, &wt.branch, &asked.seen, env.as_deref())).await.unwrap_or(git::Standing::Waits);
-            let (state, outcome, detail, told) = match stands {
-                git::Standing::Waits => continue,
-                git::Standing::Merged => (Merge::Merged, "merged", proposed.into.clone(), format!("[Lantern: {} is already in {}, so the merge you proposed is closed. The user has nothing to approve.]", untrusted(&branch, 120), untrusted(&proposed.into, 80))),
-                git::Standing::Moved(why) => (Merge::None, "changed", why.clone(), format!("[Lantern: {} changed since you proposed its merge ({why}), so the proposal was closed. Propose it again if it is ready.]", untrusted(&branch, 120))),
-            };
+            let Some((outcome, detail, told)) = closing(&stands, &branch, &proposed.into) else { continue };
+            let state = if stands == git::Standing::Merged { Merge::Merged } else { Merge::None };
             {
                 let mut inner = self.inner.lock().unwrap();
                 // Answered, asked again or given to another thread while git looked: that one is not this one.
@@ -2444,40 +2495,58 @@ impl Orchestra {
 
     /// The merges in a saved conversation that is shown again, given the short ids their threads go by now. A thread that isn't
     /// held (closed, or not opened again yet) gets one no thread ever has: its old one may be another thread's. A proposal the
-    /// user never answered is left out unless it still waits on them: what it would merge is known only while Lantern runs, so
-    /// after a restart its Merge could do nothing, and the branch may be merged or have moved on since.
+    /// user never answered, which nothing here waits on since Lantern restarted, goes by such an id too and is kept for its thread
+    /// (see `restore_proposal`): the window shows it once it is known to stand. One saved without its commit can't be, and is left out.
     pub fn rebind(&self, events: &mut Vec<UiEvent>) {
-        let (held, waiting) = {
-            let inner = self.inner.lock().unwrap();
-            let held: HashMap<String, String> = inner.workers.iter().map(|(slot, w)| (w.thread.clone(), slot.clone())).collect();
-            let waiting: std::collections::HashSet<String> = inner.workers.iter().filter(|(_, w)| matches!(w.merge, Merge::Proposed | Merge::Merging)).map(|(slot, _)| slot.clone()).collect();
-            (held, waiting)
-        };
+        let mut guard = self.inner.lock().unwrap();
+        let inner = &mut *guard;
+        let held: HashMap<String, String> = inner.workers.iter().map(|(slot, w)| (w.thread.clone(), slot.clone())).collect();
         let mut now: HashMap<String, String> = HashMap::new();
         for event in events.iter_mut() {
             match event {
                 UiEvent::MergeProposed { worker, thread, .. } => {
-                    let to = thread.as_ref().map_or_else(|| format!("{PAST}{worker}"), |t| held.get(t).cloned().unwrap_or_else(|| format!("{PAST}{t}")));
-                    now.insert(std::mem::replace(worker, to.clone()), to);
+                    let past = format!("{PAST}{}", thread.as_ref().unwrap_or(worker));
+                    let to = thread.as_ref().and_then(|t| held.get(t).cloned()).unwrap_or_else(|| past.clone());
+                    now.insert(std::mem::replace(worker, to.clone()), to.clone());
+                    // What a proposal closed as it was put back is saved under.
+                    now.insert(past, to);
                 }
-                UiEvent::MergeResolved { worker, .. } => *worker = now.get(worker).cloned().unwrap_or_else(|| format!("{PAST}{worker}")),
+                UiEvent::MergeResolved { worker, .. } => *worker = now.get(worker).cloned().unwrap_or_else(|| if worker.starts_with(PAST) { worker.clone() } else { format!("{PAST}{worker}") }),
                 _ => {}
             }
         }
-        // The last proposal of each thread, while it is open: a merge that failed or conflicted leaves it open.
-        let mut open: HashMap<String, usize> = HashMap::new();
+        // Each thread's proposals since its last answer: a merge that failed or conflicted is none.
+        let mut open: HashMap<String, Vec<usize>> = HashMap::new();
         for (at, event) in events.iter().enumerate() {
             match event {
-                UiEvent::MergeProposed { worker, .. } => {
-                    open.insert(worker.clone(), at);
-                }
+                UiEvent::MergeProposed { worker, .. } => open.entry(worker.clone()).or_default().push(at),
                 UiEvent::MergeResolved { worker, outcome, .. } if !matches!(outcome.as_str(), "conflicts" | "failed") => {
                     open.remove(worker);
                 }
                 _ => {}
             }
         }
-        let over: std::collections::HashSet<usize> = open.into_iter().filter(|(worker, _)| !waiting.contains(worker)).map(|(_, at)| at).collect();
+        open.retain(|worker, _| !inner.workers.get(worker).is_some_and(|w| matches!(w.merge, Merge::Proposed | Merge::Merging)));
+        let mut over = std::collections::HashSet::new();
+        for at in open.into_values() {
+            let kept = at.last().and_then(|last| match &events[*last] {
+                UiEvent::MergeProposed { thread: Some(thread), branch, into, summary, commits, files, loose, verdict, tip: Some(tip), .. } => {
+                    let seen = git::Snapshot { tip: tip.clone(), loose: loose.clone() };
+                    Some((thread.clone(), (branch.clone(), Proposed { into: into.clone(), seen, summary: summary.clone(), commits: *commits, files: files.clone(), verdict: verdict.clone() })))
+                }
+                _ => None,
+            });
+            let Some((thread, proposal)) = kept else {
+                over.extend(at);
+                continue;
+            };
+            for i in at {
+                if let UiEvent::MergeProposed { worker, .. } = &mut events[i] {
+                    *worker = format!("{PAST}{thread}");
+                }
+            }
+            inner.unanswered.insert(thread, proposal);
+        }
         let mut at = 0;
         events.retain(|_| {
             at += 1;
@@ -3301,7 +3370,17 @@ enum Approved {
     Changed(String),
 }
 
-/// Activity means a worker that was waiting on a prompt got its answer.
+/// How a proposal that no longer stands is closed: the outcome and detail of its `MergeResolved`, and what the main agent is told.
+/// None while it stands.
+fn closing(stands: &git::Standing, branch: &str, into: &str) -> Option<(&'static str, String, String)> {
+    let named = untrusted(branch, 120);
+    match stands {
+        git::Standing::Waits => None,
+        git::Standing::Merged => Some(("merged", into.to_string(), format!("[Lantern: {named} is already in {}, so the merge you proposed is closed. The user has nothing to approve.]", untrusted(into, 80)))),
+        git::Standing::Moved(why) => Some(("changed", why.clone(), format!("[Lantern: {named} changed since you proposed its merge ({why}), so the proposal was closed. Propose it again if it is ready.]"))),
+    }
+}
+
 /// Closes the merge proposed for a thread that works again: true when there was one to close. Whoever started the turn, its end is
 /// the main agent's to hear of then, as it is the one to propose the merge again.
 fn withdraw_working(w: &mut Worker) -> bool {
@@ -3314,6 +3393,7 @@ fn withdraw_working(w: &mut Worker) -> bool {
     true
 }
 
+/// Activity means a worker that was waiting on a prompt got its answer.
 fn resume(w: &mut Worker) {
     if w.status == Status::Waiting {
         w.status = Status::Working;

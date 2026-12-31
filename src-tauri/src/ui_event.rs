@@ -287,7 +287,9 @@ pub enum UiEvent {
     /// On the main agent's slot: it asks the user to merge a worker's branch into `into`. `loose`: the names of the files
     /// in its worktree that aren't committed, which approving commits first (`uncommitted` is how many). `worker` is the
     /// thread's short id, given out again once Lantern has restarted; `thread` is its lasting one (None: saved before there was one).
-    MergeProposed { #[serde(default, skip_serializing_if = "Option::is_none")] thread: Option<String>, worker: String, name: String, branch: String, into: String, summary: String, commits: u32, files: Vec<crate::git::FileStat>, uncommitted: usize, loose: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] verdict: Option<String> },
+    /// `tip`: the commit its branch was at, so a proposal nobody answered can be put back after a restart as exactly what the user
+    /// was shown (None: saved before it was kept). `restored`: that is what this is, so it isn't news.
+    MergeProposed { #[serde(default, skip_serializing_if = "Option::is_none")] thread: Option<String>, worker: String, name: String, branch: String, into: String, summary: String, commits: u32, files: Vec<crate::git::FileStat>, uncommitted: usize, loose: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] verdict: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] tip: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] restored: bool },
     /// On the main agent's slot: the threads it suggested that the user hasn't started or dismissed yet, all of them each time.
     ThreadSuggestions { suggestions: Vec<crate::orchestra::Suggested> },
     /// On the main agent's slot: how the proposal ended: "merged", "conflicts", "declined", "failed" or "changed" (the

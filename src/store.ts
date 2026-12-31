@@ -175,6 +175,9 @@ export interface TestRunItem {
   run: TestRun;
 }
 
+/** How the id of a thread that isn't open starts, on a merge shown again (see `Orchestra::rebind`): no chat has such a one. */
+export const PAST = "past:";
+
 /** A worker's branch the main agent asked the user to merge, and how that stands. */
 export interface MergeProposal {
   /** The thread's slot; for one shown again whose thread isn't open, an id no chat has ("past:…"). Slots are given out again after a restart. */
@@ -193,7 +196,8 @@ export interface MergeProposal {
   loose: string[];
   /** What the coordinator's reviewer found, when the coordinator said (shown on the Ready to merge card). */
   verdict?: string | null;
-  status: "open" | "merged" | "declined";
+  /** "resting": shown again after a restart, and not known to stand until its thread is back (the backend says; it isn't drawn). */
+  status: "open" | "resting" | "merged" | "declined";
   /** Why the last approval didn't merge (conflicting files, a dirty checkout); the proposal stays open to try again. */
   problem: string | null;
   /** How many times the backend has answered an approval: an attempt that fails the same way twice is still an answer. */
@@ -1031,7 +1035,9 @@ function applyEvent(state: State, ev: UiEvent): State {
     case "review_target":
       return { ...state, reviewTarget: { pr: ev.pr, base: ev.base } };
     case "merge_proposed": {
-      const proposal: MergeProposal = { worker: ev.worker, thread: ev.thread ?? null, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, verdict: ev.verdict ?? null, status: "open", problem: null, attempts: 0, at: Date.now(), after: state.items[state.items.length - 1]?.id };
+      // Put back after a restart: the same card, where it was in the conversation.
+      const was = ev.restored ? state.proposals.find((p) => p.status === "resting" && !!p.thread && p.thread === ev.thread) : undefined;
+      const proposal: MergeProposal = { worker: ev.worker, thread: ev.thread ?? null, name: ev.name, branch: ev.branch, into: ev.into, summary: ev.summary, commits: ev.commits, files: ev.files, uncommitted: ev.uncommitted, loose: ev.loose, verdict: ev.verdict ?? null, status: ev.worker.startsWith(PAST) ? "resting" : "open", problem: null, attempts: 0, ...(was ? { at: was.at, after: was.after } : { at: Date.now(), after: state.items[state.items.length - 1]?.id }) };
       // One card per thread, and per branch: a name is free again only once the thread that had it is gone, so an earlier merge of
       // the same branch is a closed thread's, and its card would only repeat this one.
       return { ...state, proposals: [...state.proposals.filter((p) => p.worker !== ev.worker && p.branch !== ev.branch && (!p.thread || p.thread !== ev.thread)), proposal] };

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { MergeProposal, State } from "../store";
+import { PAST, type MergeProposal, type State } from "../store";
 import { nodeStatus } from "./orchestraView";
 
 /**
@@ -51,7 +51,7 @@ export function useTidyMode(): TidyMode {
 }
 
 /** A merge a reopened chat shows again, whose thread isn't held under any slot the window knows (see `Orchestra::rebind`). */
-export const isPast = (p: MergeProposal): boolean => p.worker.startsWith("past:");
+export const isPast = (p: MergeProposal): boolean => p.worker.startsWith(PAST);
 
 /** Whether an agent is busy (at work, waiting for the user, starting): closing it would cut that off. */
 export const isOccupied = (state: State | undefined): boolean => !!state && ["working", "waiting", "starting"].includes(nodeStatus(state));
